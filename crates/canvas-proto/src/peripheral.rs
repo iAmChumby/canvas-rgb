@@ -119,10 +119,17 @@ pub struct PeripheralInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub battery: Option<u8>,
-    /// True while the device charges, false while it does not; `None` with no battery.
+    /// True while the device charges, false while it does not. Present whenever a battery
+    /// report is known, even when the level is not (`battery` absent): the page shows
+    /// "Charging" with no number then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub charging: Option<bool>,
+    /// Bumped by the hub whenever the kept settings of this device change, a DPI button
+    /// press included (#937): an open page reloads the device's detail when it moves, so
+    /// the kept values it serves follow the device by themselves. Older clients ignore it.
+    #[serde(default)]
+    pub settings_rev: u32,
 }
 
 /// `GET /peripherals`.

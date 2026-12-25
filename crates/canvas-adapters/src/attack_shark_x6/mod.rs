@@ -92,9 +92,11 @@
 //!
 //! The read-back handshake does not carry the battery. It arrives as an event on COL03
 //! (`03 10 40 <state> <level>`). A level byte above 10 is the percent, capped at 100, and the
-//! fully-charged state is 100; at 10 or below the byte is ambiguous (research U3: `0x0a` is
-//! either 100 % or 10 %), so it keeps the level already known. Until the mouse reports a
-//! level the adapter shows none, never 0.
+//! fully-charged state is 100 until the next report says otherwise. At 10 or below the byte
+//! is ambiguous (research U3: `0x0a` is the only byte ever heard from the real mouse, both
+//! charging and discharging, and its unit is unknown), so the level becomes unknown; the
+//! charging state is kept, and the level shows only once the mouse reports it as a percent
+//! (a byte above 10). Until the mouse reports at all the adapter shows none, never 0.
 //!
 //! # The sleeping mouse
 //!
@@ -317,12 +319,22 @@ struct Cache {
     /// of date. The event has not been seen live (research 3.4), so it is announced and never
     /// written into the frame; the next DPI write waits for a fresh read.
     dpi_stale: bool,
-    /// The last battery level the mouse reported, trusted: a level byte above 10 (capped at
-    /// 100) or the fully-charged state (100). `None` until the mouse reports one, so a mouse
-    /// that never reported a battery shows none, not 0.
+    /// The active stage the DPI button last reported in a status event, for display only
+    /// (#937 F1): the hub may show it in the kept values, but a write never puts it in a
+    /// frame.
+    dpi_stage_from_event: Option<u8>,
+    /// The last battery level the mouse reported as a percent: a level byte above 10 (capped
+    /// at 100), or 100 from the fully-charged state until the next report. An ambiguous byte
+    /// (10 or below, not fully charged) makes the level unknown again, so an old level is
+    /// never shown as current.
     battery_level: Option<u8>,
-    /// Whether the mouse was charging at its last battery report.
+    /// Whether the mouse was charging at its last battery report. Kept even when the level
+    /// is unknown, so "Charging" shows with no number.
     battery_charging: bool,
+    /// Whether any battery report has arrived: a charging report with an ambiguous byte
+    /// answers a known charging state with an unknown level, which a mouse that never
+    /// reported at all does not.
+    battery_seen: bool,
 }
 
 fn refuse(message: impl Into<String>) -> AdapterError {
@@ -1030,6 +1042,7 @@ impl AttackSharkX6 {
         PeripheralInfo {
             battery: None,
             charging: None,
+            settings_rev: 0,
             id: self.device_id(),
             name: DISPLAY_NAME.into(),
             vendor: MANUFACTURER.into(),
@@ -1211,11 +1224,14 @@ impl AttackSharkX6 {
         };
         let start_level = self.cache.battery_level;
         let start_charging = self.cache.battery_charging;
+        let start_seen = self.cache.battery_seen;
         let (events, out, dpi_stage, battery) = tokio::task::spawn_blocking(move || {
             let mut out = Vec::new();
             let mut dpi_stage = false;
+            let mut dpi_stage_value = None;
             let mut battery_level = start_level;
             let mut battery_charging = start_charging;
+            let mut battery_seen = start_seen;
             loop {
                 let mut buf = [0u8; EVENT_REPORT_LEN];
                 match events.read_input(&mut buf, timeout_ms) {
@@ -1223,18 +1239,18 @@ impl AttackSharkX6 {
                     Ok(n) => match codec::decode_event(&buf[..n]) {
                         Ok(Event::Battery { charging, fully_charged, level_byte }) => {
                             // A level byte above 10 is the percent (the codec only trusts it
-                            // there, research U3); the fully-charged state is 100. An ambiguous
-                            // byte (10 or below, not fully charged) keeps the level already
-                            // known and updates only whether the mouse is charging.
+                            // there, research U3); the fully-charged state is 100 until the next
+                            // report. An ambiguous byte (10 or below, not fully charged) makes
+                            // the level unknown: an old level is never shown as current. The
+                            // charging state is kept either way.
                             if fully_charged {
                                 battery_level = Some(100);
                                 battery_charging = false;
                             } else {
-                                if let Some(b) = level_byte {
-                                    battery_level = Some(b.min(100));
-                                }
+                                battery_level = level_byte.map(|b| b.min(100));
                                 battery_charging = charging;
                             }
+                            battery_seen = true;
                             out.push(PeripheralEvent::Battery {
                                 level: battery_level,
                                 charging: battery_charging,
@@ -1246,6 +1262,7 @@ impl AttackSharkX6 {
                             // later write would persist. The frame is marked stale instead, so the
                             // next DPI write waits for a fresh read.
                             dpi_stage = true;
+                            dpi_stage_value = Some(stage);
                             out.push(PeripheralEvent::Notice {
                                 message: format!("active-dpi-stage={stage}"),
                             });
@@ -1259,26 +1276,41 @@ impl AttackSharkX6 {
                     }
                 }
             }
-            (events, out, dpi_stage, (battery_level, battery_charging))
+            (events, out, (dpi_stage, dpi_stage_value), (battery_level, battery_charging, battery_seen))
         })
         .await
         .map_err(join_error)?;
         self.events = Some(events);
-        if dpi_stage {
+        if dpi_stage.0 {
             self.cache.dpi_stale = true;
+            if let Some(stage) = dpi_stage.1 {
+                self.cache.dpi_stage_from_event = Some(stage);
+            }
         }
         self.cache.battery_level = battery.0;
         self.cache.battery_charging = battery.1;
+        self.cache.battery_seen = battery.2;
         Ok(out)
     }
 
     /// The battery the mouse last reported, for the peripherals list (#937): waits up to
     /// `timeout_ms` for a status report, remembers what the mouse has reported, and answers
     /// with it. Nothing is sent: only the status collection is read, the way the controller's
-    /// battery is read. A mouse that has reported no level yet answers `None`, never 0.
-    pub async fn battery(&mut self, timeout_ms: i32) -> Option<(u8, bool)> {
+    /// battery is read. A mouse that has reported no level yet answers `None`, never 0; a
+    /// mouse whose last report carried no trusted level (an ambiguous byte) answers its
+    /// charging state with the level `None`, so the page can show "Charging" with no number.
+    pub async fn battery(&mut self, timeout_ms: i32) -> Option<(Option<u8>, bool)> {
         self.read_events(timeout_ms).await.ok()?;
-        self.cache.battery_level.map(|level| (level, self.cache.battery_charging))
+        self.cache
+            .battery_seen
+            .then_some((self.cache.battery_level, self.cache.battery_charging))
+    }
+
+    /// The active stage the mouse's own DPI button last reported, seen in a status event
+    /// (#937): display only. It is never written into a frame; a write still re-reads the
+    /// DPI report first. `None` until a DPI event arrives.
+    pub fn dpi_stage_from_event(&self) -> Option<u8> {
+        self.cache.dpi_stage_from_event
     }
 
     /// The frames a batch of changes needs, without sending anything.
@@ -2670,6 +2702,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_ambiguous_byte_after_a_known_level_makes_the_level_unknown() {
+        let (mut a, s) = rig();
+        {
+            let mut s = s.lock().unwrap();
+            s.events.push_back(vec![0x03, 0x10, 0x40, 0x01, 0x5a]);
+            // The only byte ever heard from the real mouse is 0x0a, unit unknown (research U3):
+            // the old level must not be shown as if it were current.
+            s.events.push_back(vec![0x03, 0x10, 0x40, 0x01, 0x0a]);
+        }
+        a.connect().await.unwrap();
+        let events = a.read_events(10).await.unwrap();
+        assert_eq!(
+            events,
+            vec![
+                PeripheralEvent::Battery { level: Some(90), charging: false },
+                PeripheralEvent::Battery { level: None, charging: false },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fully_charged_mouse_shows_100_only_until_the_next_report() {
+        let (mut a, s) = rig();
+        {
+            let mut s = s.lock().unwrap();
+            s.events.push_back(vec![0x03, 0x10, 0x40, 0x02, 0x0a]);
+            s.events.push_back(vec![0x03, 0x10, 0x40, 0x03, 0x0a]);
+        }
+        a.connect().await.unwrap();
+        let events = a.read_events(10).await.unwrap();
+        assert_eq!(
+            events,
+            vec![
+                PeripheralEvent::Battery { level: Some(100), charging: false },
+                PeripheralEvent::Battery { level: None, charging: true },
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_mouse_that_never_reported_a_battery_shows_none_not_zero() {
         let (mut a, _s) = rig();
         a.connect().await.unwrap();
@@ -2681,15 +2753,15 @@ mod tests {
         let (mut a, s) = rig();
         s.lock().unwrap().events.push_back(vec![0x03, 0x10, 0x40, 0x01, 0x5a]);
         a.connect().await.unwrap();
-        assert_eq!(a.battery(10).await, Some((90, false)));
+        assert_eq!(a.battery(10).await, Some((Some(90), false)));
         // No new report: the kept reading still answers, and nothing was sent.
         let sent = s.lock().unwrap().sent.len();
-        assert_eq!(a.battery(10).await, Some((90, false)));
+        assert_eq!(a.battery(10).await, Some((Some(90), false)));
         assert_eq!(s.lock().unwrap().sent.len(), sent, "asking the battery sends nothing");
     }
 
     #[tokio::test]
-    async fn a_charging_report_updates_the_kept_charging_state() {
+    async fn an_ambiguous_byte_hides_the_old_level_but_keeps_the_charging_state() {
         let (mut a, s) = rig();
         {
             let mut s = s.lock().unwrap();
@@ -2697,7 +2769,15 @@ mod tests {
             s.events.push_back(vec![0x03, 0x10, 0x40, 0x03, 0x0a]);
         }
         a.connect().await.unwrap();
-        assert_eq!(a.battery(10).await, Some((90, true)));
+        assert_eq!(a.battery(10).await, Some((None, true)));
+    }
+
+    #[tokio::test]
+    async fn a_charging_report_with_an_ambiguous_byte_is_known_without_a_level() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().events.push_back(vec![0x03, 0x10, 0x40, 0x03, 0x0a]);
+        a.connect().await.unwrap();
+        assert_eq!(a.battery(10).await, Some((None, true)));
     }
 
     #[tokio::test]
@@ -2705,7 +2785,7 @@ mod tests {
         let (mut a, s) = rig();
         s.lock().unwrap().events.push_back(vec![0x03, 0x10, 0x40, 0x01, 0x7f]);
         a.connect().await.unwrap();
-        assert_eq!(a.battery(10).await, Some((100, false)));
+        assert_eq!(a.battery(10).await, Some((Some(100), false)));
     }
 
     #[tokio::test]
@@ -2713,7 +2793,7 @@ mod tests {
         let (mut a, s) = rig();
         s.lock().unwrap().events.push_back(vec![0x03, 0x10, 0x40, 0x01, 0x5a]);
         a.connect().await.unwrap();
-        assert_eq!(a.battery(10).await, Some((90, false)));
+        assert_eq!(a.battery(10).await, Some((Some(90), false)));
         a.disconnect().await.unwrap();
         assert_eq!(a.battery(10).await, None);
     }
@@ -2725,6 +2805,7 @@ mod tests {
         a.connect().await.unwrap();
         assert_eq!(a.battery(10).await, None);
         assert!(a.cache.dpi_stale, "the shown active stage is out of date until the next read");
+        assert_eq!(a.dpi_stage_from_event(), Some(4), "the press's stage is kept for display");
     }
 
     #[tokio::test]

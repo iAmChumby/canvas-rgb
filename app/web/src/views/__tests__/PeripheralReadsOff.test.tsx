@@ -68,6 +68,7 @@ function mouse(id: string, reads: boolean, readAt: number | null): PeripheralDet
       serial: "",
       location: "hid:1d57:fa60:usage000b",
       connected: true,
+      settings_rev: 0,
     },
     schema: {
       device: id,
@@ -139,6 +140,7 @@ function pad(id: string, reads: boolean, readAt: number | null): PeripheralDetai
       serial: "",
       location: "hid:2dc8:310b",
       connected: true,
+      settings_rev: 0,
     },
     schema: {
       device: id,

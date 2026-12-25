@@ -410,7 +410,7 @@ pub struct FakePeripheral {
     background_reads: bool,
     /// The battery the fake last reported, as the real mouse's status events carry it (#937).
     /// The fake mouse holds one so the page can show it; the fake controller holds none.
-    battery: Option<(u8, bool)>,
+    battery: Option<(Option<u8>, bool)>,
 }
 
 impl FakePeripheral {
@@ -441,7 +441,7 @@ impl FakePeripheral {
         let adapter = canvas_adapters::attack_shark_x6::AttackSharkX6::new();
         let mut fake = Self::from_adapter("fake-attack-shark-x6", adapter.info(), adapter.schema());
         fake.background_reads = crate::peripherals::Peripheral::background_reads(&adapter);
-        fake.battery = Some((83, false));
+        fake.battery = Some((Some(83), false));
         fake
     }
 
@@ -620,7 +620,7 @@ impl crate::peripherals::Peripheral for FakePeripheral {
 
     /// The battery the fake holds, while it is connected: what the real mouse answers once
     /// its status events have reported one (#937). A closed fake is never asked.
-    async fn battery(&mut self) -> Option<(u8, bool)> {
+    async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
         if !self.connected {
             return None;
         }

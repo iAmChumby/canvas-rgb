@@ -225,14 +225,21 @@ sent it, and it cannot express "none", so Clear had no path at all.
   values nothing consumed, with the battery level forced to `None` even when the report
   carried one above 10. The mouse's battery never reached `PeripheralInfo.battery`, and its
   charging state never reached the page, while the controller's battery did. The adapter now
-  keeps the last trusted battery (a level byte above 10 capped at 100, or 100 for the
-  fully-charged state; none until the mouse reports one), carries it in its `Battery` events,
-  and answers the hub's passive battery read from it, exactly as the controller does. A DPI
-  press seen on that read marks the cached DPI frame stale, so the next read shows the
-  mouse's own stage. Tests: `a_mouse_that_never_reported_a_battery_shows_none_not_zero`,
+  carries the battery in its `Battery` events and answers the hub's passive battery read from
+  the last report, exactly as the controller does. The level shows only once the mouse reports
+  it as a percent (a byte above 10 capped at 100, or 100 from the fully-charged state until the
+  next report); an ambiguous byte (10 or below, unit unknown) clears the level, so an old level
+  is never shown as current, while the charging state is kept and the page shows "Charging"
+  with no number. A DPI press seen on that read puts the reported stage into the kept values
+  for display, bumps `settings_rev` so an open page reloads that device's detail, and marks
+  the cached DPI frame stale so a write still re-reads the DPI report first. Tests:
+  `a_mouse_that_never_reported_a_battery_shows_none_not_zero`,
   `a_fully_charged_mouse_reports_the_full_level`,
+  `an_ambiguous_byte_after_a_known_level_makes_the_level_unknown`,
   `a_dpi_press_seen_while_asking_the_battery_marks_the_stage_stale` (adapter) and
-  `the_list_shows_the_fake_mouses_battery` (daemon).
+  `the_list_shows_the_fake_mouses_battery`,
+  `a_dpi_press_moves_the_kept_stage_and_bumps_the_rev_once`,
+  `a_charging_report_with_no_level_is_served_without_a_number` (daemon).
 - **Sibling search (#937):** every `PeripheralEvent::Notice` producer in the adapters was
   looked up. The controller's paddle and XInput notices, like the mouse's DPI notice, still
   have no consumer; only the mouse's battery notices became a `Battery` level, because the
