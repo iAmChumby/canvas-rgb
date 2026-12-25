@@ -1845,3 +1845,19 @@ fn ending_a_hung_setup_ends_what_it_started() {
     assert!(!survived, "the child outlived its ended parent");
     assert!(spared, "a process setup did not start is left alone");
 }
+
+/// A child that could not be opened once is noted by number alone (#950). Once it is opened, or gone
+/// from the list, the note goes: the number may name anything later.
+#[cfg(windows)]
+#[test]
+fn a_survivor_noted_by_number_alone_is_dropped_once_settled() {
+    use crate::update_install::win::drop_settled;
+    let noted = vec![(10, 0), (11, 0), (12, 0), (13, 7)];
+    let mut unseen = noted.clone();
+    // 10 was opened in a later pass, 11 has ended, 12 is still there and still unopened.
+    drop_settled(&mut unseen, &[10], Some(&[(10, 1), (12, 1)]));
+    assert_eq!(unseen, vec![(12, 0), (13, 7)]);
+    let mut unseen = noted.clone();
+    drop_settled(&mut unseen, &[10], None);
+    assert_eq!(unseen, vec![(11, 0), (12, 0), (13, 7)], "no list, nothing is known to be gone");
+}

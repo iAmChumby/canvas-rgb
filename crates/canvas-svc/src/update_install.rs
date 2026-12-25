@@ -1589,6 +1589,8 @@ pub mod win {
             // SAFETY: live handles.
             let running = held.iter().filter(|p| !listed || unsafe { WaitForSingleObject(p.handle, 0) } == WAIT_TIMEOUT);
             unseen.extend(running.map(|p| (p.pid, p.created)));
+            let pids: Vec<u32> = held.iter().map(|p| p.pid).collect();
+            drop_settled(&mut unseen, &pids, list().ok().as_deref());
             unseen
     }
 
@@ -1656,6 +1658,15 @@ pub mod win {
             return Err(io::Error::other(format!("the process list is not whole: {} listed, stopped with {ended_with:?}", all.len())));
         }
         Ok(all)
+    }
+
+    /// Takes out of `unseen` each `(pid, 0)` a later look settled: the process was opened after all,
+    /// or a whole list no longer has it. Left in, it would read as running as soon as the number
+    /// names another process.
+    pub fn drop_settled(unseen: &mut Vec<ProcessId>, held: &[u32], listed: Option<&[(u32, u32)]>) {
+        unseen.retain(|&(pid, created)| {
+            created != 0 || !(held.contains(&pid) || listed.is_some_and(|all| all.iter().all(|&(p, _)| p != pid)))
+        });
     }
 
     /// Adds every descendant of a held process. A child is one only if it was created after its
