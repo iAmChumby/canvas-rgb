@@ -67,6 +67,7 @@ function info(id: string, name: string): PeripheralInfo {
     serial: "",
     location: "",
     connected: true,
+    settings_rev: 0,
   };
 }
 

@@ -65,6 +65,7 @@ const mouse: PeripheralDetail = {
     serial: "",
     location: "",
     connected: true,
+    settings_rev: 0,
   },
   schema: {
     device: "x6:one",
