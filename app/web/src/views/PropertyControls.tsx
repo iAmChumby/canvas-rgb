@@ -45,6 +45,7 @@ export function PropertyControls({
   onChange,
   readOnly,
   disabled,
+  busy,
   optionLabel,
   fromDevice,
   readouts,
@@ -54,6 +55,13 @@ export function PropertyControls({
   onChange: (key: string, value: PropValue) => void;
   readOnly?: string[];
   disabled?: boolean;
+  /**
+   * The controls are held for a moment, not refused for good (#918 A-122): presses and keys are
+   * ignored and said through `aria-disabled`, but nothing is natively disabled on a control type
+   * that can hold it through the `busy` path, so keyboard focus is never dropped by the hold.
+   * The caller's change handler is the backstop for the control kinds that only take `disabled`.
+   */
+  busy?: boolean;
   /** The words for a Choice option's id, when the ids are not words (peripherals). */
   optionLabel?: (id: string) => string;
   fromDevice?: boolean;
@@ -83,7 +91,7 @@ export function PropertyControls({
               ) : fixed ? (
                 <ReadOnlyValue value={value} optionLabel={optionLabel} />
               ) : (
-                control(def.key, def.label, def.kind, value, schema, values, onChange, disabled, optionLabel, fromDevice, readouts)
+                control(def.key, def.label, def.kind, value, schema, values, onChange, disabled, optionLabel, fromDevice, readouts, busy)
               )}
             </div>
           </div>
@@ -156,7 +164,11 @@ function control(
   optionLabel?: (id: string) => string,
   fromDevice?: boolean,
   readouts?: boolean,
+  busy?: boolean,
 ) {
+  // Held is not refused: kinds with a `busy` path keep focus and say `aria-disabled`; the rest
+  // take the plain disabled state for the length of the hold.
+  const off = disabled || busy;
   const word = (o: string) => (optionLabel ? optionLabel(o) : o);
   switch (kind.type) {
     case "color": {
@@ -181,7 +193,7 @@ function control(
           label={label}
           value={hex}
           swatches={quick}
-          disabled={disabled}
+          disabled={off}
           onChange={(v) => onChange(key, { type: "color", value: v })}
         />
       );
@@ -198,6 +210,7 @@ function control(
             step={kind.step}
             value={n}
             disabled={disabled}
+            busy={busy}
             onChange={(v) => onChange(key, { type: "number", value: v })}
           />
           {readouts ? (
@@ -208,7 +221,7 @@ function control(
               step={kind.step}
               decimals={decimals}
               value={n}
-              disabled={disabled}
+              disabled={off}
               onCommit={(v) => onChange(key, { type: "number", value: v })}
             />
           ) : (
@@ -220,6 +233,7 @@ function control(
               decimals={decimals}
               value={n}
               disabled={disabled}
+              busy={busy}
               onCommit={(v) => onChange(key, { type: "number", value: v })}
             />
           )}
@@ -232,7 +246,7 @@ function control(
         <Toggle
           label={label}
           checked={on}
-          disabled={disabled}
+          disabled={off}
           onChange={(v) => onChange(key, { type: "bool", value: v })}
         />
       );
@@ -245,7 +259,7 @@ function control(
             label={label}
             value={current}
             options={kind.options.map((o) => ({ value: o, label: word(o) }))}
-            disabled={disabled}
+            disabled={off}
             onChange={(v) => onChange(key, { type: "choice", value: v })}
           />
         );
@@ -255,7 +269,7 @@ function control(
           label={label}
           value={current}
           options={kind.options.map((o) => ({ value: o, label: word(o) }))}
-          disabled={disabled}
+          disabled={off}
           onChange={(v) => onChange(key, { type: "choice", value: v })}
         />
       );
@@ -264,7 +278,7 @@ function control(
       const deg = value.type === "hue" ? value.value : kind.default;
       return (
         <div className="hue">
-          <HueRing label={label} value={deg} disabled={disabled} onChange={(v) => onChange(key, { type: "hue", value: v })} />
+          <HueRing label={label} value={deg} disabled={off} onChange={(v) => onChange(key, { type: "hue", value: v })} />
           <NumberField
             label={`${label} degrees`}
             min={0}
@@ -272,6 +286,7 @@ function control(
             value={Math.round(deg)}
             unit="°"
             disabled={disabled}
+            busy={busy}
             onCommit={(v) => onChange(key, { type: "hue", value: v })}
           />
         </div>
@@ -288,7 +303,7 @@ function control(
             : kind.default;
       return (
         <div className="angle">
-          <AngleDial label={label} value={deg} disabled={disabled} onChange={(v) => onChange(key, { type: "angle", value: v })} />
+          <AngleDial label={label} value={deg} disabled={off} onChange={(v) => onChange(key, { type: "angle", value: v })} />
           <NumberField
             label={`${label} degrees`}
             min={0}
@@ -296,6 +311,7 @@ function control(
             value={((Math.round(deg) % 360) + 360) % 360}
             unit="°"
             disabled={disabled}
+            busy={busy}
             onCommit={(v) => onChange(key, { type: "angle", value: v })}
           />
         </div>

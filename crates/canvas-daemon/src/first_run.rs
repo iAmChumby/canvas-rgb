@@ -102,19 +102,26 @@ pub fn set_counts_for_test(counts: JargbCounts) {
 /// Reads the counts from `HKCU\Software\WhirlwindFX\SignalRgb\devices`.
 ///
 /// SignalRGB stores a value per device; the MSI board's value names the ARGB headers and
-/// their LED counts. The values are read as `REG_SZ` and scanned for numbers.
+/// their LED counts. The values are enumerated by position — SignalRGB names them, and the
+/// names are not `0`..`63` — and only the string types are decoded as text and scanned (#946).
 #[cfg(windows)]
 fn find_in_registry() -> JargbCounts {
+    find_in_registry_under(&signalrgb_devices_key())
+}
+
+/// [`find_in_registry`] with the key path passed in, so a test can use a temporary key.
+#[cfg(windows)]
+fn find_in_registry_under(devices_key: &str) -> JargbCounts {
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        RegCloseKey, RegEnumKeyW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ,
     };
 
     unsafe {
         let mut key: HKEY = HKEY::default();
-        let path: Vec<u16> =
-            signalrgb_devices_key().encode_utf16().chain(std::iter::once(0)).collect();
+        let path: Vec<u16> = devices_key.encode_utf16().chain(std::iter::once(0)).collect();
         if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, KEY_READ, &mut key).0 != 0 {
             return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
         }
@@ -135,35 +142,70 @@ fn find_in_registry() -> JargbCounts {
             if RegOpenKeyExW(key, PCWSTR(name.as_ptr()), None, KEY_READ, &mut device_key).0 != 0 {
                 continue;
             }
-            for value_index in 0..64u32 {
-                let value_name: Vec<u16> =
-                    format!("{value_index}").encode_utf16().chain(std::iter::once(0)).collect();
+            // Every value, whatever its name, by position; string types only, so a binary or
+            // numeric value's bytes are never scanned as if they were text (#946).
+            let mut value_index: u32 = 0;
+            loop {
+                let mut value_name = [0u16; 1024];
+                let mut name_len = value_name.len() as u32;
+                let mut value_type: u32 = 0;
                 let mut size: u32 = 0;
-                let queried = RegQueryValueExW(
+                let enumerated = RegEnumValueW(
                     device_key,
-                    PCWSTR(value_name.as_ptr()),
+                    value_index,
+                    Some(windows::core::PWSTR(value_name.as_mut_ptr())),
+                    &mut name_len,
                     None,
+                    Some(&mut value_type),
                     None,
-                    None,
-                    Some(std::ptr::addr_of_mut!(size)),
+                    Some(&mut size),
                 );
-                if queried.0 != 0 || size == 0 {
+                value_index += 1;
+                // A name longer than the buffer is skipped. Any other answer ends this device: a
+                // key deleted under the walk answers every index with the same error.
+                if enumerated == ERROR_MORE_DATA {
                     continue;
                 }
-                let mut buffer = vec![0u16; (size as usize / 2) + 1];
+                if enumerated.0 != 0 {
+                    break;
+                }
+                if size == 0 {
+                    continue;
+                }
+                if value_type != REG_SZ.0 && value_type != REG_EXPAND_SZ.0 && value_type != REG_MULTI_SZ.0 {
+                    continue;
+                }
+                let mut buffer = vec![0u8; size as usize];
                 let mut written = size;
                 let read = RegQueryValueExW(
                     device_key,
                     PCWSTR(value_name.as_ptr()),
                     None,
                     None,
-                    Some(buffer.as_mut_ptr().cast::<u8>()),
-                    Some(std::ptr::addr_of_mut!(written)),
+                    Some(buffer.as_mut_ptr()),
+                    Some(&mut written),
                 );
                 if read.0 != 0 {
                     continue;
                 }
-                let text = String::from_utf16_lossy(&buffer);
+                buffer.truncate(written as usize);
+                let units: Vec<u16> = buffer
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                let text = String::from_utf16_lossy(&units);
+                // A multi-string's entries are separate lines of text, not one run into each
+                // other; a plain string's trailing terminator goes.
+                let text = if value_type == REG_MULTI_SZ.0 {
+                    text.split('\0')
+                        .filter(|entry| !entry.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    text.trim_end_matches('\0').to_string()
+                };
                 if let Some(found) = counts_in_text(&text) {
                     counts.extend(found);
                 }
@@ -232,9 +274,8 @@ fn find_in_logs_in(dir: &std::path::Path) -> JargbCounts {
             return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
         }
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        return JargbCounts { source: CountSource::Unknown, counts: Vec::new() };
-    };
+    // Lossy: one byte that is not valid UTF-8 must not throw away the valid lines around it (#946).
+    let text = String::from_utf8_lossy(&bytes);
 
     let mut counts = Vec::new();
     for line in text.lines() {
@@ -853,6 +894,116 @@ mod tests {
             !text.contains("sharing violation") && !text.contains("os error 32"),
             "the log was opened: {text}"
         );
+    }
+
+    /// #946 (A-254): one byte that is not valid UTF-8 must not throw away the whole log. The
+    /// valid ASCII lines around it still give their counts.
+    #[test]
+    fn a_log_with_one_bad_byte_still_gives_its_counts() {
+        let dir = TempDir::new("log-bad-byte");
+        let path = dir.0.join("SignalRgb.log");
+        let mut bytes = SAMPLE_LOG.as_bytes().to_vec();
+        bytes.extend_from_slice(b"a line with a bad byte \xff in it\n");
+        bytes.extend_from_slice(b"2026-12-12 09:00:02.000 [1234-] SignalRGB.root.INFO - MSI ARGB header JARGB1: 120 LEDs\n");
+        std::fs::write(&path, &bytes).expect("the sample log is written");
+
+        let found = find_in_logs_in(&dir.0);
+
+        assert_eq!(found.source, CountSource::Log);
+        assert_eq!(found.counts, vec![120, 60, 120]);
+    }
+
+    /// #946 (A-320): SignalRGB names its device values (the installed copy's are descriptive
+    /// names, not "0".."63"), and a non-string value is not text to scan. A temporary key under
+    /// `HKCU\Software\Classes\canvas-rgb-test-…` stands in for the real devices key, and the
+    /// test deletes it when it ends.
+    #[cfg(windows)]
+    #[test]
+    fn registry_counts_come_from_named_string_values_only() {
+        use windows::core::PCWSTR;
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_ALL_ACCESS, REG_BINARY, REG_SZ,
+        };
+
+        struct TestKey(String);
+        impl Drop for TestKey {
+            fn drop(&mut self) {
+                let path: Vec<u16> = self.0.encode_utf16().chain(std::iter::once(0)).collect();
+                let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr())) };
+            }
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos();
+        let root = format!(r"Software\Classes\canvas-rgb-test-{}-{unique}", std::process::id());
+        let _guard = TestKey(root.clone());
+        let devices = format!(r"{root}\testdevice");
+
+        let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
+        let sz_bytes = |text: &str| -> Vec<u8> {
+            text.encode_utf16()
+                .chain(std::iter::once(0))
+                .flat_map(|u| u.to_le_bytes())
+                .collect()
+        };
+
+        unsafe {
+            let mut device_key: HKEY = HKEY::default();
+            let path = wide(&devices);
+            let created = RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                None,
+                PCWSTR::null(),
+                windows::Win32::System::Registry::REG_OPTION_NON_VOLATILE,
+                KEY_ALL_ACCESS,
+                None,
+                &mut device_key,
+                None,
+            );
+            assert_eq!(created.0, 0, "the temporary device key is created");
+            // A named string value, as SignalRGB stores them.
+            for (name, text) in [
+                ("MainHeader", "JARGB1: 120 LEDs"),
+                ("1", "JARGB2: 60 LEDs"),
+            ] {
+                let value_name = wide(name);
+                let bytes = sz_bytes(text);
+                let set = RegSetValueExW(
+                    device_key,
+                    PCWSTR(value_name.as_ptr()),
+                    None,
+                    REG_SZ,
+                    Some(&bytes),
+                );
+                assert_eq!(set.0, 0, "the string value {name} is set");
+            }
+            // A binary value whose bytes, read as UTF-16 by mistake, would give a count of 999.
+            let value_name = wide("0");
+            let binary: Vec<u8> = "JARGB9: 999 LEDs"
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes())
+                .collect();
+            let set = RegSetValueExW(
+                device_key,
+                PCWSTR(value_name.as_ptr()),
+                None,
+                REG_BINARY,
+                Some(&binary),
+            );
+            assert_eq!(set.0, 0, "the binary value is set");
+            let _ = RegCloseKey(device_key);
+        }
+
+        let found = find_in_registry_under(&root);
+
+        assert_eq!(found.source, CountSource::Registry);
+        let mut counts = found.counts.clone();
+        counts.sort_unstable();
+        assert_eq!(counts, vec![60, 120], "the named string values count, the binary one does not");
     }
 
     #[test]

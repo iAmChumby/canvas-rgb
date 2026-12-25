@@ -26,6 +26,7 @@ vi.mock("@/lib/store", () => ({
   refreshPatterns,
   refreshLights: vi.fn(),
   useSnap: (pick: (state: { lights: null; devices: null }) => unknown) => pick({ lights: null, devices: null }),
+  useServiceReturn: () => undefined,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 

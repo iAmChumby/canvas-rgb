@@ -1136,6 +1136,51 @@ async fn the_snapshot_holds_both_files_byte_for_byte_as_they_were_before_the_del
     );
 }
 
+/// #909 A-198: an unrelated locked layouts.json does not stop removing a light, and the snapshot
+/// still holds the two files the delete writes.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_locked_layouts_file_does_not_stop_removing_a_light() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let id = format!("{UNDRIVEN}#z0p1");
+    let home = TempHome::new();
+    std::fs::write(
+        home.path.join(canvas_proto::scene::LIGHTS_FILE),
+        serde_json::to_vec(&lights_file(vec![light(&id, UNDRIVEN, 0, Some((0, 8)), Some("Old strip"))]))
+            .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.path.join(canvas_proto::scene::SCENES_FILE),
+        serde_json::to_vec(&scenes_with("g-old", "Old keyboard", &[&id])).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.path.join(canvas_proto::config::LAYOUTS_FILE),
+        br#"{"schema_version":1,"active":"default","layouts":[]}"#,
+    )
+    .unwrap();
+    let layouts = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(home.path.join(canvas_proto::config::LAYOUTS_FILE))
+        .expect("layouts.json is held");
+    let store = Store::load_from(&home.path);
+    let (router, _app, home) = build_with(store, Vec::new(), home).await;
+
+    let response = router.oneshot(delete_request(&id)).await.expect("the router answers");
+    drop(layouts);
+    assert_eq!(response.status(), StatusCode::OK, "the locked old layouts file is not needed");
+    let snaps = delete_snapshots(&home.path);
+    assert_eq!(snaps.len(), 1, "the snapshot was taken: {snaps:?}");
+    assert!(snaps[0].join(canvas_proto::scene::LIGHTS_FILE).exists());
+    assert!(snaps[0].join(canvas_proto::scene::SCENES_FILE).exists());
+    let skips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snaps[0].join("snapshot-skips.json")).unwrap()).unwrap();
+    assert!(skips.get("layouts.json").is_some(), "{skips}");
+}
+
 /// Deleting a light the daemon does not know is a 404.
 #[tokio::test]
 async fn deleting_an_unknown_light_is_404() {

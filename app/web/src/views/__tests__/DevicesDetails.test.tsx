@@ -9,6 +9,7 @@ import type { LightView } from "@/proto/LightView";
 import type { WhiteBalances } from "@/proto/WhiteBalances";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
 import { DevicesView } from "@/views/DevicesView";
+import { Fan, Keyboard } from "@phosphor-icons/react";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 // The help links and the rail use the router; the page itself never navigates in these tests.
@@ -309,5 +310,29 @@ describe("Blink where identify cannot light, and beside white (#715)", () => {
     });
     expect(screen.queryByText("Blinking")).toBeNull();
     expect(white.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+// #936 A-303: a whole device keeps its own icon whatever layout it is set to. The fan mark is
+// for the parts of a header, laid out as a ring; a keyboard set to Ring is still a keyboard.
+describe("a ring keyboard's mark (#936 A-303)", () => {
+  const pathsOf = (root: ParentNode) =>
+    [...root.querySelectorAll("path")].map((p) => p.getAttribute("d")).join("|");
+
+  it("shows the keyboard icon, not the fan, beside the word Keyboard", async () => {
+    const d = device({ id: "openrgb:kb", name: "Fake Keyboard", kind: "keyboard" });
+    await show([d], [lightOf(d, { arrangement: "ring" })]);
+
+    const row = screen.getByText("Fake Keyboard").closest("[data-row]")!;
+    const glyph = row.querySelector("svg")!;
+    const icons = render(
+      <span data-testid="icons">
+        <Keyboard />
+        <Fan />
+      </span>,
+    );
+    const [keyboardSvg, fanSvg] = [...icons.getByTestId("icons").querySelectorAll("svg")];
+    expect(pathsOf(glyph)).toBe(pathsOf(keyboardSvg!));
+    expect(pathsOf(glyph)).not.toBe(pathsOf(fanSvg!));
   });
 });

@@ -166,6 +166,25 @@ describe("leaving the editor for another page", () => {
     expect(push).not.toHaveBeenCalled();
   });
 
+  it("Save after the browser's Back lands on the page Back came from, not one further (#928)", async () => {
+    window.history.replaceState({}, "", "/scenes/?state=html");
+    window.history.pushState({}, "", "/devices/?state=html");
+    window.history.pushState({}, "", "/effects/?state=html");
+    await mount();
+    await validChange();
+    await waitForEditorGuard();
+    window.history.back();
+    const dialog = await screen.findByRole("alertdialog", { name: "Unsaved changes" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/devices/"), { timeout: 5000 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(window.location.pathname).toBe("/devices/");
+    expect(push).not.toHaveBeenCalled();
+    window.history.replaceState({}, "", "/effects/?state=html");
+  });
+
   it("goes back with no prompt when nothing is unsaved", async () => {
     window.history.replaceState({}, "", "/devices/?state=html");
     window.history.pushState({}, "", "/effects/?state=html");

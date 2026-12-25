@@ -59,7 +59,7 @@ describe("the words of the move step", () => {
       { away: 1 },
     );
     expect(line).toBe(
-      "Adds 2 devices. Takes 1 device from WASH. Case fans has no devices left and is removed. 1 not connected.",
+      "Adds 2 devices. Takes 1 device from WASH in other. In other, Case fans has no devices left and is removed. 1 not connected.",
     );
   });
 
@@ -79,7 +79,7 @@ describe("the words of the move step", () => {
       { away: 0 },
     );
     expect(line).toBe(
-      "Adds 1 device. Takes 3 devices from 2 groups. 2 groups have no devices left and are removed.",
+      "Adds 1 device. Takes 3 devices from 2 groups in other. In other, 2 groups have no devices left and are removed.",
     );
   });
 
@@ -109,8 +109,32 @@ describe("the words of the move step", () => {
   });
 
   it("the toast names the groups the move emptied", () => {
-    expect(moveEmptiedMessage(["Warm Wash"])).toBe("Warm Wash had no lights left and was removed.");
-    expect(moveEmptiedMessage(["One", "Two"])).toBe("2 groups had no lights left and were removed.");
+    expect(moveEmptiedMessage(["Warm Wash"])).toBe("Warm Wash had no devices left and was removed.");
+    expect(moveEmptiedMessage(["One", "Two"])).toBe("2 groups had no devices left and were removed.");
     expect(moveEmptiedMessage([])).toBe("");
+  });
+
+  it("names the scene the emptied and taken groups belong to (#936 A-034)", () => {
+    const line = moveOutcomeLine(
+      answer({
+        emptied: ["Everything"],
+        scenes: [
+          scene("main", [group("lamp", ["z"])], 2),
+          scene("other", [group("wash", ["x"]), group("desk", ["a", "b"])], 2),
+        ],
+      }),
+      { away: 0 },
+    );
+    expect(line).toContain("Takes 1 device from WASH in other.");
+    expect(line).toContain("In other, Everything has no devices left and is removed.");
+  });
+
+  it("the toast names the scene the emptied group was in (#936 A-034)", () => {
+    expect(moveEmptiedMessage(["Everything"], "Second")).toBe(
+      "In Second, Everything had no devices left and was removed.",
+    );
+    expect(moveEmptiedMessage(["One", "Two"], "Second")).toBe(
+      "In Second, 2 groups had no devices left and were removed.",
+    );
   });
 });
