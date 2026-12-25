@@ -59,9 +59,11 @@ toast at the bottom right.
   the resend index still listed them, and `useLightFeed` only overwrote lights a frame named.
   The shared lookup now answers nothing for a light no group of the active scene owns and drops
   its held colours — the same rule the demo feed always had (`demoLightColours` leaves an
-  ungrouped light black). A frame that merely skips a grouped light never blanks it. Tests:
+  ungrouped light black). A frame that merely skips a grouped light never blanks it. The rail
+  strip repainted only on frames, so it also redraws when the scenes answer changes. Tests:
   `useLightFeed.test.ts` ("goes dark for a light no group owns once its group is deleted (#919
-  A-214)"), red before (the removed light kept `[0, 0, 255]`), green after.
+  A-214)") and `RailStripLive.test.tsx`, red before (the removed light kept `[0, 0, 255]`, the
+  cells stayed purple), green after.
 
 ## Command-line exit codes and JSON answers
 
