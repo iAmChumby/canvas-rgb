@@ -50,8 +50,8 @@ Every operation of the local API has a command.
 - `audio test start --listen` opens a microphone or line-in, and `diag fail-sensor` makes the fan
   service treat a temperature sensor as failed. Run them only when asked, and end them after:
   `audio test stop`, `diag fail-sensor <source> --clear`.
-- Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability` and a
-  `fans profile-save` over the active profile need the person's yes for that exact change.
+- Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
+  `fans gpu-without-board` and a `fans profile-save` over the active profile need the person's yes for that exact change.
 - `quit`, `safe-start` and `update` stop or restart the app. Never run them unless asked.
 - Never read the API token file and never call the local API yourself. The command line checks
   that the port belongs to the canvas-rgb daemon before it sends the token.

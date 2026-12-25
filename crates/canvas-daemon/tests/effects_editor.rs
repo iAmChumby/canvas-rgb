@@ -622,6 +622,153 @@ async fn a_beat_renews_the_lease_and_a_beat_after_the_lease_still_runs() {
     assert_eq!(running(&engine).0.as_deref(), Some("solid"));
 }
 
+/// A PUT to the draft route with a page epoch and sequence, as the editor now sends (#917).
+async fn put_draft_epoch(
+    router: axum::Router,
+    html: &str,
+    epoch: &str,
+    seq: u64,
+) -> (StatusCode, canvas_proto::api::DraftStatus) {
+    let body = serde_json::json!({ "html": html, "props": {}, "epoch": epoch, "seq": seq }).to_string();
+    let response = router
+        .oneshot(request_with_body("PUT", routes::EFFECT_DRAFT, &body))
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let parsed: canvas_proto::api::DraftStatus =
+        serde_json::from_value(json(response).await).expect("a DraftStatus");
+    (status, parsed)
+}
+
+/// #917: two windows' HTML drafts in both orders. The newest page's beat lands; an older
+/// page's later beat, and an older sequence from the owning page, answer `applied: false`
+/// and leave the newer draft on the lights. A DELETE from the losing page ends nothing.
+#[tokio::test]
+async fn two_windows_html_drafts_keep_the_newer_one_in_both_orders() {
+    let changed = MOVING.replace("#ffcc00", "#00ff00");
+    let older = "1111111111111111";
+    let newer = "2222222222222222";
+    for (first, second) in [(older, newer), (newer, older)] {
+        let (router, app, engine, _home, _folder, _clock) = build_with_clock().await;
+        prior_effect(&app, "solid", color("#112233")).await;
+        let first_html = if first == newer { &changed } else { MOVING };
+        let second_html = if second == newer { &changed } else { MOVING };
+        let (status, first_answer) = put_draft_epoch(router.clone(), first_html, first, 1).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(first_answer.applied, Some(true), "the first page's draft lands");
+        assert_eq!(first_answer.epoch.as_deref(), Some(first));
+        let (status, second_answer) = put_draft_epoch(router.clone(), second_html, second, 1).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(second_answer.applied, Some(true), "the second page's draft lands: it was seen later");
+        // The first page again, with a higher sequence of its own: still superseded.
+        let (status, stale) = put_draft_epoch(router.clone(), first_html, first, 2).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(stale.applied, Some(false), "an older page never takes the draft back");
+        assert_eq!(
+            stale.source_hash.as_deref(),
+            Some(canvas_daemon::user_effects::source_hash(second_html).as_str()),
+            "the newer draft is still on the lights"
+        );
+        assert_eq!(
+            running(&engine).0.as_deref(),
+            Some(format!("draft:{}", canvas_daemon::user_effects::source_hash(second_html)).as_str())
+        );
+        // The owning page's own stale sequence is dropped too.
+        let (status, stale_seq) = put_draft_epoch(router.clone(), second_html, second, 1).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(stale_seq.applied, Some(false), "a sequence already seen is dropped");
+        // The losing page's Stop ends nothing; the owner's Stop does.
+        let lost = router
+            .clone()
+            .oneshot(request("DELETE", &format!("{}?epoch={first}", routes::EFFECT_DRAFT)))
+            .await
+            .expect("the router answers");
+        let lost: canvas_proto::api::DraftStatus =
+            serde_json::from_value(json(lost).await).expect("a DraftStatus");
+        if first == older {
+            assert_eq!(lost.applied, Some(false), "the older page does not own the draft");
+            assert!(lost.active, "the newer draft keeps running");
+        }
+        let owned = router
+            .clone()
+            .oneshot(request("DELETE", &format!("{}?epoch={second}", routes::EFFECT_DRAFT)))
+            .await
+            .expect("the router answers");
+        let owned: canvas_proto::api::DraftStatus =
+            serde_json::from_value(json(owned).await).expect("a DraftStatus");
+        assert_eq!(owned.applied, Some(true), "the owning page's Stop lands");
+        assert!(!owned.active, "the draft is over");
+    }
+}
+
+/// #917 round 2: a refused PUT takes no ownership. Window B presses Try on a broken effect
+/// while A's draft is running: B is refused, and A beats on, owns the route and can Stop it.
+#[tokio::test]
+async fn a_refused_put_leaves_the_running_draft_and_its_owner_alone() {
+    let (router, app, engine, _home, _folder, _clock) = build_with_clock().await;
+    prior_effect(&app, "solid", color("#112233")).await;
+    let owner = "aaaaaaaaaaaaaaaa";
+    let (status, answer) = put_draft_epoch(router.clone(), MOVING, owner, 1).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer.applied, Some(true), "the owner's draft lands");
+
+    let broken = "<head><title>Syntax</title></head><body><canvas id=\"c\"></canvas></body><script>\nvar c = document.getElementById('c');\nvar ctx = c.getContext('2d');\nvar = ;\n</script>";
+    let refused_body =
+        serde_json::json!({ "html": broken, "props": {}, "epoch": "bbbbbbbbbbbbbbbb", "seq": 1 }).to_string();
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::EFFECT_DRAFT, &refused_body))
+        .await
+        .expect("the router answers")
+        .status();
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY, "the broken source is refused");
+
+    let (status, beat) = put_draft_epoch(router.clone(), MOVING, owner, 2).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(beat.applied, Some(true), "the owner's next beat still applies");
+    assert_eq!(
+        running(&engine).0.as_deref(),
+        Some(format!("draft:{}", canvas_daemon::user_effects::source_hash(MOVING)).as_str()),
+        "the owner's draft is still on the lights"
+    );
+    let stopped = router
+        .clone()
+        .oneshot(request("DELETE", &format!("{}?epoch={owner}", routes::EFFECT_DRAFT)))
+        .await
+        .expect("the router answers");
+    let stopped: canvas_proto::api::DraftStatus =
+        serde_json::from_value(json(stopped).await).expect("a DraftStatus");
+    assert_eq!(stopped.applied, Some(true), "the owner's Stop still ends its draft");
+}
+
+/// #917 round 2: a refused PUT with nothing running leaves no owner behind, so an epoch-less
+/// PUT (the command line) still works.
+#[tokio::test]
+async fn a_refused_put_with_nothing_running_leaves_no_owner_behind() {
+    let (router, app, _engine, _home, _folder, _clock) = build_with_clock().await;
+    prior_effect(&app, "solid", color("#112233")).await;
+    let broken = "<head><title>Syntax</title></head><body><canvas id=\"c\"></canvas></body><script>\nvar c = document.getElementById('c');\nvar ctx = c.getContext('2d');\nvar = ;\n</script>";
+    let refused_body =
+        serde_json::json!({ "html": broken, "props": {}, "epoch": "bbbbbbbbbbbbbbbb", "seq": 1 }).to_string();
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::EFFECT_DRAFT, &refused_body))
+        .await
+        .expect("the router answers")
+        .status();
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY, "the broken source is refused");
+
+    // An epoch-less PUT (the command line) is not locked out by the refused window's visit.
+    assert_eq!(put_draft(router.clone(), MOVING, serde_json::json!({})).await.status(), StatusCode::OK);
+    let state = draft_state(router.clone()).await;
+    assert!(state.active, "the epoch-less draft is on the lights");
+    // And the refused window itself lands when its source is fixed.
+    let changed = MOVING.replace("#ffcc00", "#00ff00");
+    let (status, answer) = put_draft_epoch(router.clone(), &changed, "bbbbbbbbbbbbbbbb", 2).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer.applied, Some(true), "the refused window's fixed source lands on a retry");
+}
+
 #[tokio::test]
 async fn a_draft_whose_lease_runs_out_restores_the_prior_effect() {
     let (router, app, engine, _home, _folder, clock) = build_with_clock().await;

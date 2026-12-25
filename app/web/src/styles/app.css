@@ -4270,6 +4270,23 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: auto;
 }
 
+/* A short window with more on the page than the columns: a standing note, or the graphics-fans
+   setting (#925). The cards then grow with what they hold and the page scrolls; sharing out the
+   height left squeezed the headers card until its rows and switch spilled out below it. */
+@container page (max-height: 700px) {
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) .load-frame[data-state="ready"] {
+    flex: 0 0 auto;
+  }
+
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) :is(.rd-headers, .rd-fans-right > .panel) {
+    flex: 1 0 auto;
+  }
+
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) .rd-headers .table-scroll {
+    flex: 0 0 auto;
+  }
+}
+
 .rd-fans .fan-table tbody tr {
   height: 40px;
 }

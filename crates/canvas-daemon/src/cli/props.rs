@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Parses a finite number for CLI property flags: JSON cannot carry `NaN` or infinity (#927).
+fn parse_finite_number(raw: &str) -> Result<f64, String> {
+    raw.parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| format!("{raw:?} is not a number"))
+}
+
 /// Parses a `--color #ff0000` style property value against a property kind.
 ///
 /// The kinds are: color, number, bool, choice, hue and angle.
@@ -13,7 +21,7 @@ pub fn parse_prop_value(kind: &canvas_proto::props::PropKind, raw: &str) -> Resu
             .map(PropValue::Color)
             .map_err(|e| e.to_string()),
         PropKind::Number { min, max, .. } => {
-            let value: f64 = raw.parse().map_err(|_| format!("{raw:?} is not a number"))?;
+            let value = parse_finite_number(raw)?;
             if value < *min || value > *max {
                 return Err(format!("{value} is outside {min}..={max}"));
             }
@@ -32,14 +40,14 @@ pub fn parse_prop_value(kind: &canvas_proto::props::PropKind, raw: &str) -> Resu
             }
         }
         PropKind::Hue { .. } => {
-            let value: f64 = raw.parse().map_err(|_| format!("{raw:?} is not a number"))?;
+            let value = parse_finite_number(raw)?;
             if !(0.0..=360.0).contains(&value) {
                 return Err(format!("a hue must be 0..=360, got {value}"));
             }
             Ok(PropValue::Hue(value))
         }
         PropKind::Angle { .. } => {
-            let value: f64 = raw.parse().map_err(|_| format!("{raw:?} is not a number"))?;
+            let value = parse_finite_number(raw)?;
             if !(0.0..=360.0).contains(&value) {
                 return Err(format!("an angle must be 0..=360, got {value}"));
             }

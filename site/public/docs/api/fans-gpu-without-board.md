@@ -1,0 +1,82 @@
+# Graphics fans alone
+
+Method and path: PUT /api/v1/fans/gpu-without-board.
+
+Area: Fans.
+
+## Request
+
+**PUT /api/v1/fans/gpu-without-board**
+
+Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"enabled":true}' "http://127.0.0.1:9430/api/v1/fans/gpu-without-board"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/gpu-without-board", {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"enabled":true}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**PUT**
+
+**Request body**: `PutGpuFansWithoutBoard`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `enabled` | `boolean` | True controls the graphics fans with no motherboard fan chip. |
+
+**Answer body**: `FansStatus`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `chip` | `string or null` | The name of the fan chip, once the fan service has detected it. |
+| `hardware_watchdog` | `boolean or null` | Whether the chip has a hardware fan watchdog reachable via PawnIO; null while that is still being settled. |
+| `headers` | `array of FanHeaderStatus` | One entry per fan header, with its mode and state. |
+| `temps` | `array of TempReading` | The temperature readings the fan service reports. |
+| `active_profile` | `string` | The fan profile in force. |
+| `profiles` | `array of string` | The names of the profiles the fan service knows. |
+| `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
+| `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
+| `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
+| PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
+| PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
+| PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
+| GET `/api/v1/fans/profile` | none | FanProfileName |
+| PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
+| PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
+| DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+
+## Example
+
+**PUT**
+
+Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.
+
+```json
+{
+  "enabled": true
+}
+```

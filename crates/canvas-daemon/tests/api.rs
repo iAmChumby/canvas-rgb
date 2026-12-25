@@ -1027,6 +1027,7 @@ fn fans_with_hot() -> canvas_proto::fans::FansStatus {
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
+        gpu_fans_without_board: false,
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: Vec::new(),
@@ -2733,6 +2734,7 @@ fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus 
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
+        gpu_fans_without_board: false,
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: headers

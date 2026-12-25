@@ -9,7 +9,7 @@ import { Slider } from "@/components/Slider";
 import { ErrorState } from "@/components/ErrorState";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
-import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, useSnap } from "@/lib/store";
+import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, serviceDown, useSnap } from "@/lib/store";
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
 import { RunningPresetName } from "@/shell/RunningPresetName";
@@ -30,6 +30,7 @@ import styles from "@/shell/RailDeck.module.css";
 export function RailDeck() {
   const [tab, setTab] = useState<"lights" | "system">("lights");
   const status = useSnap((s) => s.status);
+  const down = useSnap(serviceDown);
   const effects = useSnap((s) => s.effects);
   const fans = useSnap((s) => s.fans);
 
@@ -122,9 +123,9 @@ export function RailDeck() {
         />
       ) : (
         <SystemPanel
-          fans={fans}
-          fps={status?.fps_measured ?? null}
-          target={status?.fps_target ?? null}
+          fans={down ? null : fans}
+          fps={down ? null : (status?.fps_measured ?? null)}
+          target={down ? null : (status?.fps_target ?? null)}
         />
       )}
     </section>

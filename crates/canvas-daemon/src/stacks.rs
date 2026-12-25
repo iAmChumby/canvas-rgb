@@ -70,13 +70,7 @@ pub fn validate_name(name: &str, max: usize, what: &str) -> Result<(), String> {
     if trimmed != name {
         return Err(format!("{name:?} has a space at either end"));
     }
-    for c in name.chars() {
-        if !(c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.') {
-            return Err(format!(
-                "{name:?} may only hold letters, digits, spaces, '-', '_' and '.'"
-            ));
-        }
-    }
+    crate::user_effects::check_ascii_name_chars(name)?;
     if name.contains("..") {
         return Err(format!("{name:?} must not hold '..'"));
     }
@@ -1722,5 +1716,12 @@ mod tests {
         assert!(store.all().is_empty());
         assert!(store.get("stack:Anything").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_ascii_stack_name_refusal_names_the_english_rule_and_bad_characters() {
+        let err = validate_name("café ✨", 64, "stack").unwrap_err();
+        assert!(err.contains("English letters"), "{err}");
+        assert!(err.contains("'é'") && err.contains("'✨'"), "{err}");
     }
 }
