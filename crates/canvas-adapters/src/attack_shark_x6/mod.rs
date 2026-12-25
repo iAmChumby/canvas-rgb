@@ -1577,7 +1577,12 @@ impl AttackSharkX6 {
         self.config = Some(config);
         let frame = frame.map_err(|f| {
             tracing::warn!("the DPI settings could not be read before the write: {}", f.message());
-            refuse("The mouse's DPI settings could not be read, so nothing was changed. Move the mouse to wake it, then try again.")
+            match &f {
+                // A failed HID call means the handle is dead: an I/O failure, so the hub drops
+                // and reopens the device (#568), with the same words the refusal carried.
+                ReadFailure::Transport(why) => io_failure(why.clone()),
+                _ => refuse("The mouse's DPI settings could not be read, so nothing was changed. Move the mouse to wake it, then try again."),
+            }
         })?;
         self.store(Kind::Dpi, &frame);
         Ok(())
@@ -1620,12 +1625,10 @@ impl AttackSharkX6 {
         // a short stall per DPI write by design (a full read is five). A write that was never
         // preceded by a read is still refused by `plan_dpi`.
         if props.keys().any(|k| k.starts_with("dpi-stage-")) && self.cache.dpi.is_some() {
-            // A write the cached frame already refuses (a stage beyond the count) sends nothing.
-            // (The refresh is about to clear a stale frame, so the check ignores that flag.)
-            let stale = std::mem::replace(&mut self.cache.dpi_stale, false);
-            let dry = self.plan(props);
-            self.cache.dpi_stale = stale;
-            dry?;
+            // Refresh before judging the change: the cached frame may name a stage active that
+            // the mouse's own button has since left, and a dry plan on it would refuse turning
+            // that stage off forever. The one DPI read goes out even when the fresh plan then
+            // refuses; it sends no write.
             self.refresh_dpi().await?;
         }
         let plan = self.plan(props)?;
@@ -2645,6 +2648,64 @@ mod tests {
             effective.get("dpi-active-stage"),
             Some(&PropValue::Choice(now.to_string())),
             "the values to keep show the device's stage"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dpi_write_after_the_button_moved_off_the_cached_active_stage_succeeds() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().replies.insert(0x04, dpi_reply_with_active_stage(5));
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        // The DPI button moves the active stage to 3; the app never hears of it. The app then
+        // turns stage 5 off by lowering the count to 4, leaving the real active stage (3) on.
+        s.lock().unwrap().replies.insert(0x04, dpi_reply_with_active_stage(3));
+        a.set_writes_enabled(true);
+        let before = s.lock().unwrap().sent.len();
+        let effective = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-count", 4.0)]))
+            .await
+            .unwrap();
+        let sent = s.lock().unwrap().sent[before..].to_vec();
+        assert_eq!(sent[0], codec::read_request(Kind::Dpi), "the DPI report is refreshed first");
+        let frame = sent.last().unwrap();
+        assert_eq!(codec::active_stage_of(frame), Some(3));
+        let stages = codec::stages_of(frame);
+        assert!(stages[4].dpi.is_none(), "stage 5 is off");
+        assert_eq!(
+            effective.get("dpi-active-stage"),
+            Some(&PropValue::Choice("3".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transport_failure_in_the_pre_write_dpi_read_is_an_io_failure() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        a.set_writes_enabled(true);
+        s.lock().unwrap().unplugged = true;
+        let err = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-1", 800.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AdapterError::Io(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_pre_write_dpi_read_stays_a_refusal() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        a.set_writes_enabled(true);
+        s.lock().unwrap().grant = 0;
+        let err = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-1", 800.0)]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AdapterError::Protocol(m) if m.contains("could not be read")),
+            "{err:?}"
         );
     }
 
