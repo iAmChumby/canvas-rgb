@@ -34,6 +34,25 @@ toast at the bottom right.
   on that file's list with its reason. Its limit: a plain sentence whose tone is held in a variable
   is not seen.
 
+## A control that says the opposite of what happened
+
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): copy buttons and Finish setup.
+  `Copy details` on the fan warning copied `Windows: unknown` unless Report issue had already
+  fetched the report (`app/web/src/shell/GlobalBanners.tsx`); it now asks `api.aboutReport()` first
+  and keeps `unknown` only when that fetch fails. Copy buttons kept saying `Copied` after a later
+  refusal (RecoveryKeys, ErrorState, HelpView, ReportIssue, DiagnosticsPanel); one shared hook
+  (`app/web/src/lib/clipboard.ts`, `useClipboardCopy` with `COPY_REFUSED`) now clears `Copied` and
+  shows the refusal beside the button. The site's Copy button and docs PageActions
+  (`site/src/lib/clipboard.mjs`, `site/src/lib/useCopyStatus.ts`) check `response.ok`, check the
+  `execCommand` boolean and say `Copy failed` instead of `Copied` on refusal. Finish setup
+  (`app/web/src/views/setup/SetupChecklist.tsx`) closed only after `refreshStatus()`, so a failed
+  or slow re-read put the checklist straight back; the saved finish now marks the local status
+  complete and closes before the re-read, while a failed save stays open with its error. Tests:
+  `CopyButtons926.test.tsx`, `SetupChecklist.test.tsx` (saved finish with failed and pending
+  re-read, failed save), `HelpView.test.tsx`, `site/tests/clipboard.test.mjs`; red before the
+  fixes, green after. **The rule:** a control claims success only after the action confirmed it,
+  and a later refusal clears the earlier success.
+
 ## Command-line exit codes and JSON answers
 
 - [#914](https://github.com/iAmChumby/canvas-rgb/issues/914): fixed six mismatches between what
