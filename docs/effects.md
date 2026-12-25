@@ -241,8 +241,8 @@ The host adds these:
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
 | `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
 | `canvas.id`, `canvas.width`, `canvas.height` | The canvas' own values. |
-| `requestAnimationFrame(fn)` | Stores the callback and returns an id. |
-| `cancelAnimationFrame(id)` | Clears the pending callback. |
+| `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
+| `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
 | `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
 | `Math.random()` | A seeded generator. A run is reproducible. |
 | `performance.now()` | The effect's clock in milliseconds. |
@@ -307,8 +307,12 @@ A color may be:
   green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold,
   indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred,
   khaki, lavender, salmon, tan, turquoise, beige, ivory, azure.
+- `transparent`: fully see-through black.
 
-A color the runtime cannot read is drawn as black.
+A color the runtime cannot read keeps the previous color, as in a browser, and so does
+an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero:
+the value already in force stays. Gradient stops may be added in any order; they are
+painted in offset order.
 
 ### What is not supported
 

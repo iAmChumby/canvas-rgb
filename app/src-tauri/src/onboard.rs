@@ -37,10 +37,14 @@ fn counter_path(dir: &Path) -> PathBuf {
 /// How many times the poll has opened the window. A missing file is 0; one that cannot be read
 /// is 0 in memory (the file itself is left alone).
 pub fn auto_open_count(dir: &Path) -> u32 {
-    std::fs::read_to_string(counter_path(dir))
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0)
+    std::fs::read(counter_path(dir)).map_or(0, |bytes| parse_count(&bytes))
+}
+
+/// The count in a file that read fine. Bytes that are not a number, or not text at all, are 0
+/// and the next bump replaces them: only a failed read leaves the file alone (#909).
+fn parse_count(bytes: &[u8]) -> u32 {
+    let text = String::from_utf8_lossy(bytes);
+    text.trim_start_matches('\u{FEFF}').trim().parse().unwrap_or(0)
 }
 
 /// How a bump of the auto-open counter ended.
@@ -58,8 +62,8 @@ pub enum Bumped {
 /// once (#638). `Err` when the file cannot be written.
 pub fn bump_auto_open_count(dir: &Path) -> std::io::Result<Bumped> {
     let path = counter_path(dir);
-    let current: u32 = match std::fs::read_to_string(&path) {
-        Ok(text) => text.trim().parse().unwrap_or(0),
+    let current: u32 = match std::fs::read(&path) {
+        Ok(bytes) => parse_count(&bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(e) => {
             crate::log::append(&format!(
@@ -119,6 +123,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(counter_path(&dir), "not a number").unwrap();
         assert_eq!(auto_open_count(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #909: non-text bytes are a damaged counter, so counting starts again and the setup window
+    /// still stops opening by itself. A byte-order mark in front of the number reads fine.
+    #[test]
+    fn a_counter_with_non_text_bytes_counts_again_and_a_byte_order_mark_reads_909() {
+        let dir = temp_dir("non-text-counter");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(counter_path(&dir), [0xFF, 0xFE, 0x00]).unwrap();
+        assert_eq!(auto_open_count(&dir), 0);
+        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(1));
+        assert_eq!(auto_open_count(&dir), 1);
+        std::fs::write(counter_path(&dir), b"\xEF\xBB\xBF2").unwrap();
+        assert_eq!(auto_open_count(&dir), 2);
+        assert_eq!(bump_auto_open_count(&dir).unwrap(), Bumped::Count(3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

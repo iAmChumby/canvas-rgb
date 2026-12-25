@@ -222,3 +222,13 @@ scroll, so the content was clipped and unreachable.
   window or a clipping ancestor on any side; when a caption is stacked above its field in the bar;
   when the title leaves the keys' line on a one-row desktop bar; and when opening the scene rename
   moves the title.
+
+- Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
+  header jumps hid section headings; `.site-code pre` wrapped the 64-character SHA-256 hash;
+  `breakable()` / `breakAfterSeparators()` broke after capitals and hyphens and emitted `<wbr>`
+  inside `.token-nowrap` (which Chromium still breaks on); and the phone route tree was an
+  unbounded script-only block. Fixed with `scroll-margin-top: var(--header-h)`, a scrolling
+  `.site-code-hash`, fixed break rules with no `<wbr>`
+  inside flag groups and a no-break span around every hyphenated word (the browser breaks after a
+  hyphen by itself), and a bounded native
+  `<details>` disclosure; guarded by `site/tests/site-frame.test.mjs`.

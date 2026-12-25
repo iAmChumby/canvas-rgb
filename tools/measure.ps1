@@ -256,13 +256,13 @@ if ($WebViewCheck) {
 if ($Samples -lt 1) { throw '-Samples must be at least 1' }
 if ($IntervalSeconds -le 0) { throw '-IntervalSeconds must be positive' }
 
-$status = Get-DaemonStatus
-if ($Paused -and -not ($status.Reachable -and ($status.Power -ieq 'paused'))) {
-    $why = if ($status.Reachable) { "daemon power is '$($status.Power)', not 'paused'" } else { "daemon status endpoint unreachable ($($status.Error))" }
+$daemonStatus = Get-DaemonStatus
+if ($Paused -and -not ($daemonStatus.Reachable -and ($daemonStatus.Power -ieq 'paused'))) {
+    $why = if ($daemonStatus.Reachable) { "daemon power is '$($daemonStatus.Power)', not 'paused'" } else { "daemon status endpoint unreachable ($($daemonStatus.Error))" }
     $report = [ordered]@{
         generated = (Get-Date).ToString('s'); mode = 'paused'; samples = 0; intervalSeconds = $IntervalSeconds
         logicalProcessors = $Cpus
-        daemonStatus = [ordered]@{ reachable = $status.Reachable; power = $status.Power; error = $status.Error }
+        daemonStatus = [ordered]@{ reachable = $daemonStatus.Reachable; power = $daemonStatus.Power; error = $daemonStatus.Error }
         groups = @(); total = $null
         checks = @([ordered]@{ id = 'precondition'; status = 'UNKNOWN'; text = 'paused measurement precondition'; detail = "$why; nothing sampled; pause the daemon (tray or PATCH /api/v1/output) and rerun" })
     }
@@ -394,8 +394,8 @@ if ($totalIncomplete -gt 0 -or $totalMib.Count -eq 0) {
     $checks += [ordered]@{ id = 'memory'; status = 'UNKNOWN'; text = $memText; detail = "total incomplete in $totalIncomplete of $intervals intervals (a process is not running or unreadable)" }
 } else {
     $pass = $totalStats.Max -le $PrivateLimitMib
-    $status = if ($Paused) { 'INFO' } elseif ($pass) { 'PASS' } else { 'FAIL' }
-    $checks += [ordered]@{ id = 'memory'; status = $status; text = $memText; detail = "judged on max $($totalStats.Max.ToString('0.0', $Invariant)) MiB over $intervals intervals; mean $($totalStats.Mean.ToString('0.0', $Invariant)) MiB" }
+    $memStatus = if ($Paused) { 'INFO' } elseif ($pass) { 'PASS' } else { 'FAIL' }
+    $checks += [ordered]@{ id = 'memory'; status = $memStatus; text = $memText; detail = "judged on max $($totalStats.Max.ToString('0.0', $Invariant)) MiB over $intervals intervals; mean $($totalStats.Mean.ToString('0.0', $Invariant)) MiB" }
 }
 
 $report = [ordered]@{
@@ -404,7 +404,7 @@ $report = [ordered]@{
     samples = $intervals
     intervalSeconds = $IntervalSeconds
     logicalProcessors = $Cpus
-    daemonStatus = [ordered]@{ reachable = $status.Reachable; power = $status.Power; error = $status.Error }
+    daemonStatus = [ordered]@{ reachable = $daemonStatus.Reachable; power = $daemonStatus.Power; error = $daemonStatus.Error }
     groups = $groupReports
     total = [ordered]@{
         state = $totalState; intervals = $intervals; completeIntervals = $totalMib.Count
