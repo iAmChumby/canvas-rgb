@@ -43,65 +43,72 @@ pub async fn put_settings(
 
     // The rev is checked under the store write lock the save holds, so two windows cannot both
     // start from the same document: the one that read the older rev is `stale` and nothing is
-    // written (#473). A `rev` in the body is ignored.
-    let written = crate::store_io::store_save(
-        &app,
-        move |store| {
-            let rev = canvas_proto::rev::check_rev(
-                query.expected_rev,
-                Some(store.config.settings.rev),
-            )
-            .map_err(|_| {
-                ApiFailure::new(
-                    StatusCode::CONFLICT,
-                    canvas_proto::api::error_codes::STALE,
-                    "the settings are stale",
+    // written (#473). A `rev` in the body is ignored. From the save on, one unit finishes the
+    // save and applies the saved values to the lights, even if the client goes away.
+    let app_for_unit = Arc::clone(&app);
+    crate::unit::on_its_own("saving the settings", async move {
+        let written = crate::store_io::store_save(
+            &app_for_unit,
+            move |store| {
+                let rev = canvas_proto::rev::check_rev(
+                    query.expected_rev,
+                    Some(store.config.settings.rev),
                 )
-            })?;
-            let mut next = settings;
-            next.rev = rev;
-            store.config.settings = next.clone();
-            Ok(next)
-        },
-        |store| {
-            store
-                .save_config()
-                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
-        },
-    )
-    .await;
-    let settings = match written {
-        Ok(settings) => settings,
-        Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
-            let current = app.store.read().await.config.settings.clone();
-            return Err(WriteFailure::changed("settings", &current));
+                .map_err(|_| {
+                    ApiFailure::new(
+                        StatusCode::CONFLICT,
+                        canvas_proto::api::error_codes::STALE,
+                        "the settings are stale",
+                    )
+                })?;
+                let mut next = settings;
+                next.rev = rev;
+                store.config.settings = next.clone();
+                Ok(next)
+            },
+            |store| {
+                store
+                    .save_config()
+                    .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
+            },
+        )
+        .await;
+        let settings = match written {
+            Ok(settings) => settings,
+            Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
+                let current = app_for_unit.store.read().await.config.settings.clone();
+                return Err(WriteFailure::changed("settings", &current));
+            }
+            Err(failure) => return Err(WriteFailure::Api(failure)),
+        };
+        // Quit stops the lights: the value is saved, and the engine is told nothing more.
+        if !app_for_unit.quitting() {
+            // The engine takes the saved values, so what it shows and what the file holds agree.
+            // Safe start (#577): a value this save leaves as it was keeps what safe start shows.
+            app_for_unit.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
+            app_for_unit.engine.set_fps(settings.fps);
+            app_for_unit.engine.set_brightness(app_for_unit.effective_output(&settings).1);
+            app_for_unit.engine.set_warmth(settings.warmth);
+            // The HTML budget a stack's layers are held to follows the frame rate.
+            app_for_unit.stacks.set_fps(settings.fps);
+            if !settings.black_on_lock {
+                crate::api::output::release_screen_holds(&app_for_unit, app_for_unit.effective_output(&settings).0);
+            }
+            if settings.power != stored.power {
+                crate::api::output::apply_power(&app_for_unit, settings.power);
+            }
+
+            // The boot colour is the service's to paint before anyone signs in (#847): a changed
+            // setting is synced to it on its own task, so a slow or absent service never holds up
+            // this answer. The setting is saved either way and retried on the next connection.
+            if settings.boot_color != stored.boot_color {
+                crate::api::fans::spawn_boot_color_sync(&app_for_unit);
+            }
         }
-        Err(failure) => return Err(WriteFailure::Api(failure)),
-    };
 
-    // The engine takes the saved values, so what it shows and what the file holds agree. Safe
-    // start (#577): a value this save leaves as it was keeps what safe start shows.
-    app.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
-    app.engine.set_fps(settings.fps);
-    app.engine.set_brightness(app.effective_output(&settings).1);
-    app.engine.set_warmth(settings.warmth);
-    // The HTML budget a stack's layers are held to follows the frame rate.
-    app.stacks.set_fps(settings.fps);
-    if !settings.black_on_lock {
-        crate::api::output::release_screen_holds(&app, app.effective_output(&settings).0);
-    }
-    if settings.power != stored.power {
-        crate::api::output::apply_power(&app, settings.power);
-    }
-
-    // The boot colour is the service's to paint before anyone signs in (#847): a changed
-    // setting is synced to it on its own task, so a slow or absent service never holds up
-    // this answer. The setting is saved either way and retried on the next connection.
-    if settings.boot_color != stored.boot_color {
-        crate::api::fans::spawn_boot_color_sync(&app);
-    }
-
-    Ok(Json(settings))
+        Ok(Json(settings))
+    })
+    .await
 }
 
 /// `POST /api/v1/first-run/dismiss-zone-panel`.
@@ -442,6 +449,13 @@ pub async fn config_import(
         };
         ApiFailure::validation(message).with_hint(hint).logged(e)
     })?;
+    // The whole import runs on a task of its own, so a client that goes away while the files
+    // are written cannot stop the files from being taken into memory and applied.
+    crate::unit::on_its_own("the config import", import_config(app, bundle)).await
+}
+
+/// The import itself, on its own task: validation, the files, memory, and the lights.
+async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.
@@ -570,7 +584,9 @@ pub async fn config_import(
                 tracing::warn!(error = %e.message, "a half-done import's files could not be read back");
             }
             crate::api::fans::reload_fans_copy(&app).await;
-            crate::api::fans::spawn_boot_color_sync(&app);
+            if !app.quitting() {
+                crate::api::fans::spawn_boot_color_sync(&app);
+            }
         }
         return Err(failure);
     }
@@ -596,7 +612,9 @@ pub async fn config_import(
     // The imported settings carry a boot colour of their own (#847): sync it to the service
     // on its own task, as a settings save does. The store is swapped by now, so the sync
     // reads the imported setting, not the bundle's fans copy.
-    crate::api::fans::spawn_boot_color_sync(&app);
+    if !app.quitting() {
+        crate::api::fans::spawn_boot_color_sync(&app);
+    }
 
     tracing::info!(fans_restored = fans.restored, "the config was imported");
     Ok(Json(ConfigImported { ok: true, fans }))
@@ -608,6 +626,10 @@ async fn take_the_files(
     home: &std::path::Path,
     known: &crate::stacks::KnownEffects,
 ) -> ApiResult<()> {
+    // Before the gate below: OpenRGB can take many seconds to answer, and every scene change waits
+    // for that gate.
+    take_the_header_sizes(app, home).await;
+
     // A draft on the lights holds the layout's effect from before the import as its prior,
     // and the import brings a layout of its own. The draft ends here, before the store is
     // swapped: its prior effect goes back on the lights the normal way (the layout in
@@ -655,12 +677,16 @@ async fn take_the_files(
         app.stacks.reload_with(known);
         // The patterns too: the file the import wrote is what every group builds from now.
         app.patterns.reload();
+        // The display task reads the saved configs on its next pass; wake it so it does not wait.
+        app.displays.changed();
+        // A unit running at quit still puts the files into memory; it lights nothing more.
+        if app.quitting() {
+            return Ok(());
+        }
         // The import keeps this machine's audio-source pick (B1): the daemon
         // matches the kept-on-disk pick, like a restart does.
         let audio_source = app.store.read().await.config.audio_source.clone();
         app.inputs.set_requested(audio_source);
-        // The display task reads the saved configs on its next pass; wake it so it does not wait.
-        app.displays.changed();
         let settings = app.store.read().await.config.settings.clone();
         let (power, brightness) = if crate::scenes::safe_mode(app) {
             app.raise_safe_output(&settings)
@@ -682,6 +708,34 @@ async fn take_the_files(
         crate::scenes::apply_active_ungated(app, false).await;
     }
     Ok(())
+}
+
+/// Makes the imported header sizes the live map, which the supervisor applies and a later resize
+/// saves from, and gives them to the devices now, not at the next start.
+async fn take_the_header_sizes(app: &Arc<App>, home: &std::path::Path) {
+    let home = home.to_path_buf();
+    let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&home).zones.sizes).await;
+    // A failure here is told by the caller, which reads the same files next.
+    let Ok(zones) = loaded else { return };
+    *app.zones.write().await = zones.clone();
+    if app.quitting() || zones.is_empty() {
+        return;
+    }
+    let holds = app.zone_holds.read().await.clone();
+    let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
+    // One re-read, bounded: waiting for the adapter lock is at most the supervisor's rescan budget
+    // (5 s), and a stalled OpenRGB reply fails at the adapter's own 5 s reply timeout. A busy link
+    // leaves the imported sizes to the next refresh.
+    let locked = tokio::time::timeout(crate::openrgb_supervisor::RESCAN_BUDGET, app.adapter.lock()).await;
+    match locked {
+        Ok(mut adapter) => match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
+            Ok(list) => *app.devices.write().await = list,
+            Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+        },
+        Err(_) => tracing::warn!(
+            "the adapter was busy after the config import; the imported sizes apply on the next refresh"
+        ),
+    }
 }
 
 /// The output state after an import, for the CLI.

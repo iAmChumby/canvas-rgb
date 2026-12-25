@@ -1,0 +1,2 @@
+- A config import finishes even if the page closes while it is saving. (#915)
+- Header sizes in an imported backup are applied straight away, and the next header resize keeps them. (#915)

@@ -169,6 +169,8 @@ pub struct FakeEngine {
     /// Every `set_group_preview` call, oldest first: the group asked for (`None` stops the
     /// tap) and whether a sink was given. Read it with [`FakeEngine::group_preview_calls`].
     pub group_preview: Mutex<Vec<(Option<String>, bool)>>,
+    /// Every group's brightness call, by group id, as last recorded.
+    pub group_brightness: Mutex<BTreeMap<String, u8>>,
     /// The sink the last `set_group_preview` call gave (`None` after a stop): a test submits
     /// pictures through it as the engine would.
     pub group_preview_sink: Mutex<Option<Arc<dyn PreviewSink>>>,
@@ -200,6 +202,7 @@ impl Default for FakeEngine {
             panic_on_set_scene: AtomicU32::new(0),
             set_scene_panics: AtomicU32::new(0),
             group_preview: Mutex::new(Vec::new()),
+            group_brightness: Mutex::new(BTreeMap::new()),
             group_preview_sink: Mutex::new(None),
             kept: Mutex::new(None),
         }
@@ -316,7 +319,9 @@ impl Engine for FakeEngine {
         self.publish_running(first);
     }
 
-    fn set_group_brightness(&self, _group: &str, _brightness: u8) {}
+    fn set_group_brightness(&self, group: &str, brightness: u8) {
+        self.group_brightness.lock().unwrap().insert(group.to_string(), brightness);
+    }
 
     fn set_light_preview(&self, _sink: Option<std::sync::Arc<dyn canvas_proto::LightPreviewSink>>) {}
 
