@@ -1586,6 +1586,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #912 A-300: a stack copied inside `stacks.json` loads once, the first copy, and the file
+    /// as it loaded is kept aside before the first save erases the second copy.
+    #[test]
+    fn a_stacks_file_with_a_copied_entry_loads_the_first_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "canvas-rgb-stacks-duplicate-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(STACKS_FILE),
+            r#"{"schema_version":1,"stacks":[
+                {"id":"stack:Hand","layers":[
+                  {"id":"l1","name":"First","effect":"solid","area":{"kind":"canvas"}}]},
+                {"id":"stack:Hand","layers":[
+                  {"id":"l1","name":"Second","effect":"solid","area":{"kind":"canvas"}}]}]}"#,
+        )
+        .unwrap();
+        let store = Stacks::new(&dir);
+        store.reload(&UserEffects::new(crate::user_effects::html_builder()));
+        let hands = store.all();
+        assert_eq!(hands.len(), 1, "the stack loads once");
+        assert_eq!(hands[0].layers[0].name, "First", "the first copy is the one kept");
+
+        store.save().expect("the save is written");
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(STACKS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        let text = std::fs::read_to_string(dir.join(&aside)).unwrap();
+        assert!(text.contains("Second"), "the kept file still holds the second copy: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A folder where `stacks.json` is a directory, so no write can land on it.
     fn unwritable(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

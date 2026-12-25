@@ -91,8 +91,9 @@ impl Patterns {
     }
 
     /// Reads `patterns.json`. A missing file is no patterns; a file that does not parse is
-    /// quarantined and the store starts empty; a pattern that breaks a rule is dropped with the
-    /// reason logged, and the rest load.
+    /// quarantined and the store starts empty; a pattern that breaks a rule, or repeats the id
+    /// of a pattern already kept (#912 A-300), is dropped with the reason logged, and the rest
+    /// load.
     ///
     /// Each pattern is read on its own (see [`Patterns::read_file`]), so one damaged entry costs
     /// its own pattern and not the file.
@@ -106,8 +107,17 @@ impl Patterns {
         };
         let mut accepted: Vec<Pattern> = Vec::new();
         let mut dropped = false;
+        // #912 A-300: a pattern copied inside the file loads once, the first copy; the second
+        // is dropped like a pattern that breaks a rule, so the first save keeps the file aside.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for pattern in file.patterns {
             if let Err(reason) = validate_pattern(&pattern) {
+                tracing::warn!(pattern = %pattern.id, %reason, "a pattern was dropped as it was loaded");
+                dropped = true;
+                continue;
+            }
+            if !seen.insert(pattern.id.clone()) {
+                let reason = format!("the id {} is in the file twice", pattern.id);
                 tracing::warn!(pattern = %pattern.id, %reason, "a pattern was dropped as it was loaded");
                 dropped = true;
                 continue;
@@ -764,6 +774,39 @@ mod tests {
         assert!(!after.contains("pattern:BadColour"), "{after}");
         let file: serde_json::Value = serde_json::from_str(&after).unwrap();
         assert_eq!(file["future"]["anything"], serde_json::json!([1, 2]), "the file's own field is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #912 A-300: a pattern copied inside `patterns.json` loads once, the first copy, and the
+    /// file as it loaded is kept aside before the first save erases the second copy.
+    #[test]
+    fn a_patterns_file_with_a_copied_entry_loads_the_first_once() {
+        let dir = dir("duplicate");
+        std::fs::write(
+            dir.join(PATTERNS_FILE),
+            r##"{"schema_version": 1, "patterns": [
+                {"id": "pattern:Intake", "built_on": {"led_count": 2, "arrangement": "ring"},
+                 "frames": [{"colors": ["#ff0000", "#00ff00"]}]},
+                {"id": "pattern:Intake", "built_on": {"led_count": 2, "arrangement": "ring"},
+                 "frames": [{"colors": ["#0000ff", "#00ff00"]}]}
+            ]}"##,
+        )
+        .unwrap();
+        let store = Patterns::new(&dir);
+        store.reload();
+        let kept = store.all();
+        assert_eq!(kept.len(), 1, "the pattern loads once: {:?}", kept.iter().map(|p| &p.id).collect::<Vec<_>>());
+        assert_eq!(kept[0].frames[0].colors[0], Rgb8::new(255, 0, 0), "the first copy is the one kept");
+
+        store.put(pattern("New")).expect("the save is written");
+        let aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.starts_with(PATTERNS_FILE) && name.ends_with(".corrupt"))
+            .expect("the file as it loaded is kept aside");
+        let text = std::fs::read_to_string(dir.join(&aside)).unwrap();
+        assert_eq!(text.matches("pattern:Intake").count(), 2, "the kept file still holds both copies: {text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
