@@ -2165,7 +2165,7 @@ async fn a_large_pattern_export_imports_back_and_other_routes_keep_the_default_l
         let pattern = Pattern {
             rev: 0,
             id: format!("pattern:Big{n}"),
-            built_on: BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None },
+            built_on: BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None , extra: Default::default() },
             frames,
             motion: Motion::none(),
             playback: None,
@@ -4873,7 +4873,7 @@ async fn a_white_balance_is_validated_applied_saved_and_cleared() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = json(response).await;
     assert_eq!(body["devices"]["openrgb:KB-1"]["green"].as_f64().map(|v| (v * 100.0).round()), Some(80.0), "{body}");
-    let want = canvas_proto::color::WhiteBalance { red: 1.0, green: 0.8, blue: 0.6 };
+    let want = canvas_proto::color::WhiteBalance { red: 1.0, green: 0.8, blue: 0.6 , extra: Default::default() };
     let id = canvas_proto::device::DeviceId("openrgb:KB-1".into());
     assert_eq!(fake.white_balance.lock().unwrap().get(&id), Some(&want));
     let saved = std::fs::read_to_string(home.path.join("config.toml")).expect("the config is saved");
@@ -4996,7 +4996,7 @@ async fn white_balance_stops_at_the_device_cap() {
     for i in 0..canvas_daemon::api::devices::WHITE_BALANCE_MAX_DEVICES {
         app.store.write().await.config.white_balance.insert(
             canvas_proto::device::DeviceId(format!("fake:{i}")),
-            canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 },
+            canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() },
         );
     }
     let path = routes::DEVICE_WHITE_BALANCE.replace("{id}", "fake:one-more");
@@ -6596,7 +6596,7 @@ async fn effects_edit_refuses_patterns_and_stacks() {
     let pattern = Pattern {
         rev: 0,
         id: "pattern:Probe".into(),
-        built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Strip, grid: None },
+        built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Strip, grid: None , extra: Default::default() },
         frames: vec![Frame { colors: vec![Rgb8::new(1, 2, 3)], hold: 100, transition: None, extra: serde_json::Map::new() }],
         motion: Motion::none(),
         playback: None,
@@ -6616,6 +6616,7 @@ async fn effects_edit_refuses_patterns_and_stacks() {
             opacity: 100,
             visible: true,
             mask: None,
+            extra: Default::default(),
         }],
         extra: Default::default(),
     };

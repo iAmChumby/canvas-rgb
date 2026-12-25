@@ -285,6 +285,7 @@ fn asked_groups(scenes: &[Scene], asked: &[NewGroup]) -> Vec<Group> {
             mode: group.mode,
             brightness: group.brightness,
             sequence: group.sequence,
+            extra: Default::default(),
         });
     }
     groups
@@ -402,6 +403,7 @@ pub async fn put_scene(
     // takes the saved value, and any other unknown field is refused by name.
     let mut scene = scene;
     crate::api::reconcile_saved_extra(&mut scene.extra, &old.extra, "scene")?;
+    crate::api::reconcile_groups(&mut scene, &old)?;
     let mut new = scene;
     new.rev = old.rev + 1;
     for (key, value) in &old.extra {
@@ -591,6 +593,7 @@ pub async fn put_scenes(
                 // Echoed whole from a GET: saved `extra` values win, typos are refused
                 // by name; the merge below adds what the body left out.
                 crate::api::reconcile_saved_extra(&mut new.extra, &old.extra, "scene")?;
+                crate::api::reconcile_groups(&mut new, &old)?;
                 new.rev = old.rev + 1;
                 for (key, value) in &old.extra {
                     new.extra.entry(key.clone()).or_insert_with(|| value.clone());
@@ -957,7 +960,7 @@ pub async fn flash_lights(
             let Some(zone) = device.zones.iter().find(|z| z.index == light.zone_index) else {
                 continue;
             };
-            let (start, count) = match light.leds {
+            let (start, count) = match &light.leds {
                 Some(slice) => {
                     let start = slice.start.min(zone.led_count);
                     (start, slice.count.min(zone.led_count - start))

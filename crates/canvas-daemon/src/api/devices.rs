@@ -317,12 +317,12 @@ fn valid_balances(
 pub fn white_balance_map(
     config: &canvas_proto::config::ConfigFile,
 ) -> std::collections::HashMap<DeviceId, WhiteBalance> {
-    valid_balances(config).map(|(id, wb)| (id.clone(), *wb)).collect()
+    valid_balances(config).map(|(id, wb)| (id.clone(), wb.clone())).collect()
 }
 
 async fn white_balances(app: &Arc<App>) -> WhiteBalances {
     let store = app.store.read().await;
-    WhiteBalances { devices: valid_balances(&store.config).map(|(id, wb)| (id.clone(), *wb)).collect() }
+    WhiteBalances { devices: valid_balances(&store.config).map(|(id, wb)| (id.clone(), wb.clone())).collect() }
 }
 
 /// `GET /api/v1/white-balance`.
@@ -337,11 +337,27 @@ pub async fn get_white_balance(State(app): State<Arc<App>>) -> Json<WhiteBalance
 pub async fn put_white_balance(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(mut body): Json<serde_json::Value>,
 ) -> ApiResult<Json<WhiteBalances>> {
     // `WhiteBalance` is also the shape saved in `config.toml`, so it stays lenient for
-    // files; the route refuses an unknown field by name (#913 A-256).
-    crate::api::strict_object_keys(&body, "white balance", &["red", "green", "blue"])?;
+    // files; the route refuses an unknown field by name (#913 A-256). A field the saved
+    // entry holds may be echoed whole: stripped here, and the save merges the saved
+    // value back, so a body's `null` never reaches the TOML file (#913 nested).
+    let saved_extra = {
+        let store = app.store.read().await;
+        store
+            .config
+            .white_balance
+            .get(&DeviceId(id.clone()))
+            .map(|saved| saved.extra.clone())
+            .unwrap_or_default()
+    };
+    crate::api::strict_object_keys_saved(
+        &mut body,
+        "white balance",
+        &["red", "green", "blue"],
+        &saved_extra,
+    )?;
     let balance: WhiteBalance = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the white balance does not parse: {e}")))?;
     if !balance.is_valid() {
@@ -357,13 +373,13 @@ pub async fn delete_white_balance(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<WhiteBalances>> {
-    set_white_balance(&app, id, WhiteBalance::NEUTRAL).await
+    set_white_balance(&app, id, WhiteBalance::neutral()).await
 }
 
 async fn set_white_balance(
     app: &Arc<App>,
     id: String,
-    balance: WhiteBalance,
+    mut balance: WhiteBalance,
 ) -> ApiResult<Json<WhiteBalances>> {
     if id.is_empty() || id.len() > WHITE_BALANCE_MAX_ID_LEN {
         return Err(ApiFailure::validation(format!(
@@ -379,7 +395,7 @@ async fn set_white_balance(
             // Kept so a failed save leaves memory as it was: never ahead of the disk and the engine.
             let before = store.config.white_balance.clone();
             let map = &mut store.config.white_balance;
-            if balance == WhiteBalance::NEUTRAL {
+            if balance.is_neutral() {
                 map.remove(&key);
             } else {
                 if !map.contains_key(&key) && map.len() >= WHITE_BALANCE_MAX_DEVICES {
@@ -387,7 +403,14 @@ async fn set_white_balance(
                         "at most {WHITE_BALANCE_MAX_DEVICES} devices can carry a white balance"
                     )));
                 }
-                map.insert(key.clone(), balance);
+                // The nested merge (#913): kept fields the saved entry holds come back
+                // under the writer lock, whatever the body said about them.
+                if let Some(existing) = map.get(&key) {
+                    for (field, value) in &existing.extra {
+                        balance.extra.entry(field.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                map.insert(key.clone(), balance.clone());
             }
             Ok(((), before))
         },

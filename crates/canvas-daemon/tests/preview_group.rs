@@ -52,6 +52,7 @@ fn group(id: &str) -> Group {
         mode: GroupMode::FlowAcross,
         brightness: 100,
         sequence: None,
+        extra: Default::default(),
     }
 }
 

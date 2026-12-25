@@ -92,7 +92,9 @@ fn warm_flame(palette: &str, intensity: f64, cooling: f64) -> Stack {
                 source: MaskSource::Luma,
                 invert: false,
                 amount: 100,
+                extra: Default::default(),
             }),
+            extra: Default::default(),
         }],
         extra: Default::default(),
     }

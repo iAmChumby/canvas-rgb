@@ -141,11 +141,8 @@ pub async fn put_stack(
     } else {
         format!("{STACK_ID_PREFIX}{id}")
     };
-    let saved_extra = app
-        .stacks
-        .get(&canonical)
-        .map(|saved| saved.extra)
-        .unwrap_or_default();
+    let saved_stack = app.stacks.get(&canonical);
+    let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
     crate::api::strict_object_keys_saved(&mut value, "stack", &["id", "rev", "layers"], &saved_extra)?;
     let mut stack: Stack = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
@@ -168,6 +165,10 @@ pub async fn put_stack(
             crate::stacks::StackRefusal::Invalid(message) => ApiFailure::validation(message),
         },
     )?;
+    // The nested rule for the layers and their masks (#913): an echoed kept field takes
+    // the saved value, any other unknown field inside a layer or a mask is refused by
+    // name; what the body left out is merged back by `Stacks::put_checked`.
+    crate::api::reconcile_stack_layers(&mut stack, saved_stack.as_ref())?;
     crate::unit::on_its_own(
         "saving the stack",
         put_the_stack(app, stack, known, query.expected_rev),

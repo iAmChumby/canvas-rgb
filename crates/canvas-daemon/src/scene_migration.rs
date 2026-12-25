@@ -26,7 +26,7 @@ fn key_of(placed: &PlacedZone) -> Key {
     (
         placed.device_id.0.clone(),
         placed.zone_index,
-        placed.leds.map(|s| (s.start, s.count)),
+        placed.leds.as_ref().map(|s| (s.start, s.count)),
     )
 }
 
@@ -67,7 +67,7 @@ fn arrangement_of(placed: &PlacedZone, devices: &[DeviceInfo]) -> Arrangement {
 /// A placement with no LEDs to light is not a light: an empty slice, or a zone the device list
 /// says has none.
 fn has_leds(placed: &PlacedZone, devices: &[DeviceInfo]) -> bool {
-    if placed.leds.is_some_and(|s| s.count == 0) {
+    if placed.leds.as_ref().is_some_and(|s| s.count == 0) {
         return false;
     }
     zone_of(placed, devices).is_none_or(|z| z.led_count > 0)
@@ -135,7 +135,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
             id,
             device_id: placed.device_id.clone(),
             zone_index: placed.zone_index,
-            leds: placed.leds,
+            leds: placed.leds.clone(),
             name: placed.label.clone(),
             arrangement: arrangement_of(placed, devices),
             reversed: placed.reversed,
@@ -173,6 +173,7 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
                 mode: GroupMode::FlowAcross,
                 brightness: GROUP_BRIGHTNESS_MAX,
                 sequence: None,
+                extra: Default::default(),
             }]
         };
         scenes.push(Scene {
@@ -320,7 +321,7 @@ mod tests {
         ring.label = Some("Front fan".into());
         ring.reversed = true;
         let mut slice = placed("openrgb:board", 1);
-        slice.leds = Some(LedSlice { start: 4, count: 8 });
+        slice.leds = Some(LedSlice { start: 4, count: 8 , extra: Default::default() });
         let matrix_dev = device(
             "openrgb:kb",
             1,
@@ -334,7 +335,7 @@ mod tests {
         assert_eq!(fan.arrangement, Arrangement::Ring);
         assert!(fan.reversed);
         let part = by("openrgb:board#z1p1");
-        assert_eq!(part.leds, Some(LedSlice { start: 4, count: 8 }));
+        assert_eq!(part.leds, Some(LedSlice { start: 4, count: 8 , extra: Default::default() }));
         assert_eq!(part.arrangement, Arrangement::Strip);
         assert_eq!(by("openrgb:kb#z0").arrangement, Arrangement::Grid);
         assert_eq!(by("openrgb:board#z2").arrangement, Arrangement::Single);
@@ -415,20 +416,20 @@ mod tests {
     fn three_slices_of_one_zone_become_three_lights_in_start_order() {
         let slice = |start, count| {
             let mut p = placed("openrgb:board", 0);
-            p.leds = Some(LedSlice { start, count });
+            p.leds = Some(LedSlice { start, count , extra: Default::default() });
             p
         };
         let layouts = file("a", vec![layout("a", "A", vec![slice(0, 10), slice(10, 10), slice(20, 10)], None)]);
         let (lights, scenes) = migrate(Some(&layouts), &[board()]);
         let ids: Vec<_> = lights.lights.iter().map(|l| l.id.as_str()).collect();
         assert_eq!(ids, vec!["openrgb:board#z0p1", "openrgb:board#z0p2", "openrgb:board#z0p3"]);
-        assert_eq!(lights.lights[2].leds, Some(LedSlice { start: 20, count: 10 }));
+        assert_eq!(lights.lights[2].leds, Some(LedSlice { start: 20, count: 10 , extra: Default::default() }));
         assert_eq!(scenes.scenes[0].groups[0].members.len(), 3);
 
         // Placed out of order, the numbers still follow the start.
         let shuffled = file("a", vec![layout("a", "A", vec![slice(20, 10), slice(0, 10), slice(10, 10)], None)]);
         let (lights, _) = migrate(Some(&shuffled), &[board()]);
-        let start_of = |id: &str| lights.lights.iter().find(|l| l.id == id).unwrap().leds.unwrap().start;
+        let start_of = |id: &str| lights.lights.iter().find(|l| l.id == id).unwrap().leds.as_ref().unwrap().start;
         assert_eq!((start_of("openrgb:board#z0p1"), start_of("openrgb:board#z0p2"), start_of("openrgb:board#z0p3")), (0, 10, 20));
     }
 
@@ -436,7 +437,7 @@ mod tests {
     fn a_zone_with_zero_leds_is_not_a_light() {
         let dead = device("openrgb:empty", 1, vec![zone(0, ZoneKind::Linear, 0)]);
         let mut empty_slice = placed("openrgb:board", 1);
-        empty_slice.leds = Some(LedSlice { start: 0, count: 0 });
+        empty_slice.leds = Some(LedSlice { start: 0, count: 0 , extra: Default::default() });
         let layouts = file(
             "a",
             vec![layout("a", "A", vec![placed("openrgb:board", 0), placed("openrgb:empty", 0), empty_slice], None)],
@@ -894,7 +895,7 @@ mod tests {
     fn an_absent_devices_slices_count_only_with_leds() {
         let slice = |zone, count| {
             let mut p = placed("openrgb:gone", zone);
-            p.leds = Some(LedSlice { start: 0, count });
+            p.leds = Some(LedSlice { start: 0, count , extra: Default::default() });
             p
         };
         let layouts = file("a", vec![layout("a", "A", vec![slice(0, 8), slice(1, 0)], None)]);

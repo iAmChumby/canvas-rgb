@@ -110,6 +110,7 @@ fn group(id: &str, member: &str) -> Group {
         mode: GroupMode::default(),
         brightness: 100,
         sequence: None,
+        extra: Default::default(),
     }
 }
 

@@ -474,7 +474,7 @@ impl Engine for CoreEngine {
         // An invalid entry is neutral: the API refuses one, so this only guards the trait.
         let gains: HashMap<DeviceId, [f32; 3]> = balances
             .into_iter()
-            .filter(|(_, wb)| wb.is_valid() && *wb != WhiteBalance::NEUTRAL)
+            .filter(|(_, wb)| wb.is_valid() && !wb.is_neutral())
             .map(|(id, wb)| (id, wb.gains()))
             .collect();
         let gains = Arc::new(gains);

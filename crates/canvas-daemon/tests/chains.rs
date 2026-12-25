@@ -192,6 +192,7 @@ fn rig_scenes(lights: &[Light]) -> ScenesFile {
                 mode: GroupMode::FlowAcross,
                 brightness: 100,
                 sequence: None,
+                extra: Default::default(),
             }],
             extra: Default::default(),
         }],
@@ -1203,7 +1204,7 @@ fn zone_parts(lights: &LightsFile, zone: u32) -> Vec<Light> {
         .filter(|light| light.device_id.0 == BOARD && light.zone_index == zone)
         .cloned()
         .collect();
-    parts.sort_by_key(|part| part.leds.map_or(0, |slice| slice.start));
+    parts.sort_by_key(|part| part.leds.as_ref().map_or(0, |slice| slice.start));
     parts
 }
 
@@ -1211,7 +1212,7 @@ fn zone_parts(lights: &LightsFile, zone: u32) -> Vec<Light> {
 fn run_of(index: u32) -> LedSlice {
     let start = [0, 14, 28, 42, 56, 70, 83][index as usize - 1];
     let count = [14, 14, 14, 14, 14, 13, 13][index as usize - 1];
-    LedSlice { start, count }
+    LedSlice { start, count , extra: Default::default() }
 }
 
 /// Review Focus 3, the happy path: one raise at the start and one resize at the commit, and no
@@ -2597,7 +2598,7 @@ async fn a_mirror_row_commits_one_light_and_resizes_to_eight() {
     let made = zone_parts(&read_lights(&rig.home), 0);
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].id, part_id(1));
-    assert_eq!(made[0].leds, Some(LedSlice { start: 0, count: 8 }));
+    assert_eq!(made[0].leds, Some(LedSlice { start: 0, count: 8 , extra: Default::default() }));
     assert_eq!(made[0].copies, Some(8));
     assert_eq!(made[0].kind, Some(ChainPartKind::Other), "devices, not fans");
     assert_eq!(made[0].name.as_deref(), Some("Same lights, shown 8 times"));

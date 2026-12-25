@@ -101,14 +101,14 @@ fn the_loop_seam_is_measured() {
                 colors: c.to_vec(),
                 hold: 300 + 50 * i as u32,
                 transition: (i + 1 < colours.len() || last_fades)
-                    .then_some(Transition { kind: TransitionKind::Fade, ms: 400, easing }),
+                    .then_some(Transition { kind: TransitionKind::Fade, ms: 400, easing , extra: Default::default() }),
                 extra: Default::default(),
             })
             .collect();
         Pattern {
             rev: 0,
             id: "pattern:Seam".into(),
-            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None },
+            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None , extra: Default::default() },
             frames,
             motion: canvas_proto::pattern::Motion::none(),
             playback: None::<Playback>,

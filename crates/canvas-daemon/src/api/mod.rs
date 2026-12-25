@@ -318,6 +318,93 @@ pub fn reconcile_saved_extra(
     Ok(())
 }
 
+/// The nested rule for a scene's groups (#913): each group is matched to the saved group
+/// of the same id; an echoed kept field takes the saved value, one the body left out is
+/// merged back from the saved group, and any other unknown field inside a group —
+/// including any kept field on a group the saved scene has no match for — is refused by name.
+pub fn reconcile_groups(
+    scene: &mut canvas_proto::scene::Scene,
+    saved: &canvas_proto::scene::Scene,
+) -> ApiResult<()> {
+    for group in &mut scene.groups {
+        match saved.groups.iter().find(|saved_group| saved_group.id == group.id) {
+            Some(old) => {
+                reconcile_saved_extra(&mut group.extra, &old.extra, "group")?;
+                for (key, value) in &old.extra {
+                    group.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            None => reconcile_saved_extra(&mut group.extra, &serde_json::Map::new(), "group")?,
+        }
+    }
+    Ok(())
+}
+
+/// The nested rule for a stack already parsed out of a body (#913): each layer is matched
+/// to the saved layer of the same id, and a mask to that layer's saved mask. An echoed
+/// kept field takes the saved value; any other unknown field inside a layer or a mask is
+/// refused by name. What the body left out is the save's merge to add.
+pub fn reconcile_stack_layers(
+    stack: &mut canvas_proto::stack::Stack,
+    saved: Option<&canvas_proto::stack::Stack>,
+) -> ApiResult<()> {
+    for layer in &mut stack.layers {
+        let saved_layer = saved.and_then(|s| s.layers.iter().find(|l| l.id == layer.id));
+        match saved_layer {
+            Some(old) => reconcile_saved_extra(&mut layer.extra, &old.extra, "layer")?,
+            None => reconcile_saved_extra(&mut layer.extra, &serde_json::Map::new(), "layer")?,
+        }
+        if let Some(mask) = &mut layer.mask {
+            let saved_mask = saved_layer.and_then(|l| l.mask.as_ref());
+            match saved_mask {
+                Some(old) => reconcile_saved_extra(&mut mask.extra, &old.extra, "mask")?,
+                None => reconcile_saved_extra(&mut mask.extra, &serde_json::Map::new(), "mask")?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The nested rule for a pattern already parsed out of a body (#913): `built_on` (and its
+/// grid), the `playback` and each frame's `transition` (matched by frame order) take the
+/// saved pattern's values for echoed kept fields, and any other unknown field inside one
+/// of them is refused by name. What the body left out is the save's merge to add.
+pub fn reconcile_pattern_nested(
+    pattern: &mut canvas_proto::pattern::Pattern,
+    saved: Option<&canvas_proto::pattern::Pattern>,
+) -> ApiResult<()> {
+    let empty = serde_json::Map::new();
+    let saved_built = saved.map(|p| &p.built_on.extra).unwrap_or(&empty);
+    reconcile_saved_extra(&mut pattern.built_on.extra, saved_built, "built_on")?;
+    if let Some(grid) = &mut pattern.built_on.grid {
+        let saved_grid =
+            saved.and_then(|p| p.built_on.grid.as_ref()).map(|g| &g.extra).unwrap_or(&empty);
+        reconcile_saved_extra(&mut grid.extra, saved_grid, "grid")?;
+    }
+    if let Some(playback) = &mut pattern.playback {
+        let saved_playback =
+            saved.and_then(|p| p.playback.as_ref()).map(|p| &p.extra).unwrap_or(&empty);
+        reconcile_saved_extra(&mut playback.extra, saved_playback, "playback")?;
+    }
+    for (index, frame) in pattern.frames.iter_mut().enumerate() {
+        if let Some(transition) = &mut frame.transition {
+            let saved_transition = saved
+                .and_then(|p| {
+                    if index < p.frames.len() {
+                        Some(&p.frames[index])
+                    } else {
+                        None
+                    }
+                })
+                .and_then(|f| f.transition.as_ref())
+                .map(|t| &t.extra)
+                .unwrap_or(&empty);
+            reconcile_saved_extra(&mut transition.extra, saved_transition, "transition")?;
+        }
+    }
+    Ok(())
+}
+
 /// An API error with its HTTP status.
 #[derive(Debug)]
 pub struct ApiFailure {

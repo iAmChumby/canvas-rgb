@@ -610,7 +610,7 @@ fn stack_and_pattern_reload_never_panic_or_overwrite() {
         patterns: vec![Pattern {
             id: "pattern:Solid".into(),
             rev: 0,
-            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
+            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
             frames: vec![Frame {
                 colors: vec![Rgb8 { r: 1, g: 2, b: 3 }; 4],
                 hold: 0,

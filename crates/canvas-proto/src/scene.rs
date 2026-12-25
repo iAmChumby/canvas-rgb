@@ -118,6 +118,10 @@ pub struct ChainRecord {
     pub device_id: DeviceId,
     pub zone_index: u32,
     pub state: ChainState,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// How a light's LEDs read the group's canvas inside the light's slot.
@@ -267,6 +271,10 @@ pub struct Group {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sequence: Option<SequenceShape>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The shape a pattern's run through a group takes (#468, Luke's answer of 2026-11-16: the owner
@@ -438,6 +446,7 @@ mod tests {
             mode: GroupMode::FlowAcross,
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         }
     }
 
@@ -581,7 +590,7 @@ mod tests {
     #[test]
     fn lights_file_round_trips() {
         let mut l = light("a");
-        l.leds = Some(LedSlice { start: 12, count: 12 });
+        l.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
         l.name = Some("Front fan".into());
         l.arrangement = Arrangement::Ring;
         l.reversed = true;
@@ -646,7 +655,7 @@ mod tests {
     fn copies_round_trips_and_a_light_without_it_loads() {
         assert_eq!(COPIES_MAX, 32);
         let mut mirrored = light("a");
-        mirrored.leds = Some(LedSlice { start: 0, count: 8 });
+        mirrored.leds = Some(LedSlice { start: 0, count: 8 , extra: Default::default() });
         mirrored.kind = Some(ChainPartKind::Other);
         mirrored.copies = Some(8);
         let json = serde_json::to_string(&mirrored).unwrap();
@@ -670,8 +679,8 @@ mod tests {
             schema_version: LIGHTS_SCHEMA,
             lights: vec![light("a")],
             chains: vec![
-                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, state: ChainState::SetUp },
-                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 1, state: ChainState::Empty },
+                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, state: ChainState::SetUp , extra: Default::default() },
+                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 1, state: ChainState::Empty , extra: Default::default() },
             ],
             extra: Default::default(),
         };

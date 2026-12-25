@@ -124,6 +124,7 @@ fn layer(id: &str) -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 

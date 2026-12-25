@@ -120,6 +120,7 @@ mod tests {
             mode: GroupMode::default(),
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         }
     }
 

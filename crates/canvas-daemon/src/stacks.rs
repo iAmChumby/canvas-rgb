@@ -815,6 +815,22 @@ impl Stacks {
             for (key, value) in &old.extra {
                 parsed.extra.entry(key.clone()).or_insert_with(|| value.clone());
             }
+            // The nested merge (#913): a kept field the body left out inside a layer (matched
+            // by id) or its mask comes back from the saved stack, under the writer lock.
+            for layer in &mut parsed.layers {
+                let Some(old_layer) = old.layers.iter().find(|candidate| candidate.id == layer.id)
+                else {
+                    continue;
+                };
+                for (key, value) in &old_layer.extra {
+                    layer.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+                if let (Some(mask), Some(old_mask)) = (&mut layer.mask, &old_layer.mask) {
+                    for (key, value) in &old_mask.extra {
+                        mask.extra.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+            }
         }
         let mut file = guard.clone();
         match file.stacks.iter_mut().find(|existing| existing.id == parsed.id) {
@@ -1285,6 +1301,7 @@ mod tests {
             opacity: 100,
             visible: true,
             mask: None,
+            extra: Default::default(),
         }
     }
 

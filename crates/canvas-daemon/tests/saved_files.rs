@@ -136,6 +136,7 @@ fn pattern_file(name: &str, leds: u32, frames: usize) -> Vec<u8> {
             led_count: leds,
             arrangement: Arrangement::Ring,
             grid: None,
+            extra: Default::default(),
         },
         frames: (0..frames)
             .map(|_| Frame {
@@ -168,6 +169,7 @@ fn stack_layer() -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 
@@ -1145,12 +1147,21 @@ fn read_text(home: &Path, file: &str) -> String {
 #[test]
 fn unknown_fields_survive_a_change_and_save_in_config_toml() {
     let home = TempHome::new("unknown-config");
-    let mut config = ConfigFile::default();
-    config.settings.fps = 45;
-    let mut text = toml::to_string_pretty(&config).unwrap();
+    // One white-balance entry holding a kept field of its own (#913 nested), beside the
+    // top-level and settings kept fields.
+    let mut with_balance = ConfigFile::default();
+    with_balance.settings.fps = 45;
+    with_balance.white_balance.insert(
+        DeviceId("openrgb:board".to_string()),
+        canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() },
+    );
+    let mut text = toml::to_string_pretty(&with_balance).unwrap();
     let first_newline = text.find('\n').unwrap();
     text.insert_str(first_newline + 1, "future_top = \"kept\"\n");
     text = text.replacen("[settings]\n", "[settings]\nfuture_setting = 913\n", 1);
+    let header = text.find("[white_balance.").expect("the white-balance table is written");
+    let newline = text[header..].find('\n').unwrap() + header + 1;
+    text.insert_str(newline, "future_wb = 913\n");
     std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
     let mut store = Store::load_from(home.path());
     assert_eq!(store.config.settings.fps, 45, "the released fields load");
@@ -1159,6 +1170,7 @@ fn unknown_fields_survive_a_change_and_save_in_config_toml() {
     let saved = read_text(home.path(), CONFIG_FILE);
     assert!(saved.contains("future_top = \"kept\""), "top-level kept: {saved}");
     assert!(saved.contains("future_setting = 913"), "settings kept: {saved}");
+    assert!(saved.contains("future_wb = 913"), "white-balance entry kept: {saved}");
     assert!(saved.contains("brightness = 90"), "the change landed: {saved}");
 }
 
@@ -1251,9 +1263,17 @@ fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
     let mut lights = serde_json::to_value(&lights).unwrap();
     lights["future913"] = serde_json::json!("top");
     lights["lights"][0]["future_light"] = serde_json::json!(1);
+    // Nested inside a light and beside the lights (#913 nested): the slice the light owns
+    // and one chain record.
+    lights["lights"][0]["leds"] = serde_json::json!({"start": 0, "count": 4, "future_slice": 1});
+    let chain_device = lights["lights"][0]["device_id"].clone();
+    lights["chains"] = serde_json::json!([
+        {"device_id": chain_device, "zone_index": 0, "state": "empty", "future_chain": 1}
+    ]);
     let mut scenes = serde_json::to_value(&scenes).unwrap();
     scenes["future913"] = serde_json::json!("top");
     scenes["scenes"][0]["future_scene"] = serde_json::json!(1);
+    scenes["scenes"][0]["groups"][0]["future_group"] = serde_json::json!(1);
     std::fs::write(home.path().join(LIGHTS_FILE), serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
     std::fs::write(home.path().join(SCENES_FILE), serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
     let mut store = Store::load_from(home.path());
@@ -1263,6 +1283,8 @@ fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
         serde_json::from_str(&read_text(home.path(), LIGHTS_FILE)).unwrap();
     assert_eq!(saved["future913"], "top", "lights top kept: {saved}");
     assert_eq!(saved["lights"][0]["future_light"], 1, "light kept: {saved}");
+    assert_eq!(saved["lights"][0]["leds"]["future_slice"], 1, "the slice's kept field survives: {saved}");
+    assert_eq!(saved["chains"][0]["future_chain"], 1, "the chain record's kept field survives: {saved}");
 
     store.scenes.scenes[0].name = "Renamed scene".into();
     store.save_scenes().unwrap();
@@ -1270,12 +1292,18 @@ fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
         serde_json::from_str(&read_text(home.path(), SCENES_FILE)).unwrap();
     assert_eq!(saved["future913"], "top", "scenes top kept: {saved}");
     assert_eq!(saved["scenes"][0]["future_scene"], 1, "scene kept: {saved}");
+    assert_eq!(saved["scenes"][0]["groups"][0]["future_group"], 1, "group kept: {saved}");
 
     // stacks.json, through the stacks store's own load and save.
     let home = TempHome::new("unknown-stacks");
     let mut file: serde_json::Value = serde_json::from_slice(&stack_file()).unwrap();
     file["future913"] = serde_json::json!("top");
     file["stacks"][0]["future_stack"] = serde_json::json!(1);
+    file["stacks"][0]["layers"][0]["future_layer"] = serde_json::json!(1);
+    file["stacks"][0]["layers"][0]["mask"] = serde_json::json!({
+        "effect": "solid", "props": {}, "source": "luma", "invert": false, "amount": 100,
+        "future_mask": 1
+    });
     std::fs::write(home.path().join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
     let stacks = Stacks::new(home.path());
     let known = known_effects();
@@ -1292,6 +1320,45 @@ fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
     assert_eq!(saved["future913"], "top", "stacks top kept: {saved}");
     let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
     assert_eq!(marker["future_stack"], 1, "stack kept: {saved}");
+    assert_eq!(marker["layers"][0]["future_layer"], 1, "layer kept: {saved}");
+    assert_eq!(marker["layers"][0]["mask"]["future_mask"], 1, "mask kept: {saved}");
+}
+
+#[test]
+fn unknown_fields_survive_a_change_and_save_in_a_patterns_nested_records() {
+    // patterns.json: one pattern a later version wrote fields into built_on, its grid, a
+    // frame's transition and its playback, carried while another pattern is saved (#913 nested).
+    let home = TempHome::new("unknown-pattern-nested");
+    let marker = r##"{
+        "schema_version":1,"future913":"top",
+        "patterns":[{
+          "id":"pattern:Marker","rev":1,"future_pattern":1,
+          "built_on":{"led_count":4,"arrangement":"ring",
+                      "grid":{"width":2,"height":2,"future_grid":1},"future_built":1},
+          "frames":[{"colors":["#ff0000","#ff0000","#ff0000","#ff0000"],"hold":10,
+                     "transition":{"kind":"fade","ms":100,"easing":"linear","future_transition":1},
+                     "future_frame":1}],
+          "motion":{"type":"none"},
+          "playback":{"loop":false,"future_playback":1}
+        }]
+    }"##;
+    std::fs::write(home.path().join(PATTERNS_FILE), marker).unwrap();
+    let patterns = Patterns::new(home.path());
+    patterns.reload();
+    assert!(patterns.get("pattern:Marker").is_some(), "the pattern loads");
+    let other: PatternsFile =
+        serde_json::from_slice(&pattern_file("Other", 4, 1)).unwrap();
+    patterns.put(other.patterns.into_iter().next().unwrap()).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_str(&read_text(home.path(), PATTERNS_FILE)).unwrap();
+    assert_eq!(saved["future913"], "top", "patterns top kept: {saved}");
+    let marker = saved["patterns"].as_array().unwrap().iter().find(|p| p["id"] == "pattern:Marker").unwrap();
+    assert_eq!(marker["future_pattern"], 1, "pattern kept: {saved}");
+    assert_eq!(marker["built_on"]["future_built"], 1, "built_on kept: {saved}");
+    assert_eq!(marker["built_on"]["grid"]["future_grid"], 1, "grid kept: {saved}");
+    assert_eq!(marker["frames"][0]["future_frame"], 1, "frame kept: {saved}");
+    assert_eq!(marker["frames"][0]["transition"]["future_transition"], 1, "transition kept: {saved}");
+    assert_eq!(marker["playback"]["future_playback"], 1, "playback kept: {saved}");
 }
 
 #[test]
@@ -1545,15 +1612,18 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         seed(Kind::Scenes, home.path());
         rewrite_json(home.path(), SCENES_FILE, &|file| {
             file["scenes"][0]["future_scene"] = serde_json::json!(1);
+            file["scenes"][0]["groups"][0]["future_group"] = serde_json::json!(1);
         });
         let router = app_at(home.path());
         let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
         assert_eq!(status, StatusCode::OK);
         let mut scene = listed["scenes"][0].clone();
         assert_eq!(scene["future_scene"], 1, "the kept field is in the GET answer: {listed}");
+        assert_eq!(scene["groups"][0]["future_group"], 1, "the group's kept field is in the GET answer: {listed}");
         let rev = scene["rev"].as_u64().unwrap();
         scene["name"] = serde_json::json!("Renamed scene");
         scene["future_scene"] = serde_json::json!(999);
+        scene["groups"][0]["future_group"] = serde_json::json!(999);
         let (path, body) = if bulk {
             (routes::SCENES.to_string(), serde_json::json!({"scenes": [{"scene": scene, "expected_rev": rev}]}))
         } else {
@@ -1563,7 +1633,24 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         assert_eq!(status, StatusCode::OK, "the echoed scene saves (bulk={bulk}): {answer}");
         let saved = file_json(home.path(), SCENES_FILE);
         assert_eq!(saved["scenes"][0]["future_scene"], 1, "saved value kept (bulk={bulk}): {saved}");
+        assert_eq!(saved["scenes"][0]["groups"][0]["future_group"], 1, "the group's saved value kept (bulk={bulk}): {saved}");
         assert_eq!(saved["scenes"][0]["name"], "Renamed scene", "the change landed: {saved}");
+
+        // A write silent about the group's kept field (an older client) keeps it too.
+        let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut scene = listed["scenes"][0].clone();
+        let rev = scene["rev"].as_u64().unwrap();
+        scene["groups"][0].as_object_mut().unwrap().remove("future_group");
+        let (path, body) = if bulk {
+            (routes::SCENES.to_string(), serde_json::json!({"scenes": [{"scene": scene, "expected_rev": rev}]}))
+        } else {
+            (format!("{}/everything", routes::SCENES), serde_json::json!({"scene": scene, "expected_rev": rev}))
+        };
+        let (status, answer) = call(&router, "PUT", path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "a silent write saves (bulk={bulk}): {answer}");
+        let saved = file_json(home.path(), SCENES_FILE);
+        assert_eq!(saved["scenes"][0]["groups"][0]["future_group"], 1, "the silent write kept the group's field (bulk={bulk}): {saved}");
 
         let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
         assert_eq!(status, StatusCode::OK);
@@ -1578,6 +1665,21 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let (status, refused) = call(&router, "PUT", path, Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "bulk={bulk}: {refused}");
         assert!(refused.to_string().contains("future_typo"), "{refused}");
+
+        // A typo inside a group is refused by name the same way.
+        let (status, listed) = call(&router, "GET", routes::SCENES.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut scene = listed["scenes"][0].clone();
+        let rev = scene["rev"].as_u64().unwrap();
+        scene["groups"][0]["future_typo"] = serde_json::json!(1);
+        let (path, body) = if bulk {
+            (routes::SCENES.to_string(), serde_json::json!({"scenes": [{"scene": scene, "expected_rev": rev}]}))
+        } else {
+            (format!("{}/everything", routes::SCENES), serde_json::json!({"scene": scene, "expected_rev": rev}))
+        };
+        let (status, refused) = call(&router, "PUT", path, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "group typo (bulk={bulk}): {refused}");
+        assert!(refused.to_string().contains("future_typo"), "{refused}");
     }
 
     // A copy made with `copy_of` keeps the source scene's kept fields, as the store's own
@@ -1587,6 +1689,7 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         seed(Kind::Scenes, home.path());
         rewrite_json(home.path(), SCENES_FILE, &|file| {
             file["scenes"][0]["future_scene"] = serde_json::json!(1);
+            file["scenes"][0]["groups"][0]["future_group"] = serde_json::json!(1);
         });
         let router = app_at(home.path());
         let (status, answer) = call(
@@ -1598,9 +1701,11 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         .await;
         assert_eq!(status, StatusCode::OK, "the copy saves: {answer}");
         assert_eq!(answer["future_scene"], 1, "the copy answers with the source's kept field: {answer}");
+        assert_eq!(answer["groups"][0]["future_group"], 1, "the copy answers with the group's kept field: {answer}");
         let saved = file_json(home.path(), SCENES_FILE);
         let copy = saved["scenes"].as_array().unwrap().iter().find(|s| s["name"] == "Copy of everything").expect("the copy is saved");
         assert_eq!(copy["future_scene"], 1, "the copy holds the kept field in the file: {saved}");
+        assert_eq!(copy["groups"][0]["future_group"], 1, "the copy's group holds the kept field in the file: {saved}");
     }
 
     // Stacks: the whole saved stack echoed back.
@@ -1609,20 +1714,45 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         seed(Kind::Stacks, home.path());
         rewrite_json(home.path(), STACKS_FILE, &|file| {
             file["stacks"][0]["future_stack"] = serde_json::json!(1);
+            file["stacks"][0]["layers"][0]["future_layer"] = serde_json::json!(1);
+            file["stacks"][0]["layers"][0]["mask"] = serde_json::json!({
+                "effect": "solid", "props": {}, "source": "luma", "invert": false, "amount": 100,
+                "future_mask": 1
+            });
         });
         let router = app_at(home.path());
         let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
         assert_eq!(status, StatusCode::OK, "{shown}");
         assert_eq!(shown["stack"]["future_stack"], 1, "the kept field is in the GET answer: {shown}");
+        assert_eq!(shown["stack"]["layers"][0]["future_layer"], 1, "the layer's kept field is in the GET answer: {shown}");
+        assert_eq!(shown["stack"]["layers"][0]["mask"]["future_mask"], 1, "the mask's kept field is in the GET answer: {shown}");
         let mut body = shown["stack"].clone();
         body["layers"][0]["opacity"] = serde_json::json!(50);
         body["future_stack"] = serde_json::json!(999);
+        body["layers"][0]["future_layer"] = serde_json::json!(999);
+        body["layers"][0]["mask"]["future_mask"] = serde_json::json!(999);
         let (status, _) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
         assert_eq!(status, StatusCode::OK, "the echoed stack saves");
         let saved = file_json(home.path(), STACKS_FILE);
         let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
         assert_eq!(marker["future_stack"], 1, "saved value kept: {saved}");
+        assert_eq!(marker["layers"][0]["future_layer"], 1, "the layer's saved value kept: {saved}");
+        assert_eq!(marker["layers"][0]["mask"]["future_mask"], 1, "the mask's saved value kept: {saved}");
         assert_eq!(marker["layers"][0]["opacity"], 50, "the change landed: {saved}");
+
+        // A write silent about the layer's and the mask's kept fields keeps them.
+        let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut body = shown["stack"].clone();
+        body["layers"][0].as_object_mut().unwrap().remove("future_layer");
+        body["layers"][0]["mask"].as_object_mut().unwrap().remove("future_mask");
+        body["layers"][0]["opacity"] = serde_json::json!(60);
+        let (status, _) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the silent stack saves");
+        let saved = file_json(home.path(), STACKS_FILE);
+        let marker = saved["stacks"].as_array().unwrap().iter().find(|s| s["id"] == "stack:Marker").unwrap();
+        assert_eq!(marker["layers"][0]["future_layer"], 1, "the silent write kept the layer's field: {saved}");
+        assert_eq!(marker["layers"][0]["mask"]["future_mask"], 1, "the silent write kept the mask's field: {saved}");
 
         let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
         assert_eq!(status, StatusCode::OK);
@@ -1631,6 +1761,21 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let (status, refused) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert!(refused.to_string().contains("future_typo"), "{refused}");
+
+        // Typos inside a layer and inside its mask are refused by name too.
+        for nested in ["layer", "mask"] {
+            let (status, shown) = call(&router, "GET", format!("{}/stack:Marker", routes::STACKS), None).await;
+            assert_eq!(status, StatusCode::OK);
+            let mut body = shown["stack"].clone();
+            if nested == "mask" {
+                body["layers"][0]["mask"]["future_typo"] = serde_json::json!(1);
+            } else {
+                body["layers"][0]["future_typo"] = serde_json::json!(1);
+            }
+            let (status, refused) = call(&router, "PUT", format!("{}/stack:Marker", routes::STACKS), Some(body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{nested} typo: {refused}");
+            assert!(refused.to_string().contains("future_typo"), "{nested} typo: {refused}");
+        }
     }
 
     // Presets, through the whole-effect write: the GET document echoed back.
@@ -1683,6 +1828,110 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let (status, refused) = call(&router, "PATCH", path, Some(body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert!(refused.to_string().contains("nme"), "{refused}");
+    }
+
+    // White balance: the entry saved in `config.toml` echoes whole through GET and PUT.
+    // A kept field echoed with a JSON null is the one way a null could reach the TOML
+    // file (#913 nested); the saved value is kept instead, so the file still writes.
+    {
+        let home = TempHome::new("echo-white-balance");
+        let mut config = ConfigFile::default();
+        config.white_balance.insert(
+            DeviceId("openrgb:board".to_string()),
+            canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() },
+        );
+        let mut text = toml::to_string_pretty(&config).unwrap();
+        let header = text.find("[white_balance.").expect("the white-balance table is written");
+        let newline = text[header..].find('\n').unwrap() + header + 1;
+        text.insert_str(newline, "future_wb = 913\n");
+        std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+        let router = app_at(home.path());
+        let (status, shown) = call(&router, "GET", routes::WHITE_BALANCE.to_string(), None).await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        assert_eq!(shown["devices"]["openrgb:board"]["future_wb"], 913, "the kept field is in the GET answer: {shown}");
+        let path = routes::DEVICE_WHITE_BALANCE.replace("{id}", "openrgb:board");
+        for echoed in [serde_json::json!(999), serde_json::Value::Null] {
+            let body = serde_json::json!({"red": 0.25, "green": 1.0, "blue": 1.0, "future_wb": echoed});
+            let (status, _) = call(&router, "PUT", path.clone(), Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "the echoed white balance saves");
+            let saved = read_text(home.path(), CONFIG_FILE);
+            assert!(saved.contains("future_wb = 913"), "saved value kept, written to TOML: {saved}");
+            assert!(!saved.contains("999"), "the body's value is not trusted: {saved}");
+        }
+        // Silent about the kept field: the merge keeps it.
+        let body = serde_json::json!({"red": 0.75, "green": 1.0, "blue": 1.0});
+        let (status, _) = call(&router, "PUT", path.clone(), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the silent white balance saves");
+        let saved = read_text(home.path(), CONFIG_FILE);
+        assert!(saved.contains("future_wb = 913") && saved.contains("red = 0.75"), "kept and changed: {saved}");
+
+        let body = serde_json::json!({"red": 0.25, "green": 1.0, "blue": 1.0, "future_typo": 1});
+        let (status, refused) = call(&router, "PUT", path, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert!(refused.to_string().contains("future_typo"), "{refused}");
+    }
+
+    // Patterns: built_on, a frame's transition and the playback echo whole through GET and PUT.
+    {
+        let home = TempHome::new("echo-patterns");
+        seed(Kind::Patterns, home.path());
+        rewrite_json(home.path(), PATTERNS_FILE, &|file| {
+            file["patterns"][0]["built_on"]["future_built"] = serde_json::json!(1);
+            file["patterns"][0]["frames"][0]["transition"] = serde_json::json!({
+                "kind": "fade", "ms": 100, "easing": "linear", "future_transition": 1
+            });
+            file["patterns"][0]["playback"] = serde_json::json!({"loop": false, "future_playback": 1});
+        });
+        let router = app_at(home.path());
+        let path = format!("{}/pattern:Marker", routes::PATTERNS);
+        let (status, shown) = call(&router, "GET", path.clone(), None).await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        assert_eq!(shown["built_on"]["future_built"], 1, "built_on kept field in the GET answer: {shown}");
+        assert_eq!(shown["frames"][0]["transition"]["future_transition"], 1, "transition kept field in the GET answer: {shown}");
+        assert_eq!(shown["playback"]["future_playback"], 1, "playback kept field in the GET answer: {shown}");
+        let mut body = shown.clone();
+        body["frames"][0]["hold"] = serde_json::json!(5);
+        body["built_on"]["future_built"] = serde_json::json!(999);
+        body["frames"][0]["transition"]["future_transition"] = serde_json::json!(999);
+        body["playback"]["future_playback"] = serde_json::json!(999);
+        let (status, _) = call(&router, "PUT", path.clone(), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the echoed pattern saves");
+        let saved = file_json(home.path(), PATTERNS_FILE);
+        let saved = &saved["patterns"][0];
+        assert_eq!(saved["built_on"]["future_built"], 1, "built_on saved value kept: {saved}");
+        assert_eq!(saved["frames"][0]["transition"]["future_transition"], 1, "transition saved value kept: {saved}");
+        assert_eq!(saved["playback"]["future_playback"], 1, "playback saved value kept: {saved}");
+        assert_eq!(saved["frames"][0]["hold"], 5, "the change landed: {saved}");
+
+        // Silent about the nested kept fields: the save keeps them.
+        let (status, shown) = call(&router, "GET", path.clone(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut body = shown;
+        body["built_on"].as_object_mut().unwrap().remove("future_built");
+        body["frames"][0]["transition"].as_object_mut().unwrap().remove("future_transition");
+        body["playback"].as_object_mut().unwrap().remove("future_playback");
+        let (status, _) = call(&router, "PUT", path.clone(), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "the silent pattern saves");
+        let saved = file_json(home.path(), PATTERNS_FILE);
+        let saved = &saved["patterns"][0];
+        assert_eq!(saved["built_on"]["future_built"], 1, "the silent save kept built_on's field: {saved}");
+        assert_eq!(saved["frames"][0]["transition"]["future_transition"], 1, "the silent save kept the transition's field: {saved}");
+        assert_eq!(saved["playback"]["future_playback"], 1, "the silent save kept the playback's field: {saved}");
+
+        // Typos inside built_on and inside a transition are refused by name.
+        for nested in ["built_on", "transition"] {
+            let (status, shown) = call(&router, "GET", path.clone(), None).await;
+            assert_eq!(status, StatusCode::OK);
+            let mut body = shown;
+            if nested == "transition" {
+                body["frames"][0]["transition"]["future_typo"] = serde_json::json!(1);
+            } else {
+                body["built_on"]["future_typo"] = serde_json::json!(1);
+            }
+            let (status, refused) = call(&router, "PUT", path.clone(), Some(body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{nested} typo: {refused}");
+            assert!(refused.to_string().contains("future_typo"), "{nested} typo: {refused}");
+        }
     }
 }
 

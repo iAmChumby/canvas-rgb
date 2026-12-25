@@ -155,7 +155,7 @@ fn light(
         id: id.to_string(),
         device_id: DeviceId(device_id.to_string()),
         zone_index,
-        leds: leds.map(|(start, count)| LedSlice { start, count }),
+        leds: leds.map(|(start, count)| LedSlice { start, count , extra: Default::default() }),
         name: name.map(str::to_string),
         arrangement: Arrangement::Strip,
         reversed: false,

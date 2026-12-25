@@ -110,11 +110,15 @@ pub struct PlacedZone {
 }
 
 /// A contiguous run of one zone's LEDs: `count` LEDs from index `start`, in zone order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct LedSlice {
     pub start: u32,
     pub count: u32,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The physical part a placement or landmark stands for. It decides the drawing only; the
@@ -307,7 +311,7 @@ mod tests {
     #[test]
     fn a_slice_and_part_round_trip() {
         let mut zone: PlacedZone = serde_json::from_str(OLD_ZONE).unwrap();
-        zone.leds = Some(LedSlice { start: 12, count: 12 });
+        zone.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
         zone.part = Some(Part { kind: PartKind::Fan, facing: Facing::Up, mapped: true });
         let back: PlacedZone = serde_json::from_str(&serde_json::to_string(&zone).unwrap()).unwrap();
         assert_eq!(back, zone);

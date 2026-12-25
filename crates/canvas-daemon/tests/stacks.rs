@@ -392,6 +392,7 @@ fn layer(id: &str, effect: &str) -> StackLayer {
         opacity: 100,
         visible: true,
         mask: None,
+        extra: Default::default(),
     }
 }
 
@@ -1243,6 +1244,7 @@ async fn the_stacks_route_reports_a_layers_html_mask_as_a_slot() {
         source: MaskSource::Luma,
         invert: false,
         amount: 100,
+        extra: Default::default(),
     });
     assert_eq!(
         put_stack(&harness, &stack("stack:Masked", vec![masked])).await,
@@ -3935,6 +3937,7 @@ fn a_mask(effect: &str) -> canvas_proto::stack::LayerMask {
         source: canvas_proto::stack::MaskSource::Luma,
         invert: false,
         amount: 100,
+        extra: Default::default(),
     }
 }
 

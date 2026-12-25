@@ -85,6 +85,10 @@ pub struct StackLayer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mask: Option<LayerMask>,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A layer's mask: another effect, run every frame over the layer's area, whose picture sets how
@@ -106,6 +110,10 @@ pub struct LayerMask {
     /// 0..=100: how strongly the mask applies. 0 leaves the layer whole; 100 applies it fully.
     #[serde(default = "full_opacity")]
     pub amount: u8,
+    /// Fields a later version wrote. Kept as they are (#913).
+    #[serde(flatten)]
+    #[ts(skip)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The channel of the mask's picture that sets the layer's coverage.

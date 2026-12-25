@@ -51,7 +51,7 @@ pub fn kind_words(built_on: &BuiltOn) -> String {
         Arrangement::Ring => format!("ring of {}", built_on.led_count),
         Arrangement::Strip => format!("strip of {}", built_on.led_count),
         Arrangement::Single => "single LED".to_string(),
-        Arrangement::Grid => match built_on.grid {
+        Arrangement::Grid => match &built_on.grid {
             Some(grid) if grid.width > 0 => format!("grid {} by {}", grid.width, grid.height),
             // A grid whose size the file does not carry: its LED count is what is known.
             _ => format!("grid of {}", built_on.led_count),
@@ -97,7 +97,7 @@ mod tests {
     }
 
     fn on(leds: u32, arrangement: Arrangement) -> BuiltOn {
-        BuiltOn { led_count: leds, arrangement, grid: None }
+        BuiltOn { led_count: leds, arrangement, grid: None , extra: Default::default() }
     }
 
     #[test]
@@ -117,7 +117,8 @@ mod tests {
             kind_words(&BuiltOn {
                 led_count: 20,
                 arrangement: Arrangement::Grid,
-                grid: Some(GridSize { width: 5, height: 4 }),
+                grid: Some(GridSize { width: 5, height: 4 , extra: Default::default() }),
+                extra: Default::default(),
             }),
             "grid 5 by 4"
         );

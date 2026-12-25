@@ -214,7 +214,7 @@ pub fn light_led_count(light: &Light, devices: &[DeviceInfo]) -> u32 {
     let Some(zone) = zone_of(light, devices) else {
         return 0;
     };
-    let count = match light.leds {
+    let count = match &light.leds {
         None => zone.led_count,
         // A slice that runs past the end of a zone that shrank has only what is left.
         Some(slice) => slice.count.min(zone.led_count.saturating_sub(slice.start)),
@@ -389,7 +389,7 @@ fn grid_samples(
     // not the matrix: a damaged matrix can report a huge width and height (100000 x
     // 100000 is 10^10 cells) for a map that names one LED, and walking the matrix would
     // freeze the plan.
-    let start = light.leds.map(|s| s.start as usize).unwrap_or(0);
+    let start = light.leds.as_ref().map_or(0, |s| s.start as usize);
     let cells = (cols as u64).saturating_mul(rows as u64);
     let bound = map.len().min(usize::try_from(cells).unwrap_or(usize::MAX));
     let mut leds = vec![LedSample::default(); n];
@@ -481,7 +481,7 @@ fn frame_start_of(light: &Light, devices: &[DeviceInfo]) -> u32 {
         }
         base = base.saturating_add(zone.led_count);
     }
-    base.saturating_add(light.leds.map(|s| s.start).unwrap_or(0))
+    base.saturating_add(light.leds.as_ref().map_or(0, |s| s.start))
 }
 
 #[cfg(test)]
@@ -869,7 +869,7 @@ mod tests {
         )];
         let mut sliced = strip("a", "d0");
         sliced.zone_index = 1;
-        sliced.leds = Some(LedSlice { start: 12, count: 12 });
+        sliced.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
         let plan = build_group_plan(&ids(&["a"]), GroupMode::FlowAcross, &[sliced], &devices);
         let light = &plan.lights[0];
         // The zone before it has 8 LEDs, so the slice starts at 8 + 12.
@@ -990,7 +990,7 @@ mod tests {
     fn a_slice_that_runs_past_its_zone_is_clamped() {
         let devices = vec![device("d0", vec![zone(0, ZoneKind::Linear, 20)])];
         let mut sliced = strip("a", "d0");
-        sliced.leds = Some(LedSlice { start: 16, count: 12 });
+        sliced.leds = Some(LedSlice { start: 16, count: 12 , extra: Default::default() });
         // The zone only has 4 LEDs left of the slice.
         assert_eq!(light_led_count(&sliced, &devices), 4);
         let plan = build_group_plan(&ids(&["a"]), GroupMode::FlowAcross, &[sliced], &devices);
@@ -1005,7 +1005,7 @@ mod tests {
         let devices =
             vec![device("d0", vec![zone(0, ZoneKind::Matrix { width: 4, height: 4, map }, 16)])];
         let mut sliced = light("a", "d0", 0, Arrangement::Grid);
-        sliced.leds = Some(LedSlice { start: 12, count: 4 });
+        sliced.leds = Some(LedSlice { start: 12, count: 4 , extra: Default::default() });
         let plan = build_group_plan(&ids(&["a"]), GroupMode::EachItsOwn, &[sliced], &devices);
         let leds = &plan.lights[0].leds;
         assert_eq!(leds.len(), 4);

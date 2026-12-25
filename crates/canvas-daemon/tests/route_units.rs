@@ -67,6 +67,7 @@ fn gaming(effect: &str, props: Props, brightness: u8) -> Scene {
             mode: GroupMode::FlowAcross,
             brightness,
             sequence: None,
+            extra: Default::default(),
         }],
         extra: Default::default(),
     }
@@ -85,6 +86,7 @@ fn other(effect: &str) -> Scene {
             mode: GroupMode::FlowAcross,
             brightness: 100,
             sequence: None,
+            extra: Default::default(),
         }],
         extra: Default::default(),
     }
@@ -95,7 +97,7 @@ fn base_store() -> Store {
         id: LIGHT_ID.into(),
         device_id: DeviceId(UNDRIVEN.into()),
         zone_index: 0,
-        leds: Some(LedSlice { start: 0, count: 8 }),
+        leds: Some(LedSlice { start: 0, count: 8 , extra: Default::default() }),
         name: Some("First".into()),
         arrangement: Arrangement::Strip,
         reversed: false,
@@ -339,7 +341,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 let initial = Pattern {
                     rev: 0,
                     id: "pattern:P".into(),
-                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
+                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
                     frames: vec![Frame {
                         colors: vec![Rgb8::BLACK; 4],
                         hold: 0,
@@ -365,7 +367,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 let updated = Pattern {
                     rev: 0,
                     id: "pattern:P".into(),
-                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None },
+                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
                     frames: vec![Frame {
                         colors: vec![Rgb8::new(0xff, 0, 0); 4],
                         hold: 0,
