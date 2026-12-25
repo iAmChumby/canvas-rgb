@@ -254,9 +254,25 @@ export function useLightOrder(): {
           records.current?.set(lightId, record);
           writeStored(records.current ?? new Map());
         }
-        const answered = await api.lights.patch(lightId, patch);
+        // The intended value is in the record before the PATCH is sent (#917 round 2): a window
+        // closed between the PATCH landing and its answer reopens to its own change offered,
+        // not named as another window's. A refused PATCH takes the record back.
+        const previousLast = record?.last;
         if (record) {
           record.last = applied(record.last, patch, view?.led_count);
+          writeStored(records.current ?? new Map());
+        }
+        let answered: LightView;
+        try {
+          answered = await api.lights.patch(lightId, patch);
+        } catch (error) {
+          if (record && previousLast) {
+            record.last = previousLast;
+            writeStored(records.current ?? new Map());
+          }
+          throw error;
+        }
+        if (record) {
           // Everything back where it started (an undo): nothing is left to restore or to offer.
           if (sameOrder(record.last, record.original)) records.current?.delete(lightId);
           writeStored(records.current ?? new Map());
@@ -366,13 +382,14 @@ export function useLightOrder(): {
       const view = lights.find((light) => light.light.id === id);
       if (!view) continue;
       const now = orderOf(view);
-      if (sameOrder(now, record.original)) continue;
-      if (now.arrangement === record.last.arrangement && now.first_led === record.last.first_led && now.reversed === record.last.reversed) {
+      // Decided per field (#917 round 2): a field still holding what the closed window wrote
+      // is offered for put-back; a field changed elsewhere stays and is named. A record whose
+      // fields are all back where they started offers and names nothing.
+      const plan = restorePlan(record.original, record.last, now);
+      for (const field of plan.changed) other.push(`${view.label}: ${field}`);
+      if (plan.patch) {
         put.push({ light: id, label: view.label });
         kept += 1;
-      } else {
-        // A third value: another window changed it, so it is named and left alone.
-        other.push(view.label);
       }
     }
     records.current = new Map(

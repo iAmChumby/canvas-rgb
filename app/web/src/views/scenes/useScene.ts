@@ -1625,6 +1625,14 @@ export function useScene(): UseScene {
           throw new ApiFailure(409, "conflict", NOTHING_UNDONE);
         }
         if (scene.name === name) return;
+        // The rename is bound to the scene it was made for (#917 round 2): if the active scene
+        // changed while this waited for the queue, `edit` would write the name onto the new
+        // active scene, so the rename goes to its own scene's route instead, by id.
+        if (known.current.activeId !== realId) {
+          const savedScene = await api.scenes.put(realId, { scene: { ...scene, name }, expected_rev: scene.rev });
+          if (savedScene && typeof savedScene.rev === "number") adoptScene(savedScene);
+          return;
+        }
         // The scene as it stands now is the base the rename rides on: a save of another
         // window's since our last answer is in it, with its revision.
         saved.current = scene;
