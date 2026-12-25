@@ -279,6 +279,26 @@ describe("whose draft is on the lights (#917)", () => {
     await waitFor(() => expect(api.putDraft.mock.calls.length).toBeGreaterThanOrEqual(4));
   });
 
+  it("a preset that fails while a beat builds does not end the beats", async () => {
+    let resolveBeat: (status: DraftStatus) => void = () => {};
+    let call = 0;
+    api.putDraft.mockImplementation(async (req: DraftRequest) => {
+      call += 1;
+      if (call === 2) return new Promise<DraftStatus>((resolve) => { resolveBeat = resolve; });
+      if (call === 3) throw new Error("the answer was lost");
+      return running({ epoch: req.epoch, seq: req.seq, applied: true });
+    });
+    editor();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Try Warm on the draft" }));
+    await waitFor(() => expect(api.putDraft).toHaveBeenCalledTimes(3));
+    await act(async () => { resolveBeat(running({ applied: true })); });
+    await waitFor(() => expect(api.putDraft.mock.calls.length).toBeGreaterThanOrEqual(4));
+    expect(await screen.findByText("Trying it on the lights.")).toBeTruthy();
+  });
+
   it("a Try after losing the lights starts a new session and can take them back", async () => {
     let applied = false;
     api.putDraft.mockImplementation(async (req: DraftRequest) =>

@@ -814,6 +814,8 @@ export function EffectEditor({
           if (!mounted.current || id !== draftRequest.current) return;
           setDraftError(caught(e));
           setDraftState("expiring");
+          // It replaced any beat still on its way, so the next beat is its own to schedule.
+          scheduleBeat(heartbeatMs.current);
         });
     }
   };
