@@ -246,7 +246,7 @@ pub async fn put_draft(
     let mut request: DraftRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
     // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
-    // the saved value, any other unknown field is refused by name (#1071 review).
+    // the saved value, any other unknown field is refused by name.
     if let Some(stack) = &mut request.stack {
         let saved_extra = app
             .stacks

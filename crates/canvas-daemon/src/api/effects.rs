@@ -649,7 +649,7 @@ fn check_effect_presets(
     for mut preset in request {
         // Echoed whole from a GET: a field the saved preset of this name holds in
         // `extra` takes the saved value, and any other unknown field is refused by
-        // name (#1071 review). A preset with no saved namesake holds no kept fields.
+        // name. A preset with no saved namesake holds no kept fields.
         let saved_extra = stored
             .iter()
             .find(|p| p.name == preset.name)

@@ -34,7 +34,7 @@ pub async fn put_settings(
 ) -> Result<Json<Settings>, WriteFailure> {
     // `Settings` is also the shape saved in `config.toml`, so it stays lenient for
     // files; the route refuses an unknown field by name (#913 A-256). A field the saved
-    // settings hold in `extra` may be echoed back whole (the editor does, #1071 review):
+    // settings hold in `extra` may be echoed back whole (the editor does):
     // it is stripped here and the saved value is merged back below.
     let stored = app.store.read().await.config.settings.clone();
     crate::api::strict_object_keys_saved(

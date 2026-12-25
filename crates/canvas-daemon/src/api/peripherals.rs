@@ -180,7 +180,7 @@ pub async fn put_peripheral_access(
 ) -> ApiResult<Json<PeripheralAccess>> {
     // `PeripheralAccess` is also the shape saved in `peripherals.json`, so it stays
     // lenient for files; the route refuses an unknown field by name (#913 A-256). A
-    // field the saved entry holds in `extra` may be echoed back whole (#1071 review):
+    // field the saved entry holds in `extra` may be echoed back whole:
     // stripped here, merged back by `PeripheralsFile::set`'s call below.
     let saved_extra = app
         .store

@@ -134,7 +134,7 @@ pub async fn put_stack(
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
     // The id is the path: `stack:<name>`, or the bare name the builder uses. A save never
     // renames, so a body that names a different stack is refused. A field the saved stack
-    // holds in `extra` may be echoed back whole (#1071 review): stripped here, merged back
+    // holds in `extra` may be echoed back whole: stripped here, merged back
     // by `Stacks::put_checked`.
     let canonical = if id.starts_with(STACK_ID_PREFIX) {
         id.clone()

@@ -259,7 +259,7 @@ pub fn strict_object_keys(
     Ok(())
 }
 
-/// [`strict_object_keys`] for a body that may echo a saved entry whole (#913, #1071 review):
+/// [`strict_object_keys`] for a body that may echo a saved entry whole (#913):
 /// a field outside `allowed` is accepted only when the saved entry holds that key in its
 /// `extra` — a field a later version wrote and this build kept. Such a key is removed from
 /// the body here, so the body's value is never trusted as new data; the save's own merge

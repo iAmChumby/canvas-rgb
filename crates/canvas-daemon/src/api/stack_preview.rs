@@ -43,7 +43,7 @@ pub async fn put_stack_preview(
     let mut request: StackPreviewRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
     // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
-    // the saved value, any other unknown field is refused by name (#1071 review).
+    // the saved value, any other unknown field is refused by name.
     let saved_extra = app
         .stacks
         .get(&request.stack.id)

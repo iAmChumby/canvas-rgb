@@ -288,7 +288,7 @@ async fn diag_bundle_list_reads_the_router_list() {
     assert_eq!(api.calls()[0].1, routes::DIAG_BUNDLE);
 }
 
-/// #913 (lead review of #1071): the CLI reads a document whole and writes it back, so a
+/// #913: the CLI reads a document whole and writes it back, so a
 /// file holding a field this build does not know must still save through `settings set`
 /// and `displays set` — the write the CLI formed is sent to the real router.
 #[tokio::test]

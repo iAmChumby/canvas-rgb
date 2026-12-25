@@ -396,7 +396,7 @@ pub async fn put_scene(
         return Err(SceneFailure::Conflict { which: None, scene: Box::new(old) });
     }
     // The scene was echoed whole from a GET: a field the saved scene holds in `extra`
-    // takes the saved value, and any other unknown field is refused by name (#1071 review).
+    // takes the saved value, and any other unknown field is refused by name.
     let mut scene = scene;
     crate::api::reconcile_saved_extra(&mut scene.extra, &old.extra, "scene")?;
     let mut new = scene;
@@ -586,7 +586,7 @@ pub async fn put_scenes(
                 let old = current.iter().find(|s| s.id == item.scene.id).expect("checked above").clone();
                 let mut new = item.scene;
                 // Echoed whole from a GET: saved `extra` values win, typos are refused
-                // by name (#1071 review); the merge below adds what the body left out.
+                // by name; the merge below adds what the body left out.
                 crate::api::reconcile_saved_extra(&mut new.extra, &old.extra, "scene")?;
                 new.rev = old.rev + 1;
                 for (key, value) in &old.extra {

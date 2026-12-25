@@ -2479,6 +2479,30 @@ pub fn carries_fan_settings(fans: &FansFile) -> bool {
     fans.profiles.iter().any(|p| !p.headers.is_empty())
 }
 
+/// Drops the `null` values an unknown field carries, nested ones included, from a kept-field
+/// map on its way into a file written as TOML (#913): JSON has a null and TOML has no way to
+/// write one, so one kept `null` would fail the whole file's write — and the whole import with
+/// it. A null inside a kept array goes the same way; the entries around it stay.
+fn drop_unknown_nulls(map: &mut serde_json::Map<String, serde_json::Value>) {
+    map.retain(|_, value| !value.is_null());
+    for value in map.values_mut() {
+        drop_unknown_nulls_in(value);
+    }
+}
+
+fn drop_unknown_nulls_in(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => drop_unknown_nulls(map),
+        serde_json::Value::Array(items) => {
+            items.retain(|item| !item.is_null());
+            for item in items {
+                drop_unknown_nulls_in(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The whole import: the store files and the stacks and patterns the caller validated, written
 /// as one set. The route passes its canonicalised stacks and rev-bumped patterns here; a direct
 /// caller passes the bundle's own.
@@ -2527,6 +2551,10 @@ pub fn import_bundle_with_saved(
     // (#473): a window that had the old settings is refused on its next save instead of putting
     // the old values back over the imported ones.
     let mut settings = bundle.settings.clone();
+    // `config.toml` is written as TOML, which has no null: a kept field a newer version wrote
+    // as JSON `null` is dropped here instead of failing the whole import (#913).
+    drop_unknown_nulls(&mut settings.extra);
+    drop_unknown_nulls(&mut current.extra);
     settings.rev = current.settings.rev.saturating_add(1);
 
     let config = ConfigFile { schema_version: CONFIG_SCHEMA, settings, ..current };

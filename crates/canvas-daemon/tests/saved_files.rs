@@ -1363,7 +1363,7 @@ fn released_saved_files_save_byte_for_byte_as_before() {
     }
 }
 
-/// #913 (lead review of #1071): a kept unknown field goes out in every GET, and a client that
+/// #913: a kept unknown field goes out in every GET, and a client that
 /// sends the whole answer back must not be refused for it — but the body cannot rewrite a kept
 /// field, and a field the saved entry does not hold is still refused by name. Through the
 /// router, one type at a time: load a file holding an unknown field, GET, PUT the answer back
@@ -1649,7 +1649,7 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
     }
 }
 
-/// #913 (lead review of #1071): an export from a file holding a kept unknown field imports
+/// #913: an export from a file holding a kept unknown field imports
 /// into this version without refusal, and the field lands in the imported file. A field at
 /// the bundle's top level is not part of any saved file: it is dropped at import, named here
 /// so the behavior is a stated fact, not a surprise.
@@ -1726,6 +1726,91 @@ async fn an_export_holding_a_kept_field_imports_without_refusal() {
     let displays: serde_json::Value =
         serde_json::from_str(&read_text(target.path(), DISPLAYS_FILE)).unwrap();
     assert_eq!(displays["displays"][0]["future_config"], 1, "the display field landed: {displays}");
+}
+
+/// #913: a newer version's export can hold a kept field whose value is
+/// `null` — JSON has a null and TOML has no way to write one. Such a bundle still imports:
+/// the unknown nulls are dropped on the way in (nested ones too), and the rest of the kept
+/// fields land.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_export_holding_a_null_kept_field_imports_with_the_nulls_dropped() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use canvas_proto::api::routes;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let app_at = |home: &Path| {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            Store::load_from(home),
+            Arc::new(crate::common::FakeEngine::default()),
+            Box::new(crate::common::FakeAdapter::default()),
+            token.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        canvas_daemon::api::router(app)
+    };
+    let call = |router: &axum::Router, method: &str, path: &str, body: Option<serde_json::Value>| {
+        let token = token.to_string();
+        let method = method.to_string();
+        let path = path.to_string();
+        let router = router.clone();
+        async move {
+            let mut builder = Request::builder()
+                .method(method.as_str())
+                .uri(path)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {token}"));
+            let text = body.map(|value| value.to_string());
+            if text.is_some() {
+                builder = builder.header("content-type", "application/json");
+            }
+            let request = builder.body(text.map_or_else(Body::empty, Body::from)).unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 8 << 20).await.unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            (status, value)
+        }
+    };
+
+    let home = TempHome::new("null-export");
+    let mut config = ConfigFile::default();
+    config.settings.fps = 45;
+    let text = toml::to_string_pretty(&config).unwrap().replacen(
+        "[settings]\n",
+        "[settings]\nfuture_setting = 913\n",
+        1,
+    );
+    std::fs::write(home.path().join(CONFIG_FILE), &text).unwrap();
+    let router = app_at(home.path());
+    let (status, mut bundle) = call(&router, "GET", routes::CONFIG_EXPORT, None).await;
+    assert_eq!(status, StatusCode::OK, "{bundle}");
+    bundle["settings"]["future_setting"] = serde_json::Value::Null;
+    bundle["settings"]["future_nested"] = serde_json::json!({
+        "inner": null,
+        "keep": 1,
+        "list": [null, { "deep": null, "x": 2 }],
+    });
+
+    let target = TempHome::new("null-import");
+    let router = app_at(target.path());
+    let (status, answer) = call(&router, "POST", routes::CONFIG_IMPORT, Some(bundle)).await;
+    assert_eq!(status, StatusCode::OK, "the import is not refused: {answer}");
+    let saved: toml::Value = toml::from_str(&read_text(target.path(), CONFIG_FILE)).expect("the imported config.toml parses");
+    let settings = saved["settings"].as_table().expect("the settings table landed");
+    assert!(!settings.contains_key("future_setting"), "the null field is dropped: {settings:?}");
+    let nested = settings["future_nested"].as_table().expect("the nested kept field landed");
+    assert!(!nested.contains_key("inner"), "the nested null is dropped: {nested:?}");
+    assert_eq!(nested["keep"], toml::Value::Integer(1), "the kept sibling lands: {nested:?}");
+    let list = nested["list"].as_array().expect("the kept list lands");
+    assert_eq!(list.len(), 1, "the null element is dropped: {list:?}");
+    assert_eq!(list[0]["x"], toml::Value::Integer(2), "the kept element lands: {list:?}");
+    assert!(list[0].as_table().is_some_and(|t| !t.contains_key("deep")), "the deep null is dropped: {list:?}");
 }
 
 #[cfg(windows)]

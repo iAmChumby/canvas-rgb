@@ -85,7 +85,7 @@ pub async fn put_display(
 ) -> ApiResult<Json<DisplayConfig>> {
     // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
     // for files; the route refuses an unknown field by name (#913 A-256). A field the
-    // saved config holds in `extra` may be echoed back whole (#1071 review): stripped
+    // saved config holds in `extra` may be echoed back whole: stripped
     // here, merged back in `put_the_display`.
     let saved_extra = {
         let store = app.store.read().await;
