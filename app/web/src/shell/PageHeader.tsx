@@ -67,17 +67,41 @@ export function useStripSlots(): StripSlots | null {
 /**
  * One of the strip's two slots. The strip puts it on the page; the page's title or actions are
  * drawn into it.
+ *
+ * A title slot may carry a fallback (#936 A-263): the route's own name, drawn while no page has
+ * written into the slot, so a page that throws before writing its title still leaves the strip
+ * saying where the person is. The fallback stands in the slot itself and steps aside the moment
+ * a portal writes into it.
  */
-export function StripSlot({ kind }: { kind: "title" | "actions" }) {
+export function StripSlot({ kind, fallback }: { kind: "title" | "actions"; fallback?: ReactNode }) {
   const slots = useStripSlots();
+  const box = useRef<HTMLSpanElement | null>(null);
+  const [filled, setFilled] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || fallback === undefined) return;
+    const check = () =>
+      setFilled([...el.children].some((c) => !(c instanceof HTMLElement && c.hasAttribute("data-slot-fallback"))));
+    check();
+    const mo = new MutationObserver(check);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [fallback]);
   return (
     <span
       className="strip-slot"
       ref={(el) => {
+        box.current = el;
         if (kind === "title") slots?.setTitle(el);
         else slots?.setActions(el);
       }}
-    />
+    >
+      {!filled && fallback !== undefined ? (
+        <span className="rd-title" data-slot-fallback="">
+          <h1>{fallback}</h1>
+        </span>
+      ) : null}
+    </span>
   );
 }
 

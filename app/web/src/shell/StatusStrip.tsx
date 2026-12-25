@@ -19,7 +19,7 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
 import { StripSlot } from "@/shell/PageHeader";
 import { fitBar } from "@/shell/barFit";
-import { pageHasBarActions } from "@/shell/pagePaths";
+import { pageHasBarActions, routePageName } from "@/shell/pagePaths";
 import styles from "@/shell/StatusStrip.module.css";
 
 /** What the strip says when nothing is wrong: the links are the whole claim (#741). */
@@ -256,8 +256,9 @@ export function StatusStrip({
           <Wordmark />
         </span>
 
-        {/* The page's own title and context, filled in by the page (R2). */}
-        <StripSlot kind="title" />
+        {/* The page's own title and context, filled in by the page (R2). Until it does — a page
+            that threw before writing one — the strip says the route's own name (#936 A-263). */}
+        <StripSlot kind="title" fallback={routePageName(pathname) ?? undefined} />
 
         {/* What the lights are doing, with a chip of the running light's own colour. */}
         <span className="strip-now">

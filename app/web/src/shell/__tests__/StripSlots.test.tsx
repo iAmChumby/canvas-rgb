@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageActions, PageTitle, StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+import { routePageName } from "@/shell/pagePaths";
 
 // The strip's two slots (R2): a page draws its title and its own actions into the status strip.
 // The page's title and actions leave with the page, never stand twice, and the buttons in the
@@ -87,5 +88,47 @@ describe("the strip's slots", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Alpha" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Act on alpha" })).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  // #936 A-263: a page that throws before writing its title leaves the strip with the route's
+  // name, so the crashed page can still be told apart from the top bar. The fallback stands
+  // only while no page has written the slot.
+  it("shows the fallback title while no page writes the slot, and takes it away when one does (#936 A-263)", async () => {
+    function Crashed() {
+      return <div data-testid="crashed" />;
+    }
+    function ShellWithFallback({ crashed }: { crashed: boolean }) {
+      return (
+        <StripSlotsProvider>
+          <header data-testid="strip">
+            <StripSlot kind="title" fallback={routePageName("/devices/")} />
+            <StripSlot kind="actions" />
+          </header>
+          {crashed ? <Crashed /> : <PageB />}
+        </StripSlotsProvider>
+      );
+    }
+    const { rerender } = render(<ShellWithFallback crashed />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
+
+    rerender(<ShellWithFallback crashed={false} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Beta" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Devices" })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("names every route for the fallback, with or without the trailing slash (#936 A-263)", () => {
+    expect(routePageName("/")).toBe("Scenes");
+    expect(routePageName("/effects/")).toBe("Effects");
+    expect(routePageName("/devices")).toBe("Devices");
+    expect(routePageName("/displays/")).toBe("Displays");
+    expect(routePageName("/peripherals/")).toBe("Peripherals");
+    expect(routePageName("/fans/")).toBe("Fans");
+    expect(routePageName("/settings/")).toBe("Settings");
+    expect(routePageName("/help/")).toBe("Help and About");
+    expect(routePageName("/updates/")).toBe("Updates");
+    expect(routePageName("/credits/")).toBe("Credits");
+    expect(routePageName("/patterns/")).toBe("Patterns");
+    expect(routePageName("/nowhere/")).toBeNull();
   });
 });

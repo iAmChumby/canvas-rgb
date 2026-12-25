@@ -31,3 +31,29 @@ export function pageHasBarActions(pathname: string): boolean {
   const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
   return PAGE_ACTIONS[withSlash] === true;
 }
+
+/**
+ * Every page's own name, by route: the rail pages, Settings and Help, and the pages outside the
+ * rail. The strip falls back to this name when a page writes no title of its own (#936 A-263),
+ * and the window title is built from it.
+ */
+export const ROUTE_PAGE_NAMES: Record<string, string> = {
+  "/": "Scenes",
+  "/effects/": "Effects",
+  "/devices/": "Devices",
+  "/displays/": "Displays",
+  "/peripherals/": "Peripherals",
+  "/fans/": "Fans",
+  "/settings/": "Settings",
+  "/help/": "Help and About",
+  "/updates/": "Updates",
+  "/credits/": "Credits",
+  "/patterns/": "Patterns",
+};
+
+/** The page's own name for a route, with or without the trailing slash, or null for no such page. */
+export function routePageName(pathname: string | null | undefined): string | null {
+  if (!pathname) return null;
+  const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  return ROUTE_PAGE_NAMES[withSlash] ?? null;
+}
