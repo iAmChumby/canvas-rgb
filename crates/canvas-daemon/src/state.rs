@@ -920,6 +920,12 @@ impl App {
         self.start_mode.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
     }
 
+    /// True once the daemon has been asked to quit: a unit that is still running finishes its
+    /// store work and lights nothing more.
+    pub fn quitting(&self) -> bool {
+        self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+
     /// The latched verdict for Help & About. `Unknown` until the first `Hello` arrives.
     pub fn last_exit(&self) -> LastExit {
         *self.last_exit.lock().unwrap_or_else(|e| e.into_inner())
