@@ -642,7 +642,22 @@ export function useChainSetup(chain: ChainView, intro: IntroKind = "none"): Chai
     (n: number) => {
       const at = live.current;
       const count = Math.min(at.length, Math.max(1, Math.round(n)));
-      apply({ rows: seedRows(opening, count, at.length) });
+      // The rows as they stand keep their typed names and kinds (#928): re-committing the same
+      // count changes nothing, and a new count keeps the first rows, defaults only the added
+      // ones, and re-splits the lengths evenly over the new count.
+      if (count === at.rows.length) {
+        apply({ rows: at.rows });
+        return;
+      }
+      const split = evenSplit(at.length, count);
+      const kind = at.rows[at.rows.length - 1]?.kind ?? kindOf(opening.parts[0] ?? null);
+      const rows = Array.from({ length: count }, (_, i) => {
+        const kept = at.rows[i];
+        return kept
+          ? { ...kept, leds: split[i] ?? 1 }
+          : { name: defaultName(kind, i + 1), kind, leds: split[i] ?? 1, named: false };
+      });
+      apply({ rows });
     },
     [apply, opening],
   );

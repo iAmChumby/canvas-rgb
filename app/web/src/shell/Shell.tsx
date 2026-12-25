@@ -8,6 +8,7 @@ import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
 import { installBrowserGuard } from "@/lib/browserGuard";
+import { setServiceHeld } from "@/lib/api";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
 import { messageOf } from "@/lib/errors";
@@ -129,6 +130,33 @@ function Frame({ children }: { children: ReactNode }) {
   // The page is not drawn until the daemon has answered once. The standing notices depend on that
   // first answer, so drawing the page first would push it down after it had been painted.
   const answered = status !== null || statusError !== null;
+
+  // A page that was up when the service stopped answering stays mounted under the down panel,
+  // unsaved work intact (#928). A first start with the service down never showed a page, so
+  // there is nothing to keep: the panel shows alone, as it always has.
+  const [wasUp, setWasUp] = useState(false);
+  if (status !== null && !wasUp) setWasUp(true);
+
+  // While the panel shows, the kept page sends nothing but the status read that notices the
+  // service answering again: its polls and heartbeats are held at the one request path.
+  useEffect(() => {
+    setServiceHeld(daemonDown);
+    return () => setServiceHeld(false);
+  }, [daemonDown]);
+
+  // The kept page must not catch shortcuts either: while the panel shows, a key pressed
+  // anywhere but on the panel itself never reaches the page's own listeners. The panel's
+  // keys (its Try again key, Tab into it) still work.
+  useEffect(() => {
+    if (!daemonDown) return;
+    const block = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-down-panel]")) return;
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", block, true);
+    return () => window.removeEventListener("keydown", block, true);
+  }, [daemonDown]);
 
   useEffect(() => startSync(), []);
 
@@ -359,29 +387,40 @@ function Frame({ children }: { children: ReactNode }) {
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
           {daemonDown ? (
-            statusFault === "engine" ? (
-              <EngineDown
-                onRetry={retryDaemon}
-                lastTryAt={statusRetry().lastTryAt}
-                nextTryInMs={statusRetry().nextTryInMs}
-                message={statusError}
-              />
-            ) : (
-              <DaemonDown
-                onRetry={retryDaemon}
-                lastTryAt={statusRetry().lastTryAt}
-                nextTryInMs={statusRetry().nextTryInMs}
-              />
-            )
+            <div data-down-panel>
+              {statusFault === "engine" ? (
+                <EngineDown
+                  onRetry={retryDaemon}
+                  lastTryAt={statusRetry().lastTryAt}
+                  nextTryInMs={statusRetry().nextTryInMs}
+                  message={statusError}
+                />
+              ) : (
+                <DaemonDown
+                  onRetry={retryDaemon}
+                  lastTryAt={statusRetry().lastTryAt}
+                  nextTryInMs={statusRetry().nextTryInMs}
+                />
+              )}
+            </div>
           ) : !answered ? (
             <ShellLoadingFrame pathname={current} />
           ) : (
-            <>
-              {!takeover && <StandingNotices />}
-              <div className="page-enter" key={current}>
-                {children}
-              </div>
-            </>
+            !takeover && <StandingNotices />
+          )}
+          {/* The page itself, in the same place whatever the panel does, so it is never
+              remounted by the service stopping or answering (#928). While the panel shows it
+              is inert and hidden: no focus, no screen-reader reading, no events. */}
+          {(daemonDown ? wasUp : answered) && (
+            <div
+              className="page-enter"
+              key={current}
+              inert={daemonDown || undefined}
+              aria-hidden={daemonDown || undefined}
+              hidden={daemonDown || undefined}
+            >
+              {children}
+            </div>
           )}
         </main>
       </div>

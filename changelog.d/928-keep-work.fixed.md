@@ -1,0 +1,3 @@
+- The page keeps your unsaved work when the background service stops answering for a few seconds, and shows it again when the service answers. (#928)
+- Changing the number of chain parts no longer throws away the names and kinds you typed. (#928)
+- A link that does something besides leave the page no longer does it when you choose to stay after the unsaved-work question. (#928)

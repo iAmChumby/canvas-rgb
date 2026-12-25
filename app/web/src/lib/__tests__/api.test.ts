@@ -10,6 +10,7 @@ import {
   deadlineFor,
   dropApiConfig,
   request,
+  setServiceHeld,
 } from "@/lib/api";
 import { getSnap, patchSnap, retryEffects } from "@/lib/store";
 import { CMD_GET_API_CONFIG } from "@/proto/tauri";
@@ -469,5 +470,48 @@ describe("a 413 answer with no JSON message", () => {
     expect(error?.status).toBe(413);
     expect(error?.message).not.toBe("HTTP 413");
     expect(error?.message).toMatch(/too large/i);
+  });
+});
+
+describe("requests while the background service is not answering (#928)", () => {
+  beforeEach(() => {
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = trayThatAnswers();
+    dropApiConfig();
+  });
+
+  afterEach(() => {
+    setServiceHeld(false);
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    dropApiConfig();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends nothing but the status read that notices the service returning", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        seen.push(url);
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true }),
+          json: async () => ({ ok: true }),
+          headers: new Headers(),
+        } as unknown as Response;
+      }),
+    );
+    setServiceHeld(true);
+
+    await expect(request("GET", "/api/v1/effects")).rejects.toMatchObject({ status: 0 });
+    await expect(request("POST", "/api/v1/effects/draft", {})).rejects.toMatchObject({ status: 0 });
+    expect(seen).toEqual([]);
+
+    await expect(request("GET", "/api/v1/status")).resolves.toEqual({ ok: true });
+    expect(seen).toEqual(["http://127.0.0.1:9430/api/v1/status"]);
+
+    setServiceHeld(false);
+    await expect(request("GET", "/api/v1/effects")).resolves.toEqual({ ok: true });
+    expect(seen).toHaveLength(2);
   });
 });
