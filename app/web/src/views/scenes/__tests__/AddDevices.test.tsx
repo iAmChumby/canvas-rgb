@@ -494,7 +494,7 @@ describe("the empty sections when there is nothing to add (#920 A-218)", () => {
     const list = () => <AddDevices groupId="g-one" lights={[]} use={fake()} onClose={() => {}} />;
     snap.lights = null;
     const { rerender } = render(list());
-    expect(screen.getByText("Reading the devices…")).toBeTruthy();
+    expect(screen.getByTestId("add-devices").getAttribute("aria-busy")).toBe("true");
     expect(screen.queryByText("No devices yet.")).toBeNull();
     snap.lightsError = "the lights could not be read";
     rerender(list());

@@ -22,6 +22,7 @@ import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button, IconButton } from "@/components/Button";
 import { notify } from "@/components/Notify";
 import { ErrorState } from "@/components/ErrorState";
+import { SkeletonLines } from "@/components/Skeleton";
 import { caught, type Failure } from "@/lib/errors";
 import { driven } from "@/lib/drive";
 import { refreshLights, refreshScenes, useSnap } from "@/lib/store";
@@ -293,11 +294,11 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
   // The order a person placing a light wants (#751): the unassigned and newly plugged-in
   // devices first, then the ones another group holds, and this group's own devices last.
   const unread = lights.length === 0 ? notRead : null;
-  const sections = unread ? (
-    <ul className={s.addRows} aria-busy={unread === "loading"}>
-      <li className={s.addEmpty}>
-        {unread === "failed" ? "The devices could not be read. Trying again." : "Reading the devices…"}
-      </li>
+  const sections = unread === "loading" ? (
+    <SkeletonLines rows={3} />
+  ) : unread === "failed" ? (
+    <ul className={s.addRows}>
+      <li className={s.addEmpty}>The devices could not be read. Trying again.</li>
     </ul>
   ) : (
     <>
@@ -336,7 +337,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
     </>
   );
   return (
-    <div className={s.addList} data-testid="add-devices">
+    <div className={s.addList} data-testid="add-devices" aria-busy={unread === "loading" || undefined}>
       {sections}
       {/* Inside an existing group this list confirms its own picks. On the New group page the
           caller owns the picks and its Create key confirms them, so no second confirm row. */}
