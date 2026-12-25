@@ -965,7 +965,7 @@ function Assert-MachineHomeSafe { param(`$Path) }
         $body = Get-IssFunction 'procedure CurStepChanged'
         $atCopy = Get-GuardedStatement $body 'if CurStep = ssInstall'
         Assert-True ($atCopy -match 'HoldService') "at ssInstall: $atCopy"
-        Assert-True ($atCopy -match 'if IsUpdateRun then WriteUpdateResult\(False') "a killed update is reported as not finished: $atCopy"
+        Assert-True ($atCopy -match '(?s)if IsUpdateRun then.*WriteUpdateResult\(False') "a killed update is reported as not finished: $atCopy"
         Assert-True ((Get-IssFunction 'procedure HoldService') -match '-HoldOnly') 'through the one script'
     }
     Test-Case 'a whole set of files releases only the hold this setup made (#950)' {
@@ -993,6 +993,21 @@ function Assert-MachineHomeSafe { param(`$Path) }
         $r = Invoke-InnoUpdateSandbox 'killed950' -ServiceStatus 'Stopped' -HeldStartType -Killed
         Assert-Equal $r.Code2 9 "ended where no catch runs: $($r.Out2)"
         Assert-True ($r.Out2 -match 'CALL Set-Service Automatic' -and -not $r.HoldMarker) "released first: $($r.Out2)"
+    }
+    Test-Case 'setup holds its running lock from the first copied file to its final report (#950)' {
+        $copy = Get-GuardedStatement (Get-IssFunction 'procedure CurStepChanged') 'if CurStep = ssInstall'
+        Assert-True ($copy.IndexOf('HoldRunningLock') -ge 0 -and $copy.IndexOf('HoldRunningLock') -lt $copy.IndexOf('WriteUpdateResult(False')) "before the report that is not final: $copy"
+        Assert-True ((Get-IssFunction 'procedure HoldRunningLock') -match 'TFileStream\.Create\(ExpandConstant\(''\{app\}\\update-running\.lock''\), fmCreate or fmShareExclusive\)') 'an exclusive handle, gone when setup ends however it ends'
+        $deinit = Get-IssFunction 'procedure DeinitializeSetup'
+        Assert-True ($deinit.IndexOf('WriteUpdateResult(Ok, Msg)') -lt $deinit.IndexOf('FRunningLock.Free')) "released after the final report: $deinit"
+    }
+    Test-Case 'a restart script that was never extracted does not make a run that took nothing down say stopped (#950)' {
+        # Every way out after "could not be started" is assumed must pass the line that takes it back.
+        $restart = Get-IssFunction 'function RestartCanvasRgb'
+        $from = $restart.IndexOf('Result := 1;')
+        $to = $restart.IndexOf('then Result := 3')
+        Assert-True ($from -gt 0 -and $to -gt $from) "both are there: $restart"
+        Assert-True ($restart.Substring($from, $to - $from) -notmatch '\bExit\b') "no way out in between: $restart"
     }
     Test-Case 'a finished update says so before its tray starts (#950)' {
         $body = Get-IssFunction 'procedure CurStepChanged'

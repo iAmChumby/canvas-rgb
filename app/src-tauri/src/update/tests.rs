@@ -2854,3 +2854,45 @@ fn a_repair_that_never_ran_is_not_reported_as_updated() {
     done.reconcile_pending();
     assert_eq!(done.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
 }
+
+/// The service's resume starts the tray while a repair is still running (#950): the report then
+/// says "did not finish" only because setup has not written its outcome. It is not an answer
+/// until setup, which holds `update-running.lock` open, has ended.
+#[test]
+fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
+    let started = || {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        state::save(
+            &h.dir.path().join("update.json"),
+            &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let report = h.dir.path().join("update-result.json");
+        std::fs::write(&report, r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#).unwrap();
+        // Setup's own handle on the lock.
+        let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+        let ctl = after_update_controller(&h, "0.1.1");
+        ctl.reconcile_pending();
+        assert_eq!(ctl.state().phase, UpdatePhase::Installing, "not settled while setup runs");
+        assert!(ctl.is_following());
+        assert!(ctl.failed_report().is_none(), "and no repair is offered");
+        assert!(ctl.follow_service_install(), "and it looks again");
+        assert!(state::load(&h.dir.path().join("update.json")).pending.is_some());
+        (h, ctl, lock)
+    };
+
+    // The repair finishes.
+    let (h, ctl, lock) = started();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle);
+    assert_eq!(ctl.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
+
+    // Setup is killed: the file is still there, nobody holds it.
+    let (_h, ctl, lock) = started();
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+}

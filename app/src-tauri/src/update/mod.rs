@@ -421,6 +421,22 @@ impl Controller {
     /// `wait_for_service`: a pending update without a report yet, started less than
     /// [`SERVICE_FOLLOW_BOUND`] ago, is kept as Installing. Off when the installer process this tray
     /// started has just ended: then no report really means it ended without finishing.
+    /// True while the setup that writes the report is still running: it holds `update-running.lock`
+    /// beside it open with no sharing, and Windows drops that however setup ends. A report that is
+    /// not ok says nothing until then: setup writes "did not finish" before it copies, and the
+    /// service's resume starts this tray while a repair is still running (#950).
+    fn setup_running(&self) -> bool {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let lock = self.settings.result_path.with_file_name("update-running.lock");
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(lock)
+            .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    }
+
     fn reconcile(&self, wait_for_service: bool) {
         // The moment the installer was started is stored with `pending`, so a result file left by an
         // earlier run is ignored here too, also after the tray restarted.
@@ -436,6 +452,8 @@ impl Controller {
         let unanswered = read_result(&self.settings.result_path).filter(|r| !r.ok && r.version == running);
         let since_ms = self.lock().stored.pending_since_ms;
         let within_bound = self.within_follow_bound(since_ms);
+        // Looked at after the report was read: an ok one written before setup ended stays ok.
+        let running_setup = !result.as_ref().is_some_and(|r| r.ok) && self.setup_running();
         self.change(|i| {
             // A service-driven install may still be running: setup has not written its report yet and
             // this tray was started beside it. That is waiting, not "ended without finishing".
@@ -449,6 +467,10 @@ impl Controller {
                 }
             }
             if let Some(p) = i.stored.pending.as_ref() {
+                if running_setup {
+                    i.phase = UpdatePhase::Installing;
+                    return;
+                }
                 let reported = result.as_ref().is_some_and(|r| r.version == p.version);
                 if wait_for_service && within_bound && !reported && p.version != self.current.to_string() {
                     i.phase = UpdatePhase::Installing;
@@ -499,9 +521,18 @@ impl Controller {
             None => None,
         }
         .filter(|r| r.version == pending);
+        // Setup still runs and has not said ok: look again, whatever the report says so far.
+        if !fresh.as_ref().is_some_and(|r| r.ok) && self.setup_running() {
+            return true;
+        }
         match fresh {
             Some(r) if r.ok => {
-                self.set_phase(UpdatePhase::Installing);
+                // Already running that version (a repair): no restart is coming to settle it.
+                if pending == self.current.to_string() {
+                    self.reconcile_pending();
+                } else {
+                    self.set_phase(UpdatePhase::Installing);
+                }
                 false
             }
             Some(_) => {
@@ -672,6 +703,9 @@ impl Controller {
     /// The version whose setup reported that it did not finish, until a later setup reports
     /// otherwise. A half-copied update can leave the tray already at that version (#950).
     fn failed_report(&self) -> Option<Version> {
+        if self.setup_running() {
+            return None;
+        }
         read_result(&self.settings.result_path).filter(|r| !r.ok).and_then(|r| r.version.parse().ok())
     }
 
