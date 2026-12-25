@@ -236,7 +236,7 @@ or acts as if a step worked without checking that it did.
   program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board color is what recovers the
-<  board (#312), and the color write that follows reports `Io`. One more instance of the same
+  board (#312), and the color write that follows reports `Io`. One more instance of the same
   rule: the X6's pre-write DPI refresh (`refresh_dpi`) mapped every failure to a `Protocol`
   refusal, so a transport failure there never reopened the device; it now maps
   `ReadFailure::Transport` to `Io` and keeps the refusal for refused or malformed replies.
