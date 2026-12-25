@@ -625,6 +625,12 @@ impl UpdateInstaller {
         let me = Arc::clone(self);
         let watched = Arc::clone(&process);
         let watcher_pending = pending.clone();
+        // The staged file's path stays outside the watcher closure: when the watcher
+        // cannot start, the closure (and the `Staged` it holds) is dropped at once,
+        // before setup below has ended, and a suspended setup really maps the staged
+        // exe, so that first delete is refused. The failure path deletes the path
+        // again after the suspended setup has ended.
+        let staged_path = staged.path.clone();
         let work = move || {
             let mut staged = staged;
             let mut tmp = tmp;
@@ -650,6 +656,20 @@ impl UpdateInstaller {
         };
         if let Err(e) = spawned {
             end_setup("the update watcher thread could not start");
+            // The suspended setup maps the staged exe until it has ended, so wait
+            // (bounded) for the end, drop our process handle, and only then delete
+            // the staged file: the dropped closure's delete was refused while the
+            // suspended setup still held the image mapped.
+            let deadline = Instant::now() + self.cfg.setup_wait_limit;
+            loop {
+                match lock(&process).try_wait() {
+                    Ok(Some(_)) => break,
+                    _ if Instant::now() >= deadline => break,
+                    _ => std::thread::sleep(self.cfg.poll),
+                }
+            }
+            drop(process);
+            remove_file_logged(&staged_path, "the staged installer");
             self.remove_marker();
             return Err(Refusal::internal(format!("cannot start the update watcher (setup was ended before it ran): {e}")));
         }

@@ -272,6 +272,62 @@ pub fn write_line_direct_within(limit: std::time::Duration, line: String) -> boo
     write_once_within(limit, move || write_line_direct(&dir, &name, &line))
 }
 
+/// The single line written when a day's cap is reached.
+const CAP_NOTE: &str = "log cap reached for today; further lines are dropped until the next day\n";
+
+/// The day number (UTC) used to decide when a new day's allowance starts. The daily
+/// appender rotates on the UTC date ([`appender_date`]), so this matches its files.
+fn utc_day() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400)
+}
+
+/// Wraps a writer with a per-day byte cap, seeded with what today already holds so a
+/// restart does not hand the day a fresh allowance. A line that would take the day
+/// over the cap is dropped and the cap note written once in its place; output resumes
+/// when the day key changes. The same shape as the service's capped writer
+/// (`canvas-svc`'s logging), seeded here from today's file.
+struct CappedWriter<W: std::io::Write> {
+    inner: W,
+    cap: u64,
+    clock: Box<dyn Fn() -> u64 + Send>,
+    day: u64,
+    written: u64,
+    capped: bool,
+}
+
+impl<W: std::io::Write> CappedWriter<W> {
+    fn new(inner: W, cap: u64, written: u64, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
+        let day = clock();
+        Self { inner, cap, clock, day, written, capped: false }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for CappedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let today = (self.clock)();
+        if today != self.day {
+            self.day = today;
+            self.written = 0;
+            self.capped = false;
+        }
+        if self.capped {
+            return Ok(buf.len());
+        }
+        if self.written + buf.len() as u64 > self.cap {
+            self.capped = true;
+            self.inner.write_all(CAP_NOTE.as_bytes())?;
+            return Ok(buf.len());
+        }
+        self.inner.write_all(buf)?;
+        self.written += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// The non-blocking file writer for `name` in `dir`, and the guard that flushes it.
 fn file_writer(
     dir: &std::path::Path,
@@ -280,17 +336,23 @@ fn file_writer(
     // The appender opens today's file itself, with no reparse check. Open it the same way the
     // direct panic writer does first: a link planted at that name is named and refused, never
     // followed or adopted, and the appender then opens a regular file (#36/#72).
-    open_log_file(&todays_log_file(dir, name))?;
+    let today_file = open_log_file(&todays_log_file(dir, name))?;
+    let written_today = today_file.metadata().map(|m| m.len()).unwrap_or(0);
+    drop(today_file);
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix(name)
         .filename_suffix("log")
-        // Two, not one: at build time the appender prunes down to max - 1 files, so with 1 it
-        // deleted the day's own log on every daemon start.
-        .max_log_files(2)
+        // Seven days, as documented at the top of this module. One more than the kept
+        // days: at build time the appender prunes down to max - 1 files, and today's
+        // file already exists (the reparse check above opened it), so max = KEEP_DAYS
+        // would delete the oldest kept day on every start. With +1 the build keeps
+        // today plus the previous six, and `prune_old_logs` removes anything older.
+        .max_log_files(KEEP_DAYS as usize + 1)
         .build(dir)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(tracing_appender::non_blocking(appender))
+    let capped = CappedWriter::new(appender, MAX_BYTES_PER_DAY, written_today, Box::new(utc_day));
+    Ok(tracing_appender::non_blocking(capped))
 }
 
 /// Starts the file logger. `name` is the file stem, e.g. `canvas-rgbd`. The daemon calls this
@@ -907,6 +969,49 @@ mod tests {
         filetime_set(&old, old_time);
         prune_old_logs(&dir);
         assert!(!old.exists(), "a log older than 7 days is removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_file_writer_keeps_seven_days_of_logs() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-keepdays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let mut names = Vec::new();
+        for days_ago in 1..=6u64 {
+            let name = format!("canvas-rgbd.{}.log", appender_date(now - days_ago * 86_400));
+            std::fs::write(dir.join(&name), b"x").unwrap();
+            names.push(name);
+        }
+        let (mut writer, guard) = file_writer(&dir, "canvas-rgbd").unwrap();
+        use std::io::Write;
+        let _ = writer.write_all(b"today\n");
+        drop(guard);
+        for name in &names {
+            assert!(dir.join(name).exists(), "a log from the kept days was deleted at startup: {name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_at_the_cap_stops_growing() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Today's file already holds a day's allowance.
+        let today = todays_log_file(&dir, "canvas-rgbd");
+        std::fs::write(&today, vec![b'x'; MAX_BYTES_PER_DAY as usize]).unwrap();
+        let before = std::fs::metadata(&today).unwrap().len();
+        let (mut writer, guard) = file_writer(&dir, "canvas-rgbd").unwrap();
+        use std::io::Write;
+        writer.write_all(b"a line past the cap\n").unwrap();
+        writer.flush().unwrap();
+        drop(guard);
+        let after = std::fs::metadata(&today).unwrap().len();
+        let text = std::fs::read_to_string(&today).unwrap();
+        assert!(after <= before + 1024, "the day grew past its cap: {before} -> {after}");
+        assert!(!text.contains("a line past the cap"), "the past-cap line was written");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

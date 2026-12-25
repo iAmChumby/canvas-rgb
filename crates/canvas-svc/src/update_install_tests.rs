@@ -137,12 +137,17 @@ pub(crate) struct SetupState {
     pub on_launch: Mutex<Option<LaunchHook>>,
     /// Runs inside `resume`, i.e. at the moment setup would start running.
     pub on_resume: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// While set, the fake setup process holds the staged exe open (no delete
+    /// sharing), as a really mapped suspended setup does.
+    pub hold_exe: AtomicBool,
 }
 
 struct FakeSetup(Arc<SetupState>);
 
 struct FakeSetupProcess {
     state: Arc<SetupState>,
+    #[allow(dead_code)]
+    held_exe: Option<std::fs::File>,
 }
 
 impl ChildProcess for FakeSetupProcess {
@@ -186,7 +191,15 @@ impl SetupLauncher for FakeSetup {
         assert!(tmp.is_dir(), "the private temp folder exists before setup is created");
         self.0.tmps.lock().unwrap().push(tmp.to_path_buf());
         self.0.launches.lock().unwrap().push((exe.to_path_buf(), raw_args.to_string(), dir.to_path_buf()));
-        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0) }))
+        // Share-read only (no delete sharing): a delete is refused while held,
+        // as it is for a really mapped suspended image (measured: os error 5).
+        let held_exe = if self.0.hold_exe.load(Ordering::SeqCst) {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).ok()
+        } else {
+            None
+        };
+        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0), held_exe }))
     }
 }
 
@@ -1194,6 +1207,24 @@ fn a_marker_that_cannot_be_written_ends_setup_before_it_runs() {
     assert!(message_of(&response).contains("marker"), "{response:?}");
     assert!(r.setup.killed.load(Ordering::SeqCst), "setup was terminated");
     assert!(!r.setup.resumed.load(Ordering::SeqCst), "and never ran");
+    assert!(!r.installer.is_busy());
+}
+
+/// A-293: when the watcher thread cannot start, the suspended setup is ended
+/// first and only then is the staged file deleted. The fake setup holds the
+/// staged exe open with no delete sharing, as a really mapped suspended
+/// setup does, so deleting before the end would be refused and the staged
+/// file would stay behind with the marker already gone.
+#[test]
+fn a_watcher_that_cannot_start_takes_the_staged_file_back_after_ending_setup() {
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    r.setup.hold_exe.store(true, Ordering::SeqCst);
+    let response = r.install(PAYLOAD, SIG_011);
+    assert_eq!(code_of(&response), error_codes::INTERNAL, "{response:?}");
+    assert!(r.setup.killed.load(Ordering::SeqCst));
+    assert!(!r.setup.resumed.load(Ordering::SeqCst), "setup never ran");
+    assert!(r.staged_files().is_empty(), "the staged installer was left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
     assert!(!r.installer.is_busy());
 }
 
