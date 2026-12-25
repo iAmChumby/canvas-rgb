@@ -98,6 +98,33 @@ Test-Case 'a folder directly under a drive passes even when the drive root grant
     $r = Invoke-Guard $d 'Install' 'D:\fresh'
     Assert-True $r.Ok $r.Message
 }
+Test-Case 'a drive root that only lets users add files and folders: an install directly under it still passes, space in the name included' {
+    # Many data drives let every user add files in the root (ADD_FILE 0x2 / ADD_SUBDIRECTORY 0x4)
+    # and nothing more. That grants no right over what is inside the install folder: it cannot
+    # write, delete or rename the folder or its files, so it is not a reason to refuse.
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU (0x2 -bor 0x4)))
+    $d['D:\canvas rgb'] = New-Node $true $BA (Get-ProtectedAces)
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True $r.Ok $r.Message
+    $r = Invoke-Guard $d 'Install' 'D:\fresh rgb'
+    Assert-True $r.Ok $r.Message
+}
+Test-Case 'a drive root that lets users delete what is in it is refused (DELETE_CHILD on the root)' {
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU 0x40))
+    $d['D:\canvas rgb'] = New-Node $true $BA (Get-ProtectedAces)
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True ((-not $r.Ok) -and $r.Message -match "'D:\\', a folder above it") $r.Message
+}
+Test-Case 'a folder pre-created in a writable drive root by its user is refused as foreign-owned, nothing locked' {
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU (0x2 -bor 0x4)))
+    $d['D:\canvas rgb'] = New-Node $true $LUKE @((New-Ace $LUKE $FULL_CTL))
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True ((-not $r.Ok) -and $r.Message -match 'is owned by S-1-5-21-1-2-3-1001') $r.Message
+    Assert-True (-not ($r.Log | Where-Object { $_ -match '^(Create|Lock) ' })) 'nothing was created or locked'
+}
 Test-Case 'the same Modify grant one level up (D:\Apps) is refused, for an existing and for a new folder' {
     $d = New-DefaultDisk
     $d['D:\'] = New-Node $true $BA @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU $MODIFY))
