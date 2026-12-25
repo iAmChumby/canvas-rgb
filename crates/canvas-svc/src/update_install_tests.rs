@@ -137,12 +137,17 @@ pub(crate) struct SetupState {
     pub on_launch: Mutex<Option<LaunchHook>>,
     /// Runs inside `resume`, i.e. at the moment setup would start running.
     pub on_resume: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// While set, the fake setup process holds the staged exe open (no delete
+    /// sharing), as a really mapped suspended setup does.
+    pub hold_exe: AtomicBool,
 }
 
 struct FakeSetup(Arc<SetupState>);
 
 struct FakeSetupProcess {
     state: Arc<SetupState>,
+    #[allow(dead_code)]
+    held_exe: Option<std::fs::File>,
 }
 
 impl ChildProcess for FakeSetupProcess {
@@ -186,7 +191,15 @@ impl SetupLauncher for FakeSetup {
         assert!(tmp.is_dir(), "the private temp folder exists before setup is created");
         self.0.tmps.lock().unwrap().push(tmp.to_path_buf());
         self.0.launches.lock().unwrap().push((exe.to_path_buf(), raw_args.to_string(), dir.to_path_buf()));
-        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0) }))
+        // Share-read only (no delete sharing): a delete is refused while held,
+        // as it is for a really mapped suspended image (measured: os error 5).
+        let held_exe = if self.0.hold_exe.load(Ordering::SeqCst) {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).ok()
+        } else {
+            None
+        };
+        Ok(Box::new(FakeSetupProcess { state: Arc::clone(&self.0), held_exe }))
     }
 }
 
@@ -1204,6 +1217,55 @@ fn a_marker_that_cannot_be_written_ends_setup_before_it_runs() {
     assert!(!r.installer.is_busy());
 }
 
+/// A-293: when the watcher thread cannot start, the suspended setup is ended
+/// first and only then is the staged file deleted. The fake setup holds the
+/// staged exe open with no delete sharing, as a really mapped suspended
+/// setup does, so deleting before the end would be refused and the staged
+/// file would stay behind with the marker already gone.
+#[test]
+fn a_watcher_that_cannot_start_takes_the_staged_file_back_after_ending_setup() {
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    r.setup.hold_exe.store(true, Ordering::SeqCst);
+    let response = r.install(PAYLOAD, SIG_011);
+    assert_eq!(code_of(&response), error_codes::INTERNAL, "{response:?}");
+    assert!(r.setup.killed.load(Ordering::SeqCst));
+    assert!(!r.setup.resumed.load(Ordering::SeqCst), "setup never ran");
+    assert!(r.staged_files().is_empty(), "the staged installer was left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
+    assert!(!r.installer.is_busy());
+    // The wait for the ended setup is bounded short (#941 review), not by the
+    // 30-minute setup_wait_limit: this path must answer the pipe promptly.
+    assert!(
+        SETUP_END_WAIT_LIMIT < Duration::from_secs(60),
+        "the failed-watcher wait must be a few seconds, is {SETUP_END_WAIT_LIMIT:?}"
+    );
+}
+
+/// #941 review: a staged file that cannot be deleted then keeps its marker, so that the next
+/// install deletes it instead of leaving it there for good.
+#[test]
+fn a_staged_file_that_cannot_be_deleted_keeps_its_marker_and_goes_with_the_next_install() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
+    let held = Arc::new(Mutex::new(None));
+    let hold = Arc::clone(&held);
+    *r.setup.on_launch.lock().unwrap() = Some(Box::new(move |exe: &Path| {
+        let mut held = hold.lock().unwrap();
+        if held.is_none() {
+            *held = Some(std::fs::OpenOptions::new().read(true).share_mode(1).open(exe).unwrap());
+        }
+    }));
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().iter().any(|f| f.ends_with(".exe")), "another program holds the staged installer");
+    assert!(r.marker_exists(), "nothing says any more that the staged installer is there");
+    // It lets go: the next install takes both files back.
+    held.lock().unwrap().take().unwrap();
+    *r.setup.on_launch.lock().unwrap() = None;
+    assert_eq!(code_of(&r.install(PAYLOAD, SIG_011)), error_codes::INTERNAL);
+    assert!(r.staged_files().is_empty(), "left on disk: {:?}", r.staged_files());
+    assert!(!r.marker_exists());
+}
+
 #[test]
 fn a_watcher_that_cannot_start_ends_setup_and_refuses_instead_of_reporting_started() {
     let r = rig_with("0.1.0", PUB_TEST, |_| {}, |i| i.with_failing_watcher());
@@ -1931,4 +1993,18 @@ fn a_survivor_noted_by_number_alone_is_dropped_once_settled() {
     let mut unseen = noted.clone();
     drop_settled(&mut unseen, &[10], None);
     assert_eq!(unseen, vec![(11, 0), (12, 0), (13, 7)], "no list, nothing is known to be gone");
+}
+
+/// #941 review: the watcher frees the slot before its retry check, and its guard is dropped later.
+/// That drop must leave a slot alone that another install has taken in between.
+#[test]
+fn a_released_slot_is_not_freed_a_second_time() {
+    let slot = Arc::new(AtomicBool::new(false));
+    let first = BusyGuard::claim(&slot).unwrap();
+    first.release();
+    let second = BusyGuard::claim(&slot).expect("a released slot is free");
+    drop(first);
+    assert!(BusyGuard::claim(&slot).is_none(), "the old guard's drop freed the newer install's slot");
+    drop(second);
+    assert!(BusyGuard::claim(&slot).is_some());
 }

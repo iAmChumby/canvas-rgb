@@ -79,19 +79,48 @@ impl StopReason {
     }
 }
 
-/// Logs that the daemon was asked to stop, and why.
+/// Writes one ending line straight into today's log file, bypassing the daily
+/// cap (#941 review): a full day's log must still take the lines that explain an
+/// ending. The line is passed to the direct writer (at most once, bounded);
+/// only when that write did not happen does `fallback` log it through tracing,
+/// so no ending line is ever written twice.
+fn write_ending_line(line: String, fallback: impl FnOnce()) {
+    if !crate::logging::write_line_direct_within(PANIC_WRITE_LIMIT, line) {
+        fallback();
+    }
+}
+
+/// Logs that the daemon was asked to stop, and why. Written straight into the
+/// log file (see [`write_ending_line`]), with the tracing line as the fallback.
 pub fn log_stop_requested(reason: StopReason) {
-    tracing::info!(reason = reason.as_str(), "the daemon was asked to stop: {}", reason.describe());
+    let line = format!(
+        "{} INFO canvas_daemon::exit_log: the daemon was asked to stop: {} reason={}",
+        crate::storage::export_timestamp(),
+        reason.describe(),
+        reason.as_str()
+    );
+    write_ending_line(line, || {
+        tracing::info!(reason = reason.as_str(), "the daemon was asked to stop: {}", reason.describe());
+    });
 }
 
 /// The closing line: why `main` is about to end the process, and with which code. Code 0 is
-/// INFO; anything else is ERROR so a failed exit stands out.
+/// INFO; anything else is ERROR so a failed exit stands out. Written straight
+/// into the log file (see [`write_ending_line`]), with the tracing line as the
+/// fallback, so the closing line lands even when the day is at its cap.
 pub fn log_exit(reason: &str, code: i32) {
-    if code == 0 {
-        tracing::info!(reason, code, "canvas-rgbd is exiting");
-    } else {
-        tracing::error!(reason, code, "canvas-rgbd is exiting");
-    }
+    let level = if code == 0 { "INFO" } else { "ERROR" };
+    let line = format!(
+        "{} {level} canvas_daemon::exit_log: canvas-rgbd is exiting reason=\"{reason}\" code={code}",
+        crate::storage::export_timestamp()
+    );
+    write_ending_line(line, || {
+        if code == 0 {
+            tracing::info!(reason, code, "canvas-rgbd is exiting");
+        } else {
+            tracing::error!(reason, code, "canvas-rgbd is exiting");
+        }
+    });
 }
 
 /// The closing line for an exit that follows a stop reason: "stopped: <what happened>", with
@@ -104,12 +133,20 @@ pub fn log_stop_exit(reason: StopReason, code: i32) {
 /// returns, so the closing line is written and flushed here, on the window's thread. `logoff` is
 /// the `ENDSESSION_LOGOFF` bit.
 pub fn end_session_exit(logoff: bool) {
-    tracing::info!(
-        reason = StopReason::SessionEnding.as_str(),
-        logoff,
-        "the daemon was asked to stop: {}",
-        StopReason::SessionEnding.describe()
+    let line = format!(
+        "{} INFO canvas_daemon::exit_log: the daemon was asked to stop: {} reason={} logoff={logoff}",
+        crate::storage::export_timestamp(),
+        StopReason::SessionEnding.describe(),
+        StopReason::SessionEnding.as_str()
     );
+    write_ending_line(line, || {
+        tracing::info!(
+            reason = StopReason::SessionEnding.as_str(),
+            logoff,
+            "the daemon was asked to stop: {}",
+            StopReason::SessionEnding.describe()
+        );
+    });
     log_stop_exit(StopReason::SessionEnding, 0);
     crate::logging::close();
 }
@@ -208,7 +245,16 @@ fn install_hook(write_direct: DirectWrite) {
             crate::logging::close_within_limit();
             }
             PanicHandling::OtherThread => {
+            // Written straight into the log file like the fatal one, so a day
+            // at its cap still takes the panic line (#941 review). At most
+            // once: the tracing copy is the fallback only, never a second copy.
+            let line = format!(
+                "{} ERROR canvas_daemon::exit_log: the daemon panicked message=\"{message}\" location={location} thread={thread_name}",
+                crate::storage::export_timestamp()
+            );
+            if !write_direct(line) {
                 tracing::error!(message = %message, location = %location, thread = thread_name, "the daemon panicked");
+            }
             }
         }
         previous(info);
@@ -216,7 +262,7 @@ fn install_hook(write_direct: DirectWrite) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
@@ -229,8 +275,27 @@ mod tests {
     /// The hook and its DIRECT_TARGET are process-wide: only one test at a time may install the
     /// real hook, or one test's target would decide another's verdict.
     static REAL_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    fn real_hook_lock() -> std::sync::MutexGuard<'static, ()> {
-        REAL_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    /// The hook that was there before comes back at the end: hooks left behind would chain, and
+    /// each one writes its own copy of the next test's panic line.
+    pub(crate) fn real_hook_lock() -> RealHook {
+        let lock = REAL_HOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        RealHook { before: Some(std::panic::take_hook()), _lock: lock }
+    }
+
+    type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+    pub(crate) struct RealHook {
+        before: Option<PanicHook>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for RealHook {
+        fn drop(&mut self) {
+            // Changing the hook while this thread unwinds from a failed assertion would abort.
+            if let Some(before) = self.before.take().filter(|_| !std::thread::panicking()) {
+                std::panic::set_hook(before);
+            }
+        }
     }
 
     /// Puts the direct writer's target back when the test ends, even on a failed assertion.
@@ -281,6 +346,7 @@ mod tests {
     /// `cause:timing-test`, #72).
     #[test]
     fn the_panic_hook_leaves_its_line_in_the_file_while_the_queue_is_stuck() {
+        let _serial = real_hook_lock();
         let dir = std::env::temp_dir().join(format!("canvas-rgb-hook-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -369,6 +435,45 @@ mod tests {
         assert!(!text.contains("queued behind the backlog"), "the stuck queue never reached the file: {text}");
     }
 
+    /// #941 review: today's file is already at its cap. The closing line, the
+    /// stop-request line and a panic on another thread still reach the file
+    /// (written straight in, once each); an ordinary line through the capped
+    /// writer does not.
+    #[test]
+    fn ending_lines_reach_todays_file_even_at_the_cap() {
+        let _serial = real_hook_lock();
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-at-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = "canvas-rgbd".to_string();
+        let today = crate::logging::todays_log_file(&dir, &name);
+        let cap = crate::logging::MAX_BYTES_PER_DAY;
+        std::fs::write(&today, vec![b'x'; cap as usize]).unwrap();
+        crate::logging::set_direct_target_for_test(dir.clone(), name.clone());
+        let _restore = RestoreDirectTarget;
+
+        install_panic_hook();
+        // An ordinary line, through the capped writer seeded at the cap.
+        {
+            use std::io::Write;
+            let file = std::fs::OpenOptions::new().append(true).open(&today).unwrap();
+            let mut capped = crate::logging::CappedWriter::new(file, cap, Box::new(|| 0), Box::new(move |_| cap));
+            capped.write_all(b"an ordinary line past the cap\n").unwrap();
+            capped.flush().unwrap();
+        }
+        log_stop_requested(StopReason::Api);
+        log_exit("stopped: the API's quit route was called", 0);
+        let joined = std::thread::spawn(|| panic!("another thread lost its sink at the cap")).join();
+        assert!(joined.is_err(), "the other thread panicked");
+
+        let text = std::fs::read_to_string(&today).unwrap();
+        assert!(!text.contains("an ordinary line past the cap"), "the ordinary line was written past the cap");
+        assert_eq!(text.matches("canvas-rgbd is exiting").count(), 1, "the closing line landed once: …");
+        assert_eq!(text.matches("the daemon was asked to stop").count(), 1, "the stop line landed once: …");
+        assert_eq!(text.matches("another thread lost its sink at the cap").count(), 1, "the panic line landed once: …");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_static_str_panic_is_logged_too() {
         let _serial = real_hook_lock();
@@ -402,6 +507,7 @@ mod tests {
 
     #[test]
     fn the_closing_line_has_the_reason_and_code_and_a_failure_is_an_error() {
+        let _serial = real_hook_lock();
         let (_, text) = capture(|| {
             log_exit("the API port 9430 is taken by pid 4242", 1);
             log_exit("api", 0);
@@ -432,6 +538,7 @@ mod tests {
 
     #[test]
     fn a_session_end_leaves_a_closing_line_with_its_code() {
+        let _serial = real_hook_lock();
         let (_, text) = capture(|| end_session_exit(true));
         assert!(text.contains("WM_ENDSESSION") && text.contains("session-ending"), "{text}");
         let closing = text.lines().find(|l| l.contains("canvas-rgbd is exiting")).expect("a closing line");
@@ -440,12 +547,14 @@ mod tests {
 
     #[test]
     fn the_watchdog_exit_names_the_deadline_and_its_code() {
+        let _serial = real_hook_lock();
         let (_, text) = capture(|| log_stop_exit(StopReason::QuitDeadline, 0));
         assert!(text.contains("quit deadline passed") && text.contains("code=0"), "{text}");
     }
 
     #[test]
     fn a_stop_request_logs_the_reason() {
+        let _serial = real_hook_lock();
         let (_, text) = capture(|| log_stop_requested(StopReason::ConsoleShutdown));
         assert!(text.contains("console-shutdown") && text.contains("CTRL_SHUTDOWN_EVENT"), "{text}");
     }

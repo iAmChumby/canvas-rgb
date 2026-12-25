@@ -134,7 +134,12 @@ pub fn todays_log_file(dir: &std::path::Path, name: &str) -> std::path::PathBuf 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    dir.join(format!("{name}.{}.log", appender_date(now)))
+    log_file_of(dir, name, now)
+}
+
+/// The daily file of the moment `unix_secs`.
+fn log_file_of(dir: &std::path::Path, name: &str, unix_secs: u64) -> std::path::PathBuf {
+    dir.join(format!("{name}.{}.log", appender_date(unix_secs)))
 }
 
 /// Opens the log file `path` for appending, creating it when absent, WITHOUT following a reparse
@@ -272,6 +277,78 @@ pub fn write_line_direct_within(limit: std::time::Duration, line: String) -> boo
     write_once_within(limit, move || write_line_direct(&dir, &name, &line))
 }
 
+/// The single line written when a day's cap is reached.
+const CAP_NOTE: &str = "log cap reached for today; further lines are dropped until the next day\n";
+
+/// The day number (UTC) used to decide when a new day's allowance starts. The daily
+/// appender rotates on the UTC date ([`appender_date`]), so this matches its files.
+fn utc_day() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400)
+}
+
+/// Wraps a writer with a per-day byte cap. Each day starts with what its file already holds, so
+/// neither a restart nor a clock that was set back in between hands a day a fresh allowance. A line that would take the day
+/// over the cap is dropped and the cap note written once in its place; output resumes
+/// when the day key moves forward. A clock set back does not hand out a new
+/// allowance: the day key only ever moves forward. The same shape as the service's
+/// capped writer (`canvas-svc`'s logging), counted here from the day's file.
+pub(crate) struct CappedWriter<W: std::io::Write> {
+    inner: W,
+    cap: u64,
+    clock: Box<dyn Fn() -> u64 + Send>,
+    /// The bytes a day's file already holds.
+    held: Box<dyn Fn(u64) -> u64 + Send>,
+    day: u64,
+    written: u64,
+    capped: bool,
+}
+
+impl<W: std::io::Write> CappedWriter<W> {
+    pub(crate) fn new(
+        inner: W,
+        cap: u64,
+        clock: Box<dyn Fn() -> u64 + Send>,
+        held: Box<dyn Fn(u64) -> u64 + Send>,
+    ) -> Self {
+        let day = clock();
+        let mut writer = Self { inner, cap, clock, held, day, written: 0, capped: false };
+        writer.start_day(day);
+        writer
+    }
+
+    /// A day whose file is at the cap is capped from the start: the note was written by
+    /// whoever reached the cap first, so it is not written again (#941 review).
+    fn start_day(&mut self, day: u64) {
+        self.day = day;
+        self.written = (self.held)(day);
+        self.capped = self.written >= self.cap;
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for CappedWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let today = (self.clock)();
+        if today > self.day {
+            self.start_day(today);
+        }
+        if self.capped {
+            return Ok(buf.len());
+        }
+        if self.written + buf.len() as u64 > self.cap {
+            self.capped = true;
+            self.inner.write_all(CAP_NOTE.as_bytes())?;
+            return Ok(buf.len());
+        }
+        self.inner.write_all(buf)?;
+        self.written += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// The non-blocking file writer for `name` in `dir`, and the guard that flushes it.
 fn file_writer(
     dir: &std::path::Path,
@@ -280,17 +357,25 @@ fn file_writer(
     // The appender opens today's file itself, with no reparse check. Open it the same way the
     // direct panic writer does first: a link planted at that name is named and refused, never
     // followed or adopted, and the appender then opens a regular file (#36/#72).
-    open_log_file(&todays_log_file(dir, name))?;
+    drop(open_log_file(&todays_log_file(dir, name))?);
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix(name)
         .filename_suffix("log")
-        // Two, not one: at build time the appender prunes down to max - 1 files, so with 1 it
-        // deleted the day's own log on every daemon start.
-        .max_log_files(2)
+        // Seven days, as documented at the top of this module. One more than the kept
+        // days: at build time the appender prunes down to max - 1 files, and today's
+        // file already exists (the reparse check above opened it), so max = KEEP_DAYS
+        // would delete the oldest kept day on every start. With +1 the build keeps
+        // today plus the previous six, and `prune_old_logs` removes anything older.
+        .max_log_files(KEEP_DAYS as usize + 1)
         .build(dir)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(tracing_appender::non_blocking(appender))
+    let (folder, stem) = (dir.to_path_buf(), name.to_string());
+    let held = move |day: u64| {
+        std::fs::metadata(log_file_of(&folder, &stem, day * 86_400)).map_or(0, |m| m.len())
+    };
+    let capped = CappedWriter::new(appender, MAX_BYTES_PER_DAY, Box::new(utc_day), Box::new(held));
+    Ok(tracing_appender::non_blocking(capped))
 }
 
 /// Starts the file logger. `name` is the file stem, e.g. `canvas-rgbd`. The daemon calls this
@@ -908,6 +993,117 @@ mod tests {
         prune_old_logs(&dir);
         assert!(!old.exists(), "a log older than 7 days is removed");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_file_writer_keeps_seven_days_of_logs() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-keepdays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let mut names = Vec::new();
+        for days_ago in 1..=6u64 {
+            let name = format!("canvas-rgbd.{}.log", appender_date(now - days_ago * 86_400));
+            std::fs::write(dir.join(&name), b"x").unwrap();
+            names.push(name);
+        }
+        let (mut writer, guard) = file_writer(&dir, "canvas-rgbd").unwrap();
+        use std::io::Write;
+        let _ = writer.write_all(b"today\n");
+        drop(guard);
+        for name in &names {
+            assert!(dir.join(name).exists(), "a log from the kept days was deleted at startup: {name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_at_the_cap_stops_growing() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Today's file already holds a day's allowance.
+        let today = todays_log_file(&dir, "canvas-rgbd");
+        std::fs::write(&today, vec![b'x'; MAX_BYTES_PER_DAY as usize]).unwrap();
+        let before = std::fs::metadata(&today).unwrap().len();
+        let (mut writer, guard) = file_writer(&dir, "canvas-rgbd").unwrap();
+        use std::io::Write;
+        writer.write_all(b"a line past the cap\n").unwrap();
+        writer.flush().unwrap();
+        drop(guard);
+        let after = std::fs::metadata(&today).unwrap().len();
+        let text = std::fs::read_to_string(&today).unwrap();
+        assert!(after <= before + 1024, "the day grew past its cap: {before} -> {after}");
+        assert!(!text.contains("a line past the cap"), "the past-cap line was written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_hand_out_a_new_allowance() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let day = std::sync::Arc::new(AtomicU64::new(10));
+        let clock_day = std::sync::Arc::clone(&day);
+        let mut writer = CappedWriter::new(
+            Vec::new(),
+            10,
+            Box::new(move || clock_day.load(Ordering::SeqCst)),
+            Box::new(|_| 0),
+        );
+        writer.write_all(b"12345").unwrap();
+        // The clock goes back a day: no fresh allowance, and no second note.
+        day.store(9, Ordering::SeqCst);
+        writer.write_all(b"123456").unwrap();
+        writer.write_all(b"123456").unwrap();
+        assert_eq!(
+            String::from_utf8(writer.inner.clone()).unwrap(),
+            format!("12345{CAP_NOTE}"),
+            "a clock set back reset the day's allowance"
+        );
+        // A day moving forward does start a new allowance.
+        day.store(11, Ordering::SeqCst);
+        writer.write_all(b"ok\n").unwrap();
+        assert_eq!(
+            String::from_utf8(writer.inner).unwrap(),
+            format!("12345{CAP_NOTE}ok\n")
+        );
+    }
+
+    /// #941 review: the day a clock comes back to may have a full file already, and a start around
+    /// midnight must count the file of the day it writes to.
+    #[test]
+    fn a_new_day_counts_what_its_file_already_holds() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let day = std::sync::Arc::new(AtomicU64::new(9));
+        let clock_day = std::sync::Arc::clone(&day);
+        let held = |day: u64| match day {
+            10 => 10,
+            11 => 7,
+            _ => 0,
+        };
+        let mut writer = CappedWriter::new(
+            Vec::new(),
+            10,
+            Box::new(move || clock_day.load(Ordering::SeqCst)),
+            Box::new(held),
+        );
+        writer.write_all(b"nine").unwrap();
+        day.store(10, Ordering::SeqCst);
+        writer.write_all(b"full").unwrap();
+        day.store(11, Ordering::SeqCst);
+        writer.write_all(b"abc").unwrap();
+        writer.write_all(b"d").unwrap();
+        assert_eq!(String::from_utf8(writer.inner).unwrap(), format!("nineabc{CAP_NOTE}"));
+    }
+
+    #[test]
+    fn a_file_already_at_the_cap_gets_no_second_cap_note() {
+        use std::io::Write;
+        let mut writer = CappedWriter::new(Vec::new(), 10, Box::new(|| 10), Box::new(|_| 10));
+        writer.write_all(b"past the cap\n").unwrap();
+        writer.write_all(b"still past\n").unwrap();
+        assert!(writer.inner.is_empty(), "a second cap note was written: {:?}", String::from_utf8_lossy(&writer.inner));
     }
 
     #[test]
