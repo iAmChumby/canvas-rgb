@@ -311,8 +311,8 @@ pub fn reconcile_saved_extra(
         }
     }
     for (key, value) in extra.iter_mut() {
-        if let Some(kept) = saved.get(key) {
-            *value = kept.clone();
+        if saved.contains_key(key) {
+            *value = saved[key].clone();
         }
     }
     Ok(())
