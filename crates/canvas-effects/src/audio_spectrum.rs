@@ -144,7 +144,7 @@ impl Effect for AudioSpectrum {
             let level = self.levels[b];
             // The bars share the whole width; with more bands than columns, neighbours share one.
             let x0 = b * n / bands;
-            let x1 = ((b + 1) * n / bands).max(x0 + 1);
+            let x1 = ((b + 1) * n / bands).max(x0 + 1).min(n);
             let color = mix(self.low, self.high, b as f32 / (bands.max(1) - 1).max(1) as f32);
             let h = (level * canvas.height as f32).round() as u32;
             for x in x0..x1 {

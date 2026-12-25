@@ -2807,9 +2807,9 @@ mod tests {
 
     /// A spectrum with a run of loud bands at a given magnitude.
     ///
-    /// Bands 8 to 24 of 32 are loud. On the scene's 80 pixel canvas a band is two pixels
-    /// wide, so the loud run covers the render pixels 16 to 50: the LEDs at 25, 35 and 45
-    /// of an 8-LED strip stand under it.
+    /// Bands 8 to 24 of 32 are loud. On the scene's 80 pixel canvas a band is two or three
+    /// pixels wide, so the loud run covers the render pixels 20 to 62: the LEDs at 25, 35, 45
+    /// and 55 of an 8-LED strip stand under it.
     struct LoudBands {
         magnitude: f32,
     }
