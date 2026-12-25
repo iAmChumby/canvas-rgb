@@ -9,7 +9,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
-use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{SafeStartAnswer, SafeStartMode, SafeStartPut};
 use canvas_proto::pipe::PipeRequest;
 use std::convert::Infallible;
@@ -21,7 +21,7 @@ use crate::state::App;
 /// How long the socket gets to send a finished body before the restart is asked for.
 const FLUSH_GRACE: Duration = Duration::from_millis(200);
 
-pub async fn put_safe_start(State(app): State<Arc<App>>, Json(body): Json<SafeStartPut>) -> impl IntoResponse {
+pub async fn put_safe_start(State(app): State<Arc<App>>, ObjectJson(body): ObjectJson<SafeStartPut>) -> impl IntoResponse {
     let mode = body.mode;
     let request = match mode {
         SafeStartMode::Safe => PipeRequest::EnterSafeStart,

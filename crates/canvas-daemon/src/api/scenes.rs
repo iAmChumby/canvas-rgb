@@ -9,6 +9,7 @@
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     FlashRequest, GroupBrightnessPut, GroupMove, GroupMoved, NewGroup, SceneActivePut, SceneCreate,
     SceneDryRun, ScenePut, ScenesResponse, ScenesWrite,
@@ -300,7 +301,7 @@ fn asked_groups(scenes: &[Scene], asked: &[NewGroup]) -> Vec<Group> {
 /// was, byte for byte, except that a dry run saves nothing.
 pub async fn create_scene(
     State(app): State<Arc<App>>,
-    Json(request): Json<SceneCreate>,
+    ObjectJson(request): ObjectJson<SceneCreate>,
 ) -> ApiResult<SceneAnswer> {
     let SceneCreate { name, copy_of, groups: asked, dry_run } = request;
     let name = name.trim().to_string();
@@ -383,7 +384,7 @@ pub async fn create_scene(
 pub async fn put_scene(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(put): Json<ScenePut>,
+    ObjectJson(put): ObjectJson<ScenePut>,
 ) -> Result<SceneAnswer, SceneFailure> {
     let ScenePut { scene, expected_rev, dry_run } = put;
     let lock = app.scene.lock().await;
@@ -455,7 +456,7 @@ async fn tell_engine(app: &Arc<App>, lock: &SceneLock, old: &Scene, new: &Scene)
 pub async fn move_group(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(request): Json<GroupMove>,
+    ObjectJson(request): ObjectJson<GroupMove>,
 ) -> Result<Json<GroupMoved>, SceneFailure> {
     crate::unit::on_its_own("moving the group", async move {
         let lock = app.scene.lock().await;
@@ -521,8 +522,14 @@ pub async fn move_group(
 /// same order as now, with no scenes, is a 200 with no write.
 pub async fn put_scenes(
     State(app): State<Arc<App>>,
-    Json(write): Json<ScenesWrite>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<ScenesResponse>, SceneFailure> {
+    // Read as a value so an unknown field is refused by name in the API's own shape
+    // (#913 A-256), not axum's plain text; an array body is refused here too, so the
+    // all-default `ScenesWrite` can never read `[]` as an empty write.
+    crate::api::strict_object_keys(&body, "scenes write", &["scenes", "order", "expected_order"])?;
+    let write: ScenesWrite = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the scenes write does not parse: {e}")))?;
     crate::unit::on_its_own("saving the scenes", async move {
         let lock = app.scene.lock().await;
         let (current, ids): (Vec<Scene>, Vec<String>) = {
@@ -694,7 +701,7 @@ pub async fn delete_scene(
 /// may have is refused, before the lights change.
 pub async fn put_active(
     State(app): State<Arc<App>>,
-    Json(request): Json<SceneActivePut>,
+    ObjectJson(request): ObjectJson<SceneActivePut>,
 ) -> ApiResult<Json<ScenesResponse>> {
     crate::unit::on_its_own("setting the active scene", async move {
         let lock = app.scene.lock().await;
@@ -747,7 +754,7 @@ fn group_index(scene: &Scene, group: &str) -> ApiResult<usize> {
 pub async fn patch_group_props(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(patch): Json<Props>,
+    ObjectJson(patch): ObjectJson<Props>,
 ) -> ApiResult<Json<Scene>> {
     crate::api::effects::check_props_caps(&patch)?;
     crate::unit::on_its_own("saving the group's values", async move {
@@ -791,7 +798,7 @@ pub async fn patch_group_props(
 pub async fn put_group_brightness(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(request): Json<GroupBrightnessPut>,
+    ObjectJson(request): ObjectJson<GroupBrightnessPut>,
 ) -> ApiResult<Json<Scene>> {
     if request.brightness > GROUP_BRIGHTNESS_MAX {
         return Err(ApiFailure::validation(format!("brightness is 0 to {GROUP_BRIGHTNESS_MAX}")));
@@ -901,7 +908,7 @@ pub async fn commit_activation(
 /// LED black, under the same watchdog. `stop: true` ends it.
 pub async fn flash_lights(
     State(app): State<Arc<App>>,
-    Json(request): Json<FlashRequest>,
+    ObjectJson(request): ObjectJson<FlashRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     crate::transient::touch(&app);
     if request.stop {

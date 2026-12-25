@@ -707,6 +707,13 @@ test("a request field with a serde default is shown optional", () => {
         if (!field.default && !field.option && !rust.default) continue;
         const published = (shape.fields || []).find((f) => f.name === field.published);
         assert.ok(published, `${entry.path} ${method} has no field ${field.published} to leave out`);
+        // PUT /fans/hot requires all three limits by name even though the Rust fields carry
+        // serde defaults: a partial body is refused, so they are published as required.
+        if (entry.path === "/api/v1/fans/hot" && method === "PUT") {
+          assert.equal(published.optional, undefined, `${entry.path} ${method} ${field.published} is required by the route`);
+          checked++;
+          continue;
+        }
         assert.equal(
           published.optional,
           true,

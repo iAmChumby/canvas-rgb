@@ -199,6 +199,66 @@ pub fn router(app: Arc<App>) -> Router {
     .with_state(app)
 }
 
+/// A JSON request body that must be an object (#913 A-084/A-256), in place of
+/// `Json<T>` on the body routes: `Json<Value>`'s own rejections (a missing content
+/// type, broken JSON) pass through unchanged, a non-object body is refused with
+/// 422, and the value is then read as `T`, answering 422 with serde's own reason
+/// (which names an unknown field) when it does not fit. One rule for every body
+/// route, with no route list to keep.
+pub struct ObjectJson<T>(pub T);
+
+impl<T, S> axum::extract::FromRequest<S> for ObjectJson<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = axum::response::Response;
+
+    async fn from_request(
+        req: axum::extract::Request,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        use axum::response::IntoResponse as _;
+        let axum::Json(value) =
+            <axum::Json<serde_json::Value> as axum::extract::FromRequest<S>>::from_request(
+                req, state,
+            )
+            .await
+            .map_err(|rejection| rejection.into_response())?;
+        if !value.is_object() {
+            return Err(ApiFailure::validation("the body must be a JSON object").into_response());
+        }
+        serde_json::from_value(value)
+            .map(ObjectJson)
+            .map_err(|e| {
+                ApiFailure::validation(format!("the request body does not parse: {e}")).into_response()
+            })
+    }
+}
+
+/// Refuses a body that is not an object, or names its first field outside `allowed`
+/// (#913 A-256). For the routes whose body type is also a saved file type: the type
+/// itself stays lenient for files, and the route carries the strictness.
+pub fn strict_object_keys(
+    body: &serde_json::Value,
+    what: &str,
+    allowed: &[&str],
+) -> ApiResult<()> {
+    let serde_json::Value::Object(map) = body else {
+        return Err(ApiFailure::validation(format!(
+            "the {what} body must be a JSON object"
+        )));
+    };
+    for key in map.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// An API error with its HTTP status.
 #[derive(Debug)]
 pub struct ApiFailure {
