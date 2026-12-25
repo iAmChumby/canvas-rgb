@@ -28,7 +28,7 @@ const read = (file) => fs.readFileSync(path.join(root, file), "utf8").replace(/\
 
 /** The test files (and check scripts) each path filter's jobs run, by filter name. */
 const TESTS = {
-  editor: [/^app\/web\/(src|scripts)\/.*\.test\.(tsx?|mjs)$/, /^tools\/(nav|rail|bar)-check\.mjs$/],
+  editor: [/^app\/web\/(src|scripts)\/.*\.test\.(tsx?|mjs)$/, /^tools\/(nav|rail|bar|font|overflow)-check\.mjs$/],
   rust: [/^(crates|app\/src-tauri|tools\/poison-compare)\/.*\.rs$/, /^tools\/tests\/SkillDoc\.Tests\.ps1$/],
   "rust-release": [/^crates\/canvas-html\/tests\/effects\.rs$/, /^crates\/canvas-daemon\/tests\/tile_quality\.rs$/],
   installer: [/^installer\/tests\/.*\.ps1$/],
@@ -47,6 +47,13 @@ const ALSO_READS = [
   ["installer", "installer/tests/Detect.Tests.ps1", "crates/canvas-svc/src/pawnio*.rs"],
   ["versions", "tools/set-version.ps1", "{Cargo.toml,crates/*/Cargo.toml,tools/poison-compare/Cargo.toml}"],
   ["site", "site/scripts/gen-agent-docs.mjs", "crates/canvas-daemon/src/api/mod.rs"],
+  // Inputs to the editor job's "Generate third-party notices" step (.github/workflows/ci.yml).
+  ["editor", ".github/workflows/ci.yml", "about.toml"],
+  ["editor", ".github/workflows/ci.yml", "about.hbs"],
+  ["editor", ".github/workflows/ci.yml", "tools/fix-rust-notice-holders.mjs"],
+  ["editor", ".github/workflows/ci.yml", "tools/generate-credits.mjs"],
+  ["editor", "tools/fix-rust-notice-holders.mjs", "tools/rust-copyright.json"],
+  ["editor", "tools/generate-credits.mjs", "docs/thanks.md"],
 ];
 
 /** Paths the scan finds that a filter leaves out on purpose: [filter, path, why]. */
