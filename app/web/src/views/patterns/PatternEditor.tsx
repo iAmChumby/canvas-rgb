@@ -447,6 +447,38 @@ export function PatternEditor({
   // The LED-order keys are locked while a restore puts the light back or a save settles it: a
   // press then could land after the write that was meant to be the last.
   const orderLocked = saving || order.restoring;
+
+  // Ctrl+Z and Ctrl+Shift+Z (and Ctrl+Y) are the undo and redo of every change in this editor,
+  // as on the Scenes page: a key in a text field is the field's own, and the leave prompt and a
+  // locked LED order keep the keys, like the Undo and Redo buttons (#916).
+  const undoKey = editor.undo;
+  const redoKey = editor.redo;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (orderLocked || leaving) return;
+      const where = event.target as HTMLElement | null;
+      if (where && (where.tagName === "INPUT" || where.tagName === "TEXTAREA" || where.isContentEditable)) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        edited();
+        if (event.shiftKey) redoKey();
+        else undoKey();
+        return;
+      }
+      if (key === "y") {
+        event.preventDefault();
+        edited();
+        redoKey();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoKey, redoKey, edited, leaving, orderLocked]);
+
   const failure = saveProblem ?? shapeProblem ?? order.problem ?? problem;
   const line = daemonNote ?? (note && note.length > 0 ? note : null);
 

@@ -157,6 +157,25 @@ describe("the pattern editor", () => {
     expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0, 1, 2]);
   });
 
+  it("Ctrl+Z undoes and Ctrl+Shift+Z redoes a stroke from the keyboard (#916)", async () => {
+    const { canvas, dots } = show();
+    await settle();
+
+    fireEvent.pointerDown(canvas, at(dots[0]!));
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0]);
+
+    // The keyboard is the way the colour drag is undone: one Ctrl+Z takes back the whole stroke.
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([]);
+
+    fireEvent.keyDown(window, { key: "Z", ctrlKey: true, shiftKey: true });
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0]);
+  });
+
   it("at most one draft PUT per animation frame while painting", async () => {
     const { canvas, dots } = show();
     await settle();
