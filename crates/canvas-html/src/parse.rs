@@ -293,8 +293,12 @@ impl TextScanner for IndexedScanner {
 }
 
 /// The tag name of a raw tag body (without the angle brackets), if it is an opening tag.
+/// A closing tag (`</title>`) has no opening-tag name (#940): treating it as one lets a
+/// stray close tag swallow the real tag that follows it.
 fn tag_name(raw: &str) -> Option<&str> {
-    let raw = raw.trim_start_matches('/');
+    if raw.starts_with('/') {
+        return None;
+    }
     let name: String = raw
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ':')

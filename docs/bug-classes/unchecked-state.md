@@ -74,7 +74,13 @@ or acts as if a step worked without checking that it did.
 - **Sibling search:** every area (`crates/*`, the tray, the editor, the installer). Fixed in PR #23:
   the tray's silent menu, tooltip and icon updates, the daemon's quit that said `quitting` without
   reaching the main task, and the dropped saves after a reported success. Fixed after: #24 (the
-  uninstaller skipped an unreadable SignalRGB restore record and still said it finished). Left on
+  uninstaller skipped an unreadable SignalRGB restore record and still said it finished), and #951
+  (`setup.ps1` claimed SignalRGB was installed without checking detection state,
+  `Find-SignalRgbAutostart` matched non-`.lnk` Startup files that uninstall refuses, `setup-user.ps1`
+  removed or moved entries even when `Write-RestoreFile -KeepExisting` kept an earlier record (a second
+  install now adds to that record before it turns anything off), `-PurgeConfig` deleted the only copy
+  of a start-up item uninstall had just refused to put back, and it left both `%LOCALAPPDATA%` folders
+  behind). Left on
   purpose: `composite.rs` `ensure_royuan` (the keyboard is optional), `state.rs` `try_send` (a full
   queue drops a refresh hint), and best-effort UI calls that claim nothing afterwards.
 - **How to check a new notice or log line:** name the field or the measurement behind it. If there
@@ -358,6 +364,22 @@ or acts as if a step worked without checking that it did.
   `a_parse_error_is_copied_aside_and_crash_loop_protection_returns_638` and
   `a_corrupt_state_file_is_copied_aside_and_the_tray_carries_on_638`; red on the old swallow,
   green after. **The rule:** a read error is never "no file".
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909) (A-210): the tray's JSON state
+  files were read with `read_to_string`, so a file holding non-text bytes failed with
+  `InvalidData` and took the could-not-be-read branch of #638 forever: the defaults were used
+  every run, saves refused every run, and no choice stuck until the file was deleted by hand.
+  The same read also sent a file saved with a leading byte-order mark to the damaged-file path
+  instead of reading it. Fixed: every tray JSON file (`prefs.json`, `update.json`,
+  `window.json`) goes through `state_file::load_json`, which reads bytes first: missing is the
+  defaults, unreadable (locked, no permission) blocks saves for the run and keeps its bytes,
+  non-text or unparsable is copied aside as `<name>.corrupt` with the defaults used and saves
+  allowed again, and a leading byte-order mark is stripped before parsing. Test:
+  `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
+  (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
+  contents, each followed by a save; red on the old `read_to_string`, green after. The setup
+  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
+  reading a text file means reading its bytes and decoding them yourself, so bad text is the
+  damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
   stored any device id in `peripherals.json` with no cap on the id's length or on the number of
   entries (`PeripheralsFile::set`, `crates/canvas-daemon/src/peripherals.rs`). A script holding

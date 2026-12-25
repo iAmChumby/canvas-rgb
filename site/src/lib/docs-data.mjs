@@ -92,6 +92,7 @@ export const routeBySlug = new Map(routeEntries.map((entry) => [entry.slug, entr
 
 export const areaGroups = AREA_ORDER.map((area) => ({
   area,
+  slug: slugify(area),
   key: areaKeyFor(area).label,
   routes: routeEntries.filter((entry) => entry.area === area),
 })).filter((group) => group.routes.length > 0);

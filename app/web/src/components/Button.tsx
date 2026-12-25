@@ -335,6 +335,7 @@ export function FileButton({
   busy,
   label,
   variant,
+  ref,
 }: {
   accept: string;
   icon?: ReactNode;
@@ -346,6 +347,7 @@ export function FileButton({
   label?: string;
   /** The look of the key: a primary one where it is the empty state's only action. */
   variant?: Variant;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const change = (e: ChangeEvent<HTMLInputElement>) => {
@@ -356,6 +358,7 @@ export function FileButton({
   return (
     <>
       <Button
+        ref={ref}
         icon={icon}
         disabled={disabled}
         busy={busy}
