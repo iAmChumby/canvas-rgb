@@ -65,7 +65,7 @@ describe("the onboarding's Rescan", () => {
     expect(row).toBeTruthy();
     // The service's own words once, then the next step written for this failure.
     expect(row.textContent?.match(/OpenRGB did not answer in time/g)).toHaveLength(1);
-    expect(row.textContent).toMatch(/Close canvas-rgb and open it again so it can start, then press Rescan/);
+    expect(row.textContent).toMatch(/Quit canvas-rgb from its tray icon, open it again, then press Rescan/);
     expect(screen.queryByText("Still no lights.")).toBeNull();
     expect(getSnap().devices).toEqual([]);
     expect(getSnap().devicesTotal).toBe(0);

@@ -38,6 +38,10 @@ fn main() {
             } else if onboard::has_onboard_arg(&args) {
                 tray::open_onboarding(app);
             } else {
+                // Opening the app again reaches the running tray here: the same open the
+                // process start is, so it arms the start-after-quit ask too (#949). The
+                // `--after-update` branch above never does.
+                tray::person_opened(app);
                 editor::open(app, None);
             }
         }))

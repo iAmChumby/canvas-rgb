@@ -5,7 +5,7 @@
 //! is not replaced under the user's pointer by a timer.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -24,7 +24,7 @@ use crate::{api, close, commands, editor, log, onboard, update};
 pub const TRAY_ID: &str = "main";
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
-const TOOLTIP_OFFLINE: &str = "Lighting stopped: canvas-rgb's light engine isn't running";
+const TOOLTIP_OFFLINE: &str = "Lighting stopped: canvas-rgb's background service isn't running";
 const TOOLTIP_FAN_SERVICE_DOWN: &str = "Fan control is unavailable: fans are on BIOS";
 const TOOLTIP_SIGNALRGB: &str = "SignalRGB is running";
 
@@ -157,6 +157,43 @@ struct AutoOpens {
 pub struct TrayState {
     last: Mutex<Option<Snapshot>>,
     auto: Mutex<AutoOpens>,
+    start_ask: Mutex<StartAsk>,
+}
+
+/// How long after an open the poll keeps asking the service to start the daemon (#949): a
+/// quick reopen can meet a daemon still exiting, whose pipe refuses the ask, so one refusal
+/// must not be the end of it.
+const ASK_WINDOW: Duration = Duration::from_secs(60);
+
+/// Whether the poll may ask the background service to start the daemon, and until when (#949).
+/// The ask belongs to an *open* of the app — this process starting, or a second launch reaching
+/// the running tray — never to a daemon that stops later: a Quit the person chose while the app
+/// was already open stays ended. A poll the daemon answers, or a service that accepts the ask,
+/// ends it; a refusal leaves it armed for the next poll until the window passes.
+#[derive(Default)]
+struct StartAsk {
+    until: Option<Instant>,
+}
+
+impl StartAsk {
+    /// The person opened the app: ask on the coming polls, for one window.
+    fn opened(&mut self, now: Instant) {
+        self.until = Some(now + ASK_WINDOW);
+    }
+
+    /// The daemon answered a poll: it is up, and this open needs no ask.
+    fn daemon_answered(&mut self) {
+        self.until = None;
+    }
+
+    /// The service accepted the ask and is starting the daemon.
+    fn accepted(&mut self) {
+        self.until = None;
+    }
+
+    fn should_ask(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
 }
 
 /// Creates the tray icon. The daemon need not be running: the tray starts offline and
@@ -184,20 +221,33 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Starts the background poll. Call once, after `build`. With `may_ask_service`, a first
-/// poll the daemon does not answer asks the background service to start it (#949): the
-/// person opened the app, so they want it running — a Quit stays ended until this ask.
-/// The installer's `--after-update` relaunch passes `false`: an update must not undo a
-/// Quit the person chose before updating.
+/// Starts the background poll. Call once, after `build`. This process starting is an open,
+/// unless the installer's `--after-update` relaunch (`may_ask_service` false — an update must
+/// not undo a Quit the person chose before updating): an open whose polls the daemon does not
+/// answer asks the background service to start it, and keeps asking within the open's window
+/// until the service accepts or the daemon answers (#949). A daemon that stops later — a Quit
+/// while the app was already open — is never restarted by the poll: only a new open arms the ask.
 pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
+    if may_ask_service {
+        person_opened(&app);
+    }
     std::thread::spawn(move || {
         let mut daemon_answered = false;
-        let mut asked = false;
         loop {
             let answered = refresh(&app);
-            if !answered && may_ask_service && !asked {
-                asked = true;
-                ask_service_to_start_daemon();
+            let ask_now = {
+                let state = app.state::<TrayState>();
+                let mut ask = state.start_ask.lock().unwrap_or_else(|p| p.into_inner());
+                if answered {
+                    ask.daemon_answered();
+                    false
+                } else {
+                    ask.should_ask(Instant::now())
+                }
+            };
+            if ask_now && ask_service_to_start_daemon() {
+                let state = app.state::<TrayState>();
+                state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).accepted();
             }
             daemon_answered |= answered;
             // The automatic update check starts after the first successful poll, then runs when due.
@@ -209,28 +259,43 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
     });
 }
 
+/// The person opened the app while this tray was already running — a second launch, reaching
+/// the running tray through the single-instance callback (#949). That open arms the same ask a
+/// fresh process start arms, so opening the app starts the daemon after a Quit.
+pub fn person_opened<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).opened(Instant::now());
+    }
+}
+
 /// Asks the background service, over its pipe, to start the daemon again (#949). The tray
 /// has no async runtime of its own, so the blocking pipe exchange runs on a worker thread
 /// and this waits for it with a bound: a service that never answers must not freeze the
 /// poll. What happened is written to the tray log; the next polls show the daemon coming
-/// up, or stay offline with the light engine named in the tooltip.
-fn ask_service_to_start_daemon() {
+/// up, or stay offline with the background service named in the tooltip. Returns whether
+/// the service accepted and is starting the daemon: anything else (a refusal while the old
+/// daemon is still exiting, no answer) leaves the ask armed for the next poll.
+fn ask_service_to_start_daemon() -> bool {
     let (tx, rx) = std::sync::mpsc::channel::<Result<PipeResponse, String>>();
     std::thread::spawn(move || {
         let _ = tx.send(ask_over_pipe());
     });
     match rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(PipeResponse::Ok)) => {
-            log::append("start after quit: the background service is starting the light engine");
+            log::append("start after quit: the background service is starting the daemon");
+            true
         }
         Ok(Ok(other)) => {
-            log::append(&format!("start after quit: the background service did not start the light engine: {other:?}"));
+            log::append(&format!("start after quit: the background service did not start the daemon: {other:?}"));
+            false
         }
         Ok(Err(e)) => {
             log::append(&format!("start after quit: could not ask the background service: {e}"));
+            false
         }
         Err(_) => {
             log::append("start after quit: the background service did not answer in time");
+            false
         }
     }
 }
@@ -238,7 +303,6 @@ fn ask_service_to_start_daemon() {
 /// One synchronous pipe conversation: `Hello` first, then the ask, as the service
 /// requires. The service pipe is byte-mode, so plain file IO speaks it.
 fn ask_over_pipe() -> Result<PipeResponse, String> {
-    use std::io::{Read, Write};
     let mut pipe = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -573,7 +637,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
     // The row keeps its verb only while it can act. With the background service gone it says
     // why it is disabled, in the row itself.
     let (power_id, power_text) = if !snap.daemon {
-        ("power:paused", "Lighting not available — light engine isn't running")
+        ("power:paused", "Lighting not available — background service isn't running")
     } else if snap.running {
         ("power:paused", "Pause lights")
     } else {
@@ -629,7 +693,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
 fn effects_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<Submenu<R>> {
     // A disabled submenu cannot be opened, so its reason has to be in its own title, never in a
     // child the person cannot reach.
-    let title = if snap.daemon { "Effects" } else { "Effects (light engine isn't running)" };
+    let title = if snap.daemon { "Effects" } else { "Effects (background service isn't running)" };
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
     if snap.daemon {
         match &snap.favorites {
@@ -665,7 +729,7 @@ fn fans_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Resul
     // Same rule as the Effects submenu: the reason belongs in the title of a submenu that cannot
     // be opened. "Fan control" is the name the editor uses for the fan service.
     let title = if !snap.daemon {
-        "Fan profile (light engine isn't running)"
+        "Fan profile (background service isn't running)"
     } else if snap.fans.is_none() {
         "Fan profile (fan control is unavailable)"
     } else {
@@ -1026,18 +1090,36 @@ mod tests {
         assert!(save < exit, "the place is saved before the exit");
     }
 
-    /// #949: the poll asks once, only when the daemon did not answer and the run may ask
-    /// (never after an update), so a Quit stays ended through wakes and restarts.
+    /// #949: the ask belongs to an open. A clock is passed in, so the window is arithmetic,
+    /// never a sleep.
     #[test]
-    fn the_poll_asks_once_when_the_daemon_is_down_and_the_run_may_ask() {
-        let source = include_str!("tray.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap();
-        let start_at = production.find("pub fn start<").expect("start");
-        let start_fn = &production[start_at..production.find("pub fn stay_quiet").expect("stay_quiet")];
-        let refresh = start_fn.find("let answered = refresh(&app);").expect("the poll refreshes first");
-        let ask = start_fn.find("ask_service_to_start_daemon();").expect("the poll asks");
-        assert!(refresh < ask, "the ask comes after a poll the daemon did not answer");
-        assert!(start_fn.contains("!answered && may_ask_service && !asked"), "the ask is gated: unanswered, allowed, once");
+    fn the_start_ask_belongs_to_an_open_and_stops_when_answered_or_accepted() {
+        let t0 = Instant::now();
+        let mut ask = StartAsk::default();
+        // No open (the `--after-update` relaunch never arms one): never asks.
+        assert!(!ask.should_ask(t0), "after-update: no open, no ask");
+        // Open with the daemon down: ask on the coming polls.
+        ask.opened(t0);
+        assert!(ask.should_ask(t0), "the open asks");
+        // A refusal changes nothing: the next poll asks again.
+        assert!(ask.should_ask(t0 + Duration::from_secs(5)), "refused: still asking");
+        // The window passes: stop.
+        assert!(!ask.should_ask(t0 + ASK_WINDOW), "the window has passed");
+        assert!(!ask.should_ask(t0 + ASK_WINDOW + Duration::from_secs(5)));
+        // Accepted: stop at once, inside the window.
+        ask.opened(t0);
+        ask.accepted();
+        assert!(!ask.should_ask(t0 + Duration::from_secs(5)), "accepted: stops");
+        // Daemon answered once and then goes away: never asks again for that open, so a Quit
+        // while the app is open stays ended.
+        ask.opened(t0);
+        ask.daemon_answered();
+        assert!(!ask.should_ask(t0 + Duration::from_secs(5)), "answered once: a later stop is not asked about");
+        // A second open arms it again.
+        ask.opened(t0 + Duration::from_secs(10));
+        assert!(ask.should_ask(t0 + Duration::from_secs(10)), "second open: asks again");
+        assert!(ask.should_ask(t0 + Duration::from_secs(10) + ASK_WINDOW - Duration::from_secs(1)));
+        assert!(!ask.should_ask(t0 + Duration::from_secs(10) + ASK_WINDOW));
     }
 
     #[test]
@@ -1057,16 +1139,16 @@ mod tests {
         assert_eq!(tooltip(&offline), TOOLTIP_OFFLINE);
         assert_eq!(
             menu_item_text(&offline, "power:paused").as_deref(),
-            Some("Lighting not available — light engine isn't running")
+            Some("Lighting not available — background service isn't running")
         );
 
         let app = tauri::test::mock_app();
         let effects = effects_submenu(app.handle(), &offline).unwrap();
-        assert_eq!(effects.text().unwrap(), "Effects (light engine isn't running)");
+        assert_eq!(effects.text().unwrap(), "Effects (background service isn't running)");
         assert!(effects.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
 
         let fans = fans_submenu(app.handle(), &offline).unwrap();
-        assert_eq!(fans.text().unwrap(), "Fan profile (light engine isn't running)");
+        assert_eq!(fans.text().unwrap(), "Fan profile (background service isn't running)");
         assert!(fans.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
     }
 
