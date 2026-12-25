@@ -103,9 +103,11 @@ export function Select({
   // blanks the value, and nothing flashes.
   const skeleton = useLoadDelay(loading);
 
-  const chosen = Math.max(0, flat.findIndex((o) => o.value === value));
+  // -1 when the held value is not among the options (#920 A-072): nothing shows as chosen,
+  // and the caller's value is kept until a row is picked on purpose.
+  const chosen = flat.findIndex((o) => o.value === value);
 
-  const show = (at = chosen) => {
+  const show = (at = chosen >= 0 ? chosen : 0) => {
     if (disabled || loading) return;
     setActive(at);
     setOpen(true);
@@ -214,11 +216,11 @@ export function Select({
         type="button"
         role="combobox"
         className="select-trigger"
-        aria-label={nameIncludesValue ? `${label}: ${flat[chosen]?.label ?? ""}` : label}
+        aria-label={nameIncludesValue && chosen >= 0 ? `${label}: ${flat[chosen]!.label}` : label}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={`${id}-list`}
-        aria-activedescendant={open ? `${id}-${active}` : undefined}
+        aria-activedescendant={open && flat.length > 0 ? `${id}-${Math.min(active, flat.length - 1)}` : undefined}
         disabled={disabled || loading}
         aria-busy={loading || undefined}
         onClick={() => (open ? setOpen(false) : show())}

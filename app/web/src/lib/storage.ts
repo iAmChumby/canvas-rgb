@@ -16,3 +16,7 @@ export function removeLocal(key: string): void {
 export function storeSession(key: string, value: string): void {
   if (!previewActive()) window.sessionStorage.setItem(key, value);
 }
+
+export function removeSession(key: string): void {
+  if (!previewActive()) window.sessionStorage.removeItem(key);
+}

@@ -40,7 +40,7 @@ export function moveLight(draft: Scene, lightId: string, intoGroupId: string | n
  */
 export function takeLightOut(draft: Scene, groupId: string, lightId: string): string[] {
   const group = draft.groups.find((g) => g.id === groupId);
-  if (!group) return [];
+  if (!group || !group.members.includes(lightId)) return [];
   if (group.members.length <= 1) {
     draft.groups = draft.groups.filter((g) => g.id !== groupId);
     return [group.name];

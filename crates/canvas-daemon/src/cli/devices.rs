@@ -211,6 +211,13 @@ pub fn devices_white_balance_set(
     blue: f32,
     json: bool,
 ) -> Result<Output, CliError> {
+    for (channel, gain) in [("red", red), ("green", green), ("blue", blue)] {
+        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
+            return Err(CliError::Other(format!(
+                "--{channel} must be a number from 0 to 1, got {gain}"
+            )));
+        }
+    }
     let balance = canvas_proto::color::WhiteBalance { red, green, blue };
     let body = serde_json::to_string(&balance).map_err(|e| CliError::Other(e.to_string()))?;
     let path =
