@@ -24,6 +24,11 @@ canvas-rgb has parts that run with more rights than an ordinary app:
   name, so it runs as the default account, LocalSystem (`installer/lib.ps1`, `Get-ServiceCreateArgs`).
   The service talks to the daemon through the named pipe `\\.\pipe\canvas-rgb-svc`
   (`crates/canvas-proto/src/pipe.rs`).
+- **The service runs OpenRGB as SYSTEM too.** OpenRGB needs those rights to reach memory and
+  motherboard lighting. It listens on 127.0.0.1:6742 and has no password or sign-in, so any program or
+  account on this PC can change the lights and OpenRGB's own saved settings through it. Other computers
+  cannot reach it. canvas-rgb accepts this; a way to do more than that through OpenRGB is worth a
+  report.
 - **Fan control uses a driver.** Fan control needs the PawnIO driver, which the installer does not
   ship. See [README.md](README.md).
 - **A local API listens on 127.0.0.1:9430.** Every route except the status needs an API token. The token is in the user's `%APPDATA%\canvas-rgb` folder, in a file named
