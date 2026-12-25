@@ -1982,15 +1982,14 @@ async fn a_stack_with_an_html_layer_is_refused_when_another_scene_plays_it() {
 /// command line, which sends no epoch, is not turned away by it.
 #[tokio::test]
 async fn a_failed_build_that_a_beat_joined_does_not_lock_the_command_line_out() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let building = Arc::new(AtomicBool::new(false));
+    let building = Arc::new(tokio::sync::Notify::new());
     let (release, released) = std::sync::mpsc::channel::<()>();
     let released = std::sync::Mutex::new(released);
     let inner = fake_builder_with_panic(None);
     let started = building.clone();
     let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id, source| {
         if source.contains("broken") {
-            started.store(true, Ordering::SeqCst);
+            started.notify_one();
             let _ = released.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
             return Err("the effect does not load".into());
         }
@@ -2009,9 +2008,7 @@ async fn a_failed_build_that_a_beat_joined_does_not_lock_the_command_line_out() 
     let first = tokio::spawn(async move {
         send_on(&router, "PUT", routes::EFFECT_DRAFT, Some(first_body)).await
     });
-    while !building.load(Ordering::SeqCst) {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    building.notified().await;
     let (status, joined) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(beat(2))).await;
     assert_eq!(status, StatusCode::OK, "{joined}");
     release.send(()).unwrap();

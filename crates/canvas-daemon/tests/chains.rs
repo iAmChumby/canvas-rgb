@@ -304,6 +304,17 @@ async fn build_rig(home: PathBuf, store: Store, server: FakeOpenRgbServer) -> Ri
     Rig { router: api::router(app.clone()), app, engine, server, reply_timeout, home, stop, supervisor }
 }
 
+/// Waits until the start-up replay is over. Its flag flips before it runs, so the step lock it
+/// holds is waited for as well: records a test writes earlier would be replayed by it.
+async fn start_up_replay_done(rig: &Rig) {
+    let replayed = &rig.app.leftovers_replayed;
+    assert!(
+        wait_until(Duration::from_secs(30), || replayed.load(std::sync::atomic::Ordering::SeqCst)).await,
+        "the start-up replay never ran"
+    );
+    drop(rig.app.chain_setup.lock().await);
+}
+
 /// Waits for `check` to become true, or the deadline passes. Returns whether it became true.
 async fn wait_until(within: Duration, mut check: impl FnMut() -> bool) -> bool {
     let end = tokio::time::Instant::now() + within;
@@ -2104,14 +2115,7 @@ async fn a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_work
     };
     let rig = rig("reload-fails", fake(final_leds).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
 
     // The commit: a snapshot of the earlier files, then the commit's files on disk and in memory.
     let old_lights_bytes = serde_json::to_vec_pretty(&old_lights).unwrap();
@@ -2256,14 +2260,7 @@ async fn a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recover
     let device = DeviceId(BOARD.into());
     let rig = rig("mark-fails", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let old_lights = rig_lights();
     let old_scenes = rig_scenes(&old_lights.lights);
     let old_zones = ZonesFile {
@@ -2923,14 +2920,7 @@ async fn a_zone_patch_on_a_header_being_set_up_is_a_409() {
 async fn a_start_puts_an_earlier_header_back_first() {
     let rig = rig("start-pending-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     // A restore of header 1 failed and left its record.
     let pending = RestoreRecord { device_id: DeviceId(BOARD.into()), zone_index: 1, leds: SECOND_EARLIER };
     canvas_daemon::chain_records::write_restore(&rig.home, &pending).expect("the restore record");
@@ -2982,14 +2972,7 @@ async fn a_start_puts_an_earlier_header_back_first() {
 async fn a_start_over_a_too_big_chain_record_names_the_file_and_what_helps() {
     let rig = rig("too-big-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_INTENT_FILE);
     let file = std::fs::File::create(&path).expect("the record is created");
     file.set_len(canvas_daemon::paths::MAX_CONFIG_BYTES + 1)
@@ -3017,14 +3000,7 @@ async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
     use std::os::windows::fs::OpenOptionsExt;
     let rig = rig("held-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_RESTORE_FILE);
     let record = RestoreRecord {
         device_id: DeviceId(BOARD.into()),
@@ -3058,14 +3034,7 @@ async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
 async fn a_start_over_a_permission_denied_chain_record_says_how_to_allow_it() {
     let rig = rig("permission-record", fake(EARLIER).await, true).await;
     assert!(connected(&rig).await, "the daemon never applied a device list");
-    assert!(
-        wait_until(Duration::from_secs(30), || rig
-            .app
-            .leftovers_replayed
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .await,
-        "the start-up replay never ran"
-    );
+    start_up_replay_done(&rig).await;
     let path = rig.home.join(CHAIN_INTENT_FILE);
     // A folder where the record should be makes opening it fail with access denied.
     std::fs::create_dir(&path).expect("a folder takes the record's place");
