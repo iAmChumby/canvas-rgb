@@ -1076,6 +1076,20 @@ pub async fn import_effect(
             .map_err(|e| ApiFailure::internal(format!("the rescan task stopped: {e}")))?;
     }
 
+    // A stack on the lights that uses this effect takes the new file.
+    let followed = follow_stacks(&app).await?;
+    if !followed.is_empty() {
+        let scene_lock = app.scene.lock().await;
+        let _gate = app.draft.gate().lock().await;
+        // It now reads the screen or the audio and did not: the engine is told that only when a
+        // scene goes on.
+        if followed.iter().any(|stack| stack.needs_grew) && !app.scene.is_taken_over() {
+            crate::scenes::apply_with(&app, &scene_lock, false).await;
+        } else {
+            crate::scenes::refresh_needs(&app).await;
+        }
+    }
+
     let favorite = {
         let store = app.store.read().await;
         store.effects.favorites.iter().any(|f| f == &id)
@@ -1205,6 +1219,10 @@ pub async fn delete_effect(
             .map_err(|e| ApiFailure::internal(format!("the rescan task stopped: {e}")))?;
     }
     tracing::info!(effect = %id, "a user effect was deleted");
+    // A stack on the lights that used it is drawn again without it; its other layers run on.
+    if !follow_stacks(&app).await?.is_empty() {
+        crate::scenes::refresh_needs(&app).await;
+    }
 
     // Its starting values and its favourite go with it, and its presets unless the owner chose to
     // keep them: left behind they would come back, unseen, the day the same file is imported again.
@@ -1266,6 +1284,19 @@ pub async fn delete_effect(
     }
 
     Ok(Json(DeleteEffectResponse { ok: true, id, presets_removed, draft_ended }))
+}
+
+/// Has the running stacks take a changed effect file (#945), and says what they now are.
+async fn follow_stacks(app: &Arc<App>) -> ApiResult<Vec<crate::stacks::Followed>> {
+    let build = Arc::clone(app);
+    let followed = tokio::task::spawn_blocking(move || build.stacks.follow_effects(&build.user_effects))
+        .await
+        .map_err(|e| ApiFailure::internal(format!("the stack update task stopped: {e}")))?;
+    for stack in followed.iter().filter(|stack| !stack.needs_grew) {
+        app.stack_preview.followed(&stack.live, &stack.structure);
+        app.draft.followed(&stack.live, &stack.structure);
+    }
+    Ok(followed)
 }
 
 /// The largest request body the import route accepts, in bytes.

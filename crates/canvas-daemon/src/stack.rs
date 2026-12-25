@@ -786,8 +786,9 @@ pub fn schema_for(stack: &Stack, resolve: &dyn Fn(&str) -> Option<PropertySchema
             resolve(&layer.effect)
         };
         // A mask's effect reads its own inputs too (#256): a screen or audio effect used as a
-        // mask needs the capture the same way a layer does.
-        if let Some(mask) = &layer.mask {
+        // mask needs the capture the same way a layer does. The mask of a skipped layer never
+        // runs, so it needs nothing.
+        if let Some(mask) = layer.mask.as_ref().filter(|_| schema.is_some()) {
             if let Some(mask_schema) = resolve(&mask.effect) {
                 needs.screen |= mask_schema.needs.screen;
                 needs.audio |= mask_schema.needs.audio;
@@ -982,6 +983,86 @@ struct Layer {
     mask: Option<MaskLayer>,
     /// Why the layer's mask is not applied: its effect did not build. The layer draws unmasked.
     mask_error: Option<String>,
+    /// The mask the file asks for, kept so it can be built when the layer's effect comes back.
+    mask_spec: Option<LiveMask>,
+    mask_effect: Option<String>,
+    /// The props the layer was last started with: a replaced effect starts with the same.
+    props: Props,
+}
+
+/// One part of a running layer to replace because its effect file changed (#945).
+pub(crate) enum Change {
+    /// The layer's own effect: `None` when there is none to run any more.
+    Effect(usize, Option<Box<dyn Effect>>),
+    /// The layer's mask: the built effect, or why there is none (`Ok(None)`: none wanted).
+    Mask(usize, Result<Option<Box<dyn Effect>>, String>),
+}
+
+/// What [`crate::stacks::Stacks`] holds of a running stack, so a change to an effect file reaches
+/// it (#945). The changes are built off the render thread and taken at the next frame, so the
+/// layers that did not change keep running.
+pub(crate) struct Follow {
+    /// The stack this instance was built from: the file's, or the draft's or preview's.
+    pub(crate) stack: Stack,
+    /// The live map the instance reads: what tells one running stack from another.
+    pub(crate) live: LiveStack,
+    /// What the engine was told the stack needs when it installed it.
+    pub(crate) needs: InputNeeds,
+    /// What each layer and its mask are built from now (`None`: nothing).
+    pub(crate) built: Mutex<Vec<LayerSources>>,
+    changes: Mutex<Vec<Change>>,
+}
+
+/// The source a layer's effect and its mask's are built from: `None` is no effect, `""` a
+/// built-in one, and an HTML effect's source hash otherwise.
+pub(crate) type LayerSources = (Option<String>, Option<String>);
+
+impl Follow {
+    pub(crate) fn hand(&self, change: Change) {
+        self.changes.lock().unwrap_or_else(|p| p.into_inner()).push(change);
+    }
+}
+
+/// How a strip reads a layer's effect. A layer that did not build paints nothing and answers the
+/// cell. One that panics while it is asked is faulted: its picture is black, it is not run again
+/// and the rest of the stack runs, the engine's contract for the same call (#407).
+fn read_of(stack: &str, layer: &mut Layer) -> StripRead {
+    let Some(effect) = layer.built.as_ref() else { return StripRead::Cell };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| effect.strip_read())) {
+        Ok(read) => read,
+        Err(payload) => {
+            let reason = panic_text(&payload);
+            layer.hold = Hold::Faulted;
+            layer.panic_logged = true;
+            layer.strip_read_faulted = true;
+            layer.canvas.fill([0.0, 0.0, 0.0]);
+            tracing::error!(
+                stack = %stack,
+                layer = %layer.id,
+                effect = %layer.effect,
+                reason = %reason,
+                "a layer's effect panicked while it was asked how a strip reads it; it is faulted, its picture is black and the rest of the stack runs"
+            );
+            StripRead::Cell
+        }
+    }
+}
+
+/// True when a painting layer reads a strip differently from `stack_read`, the one read the
+/// engine was told: the case that needs the per-LED path (#427). `values` are the layers', in order.
+fn reads_differ<'a>(
+    layers: &[Layer],
+    reads: &[StripRead],
+    stack_read: StripRead,
+    values: impl Iterator<Item = &'a LiveLayer>,
+) -> bool {
+    layers.iter().zip(reads).zip(values).any(|((layer, read), values)| {
+        values.visible
+            && values.opacity > 0
+            && layer.built.is_some()
+            && !layer.strip_read_faulted
+            && *read != stack_read
+    })
 }
 
 /// One built mask: another effect, run every frame over the layer's own area, whose picture
@@ -1100,6 +1181,8 @@ pub struct StackEffect {
     led_cache_valid: bool,
     /// True once the per-LED read panicked: it logs once and the strip falls back to sampling.
     led_panicked: bool,
+    /// Where a changed effect file's replacement arrives (#945). `None` for a tile.
+    follow: Option<Arc<Follow>>,
 }
 
 impl StackEffect {
@@ -1136,7 +1219,8 @@ impl StackEffect {
                         }
                     }
                 };
-                let (mask, mask_error) = match &layer.mask {
+                // A layer that paints nothing runs no mask and asks for no capture (#945).
+                let (mask, mask_error) = match layer.mask.as_ref().filter(|_| built.is_some()) {
                     None => (None, None),
                     Some(spec) => {
                         let values = LiveMask::from_mask(spec);
@@ -1195,6 +1279,9 @@ impl StackEffect {
                     strip_read_faulted: false,
                     mask,
                     mask_error,
+                    mask_spec: layer.mask.as_ref().map(LiveMask::from_mask),
+                    mask_effect: layer.mask.as_ref().map(|mask| mask.effect.clone()),
+                    props: Props::new(),
                 }
             })
             .collect();
@@ -1204,34 +1291,7 @@ impl StackEffect {
         // answers it, and the cell otherwise.
         let mut layer_reads: Vec<StripRead> = Vec::with_capacity(layers.len());
         for layer in layers.iter_mut() {
-            let Some(effect) = layer.built.as_ref() else {
-                // A layer that did not build paints nothing: it does not answer anything.
-                layer_reads.push(StripRead::Cell);
-                continue;
-            };
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| effect.strip_read())) {
-                Ok(read) => layer_reads.push(read),
-                Err(payload) => {
-                    // The engine's contract for the same call (`canvas-core`'s engine): an effect
-                    // that panics while it is asked how a strip reads it is installed as failed,
-                    // with the text of the panic, and is not called again until it is replaced
-                    // (#407). The layer is faulted here: its picture is black, it is not run
-                    // again, and the rest of the stack runs.
-                    let reason = panic_text(&payload);
-                    layer.hold = Hold::Faulted;
-                    layer.panic_logged = true;
-                    layer.strip_read_faulted = true;
-                    layer.canvas.fill([0.0, 0.0, 0.0]);
-                    tracing::error!(
-                        stack = %stack.id,
-                        layer = %layer.id,
-                        effect = %layer.effect,
-                        reason = %reason,
-                        "a layer's effect panicked while it was asked how a strip reads it; it is faulted, its picture is black and the rest of the stack runs"
-                    );
-                    layer_reads.push(StripRead::Cell);
-                }
-            }
+            layer_reads.push(read_of(&stack.id, layer));
         }
         // The stack answers the column when every layer that paints answers it (#407): the
         // picture the compositor draws is then the picture the engine reads over the full
@@ -1239,8 +1299,6 @@ impl StackEffect {
         // that did not build paints nothing, so it does not hold the answer back.
         let mut painting = 0usize;
         let mut every_painting_layer_answers_the_column = true;
-        let mut any_column = false;
-        let mut any_cell = false;
         for (layer, read) in layers.iter().zip(layer_reads.iter()) {
             let paints = layer.values.visible
                 && layer.values.opacity > 0
@@ -1252,9 +1310,6 @@ impl StackEffect {
             painting += 1;
             if *read != StripRead::Column {
                 every_painting_layer_answers_the_column = false;
-                any_cell = true;
-            } else {
-                any_column = true;
             }
         }
         let read = if painting > 0 && every_painting_layer_answers_the_column {
@@ -1263,7 +1318,7 @@ impl StackEffect {
             StripRead::Cell
         };
         // A mixed stack is the one case that needs the per-LED path (#427).
-        let mixed_reads = any_column && any_cell;
+        let mixed_reads = reads_differ(&layers, &layer_reads, read, layers.iter().map(|layer| &layer.values));
         Self {
             stack_id: stack.id.clone(),
             layers,
@@ -1290,7 +1345,76 @@ impl StackEffect {
             frame_panicked: false,
             init_panicked: false,
             read,
+            follow: None,
         }
+    }
+
+    /// Makes this instance follow its layers' effect files. `built` is what the sources were just
+    /// before the layers were built.
+    pub(crate) fn follow(&mut self, stack: &Stack, built: Vec<LayerSources>) -> Arc<Follow> {
+        let follow = Arc::new(Follow {
+            stack: stack.clone(),
+            live: Arc::clone(&self.live),
+            needs: std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.schema().needs))
+                .unwrap_or_default(),
+            built: Mutex::new(built),
+            changes: Mutex::new(Vec::new()),
+        });
+        self.follow = Some(Arc::clone(&follow));
+        follow
+    }
+
+    /// Takes the effects that replaced changed ones. A layer that did not change is not touched.
+    fn take_changes(&mut self) {
+        let Some(follow) = self.follow.as_ref() else { return };
+        let changes = std::mem::take(&mut *follow.changes.lock().unwrap_or_else(|p| p.into_inner()));
+        if changes.is_empty() {
+            return;
+        }
+        let (width, height) = self.frame_size;
+        for change in changes {
+            match change {
+                Change::Effect(index, built) => {
+                    let Some(layer) = self.layers.get_mut(index) else { continue };
+                    layer.built = built;
+                    layer.hold = Hold::Running;
+                    layer.last_ms = None;
+                    layer.panic_logged = false;
+                    layer.strip_read_faulted = false;
+                    layer.canvas = Canvas::new(width.max(1), height.max(1));
+                    self.layer_reads[index] = read_of(&self.stack_id, layer);
+                    self.start_layer(index);
+                }
+                Change::Mask(index, built) => {
+                    let Some(layer) = self.layers.get_mut(index) else { continue };
+                    layer.mask = None;
+                    layer.mask_error = None;
+                    match (built, layer.mask_spec.clone(), layer.mask_effect.clone()) {
+                        (Ok(Some(built)), Some(values), Some(effect)) => {
+                            layer.mask = Some(MaskLayer {
+                                effect,
+                                built,
+                                canvas: Canvas::new(width.max(1), height.max(1)),
+                                applied: values.clone(),
+                                values,
+                                hold: Hold::Running,
+                                last_ms: None,
+                                panic_logged: false,
+                                fault: None,
+                            });
+                            self.start_mask(index);
+                        }
+                        (Err(error), ..) => layer.mask_error = Some(error),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.led_cache_valid = false;
+        // The areas are resolved again, which gives a new mask its live values.
+        self.live_version = u64::MAX;
+        self.resolve_areas();
+        self.report_statuses();
     }
 
     /// [`StackEffect::new`] from a tile builder, which carries a layer's load budget question as
@@ -1482,23 +1606,33 @@ impl StackEffect {
         drop(live);
         drop(areas);
         self.resolved = resolved;
+        // The engine keeps the read it was told at install, so a strip takes the per-LED path as
+        // soon as a layer shown since then reads differently (#945).
+        let values = self.resolved.iter().map(|entry| &entry.values);
+        self.mixed_reads = reads_differ(&self.layers, &self.layer_reads, self.read, values);
         // A mask's own values are live too (#256): a slider drag or a mask property change
         // re-initialises the mask effect and rebuilds nothing. The lock is dropped first.
+        let mut faulted = false;
         for (index, mask) in masks.into_iter().enumerate() {
             if let Some(mask) = mask {
-                self.apply_live_mask(index, mask);
+                faulted |= self.apply_live_mask(index, mask);
             }
+        }
+        if faulted {
+            self.report_statuses();
         }
     }
 
     /// Gives one layer's mask effect the live values it does not already hold. A panic in the
     /// mask's `init` faults the mask, and the layer draws unmasked.
-    fn apply_live_mask(&mut self, index: usize, values: LiveMask) {
-        let Some(layer) = self.layers.get_mut(index) else { return };
-        let Some(mask) = layer.mask.as_mut() else { return };
+    /// True when this call faulted the mask.
+    fn apply_live_mask(&mut self, index: usize, values: LiveMask) -> bool {
+        let Some(layer) = self.layers.get_mut(index) else { return false };
+        let Some(mask) = layer.mask.as_mut() else { return false };
         if mask.applied == values {
-            return;
+            return false;
         }
+        let was_faulted = mask.fault.is_some();
         mask.values = values.clone();
         if mask.applied.props != values.props && mask.fault.is_none() {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1518,6 +1652,7 @@ impl StackEffect {
             }
         }
         mask.applied = values;
+        !was_faulted && mask.fault.is_some()
     }
 
     /// Runs one layer's `update` when its hold lets it. `None` when it did not run.
@@ -1854,6 +1989,7 @@ impl Effect for StackEffect {
 impl StackEffect {
     /// The body of [`Effect::init`], run inside its guard.
     fn start(&mut self, props: &Props) {
+        self.take_changes();
         self.seed = tile_seed(props);
         // A render-scale change rebuilds a layer's canvas; the areas know the scale.
         let scale = self.area_scale();
@@ -1864,58 +2000,72 @@ impl StackEffect {
         self.clear_faults();
         let seed = self.seed.clone();
         for layer in &mut self.layers {
-            let Some(effect) = layer.built.as_mut() else { continue };
-            let layer_props = layer_props(props, &layer.id, seed.as_ref());
-            // A panic in one layer's start is a faulted layer, not a dead render thread
-            // (D95.3.6): the rest of the stack starts and runs.
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                effect.init(&layer_props);
-            }));
-            if let Err(payload) = outcome {
-                // A tile's HTML layer unwinds with a `TileFailure` by design, and the tile
-                // render catches it to refuse the tile; that one belongs to the caller.
-                if payload.downcast_ref::<crate::thumbnail::TileFailure>().is_some() {
-                    std::panic::resume_unwind(payload);
-                }
-                layer.hold = Hold::Faulted;
-                layer.panic_logged = true;
-                // A half-started effect can leave anything behind; a faulted layer composites
-                // nothing visible, so its canvas goes.
-                layer.canvas.fill([0.0, 0.0, 0.0]);
-                tracing::error!(
-                    stack = %self.stack_id,
-                    layer = %layer.id,
-                    effect = %layer.effect,
-                    "a layer's effect panicked while it started; it is faulted, its picture is black and the rest of the stack runs"
-                );
-            }
-            // The mask starts after its layer (#256). A panic in the mask's start faults the
-            // mask, not the layer: the layer draws unmasked and the rest of the stack runs.
-            if let Some(mask) = layer.mask.as_mut() {
-                let mask_props = mask.values.props.clone();
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    mask.built.init(&mask_props);
-                }));
-                if let Err(payload) = outcome {
-                    if payload.downcast_ref::<crate::thumbnail::TileFailure>().is_some() {
-                        std::panic::resume_unwind(payload);
-                    }
-                    let reason = panic_text(&payload);
-                    mask.panic_logged = true;
-                    mask.fault = Some(reason.clone());
-                    mask.canvas.fill([0.0, 0.0, 0.0]);
-                    tracing::error!(
-                        stack = %self.stack_id,
-                        layer = %layer.id,
-                        mask = %mask.effect,
-                        reason = %reason,
-                        "a layer's mask panicked while it started; the layer draws unmasked"
-                    );
-                }
-            }
+            layer.props = layer_props(props, &layer.id, seed.as_ref());
+        }
+        for index in 0..self.layers.len() {
+            self.start_layer(index);
+            self.start_mask(index);
         }
         self.resolve_areas();
         self.report_statuses();
+    }
+
+    /// Starts one layer's effect with the props it holds.
+    fn start_layer(&mut self, index: usize) {
+        let Some(layer) = self.layers.get_mut(index) else { return };
+        let Some(effect) = layer.built.as_mut() else { return };
+        // A panic in one layer's start is a faulted layer, not a dead render thread
+        // (D95.3.6): the rest of the stack starts and runs.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            effect.init(&layer.props);
+        }));
+        if let Err(payload) = outcome {
+            // A tile's HTML layer unwinds with a `TileFailure` by design, and the tile
+            // render catches it to refuse the tile; that one belongs to the caller.
+            if payload.downcast_ref::<crate::thumbnail::TileFailure>().is_some() {
+                std::panic::resume_unwind(payload);
+            }
+            layer.hold = Hold::Faulted;
+            layer.panic_logged = true;
+            // A half-started effect can leave anything behind; a faulted layer composites
+            // nothing visible, so its canvas goes.
+            layer.canvas.fill([0.0, 0.0, 0.0]);
+            tracing::error!(
+                stack = %self.stack_id,
+                layer = %layer.id,
+                effect = %layer.effect,
+                "a layer's effect panicked while it started; it is faulted, its picture is black and the rest of the stack runs"
+            );
+        }
+    }
+
+    /// Starts one layer's mask.
+    fn start_mask(&mut self, index: usize) {
+        let Some(layer) = self.layers.get_mut(index) else { return };
+        // The mask starts after its layer (#256). A panic in the mask's start faults the
+        // mask, not the layer: the layer draws unmasked and the rest of the stack runs.
+        if let Some(mask) = layer.mask.as_mut() {
+            let mask_props = mask.values.props.clone();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                mask.built.init(&mask_props);
+            }));
+            if let Err(payload) = outcome {
+                if payload.downcast_ref::<crate::thumbnail::TileFailure>().is_some() {
+                    std::panic::resume_unwind(payload);
+                }
+                let reason = panic_text(&payload);
+                mask.panic_logged = true;
+                mask.fault = Some(reason.clone());
+                mask.canvas.fill([0.0, 0.0, 0.0]);
+                tracing::error!(
+                    stack = %self.stack_id,
+                    layer = %layer.id,
+                    mask = %mask.effect,
+                    reason = %reason,
+                    "a layer's mask panicked while it started; the layer draws unmasked"
+                );
+            }
+        }
     }
 
     /// Paints every painting layer once per frame into reused per-layer buffers (#427 fix pass 2).
@@ -2065,6 +2215,7 @@ impl StackEffect {
         // repaint the per-layer buffers the remaining strip lights sample (#427 fix pass 2).
         self.led_cache_valid = false;
         self.fit_canvases(canvas.width, canvas.height);
+        self.take_changes();
         self.resolve_areas();
         // The frame starts black: a stack with nothing to show paints black, as every effect
         // with no picture does.

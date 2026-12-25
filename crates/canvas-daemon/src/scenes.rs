@@ -572,6 +572,17 @@ pub fn needs_of(app: &App, scene: &Scene) -> InputNeeds {
     needs
 }
 
+/// Sets the captures to what the active scene needs now, after a running stack's layers changed
+/// (#945). A takeover's needs stay as they are: its end applies the scene again. The caller holds
+/// the draft gate.
+pub async fn refresh_needs(app: &App) {
+    if !app.scene.is_on() || app.scene.is_taken_over() || safe_mode(app) {
+        return;
+    }
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    app.inputs.apply_needs(needs_of(app, &scene));
+}
+
 /// The effect that is running in a scene, and the props it runs with.
 ///
 /// The first group that plays an effect is the one that is running, and the props of that group

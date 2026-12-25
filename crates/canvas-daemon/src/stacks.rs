@@ -12,12 +12,12 @@ use canvas_proto::stack::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Instant;
 
 use crate::stack::{
     read_recovering, write_recovering, AreaBook, AreaMap, AreaMaps, Clock, LiveMap, LiveStack,
-    real_clock,
+    real_clock, Change, Follow, LayerSources, StackEffect,
 };
 use crate::user_effects::UserEffects;
 
@@ -573,6 +573,10 @@ pub struct Stacks {
     fps: Arc<AtomicU32>,
     clock: Clock,
     running: Mutex<Option<Running>>,
+    /// Every stack instance on an engine, so a changed effect file reaches it (#945).
+    followers: Mutex<Vec<Weak<Follow>>>,
+    /// Held while changes are built, so two cannot land out of order.
+    following: Mutex<()>,
     /// What the running stack's layers last reported (held, faulted), for `GET /stacks/{id}`.
     statuses: Arc<Mutex<Vec<canvas_proto::api::StackLayerStatus>>>,
     /// True once a load left a stack or a layer out: the file still holds it, so the first write
@@ -592,6 +596,8 @@ impl Stacks {
             writer: std::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
             areas: Arc::new(RwLock::new(AreaMaps::default())),
+            followers: Mutex::new(Vec::new()),
+            following: Mutex::new(()),
             fps: Arc::new(AtomicU32::new(canvas_proto::consts::FPS_DEFAULT)),
             clock: real_clock(),
             running: Mutex::new(None),
@@ -1009,6 +1015,60 @@ impl Stacks {
         }
     }
 
+    // ------------------------------------------------------------ changed effect files (#945)
+
+    /// Builds a stack instance for an engine and has it follow its layers' effect files. The
+    /// sources are read before the build and compared again after it, so a change that lands
+    /// while the layers load is not lost.
+    pub(crate) fn build_following(
+        &self,
+        stack: &Stack,
+        user: &Arc<UserEffects>,
+        build: impl FnOnce() -> StackEffect,
+    ) -> StackEffect {
+        let seen = layer_sources(stack, user);
+        let mut effect = build();
+        let follow = effect.follow(stack, seen);
+        {
+            let mut followers = self.followers.lock().unwrap_or_else(|p| p.into_inner());
+            followers.retain(|held| held.strong_count() > 0);
+            followers.push(Arc::downgrade(&follow));
+        }
+        let _order = self.following.lock().unwrap_or_else(|p| p.into_inner());
+        catch_up(&follow, user);
+        effect
+    }
+
+    /// Brings every running stack up to date with the effect files: only the layers and masks
+    /// whose source changed are replaced. Builds effects, so call it from a blocking thread.
+    pub(crate) fn follow_effects(&self, user: &Arc<UserEffects>) -> Vec<Followed> {
+        let _order = self.following.lock().unwrap_or_else(|p| p.into_inner());
+        let followers: Vec<Arc<Follow>> = self
+            .followers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let mut out = Vec::new();
+        for follow in followers {
+            let Some(needs_grew) = catch_up(&follow, user) else { continue };
+            let structure = crate::stack::structure_hash(&crate::stack::structure(&follow.stack, &|id| {
+                user.source_and_file_name(id).map(|(source, _)| source.to_string())
+            }));
+            // The running stack keeps its record current, so a Save does not rebuild it. One
+            // that now needs an input the engine was not told of is left to be built again.
+            if !needs_grew {
+                let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(running) = running.as_mut().filter(|r| Arc::ptr_eq(&r.live, &follow.live)) {
+                    running.structure = structure.clone();
+                }
+            }
+            out.push(Followed { live: Arc::clone(&follow.live), structure, needs_grew });
+        }
+        out
+    }
+
     /// The held and faulted layers of the running stack.
     pub fn runtime_statuses(&self) -> Vec<canvas_proto::api::StackLayerStatus> {
         self.statuses
@@ -1021,6 +1081,84 @@ impl Stacks {
     pub fn status_sink(&self) -> Arc<Mutex<Vec<canvas_proto::api::StackLayerStatus>>> {
         Arc::clone(&self.statuses)
     }
+}
+
+/// One running stack that took a changed effect.
+pub(crate) struct Followed {
+    /// The live map it reads, which tells it from the others.
+    pub(crate) live: LiveStack,
+    /// Its structure now.
+    pub(crate) structure: String,
+    /// True when it now reads the screen or the audio and did not when the engine installed it:
+    /// the engine asks that once, so it has to be installed again.
+    pub(crate) needs_grew: bool,
+}
+
+/// What each layer of a stack and its mask would be built from now.
+fn layer_sources(stack: &Stack, user: &Arc<UserEffects>) -> Vec<LayerSources> {
+    let known = KnownEffects::from_user(user);
+    let source = |effect: &str| {
+        let id = layer_effect_id(&known, effect)?;
+        Some(
+            user.source_and_file_name(&id)
+                .map(|(source, _)| crate::user_effects::source_hash(&source))
+                .unwrap_or_default(),
+        )
+    };
+    stack
+        .layers
+        .iter()
+        .take(STACK_MAX_LAYERS)
+        .map(|layer| {
+            let effect = source(&layer.effect);
+            let mask = layer.mask.as_ref().filter(|_| effect.is_some()).and_then(|mask| source(&mask.effect));
+            (effect, mask)
+        })
+        .collect()
+}
+
+/// Builds what changed for one instance and hands it over. `None` when nothing changed, else
+/// whether what was built needs an input the instance did not declare.
+fn catch_up(follow: &Follow, user: &Arc<UserEffects>) -> Option<bool> {
+    let want = layer_sources(&follow.stack, user);
+    let mut built = follow.built.lock().unwrap_or_else(|p| p.into_inner());
+    if *built == want {
+        return None;
+    }
+    let leaf = crate::leaf_builder(user);
+    let mut needs_grew = false;
+    let mut make = |effect: &str| {
+        let made = leaf(effect);
+        match &made {
+            Ok(made) => {
+                let needs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| made.schema().needs))
+                    .unwrap_or_default();
+                needs_grew |= (needs.screen && !follow.needs.screen) || (needs.audio && !follow.needs.audio);
+            }
+            Err(error) => tracing::warn!(
+                stack = %follow.stack.id,
+                %effect,
+                %error,
+                "a changed effect did not build; the stack runs without it"
+            ),
+        }
+        made
+    };
+    for (index, layer) in follow.stack.layers.iter().take(want.len()).enumerate() {
+        if built[index].0 != want[index].0 {
+            let made = want[index].0.as_ref().and_then(|_| make(&layer.effect).ok());
+            follow.hand(Change::Effect(index, made));
+        }
+        if built[index].1 != want[index].1 {
+            let made = match (&layer.mask, &want[index].1) {
+                (Some(mask), Some(_)) => make(&mask.effect).map(Some),
+                _ => Ok(None),
+            };
+            follow.hand(Change::Mask(index, made));
+        }
+    }
+    *built = want;
+    Some(needs_grew)
 }
 
 /// The instance of `stacks.json` in a folder, as a bundle export sees it. A missing file is no
