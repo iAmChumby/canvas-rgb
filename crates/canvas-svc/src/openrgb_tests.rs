@@ -8,6 +8,7 @@ use canvas_adapters::openrgb::OpenRgbAdapter;
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
 use canvas_proto::pipe::OpenRgbServerState;
 use canvas_proto::Rgb8;
+use canvas_proto::traits::DeviceAdapter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -687,4 +688,41 @@ async fn a_failed_kill_is_the_warning() {
         .find(|line| line.contains("could not end the daemon"))
         .unwrap_or_else(|| panic!("no failure line:\n{text}"));
     assert!(line.contains("WARN"), "{line}");
+}
+
+/// #947: the black after the daemon's restart limit stands until a daemon connects. A restarted
+/// server is painted black again, inside the watch window and after it, not with the boot color.
+#[tokio::test]
+async fn a_restarted_server_is_painted_black_after_the_restart_limit() {
+    for watched in [Duration::from_secs(2), crate::openrgb::WATCH_WINDOW + Duration::from_secs(2)] {
+        let fake = FakeOpenRgbServer::start(vec![device(0, 4)]).await.unwrap();
+        let processes = FakeProcesses::new();
+        let (root, exe) = install();
+        let mut sup = supervisor(&processes, &root, &exe, fake.port(), None);
+        let boot = Rgb8::new(10, 20, 30);
+        let t0 = Instant::now();
+        sup.request_black(t0);
+        sup.tick(t0, false, Some(boot)).await;
+        sup.tick(t0 + Duration::from_secs(1), false, Some(boot)).await;
+        wait_for_write(&fake, 0).await;
+        sup.tick(t0 + watched, false, Some(boot)).await;
+
+        // The server is restarted and comes up with its own lighting.
+        let mut other = OpenRgbAdapter::new(SERVER_HOST, fake.port());
+        other.connect().await.unwrap();
+        let id = other.discover().await.unwrap()[0].id.clone();
+        other.write_frame(&id, &[Rgb8::new(0, 255, 0); 4]).await.unwrap();
+        fake.wait_for_colors(0, &[Rgb8::new(0, 255, 0); 4]).await;
+        sup.restart("test", crate::daemon::DaemonBeforeStop::NotRunning);
+        let t1 = t0 + watched + Duration::from_secs(1);
+        sup.tick(t1, false, Some(boot)).await;
+        sup.tick(t1 + Duration::from_secs(1), false, Some(boot)).await;
+        assert_eq!(fake.wait_for_colors(0, &[Rgb8::BLACK; 4]).await, vec![Rgb8::BLACK; 4], "after {watched:?}");
+
+        // A daemon that connects takes the lights: the next server is not painted black.
+        sup.tick(t1 + Duration::from_secs(2), true, Some(boot)).await;
+        sup.restart("test", crate::daemon::DaemonBeforeStop::NotRunning);
+        sup.tick(t1 + Duration::from_secs(3), true, Some(boot)).await;
+        assert!(!sup.black_pending(), "a daemon connected, after {watched:?}");
+    }
 }

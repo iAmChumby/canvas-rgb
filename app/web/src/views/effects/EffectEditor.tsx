@@ -37,7 +37,7 @@ import { notify } from "@/components/Notify";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
-import { refreshAll, useSnap } from "@/lib/store";
+import { refreshAll, useServiceReturn, useSnap } from "@/lib/store";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
@@ -528,6 +528,7 @@ export function EffectEditor({
       });
       if (!mounted.current || !draftOn.current) return;
       applyStatus(status);
+      restoreStarted.current = false;
       setDraftState("running");
       setDraftError(null);
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
@@ -543,6 +544,13 @@ export function EffectEditor({
   useEffect(() => {
     beatRef.current = beat;
   }, [beat]);
+
+  // The service answering again resends what it missed while it was away (#928): a preview that
+  // stopped with its error, and a draft beat whose lease ran out in the outage.
+  useServiceReturn(() => {
+    if ((previewState === "error" && previewError) || previewState === "busy") void runPreview();
+    if (draftOn.current) void beat();
+  });
 
   const startDraft = async () => {
     setDraftState("starting");

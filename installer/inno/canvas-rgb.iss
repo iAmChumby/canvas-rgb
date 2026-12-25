@@ -93,6 +93,7 @@ Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\uninstall"
 ; Written by a /UPDATE run (see DeinitializeSetup).
 Type: files; Name: "{app}\update-result.json"
+Type: files; Name: "{app}\update-running.lock"
 
 [Messages]
 ; Shown by Inno AFTER InitializeUninstall has already stopped canvas-rgb and handed the fans back.
@@ -132,6 +133,7 @@ var
   FStoppedRunningService: Boolean;  // the first step stopped a running service (#60)
   FStopStepRan: Boolean;            // this run ran stop-canvas.ps1, so a restart-failed marker is its own (#77)
   FElevatedStepRan: Boolean;       // the elevated step was launched: it starts the service itself when it fails (#65)
+  FRunningLock: TFileStream;        // held while a /UPDATE run copies and configures (#950)
   FCopyStarted: Boolean;           // Inno's copy of the files started: the folder holds a mix of old and new (#65)
   FInstallDirOk: Boolean;           // the uninstall check passed: the folder only administrators can change (#46)
 
@@ -257,33 +259,39 @@ end;
 // the fans would stay on the motherboard's own settings.
 // The script decides (it knows what this run did), it writes what it did to a log, and its exit
 // code says what happened: 0 the service runs again, 1 it could not be started, 2 it was left
-// stopped on purpose (the copy had started), 3 there was nothing to start (this run stopped no
-// running service, so the script is not even looked for).
+// stopped on purpose (a half-copied folder), 3 there was nothing to start, 4 left stopped but
+// Windows may still start it.
+// A service update asks too: its service was running, and its start finishes the update (#950).
 function RestartCanvasRgb: Integer;
 var
   Code: Integer;
   Script, Args: String;
 begin
-  // This run stopped no running service (a wizard Cancel, or a service the user had stopped): there
-  // is nothing to start and nothing to say. This comes before the script is looked for, because
+  // This run stopped no running service and copied nothing (a wizard Cancel, or a service the user
+  // had stopped): there is nothing to start and nothing to say. This comes before the script is looked for, because
   // the script is extracted only in PrepareToInstall and a Setup that ends earlier does not have
   // it; a missing script must not be read as "could not start" when nothing was stopped (#65).
   Result := 3;
-  if not FStoppedRunningService then Exit;
+  if not (FStoppedRunningService or IsServiceUpdateRun or FCopyStarted) then Exit;
   // A service was stopped but there is no script to start it: the caller says canvas-rgb is
   // stopped, which is then true.
   Result := 1;
   Script := ExpandConstant('{tmp}\restart-canvas.ps1');
-  if not FileExists(Script) then Exit;
-  Args := '';
-  if FStoppedRunningService then Args := Args + ' -StoppedRunningService';
-  if FElevatedStepRan then Args := Args + ' -ElevatedStepRan';
-  if FCopyStarted then Args := Args + ' -CopyStarted';
-  Args := Args + ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"';
-  // token: Exec runs as Setup's own administrator token; the script only starts the service.
-  if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
-      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
-    Result := Code;
+  if FileExists(Script) then
+  begin
+    Args := '';
+    if FStoppedRunningService then Args := Args + ' -StoppedRunningService';
+    if FElevatedStepRan then Args := Args + ' -ElevatedStepRan';
+    if FCopyStarted then Args := Args + ' -CopyStarted';
+    if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
+    Args := Args + ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"';
+    // token: Exec runs as Setup's own administrator token; the script only starts the service.
+    if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
+        ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+      Result := Code;
+  end;
+  // "Could not be started" is only said by a run that took something down (#950).
+  if (Result = 1) and not (FStoppedRunningService or FCopyStarted) then Result := 3;
 end;
 
 function LogTail(const LogPath: String): String;
@@ -640,14 +648,72 @@ begin
   // already stopped, and cannot see that for itself (#60).
   FStoppedRunningService := StoppedRunningService();
   DeleteFile(StoppedServiceMarkerPath);
+  // An earlier run's result file stays until this run writes its own: a repair that is killed
+  // here must not look like one that finished. The tray reads only a report newer than its start.
+end;
 
-  // A result file from an earlier run says nothing about this one. It is deleted last, so a
-  // refusal above leaves the install folder exactly as it was.
-  DeleteFile(ExpandConstant('{app}\update-result.json'));
+// Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
+// character below 0x20 as \u00XX.
+function JsonEscape(const S: String): String;
+var
+  I, N: Integer;
+  C: String;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := Copy(S, I, 1);
+    N := Ord(S[I]);
+    if (C = '\') or (C = '"') then Result := Result + '\' + C
+    else if N < 32 then Result := Result + '\u00' + Copy('0123456789abcdef', (N div 16) + 1, 1) + Copy('0123456789abcdef', (N mod 16) + 1, 1)
+    else Result := Result + C;
+  end;
+end;
+
+// The result file a /UPDATE run leaves for the tray and the service ({app}\update-result.json).
+// It is written twice: as "did not finish" when the copy starts, so a setup that is killed is not
+// taken for a finished one, and with the outcome at the end.
+procedure WriteUpdateResult(Ok: Boolean; const Msg: String);
+var
+  Json: String;
+  Lines: TArrayOfString;
+begin
+  Json := '{"version":"{#AppVersion}","ok":';
+  if Ok then Json := Json + 'true' else Json := Json + 'false';
+  Json := Json + ',"code":' + IntToStr(FFailCode) + ',"message":"' + JsonEscape(Msg) + '"}';
+  // The plain save-string function takes an AnsiString (jrsoftware.org/ishelp/topic_scriptfunctions.htm),
+  // so a non-ASCII message would be cut to the system code page. This writes UTF-8 with no BOM.
+  SetArrayLength(Lines, 1);
+  Lines[0] := Json;
+  SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\update-result.json'), Lines, False);
+end;
+
+// Before the first file is copied: an installed service is set not to start with Windows until the
+// folder holds a whole set again, so a setup that is killed (power cut, restart, ended process)
+// leaves no mix to be started. Success sets it back.
+procedure HoldService;
+var
+  Code: Integer;
+begin
+  // token: Exec runs as Setup's own administrator token; the script only changes the start type.
+  Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\restart-canvas.ps1') + '" -HoldOnly' +
+    ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 // After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
 // user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
+// While this is held, the report below is not final and the tray does not settle it as failed
+// (#950). No sharing, so a second open fails; Windows drops the handle however Setup ends. Setup
+// goes on without it: the tray then reads the report as it stands.
+procedure HoldRunningLock;
+begin
+  try
+    FRunningLock := TFileStream.Create(ExpandConstant('{app}\update-running.lock'), fmCreate or fmShareExclusive);
+  except
+    FRunningLock := nil;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
@@ -660,6 +726,12 @@ begin
     // and the new files. The service must not be started from that: it could run the wrong
     // program. The fans then stay on the motherboard's own curve, which is safe (#65).
     FCopyStarted := True;
+    HoldService;
+    if IsUpdateRun then
+    begin
+      HoldRunningLock;
+      WriteUpdateResult(False, 'canvas-rgb setup did not finish. Run setup again.');
+    end;
     Exit;
   end;
   if CurStep <> ssPostInstall then Exit;
@@ -708,6 +780,8 @@ begin
       SuppressibleMsgBox('canvas-rgb is set up, but SignalRGB still starts with Windows. The saved record of its start-up setting cannot be read, so setup changed nothing there. You can turn SignalRGB off in Task Manager, under Startup apps.', mbInformation, MB_OK, IDOK);
   end;
   FScriptsOk := True;
+  // Before the tray starts: it reads the report, which still says "did not finish" (#950).
+  if IsUpdateRun then WriteUpdateResult(True, '');
   { The service owns launching the daemon (in the user's session). Starting canvas-rgbd.exe here raced it:
     the service's daemon then failed to bind the API (os error 10048) and was refused as not the launched one. }
   { The tray, in the user's session. ShouldLaunchTrayOnFinish (above) says which runs start it here;
@@ -746,24 +820,6 @@ begin
   end;
 end;
 
-// Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
-// character below 0x20 as \u00XX.
-function JsonEscape(const S: String): String;
-var
-  I, N: Integer;
-  C: String;
-begin
-  Result := '';
-  for I := 1 to Length(S) do
-  begin
-    C := Copy(S, I, 1);
-    N := Ord(S[I]);
-    if (C = '\') or (C = '"') then Result := Result + '\' + C
-    else if N < 32 then Result := Result + '\u00' + Copy('0123456789abcdef', (N div 16) + 1, 1) + Copy('0123456789abcdef', (N mod 16) + 1, 1)
-    else Result := Result + C;
-  end;
-end;
-
 // /UPDATE only. The tray that started this run is gone (stop-canvas.ps1 ends it), so the outcome goes in a
 // file the next tray reads: {app}\update-result.json. It lives in {app} (admin-writable, user-readable)
 // rather than in a user's profile: a profile folder here belongs to whoever approved the permission
@@ -774,8 +830,7 @@ procedure DeinitializeSetup;
 var
   Code: Integer;
   Ok: Boolean;
-  Msg, Json, Exe, Note: String;
-  Lines: TArrayOfString;
+  Msg, Exe, Note: String;
   RestartCode: Integer;
 begin
   try
@@ -785,7 +840,7 @@ begin
       motherboard's own settings until the service runs again, so it is started again now (#65).
       What came of that is said to the person: a service that could not be started, or one that
       was left stopped on purpose, is named as stopped, so the message is true. }
-    if (not Ok) and (not IsServiceUpdateRun) then
+    if not Ok then
     begin
       // A restart stop-canvas.ps1 tried and failed is the most specific account of why canvas-rgb
       // is down: show its plain words instead of only the log tail (#77). The generic restart-code
@@ -793,10 +848,17 @@ begin
       // Only a marker this run wrote: a cancel or an earlier failure never reached the stop step, and
       // a marker left by an older run says nothing about this one.
       if FStopStepRan then Note := RestartFailedNote else Note := '';
-      if Note = '' then
+      // A service update starts the service whatever the stop step noted: its start finishes the
+      // update, so what this second try says is the current account (#950).
+      if (Note = '') or IsServiceUpdateRun then
       begin
+        // 3: nothing to start, so what the stop step noted still stands.
         RestartCode := RestartCanvasRgb;
-        if RestartCode = 2 then
+        if RestartCode = 0 then
+          Note := ''
+        else if RestartCode = 4 then
+          Note := 'canvas-rgb is stopped: the install folder may hold a mix of the old and the new files, and Windows could not be told not to start it. Run setup again before you restart your PC.'
+        else if RestartCode = 2 then
           Note := 'canvas-rgb is stopped: the install folder may hold a mix of the old and the new files, so it was not started again. Your fans are on your motherboard''s own settings. Run setup again.'
         else if RestartCode = 1 then
           Note := 'canvas-rgb is stopped and could not be started again: your fans are on your motherboard''s own settings. Run setup again.';
@@ -804,6 +866,8 @@ begin
     end;
     // Not an update: nothing else would tell the person that canvas-rgb is stopped.
     if (not IsUpdateRun) and (Note <> '') then SuppressibleMsgBox(Note, mbError, MB_OK, IDOK);
+    // A run by hand that finished ends what an earlier failed update reported.
+    if Ok and (not IsUpdateRun) then DeleteFile(ExpandConstant('{app}\update-result.json'));
     if not IsUpdateRun then Exit;
     Msg := '';
     if not Ok then
@@ -813,24 +877,20 @@ begin
       else Msg := 'Setup did not finish.';
       if Note <> '' then Msg := Msg + ' ' + Note;
     end;
-    Json := '{"version":"{#AppVersion}","ok":';
-    if Ok then Json := Json + 'true' else Json := Json + 'false';
-    Json := Json + ',"code":' + IntToStr(FFailCode) + ',"message":"' + JsonEscape(Msg) + '"}';
-    // The plain save-string function takes an AnsiString (jrsoftware.org/ishelp/topic_scriptfunctions.htm),
-    // so a non-ASCII message would be cut to the system code page. This writes UTF-8 with no BOM.
-    SetArrayLength(Lines, 1);
-    Lines[0] := Json;
-    SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\update-result.json'), Lines, False);
+    WriteUpdateResult(Ok, Msg);
+    // The report is final now. Released before the tray below is started, so it can settle it.
+    if FRunningLock <> nil then
+    begin
+      FRunningLock.Free;
+      FRunningLock := nil;
+      DeleteFile(ExpandConstant('{app}\update-running.lock'));
+    end;
     Exe := ExpandConstant('{app}\canvas-rgb.exe');
     // token: the original user's, non-elevated (see CurStepChanged).
     // /SERVICEUPDATE: the original user is SYSTEM, so no relaunch here; the service starts the tray.
-    // /SERVICEUPDATE that did not finish: setup-elevated.ps1 may have stopped the service and failed before
-    // it started the new one, which leaves nobody to start the tray. Start the service; it finds the marker,
-    // runs setup-user.ps1 and starts the tray, which shows update-result.json. The result is ignored (the
-    // service may already be running: error 1056).
-    // token: Setup's own (SYSTEM for a service update); sc.exe only starts the service.
-    if (not Ok) and IsServiceUpdateRun then
-      Exec(ExpandConstant('{sys}\sc.exe'), 'start canvas-rgb-svc', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // A service update that did not finish gets its tray from the service, started above
+    // (RestartCanvasRgb) once this setup ends. When the service was left stopped, the tray
+    // shows update-result.json at the next sign-in.
     if (not Ok) and FileExists(Exe) and (not IsServiceUpdateRun) then
       ExecAsOriginalUser(Exe, '--after-update', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
   except

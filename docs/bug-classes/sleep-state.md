@@ -45,6 +45,8 @@ once per connection or once per start and trusts it forever.
   - the service's boot-color watch window (`crates/canvas-svc/src/openrgb.rs`): it ends 15 s after
     the first write. When the monotonic clock counted the sleep, the window ended at the wake, and a
     controller OpenRGB announced after it never got the color. A resume starts the window again.
+  A wake that only the tick gap shows starts the window again too (#947): that branch had
+  refreshed the daemon heartbeat only.
   A wall clock set backwards is not a sleep: nothing is set again for no reason.
 - **Class fix:** the guard is done; the fixes it protects (#5, #29) are pending a real wake and
   both issues stay open. Every adapter says what it does on a resume

@@ -231,13 +231,10 @@ try {
         $un = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\uninstall-elevated.ps1'))
         Assert-True ($un.Contains('Remove-CanvasRgbService')) 'the uninstall script deletes the service through the helper'
     }
-    Test-Case 'iss: a failed /SERVICEUPDATE starts the service so something finishes the update (#43)' {
+    Test-Case 'iss: a failed /SERVICEUPDATE goes to the restart decision so something can finish the update (#43, #950)' {
         $a = $iss.IndexOf('procedure DeinitializeSetup;')
         $body = $iss.Substring($a, $iss.IndexOf('// ---- uninstall') - $a)
-        Assert-True ($body -match '(?s)\(not Ok\) and IsServiceUpdateRun then\s+Exec\(' -and $body.Contains("'start canvas-rgb-svc'") -and $body.Contains('{sys}'+[char]92+'sc.exe')) 'a failed service update starts the service with sc.exe'
-        Assert-True ($body.IndexOf('update-result.json') -lt $body.IndexOf('start canvas-rgb-svc')) 'the result file is written before the service starts'
-        Assert-True ($body -match '(?s)token:[^
-]*\s+if \(not Ok\) and IsServiceUpdateRun') 'the Exec says which token it runs with'
+        Assert-True ($body -match '\(Note = ''''\) or IsServiceUpdateRun') 'a service update always asks, whatever the stop step noted'
         Assert-True (-not $iss.Contains('CheckForMutexes') -and -not $iss.Contains('CreateMutex') -and -not $iss.Contains('FBlocked')) 'no Global named mutex: any standard user could create it and block every install'
     }
     Test-Case 'iss: /UPDATE writes update-result.json on every exit and starts the tray again after a failure' {
@@ -246,12 +243,16 @@ try {
         $body = $iss.Substring($a, $iss.IndexOf('// ---- uninstall') - $a)
         Assert-True ($body -match 'if not IsUpdateRun then Exit;') 'only for /UPDATE'
         $je = $iss.Substring($iss.IndexOf('function JsonEscape'), 700)
+        $w = $iss.IndexOf('procedure WriteUpdateResult')
+        $write = if ($w -ge 0) { $iss.Substring($w, $iss.IndexOf('end;', $w) - $w) } else { '' }
+        Assert-True ($body -match 'WriteUpdateResult\(Ok, Msg\)') 'the end of setup writes the result'
         Assert-True ($je.Contains('N < 32') -and $je.Contains("'\u00'")) 'JsonEscape writes every control character below 0x20 as \u00XX'
-        Assert-True ($body.Contains('SaveStringsToUTF8FileWithoutBOM(ExpandConstant(''{app}\update-result.json'')') -and -not $body.Contains('SaveStringToFile')) 'the result is written as UTF-8 without a BOM (SaveStringToFile writes an AnsiString)'
-        foreach ($n in '"version":"{#AppVersion}"', '"ok":', '"message":"', 'update-result.json', 'FPrepError', 'FFailText') { Assert-True ($body.Contains($n)) "result file has $n" }
+        Assert-True ($write.Contains('SaveStringsToUTF8FileWithoutBOM(ExpandConstant(''{app}\update-result.json'')') -and -not $write.Contains('SaveStringToFile')) 'the result is written as UTF-8 without a BOM (SaveStringToFile writes an AnsiString)'
+        foreach ($n in '"version":"{#AppVersion}"', '"ok":', '"message":"', 'update-result.json') { Assert-True ($write.Contains($n)) "result file has $n" }
+        foreach ($n in 'FPrepError', 'FFailText') { Assert-True ($body.Contains($n)) "the message uses $n" }
         Assert-True ($body -match "(?s)\(not Ok\) and FileExists\(Exe\).*?'--after-update'") 'a failure relaunches the tray quietly'
         Assert-True ($iss -match 'Type: files; Name: "\{app\}\\update-result\.json"') 'uninstall removes the file'
-        Assert-True ($iss.IndexOf('DeleteFile(ExpandConstant(''{app}\update-result.json''))') -gt 0) 'a stale result is deleted at the start of a run'
+        Assert-True ($iss.IndexOf('DeleteFile(ExpandConstant(''{app}\update-result.json''))') -gt 0) 'a finished run by hand deletes the result'
         foreach ($m in 'FPrepError := Text;') { Assert-True ($iss.Contains($m)) "PrepareToInstall failures are remembered ($m)" }
         $p = $iss.IndexOf('function PrepareToInstall'); $q = $iss.IndexOf('procedure CurStepChanged')
         $prep = $iss.Substring($p, $q - $p)

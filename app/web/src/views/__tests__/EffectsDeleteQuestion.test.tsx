@@ -58,6 +58,8 @@ describe("the delete question", () => {
   it("names the effect and says what deleting it loses", async () => {
     const view = await mount();
     fireEvent.click(await view.findByRole("button", { name: "Ink Drop" }));
+    // The panel still shows the previous effect while this one's detail loads (#918 A-122).
+    await screen.findByRole("heading", { name: "Ink Drop" });
     fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
     expect(
       await screen.findByText(
@@ -81,6 +83,8 @@ describe("the delete question", () => {
       layers: [{ ...layer, effect: "solid", mask: { effect: "html:ink-drop", source: "luma", invert: false, amount: 100, props: {} } }],
     });
     fireEvent.click(await view.findByRole("button", { name: "Ink Drop" }));
+    // The panel still shows the previous effect while this one's detail loads (#918 A-122).
+    await screen.findByRole("heading", { name: "Ink Drop" });
     fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
     expect(
       await screen.findByText(/^Delete Ink Drop\? The stacks .*(Under and Over|Over and Under) use it and will play without it\. /),

@@ -45,6 +45,9 @@ pub(crate) struct TreeFs {
     pub writable: Arc<Mutex<Vec<PathBuf>>>,
     /// Paths where a non-admin holds WRITE_DAC, WRITE_OWNER or FILE_DELETE_CHILD.
     pub controlled: Arc<Mutex<Vec<PathBuf>>>,
+    /// The next this-many owner questions about the path fail, as a file going away under the
+    /// check does (#950).
+    pub flaky: Arc<Mutex<Option<(PathBuf, u32)>>>,
 }
 
 impl FsAcl for TreeFs {
@@ -61,6 +64,12 @@ impl FsAcl for TreeFs {
         std::fs::read_dir(p)?.map(|e| e.map(|e| e.path())).collect()
     }
     fn owner_trusted(&self, p: &Path) -> io::Result<bool> {
+        if let Some((path, left)) = self.flaky.lock().unwrap().as_mut() {
+            if path == p && *left > 0 {
+                *left -= 1;
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+        }
         Ok(!self.untrusted.lock().unwrap().iter().any(|u| u == p))
     }
     fn file_id(&self, _p: &Path) -> io::Result<FileId> {
@@ -274,6 +283,7 @@ pub(crate) struct Rig {
     pub untrusted: Arc<Mutex<Vec<PathBuf>>>,
     pub writable: Arc<Mutex<Vec<PathBuf>>>,
     pub controlled: Arc<Mutex<Vec<PathBuf>>>,
+    pub flaky: Arc<Mutex<Option<(PathBuf, u32)>>>,
 }
 
 impl Drop for Rig {
@@ -323,14 +333,15 @@ pub(crate) fn rig_with(
     let setup = Arc::new(SetupState::default());
     let user = Arc::new(UserState::default());
     let probe = Arc::new(ProbeState::default());
+    let flaky = Arc::new(Mutex::new(None));
     let installer = UpdateInstaller::new(
         cfg,
-        Box::new(TreeFs { untrusted: Arc::clone(&untrusted), writable: Arc::clone(&writable), controlled: Arc::clone(&controlled) }),
+        Box::new(TreeFs { untrusted: Arc::clone(&untrusted), writable: Arc::clone(&writable), controlled: Arc::clone(&controlled), flaky: Arc::clone(&flaky) }),
         Box::new(FakeSetup(Arc::clone(&setup))),
         Box::new(FakeUser(Arc::clone(&user), FakeProcesses::new())),
         Box::new(FakeProbe(Arc::clone(&probe))),
     );
-    Rig { dir, home, app, installer: Arc::new(wrap(installer)), setup, user, probe, untrusted, writable, controlled }
+    Rig { dir, home, app, installer: Arc::new(wrap(installer)), setup, user, probe, untrusted, writable, controlled, flaky }
 }
 
 impl Rig {
@@ -974,6 +985,53 @@ fn a_stale_marker_on_start_is_dropped_without_running_anything() {
     assert!(r.commands().is_empty());
     assert!(!r.marker_exists());
     assert!(!Path::new(&old.staged).exists());
+}
+
+#[test]
+fn resume_tries_a_failed_folder_check_again_while_a_marker_is_there() {
+    let r = rig("0.1.0");
+    let pending = r.leave_pending(0, 0, now());
+    r.write_result(true, "0.1.1");
+    *r.flaky.lock().unwrap() = Some((PathBuf::from(&pending.staged), 2));
+    assert_eq!(r.installer.resume_pending(), Some(Finish::Done));
+    assert!(!r.marker_exists(), "the update was finished");
+}
+
+#[test]
+fn a_folder_that_stays_refused_is_given_up_after_a_few_tries() {
+    let r = rig("0.1.0");
+    let pending = r.leave_pending(0, 0, now());
+    *r.flaky.lock().unwrap() = Some((PathBuf::from(&pending.staged), 1000));
+    let installer = Arc::clone(&r.installer);
+    assert_eq!(with_deadline(move || installer.resume_pending()), None);
+    let tries = 1000 - r.flaky.lock().unwrap().as_ref().unwrap().1;
+    assert_eq!(tries, 1 + crate::update_install::FOLDER_CHECK_RETRIES);
+    assert!(r.marker_exists(), "nothing was thrown away");
+    assert!(r.commands().is_empty(), "nothing was started");
+}
+
+#[test]
+fn a_refused_folder_with_no_marker_is_not_tried_again() {
+    let r = rig("0.1.0");
+    let updates = r.installer.secure_updates_dir(true).unwrap().unwrap();
+    let left = updates.join("left.tmp");
+    std::fs::write(&left, b"x").unwrap();
+    *r.flaky.lock().unwrap() = Some((left, 1000));
+    assert_eq!(r.installer.resume_pending(), None);
+    assert_eq!(1000 - r.flaky.lock().unwrap().as_ref().unwrap().1, 1);
+}
+
+/// Windows trims a trailing dot from an ordinary path, so asking about such a name says "not
+/// found" while it is still there. It must refuse, not pass as vanished.
+#[test]
+fn an_entry_whose_name_cannot_be_asked_about_is_refused() {
+    let r = rig("0.1.0");
+    let updates = r.installer.secure_updates_dir(true).unwrap().unwrap();
+    let odd = PathBuf::from(format!(r"\\?\{}\odd.", updates.display()));
+    std::fs::write(&odd, b"x").unwrap();
+    let refused = r.installer.secure_updates_dir(false);
+    std::fs::remove_file(&odd).unwrap();
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 #[test]
