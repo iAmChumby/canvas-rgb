@@ -424,6 +424,13 @@ pub async fn config_import(
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
     let bundle: ExportBundle = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
+    // The whole import runs on a task of its own, so a client that goes away while the files
+    // are written cannot stop the files from being taken into memory and applied.
+    crate::unit::on_its_own("the config import", import_config(app, bundle)).await
+}
+
+/// The import itself, on its own task: validation, the files, memory, and the lights.
+async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.
@@ -578,7 +585,9 @@ pub async fn config_import(
     // The imported settings carry a boot colour of their own (#847): sync it to the service
     // on its own task, as a settings save does. The store is swapped by now, so the sync
     // reads the imported setting, not the bundle's fans copy.
-    crate::api::fans::spawn_boot_color_sync(&app);
+    if !app.quitting() {
+        crate::api::fans::spawn_boot_color_sync(&app);
+    }
 
     tracing::info!(fans_restored = fans.restored, "the config was imported");
     Ok(Json(ConfigImported { ok: true, fans }))
@@ -631,18 +640,38 @@ async fn take_the_files(
                 )
                 .logged(e)
             })?;
+        let zones = loaded.zones.sizes.clone();
         crate::store_io::store_edit(app, |guard| *guard = loaded).await;
+        // The imported header sizes are the live map the supervisor applies and a later resize
+        // saves from, and the devices take them now, not at the next start.
+        *app.zones.write().await = zones.clone();
+        if !app.quitting() && !zones.is_empty() {
+            let holds = app.zone_holds.read().await.clone();
+            let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
+            let discovered = {
+                let mut adapter = app.adapter.lock().await;
+                crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await
+            };
+            match discovered {
+                Ok(list) => *app.devices.write().await = list,
+                Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+            }
+        }
         // The stacks are read again from the file the import wrote, so the library shows them at
         // once and the next frame resolves them against the new layout.
         app.stacks.reload_with(known);
         // The patterns too: the file the import wrote is what every group builds from now.
         app.patterns.reload();
+        // The display task reads the saved configs on its next pass; wake it so it does not wait.
+        app.displays.changed();
+        // A unit running at quit still puts the files into memory; it lights nothing more.
+        if app.quitting() {
+            return Ok(());
+        }
         // The import keeps this machine's audio-source pick (B1): the daemon
         // matches the kept-on-disk pick, like a restart does.
         let audio_source = app.store.read().await.config.audio_source.clone();
         app.inputs.set_requested(audio_source);
-        // The display task reads the saved configs on its next pass; wake it so it does not wait.
-        app.displays.changed();
         let settings = app.store.read().await.config.settings.clone();
         let (power, brightness) = if crate::scenes::safe_mode(app) {
             app.raise_safe_output(&settings)

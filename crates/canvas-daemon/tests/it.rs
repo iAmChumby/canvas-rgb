@@ -34,6 +34,7 @@ mod fuzz_preview;
 mod fuzz_saved_files;
 mod header_read_bound;
 mod identify_log;
+mod import_units;
 mod lights;
 mod pattern_fit_vectors;
 mod patterns;
