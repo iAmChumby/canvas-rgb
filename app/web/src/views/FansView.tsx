@@ -317,7 +317,7 @@ export function FansView() {
         context={
           fans ? (
             <>
-              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
             </>
           ) : undefined
         }
@@ -328,7 +328,7 @@ export function FansView() {
           body. CSS shows one copy: the strip decides from its own content box. */}
       {fans && (
         <p className="bar-context-mirror fig">
-          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
         </p>
       )}
       {chipFault && !chipFault.dismissed && (
@@ -1414,6 +1414,53 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     commitCurve(pts, changed >= 0 ? `Undo the move of point ${changed + 1}` : "Undo the last curve change");
   };
 
+  /** The temperatures point `i` may take without passing a neighbour (A-149): the chart's
+   * bounds, applied to the typed field too, so a typed value stops next to the neighbouring
+   * point. A point on the same temperature is neither neighbour, so a duplicate already on
+   * screen can be typed away; when the strict neighbours squeeze the range empty, the point
+   * collapses to its own temperature and the field stays usable. */
+  const tempBoundsFor = (i: number): { lo: number; hi: number } => {
+    const me = points[i];
+    let lo = 20;
+    let hi = 100;
+    points.forEach((p, j) => {
+      if (j === i || !me) return;
+      if (p.temp_c < me.temp_c) lo = Math.max(lo, p.temp_c + 1);
+      else if (p.temp_c > me.temp_c) hi = Math.min(hi, p.temp_c - 1);
+    });
+    if (lo > hi && me) {
+      return { lo: me.temp_c, hi: me.temp_c };
+    }
+    return { lo, hi };
+  };
+
+  /** A temperature no point sits on, for Add point (A-149): ten past the last point when there
+   * is room, else the middle of a gap between points, else ten before the first. Null when no
+   * integer temperature is free. */
+  const freeTemp: number | null = (() => {
+    const temps = points.map((p) => p.temp_c).sort((a, b) => a - b);
+    const last = temps[temps.length - 1];
+    if (last === undefined) return 50;
+    if (last < 100) {
+      const t = Math.min(100, Math.round(last + 10));
+      if (t > last) return t;
+    }
+    for (let j = 0; j + 1 < temps.length; j++) {
+      const a = temps[j]!;
+      const b = temps[j + 1]!;
+      if (b - a >= 2) {
+        const t = a + Math.floor((b - a) / 2);
+        if (t > a && t < b) return t;
+      }
+    }
+    const first = temps[0]!;
+    if (first > 20) {
+      const t = Math.max(20, Math.round(first - 10));
+      if (t < first) return t;
+    }
+    return null;
+  })();
+
   /** Puts the previous point list back through the same commit path (#737). */
   const undoCurve = () => {
     const last = curveUndo[curveUndo.length - 1];
@@ -1723,7 +1770,9 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     value={p.temp_c}
                     unit="°C"
                     onCommit={(v) => {
-                      const next = points.map((q, j) => (j === i ? { ...q, temp_c: v } : q));
+                      const { lo, hi } = tempBoundsFor(i);
+                      const clamped = Math.min(hi, Math.max(lo, v));
+                      const next = points.map((q, j) => (j === i ? { ...q, temp_c: clamped } : q));
                       commitCurve([...next].sort((a, b) => a.temp_c - b.temp_c), `Undo the move of point ${i + 1}`);
                     }}
                   />
@@ -1751,11 +1800,15 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 <Button
                   size="sm"
                   icon={<Plus size={14} />}
-                  disabled={points.length >= MAX_POINTS}
+                  disabled={points.length >= MAX_POINTS || freeTemp === null}
+                  title={
+                    freeTemp === null && points.length < MAX_POINTS
+                      ? "No free temperature between the points. Move a point to make room."
+                      : undefined
+                  }
                   onClick={() => {
-                    const last = points[points.length - 1];
-                    const t = last ? Math.min(100, last.temp_c + 10) : 50;
-                    commitCurve([...points, { temp_c: t, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c), "Undo add point");
+                    if (freeTemp === null) return;
+                    commitCurve([...points, { temp_c: freeTemp, percent: Math.max(base, 100) }].sort((a, b) => a.temp_c - b.temp_c), "Undo add point");
                   }}
                 >
                   Add point

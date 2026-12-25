@@ -19,9 +19,10 @@ use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
 use canvas_proto::fans::{
-    floor_for, hot_limit_status, rated_cpu_max_c, runtime_floor_at, validate_hot_limits, validate_mode,
-    validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode, FanProfile, FanValidationError, FansStatus,
-    HotKind, HotLimitStatus, HotLimits, TempReading, TempSource, HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
+    curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
+    validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
+    FanProfile, FanValidationError, FansStatus, HotKind, HotLimitStatus, HotLimits, TempReading, TempSource,
+    HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
 };
 use canvas_proto::Rgb8;
 use std::collections::{BTreeMap, BTreeSet};
@@ -746,6 +747,43 @@ impl FanController {
                 HotKind::Cpu => self.config.hot_limits.cpu_c = corrected,
                 HotKind::Gpu => self.config.hot_limits.gpu_c = corrected,
                 HotKind::Board => self.config.hot_limits.board_c = corrected,
+            }
+        }
+    }
+
+    /// Issue #912: repairs curve temperatures loaded from `fans.toml`, in memory, as
+    /// [`correct_hot_limits`](Self::correct_hot_limits) corrects the hot limits. The file must
+    /// still load and the fans must still be driven, so a curve a save would refuse is repaired
+    /// by [`repaired_fan_mode`] toward the FASTER fan, never slower and never to BIOS, and each
+    /// repaired header logs one WARN naming it.
+    ///
+    /// Before the first repaired config can be saved over `fans.toml`, the file as written is
+    /// copied aside beside it ([`store::set_aside`], one fixed name per distinct bytes) and the
+    /// WARN names the copy; a later save of any header then cannot be the only thing keeping
+    /// the owner's bytes. If the copy cannot be written the curve is still repaired and driven,
+    /// and the WARN says the copy could not be made.
+    pub fn correct_curve_temps(&mut self) {
+        let fans_path = paths::fans_path(&self.home);
+        let mut aside: Option<Result<PathBuf, String>> = None;
+        for profile in &mut self.config.profiles {
+            for (header, mode) in &mut profile.headers {
+                let Some(repaired_mode) = repaired_fan_mode(mode) else { continue };
+                let FanMode::Curve { points, .. } = mode else { continue };
+                let bad: Vec<String> = points.iter().filter(|p| !curve_temp_ok(p.temp_c)).map(|p| p.temp_c.to_string()).collect();
+                if aside.is_none() {
+                    aside = Some(store::set_aside(&fans_path).map_err(|e| e.to_string()));
+                }
+                let keeping = match aside.as_ref().expect("the copy was just attempted") {
+                    Ok(copy) => format!("the file as written was copied aside to {}", copy.display()),
+                    Err(e) => format!("the file as written could not be copied aside ({e}); it is repaired anyway"),
+                };
+                tracing::warn!(
+                    profile = %profile.name,
+                    header = %header,
+                    bad = %bad.join(", "),
+                    "fans.toml has a curve temperature outside -40 to 150 °C or not a number; the curve is repaired toward a faster fan ({keeping})"
+                );
+                *mode = repaired_mode;
             }
         }
     }

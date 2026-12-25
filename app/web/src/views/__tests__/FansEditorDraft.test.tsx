@@ -114,9 +114,10 @@ async function poll(times = 1) {
 }
 
 /** The fans page on the CPU fan (the first header), the service answering `service`. */
-async function page(modes: Record<string, FanMode> = {}, profile = "Default") {
+async function page(modes: Record<string, FanMode> = {}, profile = "Default", floorPercent?: number) {
   window.history.replaceState({}, "", "/fans/");
   base = await api.fans();
+  if (floorPercent !== undefined) base = { ...base, floor_percent: floorPercent };
   service = { modes, profile };
   vi.spyOn(api, "fans").mockImplementation(async () => answer());
   await poll();
@@ -295,5 +296,74 @@ describe("the header editor keeps its draft (#295)", () => {
     fireEvent.click(radio("BIOS"));
     await screen.findByText("refused for the test");
     await waitFor(() => expect(checked("Curve")).toBe(true));
+  });
+
+  // Issue #912 (F2): a point on the same temperature is neither neighbour, so a duplicate can
+  // be typed away; still, no typed edit moves a point past a strict neighbour.
+  it("a duplicate temperature can be typed away, and typing stops before the next point", async () => {
+    const dup: FanMode = {
+      mode: "curve",
+      source: { type: "cpu" },
+      points: [
+        { temp_c: 40, percent: 40 },
+        { temp_c: 40, percent: 60 },
+        { temp_c: 41, percent: 100 },
+      ],
+    };
+    await page({ cpu_fan: dup });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      return {} as never;
+    });
+    // Typing past the strict neighbour at 41 stops at 40, and onto the duplicate is allowed.
+    await typeInto("Point 1 temperature", "45");
+    await waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    const stopped = sent.at(-1);
+    expect(stopped?.mode).toBe("curve");
+    if (stopped?.mode === "curve") {
+      expect(Math.max(...stopped.points.map((p) => p.temp_c))).toBeLessThanOrEqual(41);
+      expect(stopped.points.some((p) => p.temp_c === 45)).toBe(false);
+    }
+    // Typing away from the duplicate: 39 is taken, not collapsed back onto 40.
+    const before = sent.length;
+    await typeInto("Point 1 temperature", "39");
+    await waitFor(() => expect(sent.length).toBeGreaterThan(before));
+    const moved = sent.at(-1);
+    if (moved?.mode === "curve") {
+      expect(moved.points.map((p) => p.temp_c)).toContain(39);
+    } else {
+      throw new Error("expected a curve mode");
+    }
+    expect(field("Point 1 temperature").value).toBe("39");
+  });
+
+  // Issue #912 (F3): a status reporting a floor above 100 reads as 100 on the page, and the
+  // Curve and Add point writes send 100, never 120.
+  it("a reported floor of 120 reads as 100 and sends 100", async () => {
+    await page({}, "Default", 120);
+    await waitFor(() => expect(document.body.textContent).toContain("lowest speed 100%"), { timeout: 3000 });
+    expect(document.body.textContent).not.toContain("120%");
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      return {} as never;
+    });
+    fireEvent.click(radio("Curve"));
+    await waitFor(() => expect(sent.some((m) => m.mode === "curve")).toBe(true));
+    const curveSent = sent.find((m) => m.mode === "curve");
+    if (curveSent?.mode === "curve") {
+      expect(curveSent.points.every((p) => p.percent <= 100)).toBe(true);
+      expect(Math.max(...curveSent.points.map((p) => p.percent))).toBe(100);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Add point" }));
+    await waitFor(() => expect(sent.length).toBeGreaterThan(1));
+    const added = sent.at(-1);
+    if (added?.mode === "curve") {
+      expect(added.points.every((p) => p.percent <= 100)).toBe(true);
+      expect(added.points.some((p) => p.percent === 100)).toBe(true);
+    } else {
+      throw new Error("expected a curve mode");
+    }
   });
 });

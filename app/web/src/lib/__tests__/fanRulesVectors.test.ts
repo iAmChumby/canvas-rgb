@@ -76,7 +76,7 @@ describe("the Rust fan rules' own output", () => {
   it("fan-rules.ts matches the Rust fan rules on every row", () => {
     const doc = vectors();
     // A trimmed or stale file fails here rather than passing quietly.
-    expect(doc.cases.length).toBe(286);
+    expect(doc.cases.length).toBe(299);
     for (const row of doc.cases) {
       const actual = row.rule === "baseFloor"
         ? baseFloor(row.header, row.configured)
