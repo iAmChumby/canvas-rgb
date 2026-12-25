@@ -243,13 +243,13 @@ scroll, so the content was clipped and unreachable.
   `.runBar`; the chip is `display: block`; `.sheetRun` is `flex: none` in `.sheetScroll`;
   `.addName` grows while `.addWhere` and the row end truncate first; `Tooltip` places on bind
   when the control already holds the focus; the LED 1 thumb sits at the marker's base midpoint
-  (`Marker.grip`), clear of the dot; `layoutDots` takes a `bottomInset` and only the pattern
-  editor passes one (36 px, for its stepper row); `SettingsShape` renders directly in the
+  (`Marker.grip`), clear of the dot; the pattern editor's stepper keys moved into the stage's top band, above the
+  dots (`.orderStepper`), so the dots keep their size; `SettingsShape` renders directly in the
   `.rd-settings-grid` columns with a `.settings-shape` rule that holds outside
   `.rd-settings`; and `SceneStrip` takes a `renaming` prop that holds its bubbles away.
   Guarded by `app/web/src/test/layout933.test.ts` (the CSS contracts), a `Tooltip` bind case,
   a `SettingsShape` shape case, a scene-strip renaming case, the LED 1 thumb case and a
-  `dotLayout` inset case. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
+  `dotLayout` case for the dots' size on the shallow surface. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
   long and short names.
 
 - Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
