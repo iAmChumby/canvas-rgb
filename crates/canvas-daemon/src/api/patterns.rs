@@ -68,9 +68,22 @@ pub async fn put_pattern(
         .into());
     }
 
+    let app_for_unit = app;
+    crate::unit::on_its_own(
+        "saving the pattern",
+        put_the_pattern(app_for_unit, pattern, query.expected_rev),
+    )
+    .await
+}
+
+/// The save and the live update, on their own task: the update finishes after the request leaves.
+async fn put_the_pattern(
+    app: Arc<App>,
+    pattern: Pattern,
+    expected_rev: Option<u64>,
+) -> Result<Json<Pattern>, WriteFailure> {
     // The file is written on a blocking thread: the write syncs to disk (#241).
     let patterns = Arc::clone(&app.patterns);
-    let expected_rev = query.expected_rev;
     let saved = tokio::task::spawn_blocking(move || patterns.put_checked(pattern, expected_rev))
         .await
         .map_err(|e| ApiFailure::internal(format!("the pattern save did not finish: {e}")))?

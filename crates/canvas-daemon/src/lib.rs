@@ -46,6 +46,7 @@ pub mod thumbnail;
 pub mod tile_store;
 pub mod transient;
 pub mod token;
+pub mod unit;
 pub mod user_effects;
 pub mod writer;
 

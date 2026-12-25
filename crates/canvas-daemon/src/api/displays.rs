@@ -83,6 +83,15 @@ pub async fn put_display(
     Json(config): Json<DisplayConfig>,
 ) -> ApiResult<Json<DisplayConfig>> {
     validate(&id, &config).map_err(ApiFailure::validation)?;
+    crate::unit::on_its_own("saving the display config", put_the_display(app, id, config)).await
+}
+
+/// The save and its wake, on its own task: the wake happens after the request leaves.
+async fn put_the_display(
+    app: Arc<App>,
+    id: String,
+    config: DisplayConfig,
+) -> ApiResult<Json<DisplayConfig>> {
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
     // nothing (`GET` and the display task see what they saw before the PUT).
@@ -133,6 +142,11 @@ pub async fn delete_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    crate::unit::on_its_own("removing the display config", delete_the_display(app, id)).await
+}
+
+/// The delete and the close, on their own task: the device closes after the request leaves.
+async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<Json<serde_json::Value>> {
     let device = DeviceId(id.clone());
     let key = device.clone();
     let label = id.clone();

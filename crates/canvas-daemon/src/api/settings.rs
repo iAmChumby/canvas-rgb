@@ -43,65 +43,72 @@ pub async fn put_settings(
 
     // The rev is checked under the store write lock the save holds, so two windows cannot both
     // start from the same document: the one that read the older rev is `stale` and nothing is
-    // written (#473). A `rev` in the body is ignored.
-    let written = crate::store_io::store_save(
-        &app,
-        move |store| {
-            let rev = canvas_proto::rev::check_rev(
-                query.expected_rev,
-                Some(store.config.settings.rev),
-            )
-            .map_err(|_| {
-                ApiFailure::new(
-                    StatusCode::CONFLICT,
-                    canvas_proto::api::error_codes::STALE,
-                    "the settings are stale",
+    // written (#473). A `rev` in the body is ignored. From the save on, one unit finishes the
+    // save and applies the saved values to the lights, even if the client goes away.
+    let app_for_unit = Arc::clone(&app);
+    crate::unit::on_its_own("saving the settings", async move {
+        let written = crate::store_io::store_save(
+            &app_for_unit,
+            move |store| {
+                let rev = canvas_proto::rev::check_rev(
+                    query.expected_rev,
+                    Some(store.config.settings.rev),
                 )
-            })?;
-            let mut next = settings;
-            next.rev = rev;
-            store.config.settings = next.clone();
-            Ok(next)
-        },
-        |store| {
-            store
-                .save_config()
-                .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
-        },
-    )
-    .await;
-    let settings = match written {
-        Ok(settings) => settings,
-        Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
-            let current = app.store.read().await.config.settings.clone();
-            return Err(WriteFailure::changed("settings", &current));
+                .map_err(|_| {
+                    ApiFailure::new(
+                        StatusCode::CONFLICT,
+                        canvas_proto::api::error_codes::STALE,
+                        "the settings are stale",
+                    )
+                })?;
+                let mut next = settings;
+                next.rev = rev;
+                store.config.settings = next.clone();
+                Ok(next)
+            },
+            |store| {
+                store
+                    .save_config()
+                    .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the settings")).logged(e))
+            },
+        )
+        .await;
+        let settings = match written {
+            Ok(settings) => settings,
+            Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
+                let current = app_for_unit.store.read().await.config.settings.clone();
+                return Err(WriteFailure::changed("settings", &current));
+            }
+            Err(failure) => return Err(WriteFailure::Api(failure)),
+        };
+        // Quit stops the lights: the value is saved, and the engine is told nothing more.
+        if !app_for_unit.quitting() {
+            // The engine takes the saved values, so what it shows and what the file holds agree.
+            // Safe start (#577): a value this save leaves as it was keeps what safe start shows.
+            app_for_unit.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
+            app_for_unit.engine.set_fps(settings.fps);
+            app_for_unit.engine.set_brightness(app_for_unit.effective_output(&settings).1);
+            app_for_unit.engine.set_warmth(settings.warmth);
+            // The HTML budget a stack's layers are held to follows the frame rate.
+            app_for_unit.stacks.set_fps(settings.fps);
+            if !settings.black_on_lock {
+                crate::api::output::release_screen_holds(&app_for_unit, app_for_unit.effective_output(&settings).0);
+            }
+            if settings.power != stored.power {
+                crate::api::output::apply_power(&app_for_unit, settings.power);
+            }
+
+            // The boot colour is the service's to paint before anyone signs in (#847): a changed
+            // setting is synced to it on its own task, so a slow or absent service never holds up
+            // this answer. The setting is saved either way and retried on the next connection.
+            if settings.boot_color != stored.boot_color {
+                crate::api::fans::spawn_boot_color_sync(&app_for_unit);
+            }
         }
-        Err(failure) => return Err(WriteFailure::Api(failure)),
-    };
 
-    // The engine takes the saved values, so what it shows and what the file holds agree. Safe
-    // start (#577): a value this save leaves as it was keeps what safe start shows.
-    app.owner_chose_output(settings.power != stored.power, settings.brightness != stored.brightness);
-    app.engine.set_fps(settings.fps);
-    app.engine.set_brightness(app.effective_output(&settings).1);
-    app.engine.set_warmth(settings.warmth);
-    // The HTML budget a stack's layers are held to follows the frame rate.
-    app.stacks.set_fps(settings.fps);
-    if !settings.black_on_lock {
-        crate::api::output::release_screen_holds(&app, app.effective_output(&settings).0);
-    }
-    if settings.power != stored.power {
-        crate::api::output::apply_power(&app, settings.power);
-    }
-
-    // The boot colour is the service's to paint before anyone signs in (#847): a changed
-    // setting is synced to it on its own task, so a slow or absent service never holds up
-    // this answer. The setting is saved either way and retried on the next connection.
-    if settings.boot_color != stored.boot_color {
-        crate::api::fans::spawn_boot_color_sync(&app);
-    }
-
-    Ok(Json(settings))
+        Ok(Json(settings))
+    })
+    .await
 }
 
 /// `POST /api/v1/first-run/dismiss-zone-panel`.

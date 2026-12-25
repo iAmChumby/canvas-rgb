@@ -227,6 +227,11 @@ path = "tests/engine_calls.rs"
 name = "quit"
 path = "tests/quit.rs"
 
+# parks saves in route units, and the process has one save lock (`storage::SET_WRITER`)
+[[test]]
+name = "route_units"
+path = "tests/route_units.rs"
+
 # parks a save, and the process has one save lock (`storage::SET_WRITER`)
 [[test]]
 name = "store_guarantees"
