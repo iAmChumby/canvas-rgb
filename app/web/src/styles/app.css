@@ -4196,6 +4196,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   min-height: 0;
 }
 
+/* The failed-save card under the strip keeps its height at small heights instead of being
+   squeezed by the page column, which would put its keys on its bottom edge. */
+.rd-fans .fan-save-error {
+  flex: 0 0 auto;
+}
+
 /* The two kinds of thing sit side by side: the readings on the left, the editor of the picked
    header on the right (R6). */
 .rd-fans .rd-fans-grid {

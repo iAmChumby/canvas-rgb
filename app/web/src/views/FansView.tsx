@@ -1041,7 +1041,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         save clears it. The card carries the caught error (`err`), so the reason is visible here
         and not only in the popover's copy (#927, A-147). */}
     {saveErr && (
-      <ErrorState message={saveErr} error={err ?? undefined} />
+      <ErrorState className="fan-save-error" message={saveErr} error={err ?? undefined} />
     )}
     </>
   );
