@@ -159,6 +159,9 @@ pub struct RunningDaemon {
     pub process: Box<dyn ChildProcess>,
 }
 
+/// The kind of the error a launch gives while Windows cannot prepare the user's environment.
+pub const NO_USER_ENVIRONMENT: io::ErrorKind = io::ErrorKind::ResourceBusy;
+
 /// How long the service waits for a stale daemon to exit after ending it.
 const STALE_EXIT_WAIT: Duration = Duration::from_secs(5);
 
@@ -403,8 +406,10 @@ pub struct DaemonSupervisor {
     /// The relaunch is held after an exit that ended with the session (#6).
     hold: Option<SessionHold>,
     /// The last launch found no user session. Not a crash: the next ticks launch again until a user
-    /// is logged on (#6).
+    /// is logged on (#6) and Windows can prepare their environment (#948).
     waiting_for_session: bool,
+    /// The wait above is for the environment, not for a user.
+    waiting_for_environment: bool,
     /// The console session the running daemon was launched into (`None` when the launcher cannot say).
     child_session: Option<u32>,
     /// A different console session seen while the daemon runs, and since when (see `SESSION_SETTLE`).
@@ -447,6 +452,7 @@ impl DaemonSupervisor {
             budget_session: None,
             hold: None,
             waiting_for_session: false,
+            waiting_for_environment: false,
             child_session: None,
             pending_move: None,
             pending_console: None,
@@ -687,14 +693,20 @@ impl DaemonSupervisor {
                 }
                 tracing::info!(exe = %self.exe.display(), "daemon started in the user session");
             }
-            Err(e) if e.kind() == io::ErrorKind::NotConnected => {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotConnected | NO_USER_ENVIRONMENT) => {
                 self.child = None;
                 self.clear_heartbeat_clock();
+                let environment = e.kind() == NO_USER_ENVIRONMENT;
                 // Logged once; the ticks that follow retry without a line each.
-                if !self.waiting_for_session {
-                    tracing::info!(error = %e, "no user is logged on yet; waiting for a session to start the daemon");
+                if !self.waiting_for_session || environment != self.waiting_for_environment {
+                    if environment {
+                        tracing::warn!(error = %e, "Windows cannot prepare the user's environment; the daemon starts once it can");
+                    } else {
+                        tracing::info!(error = %e, "no user is logged on yet; waiting for a session to start the daemon");
+                    }
                 }
                 self.waiting_for_session = true;
+                self.waiting_for_environment = environment;
             }
             Err(e) => {
                 self.count_start(now);
@@ -1306,10 +1318,9 @@ mod windows_launcher {
     /// never the service's. The daemon launch uses it, and so do the update steps that must run as
     /// the user (#43). `dir` is the working directory. An error of kind [`io::ErrorKind::NotConnected`]
     /// means no user is logged on in the console session. A failed `CreateEnvironmentBlock` is an
-    /// error and nothing starts (#948): without the block the child would inherit the service's own
-    /// environment (SYSTEM's profile paths), and the daemon must never start looking for its
-    /// settings under the system profile. The refusal is logged once per try; the supervisor's
-    /// launch pacing retries it.
+    /// error of kind [`super::NO_USER_ENVIRONMENT`] and nothing starts (#948): without the block the
+    /// child would inherit the service's own environment and look for the person's settings under
+    /// SYSTEM's profile.
     pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>) -> io::Result<Box<dyn ChildProcess>> {
         // SAFETY: each Win32 call gets pointers into buffers that live until the call returns,
         // and every handle is closed on every path.
@@ -1330,9 +1341,8 @@ mod windows_launcher {
             let mut env: *mut c_void = std::ptr::null_mut();
             if CreateEnvironmentBlock(&mut env, token, FALSE) == 0 {
                 let error = io::Error::last_os_error();
-                tracing::warn!(error = %error, "not starting the daemon with the service's environment");
                 CloseHandle(token);
-                return Err(io::Error::new(error.kind(), format!("cannot build the user's environment block: {error}")));
+                return Err(io::Error::new(super::NO_USER_ENVIRONMENT, format!("cannot build the user's environment block: {error}")));
             }
             let mut command: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
             let mut desktop: Vec<u16> = "winsta0\\default".encode_utf16().chain(Some(0)).collect();
@@ -2015,6 +2025,27 @@ mod tests {
         assert!(sup.daemon_pid().is_some());
         assert_eq!(sup.child_session, Some(1), "started in the returning user's session");
         assert!(!sup.stopped());
+    }
+
+    /// While Windows cannot prepare the user's environment, the daemon is not started, no crash is
+    /// counted however long it takes, one line says why, and it starts as soon as it can (#948).
+    #[test]
+    fn a_launch_without_the_users_environment_waits_and_spends_no_restart() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.refuse_environment(true);
+        let mut now = t0;
+        let text = logged(|| {
+            sup.start(t0);
+            now = run_ticks(&mut sup, t0, 30);
+        });
+        assert!(processes.spawns().is_empty());
+        assert!(!sup.stopped(), "the wait is not a crash");
+        assert_eq!(text.matches("cannot prepare the user's environment").count(), 1, "{text}");
+        processes.refuse_environment(false);
+        sup.tick(now + Duration::from_secs(1));
+        assert_eq!(processes.spawns().len(), 1);
+        assert!(sup.daemon_pid().is_some());
     }
 
     /// Such crashes spend the crash limit like any other: four of them behind the logon screen
