@@ -253,6 +253,10 @@ struct Inner {
     /// Set by Later and Skip, cleared when a check begins: one pressed while Update now checks
     /// calls off the install that would follow (#902).
     put_off: bool,
+    /// A check has finished in this run of the tray. The offer remembered from before the run is
+    /// rediscovered once, at the first automatic check; this keeps that rediscovery (and a feed
+    /// that is down) from being retried on every poll of the same run (A-004).
+    checked_this_run: bool,
 }
 
 pub struct Controller {
@@ -291,6 +295,7 @@ impl Controller {
                 install_gen: 0,
                 cancel_requested: false,
                 put_off: false,
+                checked_this_run: false,
             }),
             launcher,
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
@@ -364,20 +369,33 @@ impl Controller {
     pub fn set_channel(&self, channel: UpdateChannel) -> TrayPrefs {
         let prefs = TrayPrefs { channel, ..self.lock().prefs.value.clone() };
         self.write_prefs(&prefs, "the channel");
+        let mut task = None;
         self.change(|i| {
             let changed = i.prefs.channel != prefs.channel;
             i.prefs.value = prefs.clone();
             // An offer found on the other channel is stale: it is withdrawn at once, so a dev build
-            // offered before the switch can never be installed after it. A download or an install
-            // already running is left alone; the check that follows the switch brings the new offer.
+            // offered before the switch can never be installed after it. A download already running
+            // is cancelled the way Cancel download cancels it, and the offer dropped with it; the
+            // check that follows the switch then reads the new channel. A check in flight settles
+            // its own flip in `run_check`, and an install at Verifying or beyond is left alone.
             if changed && !in_flight(&i.phase) {
                 i.available = None;
                 i.update = None;
                 if i.phase == UpdatePhase::Available {
                     i.phase = UpdatePhase::Idle;
                 }
+            } else if changed && matches!(i.phase, UpdatePhase::Downloading { .. }) {
+                i.install_gen += 1;
+                i.cancel_requested = true;
+                task = i.install_task.take().map(|(_, task)| task);
+                i.available = None;
+                i.update = None;
+                i.phase = UpdatePhase::Idle;
             }
         });
+        if let Some(task) = task {
+            task.abort();
+        }
         prefs
     }
 
@@ -772,10 +790,37 @@ impl Controller {
 
     // ---- the schedule ----
 
-    /// True when the automatic check should run now.
+    /// True when the automatic check should run now: the daily schedule, or once per run when
+    /// the last check before this run found an offer that is still an offer on the current
+    /// channel. The offer itself is in-memory only, so without this it would stay invisible
+    /// until the daily check (A-004). Only from Idle: a start that settled an update shows how
+    /// it ended, and that stays until the daily check or the person's own.
     pub fn auto_due(&self, now: OffsetDateTime) -> bool {
+        let failed = self.failed_report();
         let inner = self.lock();
-        !in_flight(&inner.phase) && state::auto_check_due(&inner.stored, now)
+        if in_flight(&inner.phase) {
+            return false;
+        }
+        if state::auto_check_due(&inner.stored, now) {
+            return true;
+        }
+        if inner.checked_this_run || !inner.stored.auto_check || inner.phase != UpdatePhase::Idle {
+            return false;
+        }
+        match &inner.stored.last_result {
+            Some(state::LastResult::Available { version }) => {
+                // Still an offer on this channel: strictly newer there, or the repair of the
+                // running version setup reported as not finished. An equal remembered version
+                // on its own is neither.
+                let Ok(release) = version.parse::<Version>() else { return false };
+                let newer = match inner.prefs.channel {
+                    UpdateChannel::Stable => rules::is_update(&self.current, &release),
+                    UpdateChannel::Experimental => rules::is_update_experimental(&self.current, &release),
+                };
+                newer || rules::is_repair(&self.current, &release, failed.as_ref())
+            }
+            _ => false,
+        }
     }
 
     /// Called by the tray's poll once the daemon has answered: runs the automatic check when due.
@@ -876,20 +921,17 @@ impl Controller {
     /// The stable channel reads the stable feed and nothing else: no pre-release is ever offered
     /// there. The experimental channel reads both feeds and takes the newer of what they offer;
     /// a pre-release is acceptable only from the experimental feed.
-    async fn fetch_manifest<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        // The channel when the check starts decides which feeds are read.
-        let channel = self.channel();
+    async fn fetch_manifest<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        channel: UpdateChannel,
+    ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
         let stable = self.fetch_feed(app, &self.settings.endpoint, false).await;
         if channel != UpdateChannel::Experimental {
             return stable;
         }
         let experimental = self.fetch_feed(app, &self.settings.experimental_endpoint, true).await;
-        if self.channel() != UpdateChannel::Experimental {
-            // Turned off while the feeds were read: the experimental answer is dropped, so a dev
-            // build is never offered on the stable channel.
-            log::append("update: the channel changed to stable during the check; the experimental feed's answer is dropped");
-            return stable;
-        }
+        // A flip during the read is settled by `run_check` re-reading on the new channel (A-164).
         // Any offer wins. With no offer, a failure on either feed is the check's failure (the
         // stable feed's reason when both fail): "could not look" is never "nothing there", so a
         // check that could not read a feed never says "up to date" (A-163).
@@ -926,43 +968,70 @@ impl Controller {
 
     /// The check itself, once `begin` has moved to `Checking`.
     async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, manual: bool) -> UpdateState {
-        let outcome = self.fetch_manifest(app).await;
-        let now = state::rfc3339(OffsetDateTime::now_utc());
-        self.change(|i| match outcome {
-            Ok(None) => {
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::UpToDate);
-                if !manual {
-                    i.stored.snoozed_at = None;
+        // A channel flip while the feeds are read discards the whole outcome and reads again
+        // on the new channel: the check ends on the channel chosen now, whichever way the
+        // switch went (A-164).
+        loop {
+            let started_on = self.channel();
+            let mut outcome = Some(self.fetch_manifest(app, started_on).await);
+            let checked_at = OffsetDateTime::now_utc();
+            let now = state::rfc3339(checked_at);
+            let state = self.change(|i| {
+                // Looked at under the same lock the switch takes, so none slips in between.
+                if i.prefs.channel != started_on {
+                    return;
                 }
-                i.available = None;
-                i.update = None;
-                i.phase = UpdatePhase::UpToDate;
-            }
-            Ok(Some((update, info))) => {
-                i.stored.last_check = Some(now.clone());
-                i.stored.last_result = Some(state::LastResult::Available { version: info.version.clone() });
-                // The next automatic check ends Later; so does a Check now that finds a version.
-                // A Later pressed while this check ran stands.
-                if !i.put_off {
-                    i.stored.snoozed_at = None;
+                let Some(outcome) = outcome.take() else { return };
+                // The look for a remembered offer after a restart, before the day's check is due. The
+                // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
+                // forgets nothing and leaves the day's check where it was.
+                let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
+                i.checked_this_run = true;
+                match outcome {
+                    Ok(None) => {
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(state::LastResult::UpToDate);
+                        if !manual {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = None;
+                        i.update = None;
+                        i.phase = UpdatePhase::UpToDate;
+                    }
+                    Ok(Some((update, info))) => {
+                        let found = state::LastResult::Available { version: info.version.clone() };
+                        let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
+                        i.stored.last_check = Some(now.clone());
+                        i.stored.last_result = Some(found);
+                        // The next automatic check ends Later; so does a Check now that finds a version.
+                        // A Later pressed while this check ran stands.
+                        if !i.put_off && !seen_before {
+                            i.stored.snoozed_at = None;
+                        }
+                        i.available = Some(info);
+                        i.update = Some(update);
+                        i.phase = UpdatePhase::Available;
+                    }
+                    Err(reason) => {
+                        // A failed check withdraws the offer: nothing stale stays installable.
+                        i.available = None;
+                        i.update = None;
+                        if !early {
+                            i.stored.last_result = Some(state::LastResult::Failed { reason });
+                        }
+                        // An automatic check that failed still counts for the day; Check now is not held back.
+                        if !manual && !early {
+                            i.stored.last_attempt = Some(now.clone());
+                        }
+                        i.phase = UpdatePhase::CheckFailed { reason };
+                    }
                 }
-                i.available = Some(info);
-                i.update = Some(update);
-                i.phase = UpdatePhase::Available;
+            });
+            if outcome.is_none() {
+                return state;
             }
-            Err(reason) => {
-                // A failed check withdraws the offer: nothing stale stays installable.
-                i.available = None;
-                i.update = None;
-                i.stored.last_result = Some(state::LastResult::Failed { reason });
-                // An automatic check that failed still counts for the day; Check now is not held back.
-                if !manual {
-                    i.stored.last_attempt = Some(now.clone());
-                }
-                i.phase = UpdatePhase::CheckFailed { reason };
-            }
-        })
+            log::append("update: the channel changed during the check; the feeds are read again");
+        }
     }
 
     // ---- the install ----
