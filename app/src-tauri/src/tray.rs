@@ -163,8 +163,8 @@ pub struct TrayState {
     /// The last tray menu action that failed, cleared when the next action succeeds (#927).
     action_error: Mutex<Option<String>>,
     start_ask: Mutex<StartAsk>,
-    /// The poll thread, woken early by an open of the app.
-    poll_thread: Mutex<Option<std::thread::Thread>>,
+    /// Wakes the poll before its next turn, for an open of the app.
+    wake_poll: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 /// How long after an open the poll keeps asking the service to start the daemon (#949): a
@@ -273,9 +273,9 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
     if may_ask_service {
         person_opened(&app);
     }
+    let (wake, woken) = std::sync::mpsc::channel();
+    *app.state::<TrayState>().wake_poll.lock().unwrap_or_else(|p| p.into_inner()) = Some(wake);
     std::thread::spawn(move || {
-        let state = app.state::<TrayState>();
-        *state.poll_thread.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::thread::current());
         let mut daemon_answered = false;
         loop {
             let answered = refresh(&app);
@@ -298,7 +298,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
             if daemon_answered {
                 update::controller(&app).tick(&app);
             }
-            std::thread::park_timeout(POLL_INTERVAL);
+            let _ = woken.recv_timeout(POLL_INTERVAL);
         }
     });
 }
@@ -310,8 +310,8 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
 pub fn person_opened<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<TrayState>() {
         state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).opened(Instant::now());
-        if let Some(poll) = state.poll_thread.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            poll.unpark();
+        if let Some(wake) = state.wake_poll.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            let _ = wake.send(());
         }
     }
 }
@@ -1185,14 +1185,10 @@ mod tests {
     fn opening_the_app_wakes_the_poll() {
         let app = tauri::test::mock_app();
         app.manage(TrayState::default());
-        let (tx, rx) = std::sync::mpsc::channel();
-        let poll = std::thread::spawn(move || {
-            std::thread::park();
-            let _ = tx.send(());
-        });
-        *app.state::<TrayState>().poll_thread.lock().unwrap() = Some(poll.thread().clone());
+        let (wake, woken) = std::sync::mpsc::channel();
+        *app.state::<TrayState>().wake_poll.lock().unwrap() = Some(wake);
         person_opened(app.handle());
-        rx.recv_timeout(Duration::from_secs(30)).expect("the poll slept on");
+        woken.try_recv().expect("the poll sleeps on");
         assert!(app.state::<TrayState>().start_ask.lock().unwrap().should_ask(Instant::now()));
     }
 

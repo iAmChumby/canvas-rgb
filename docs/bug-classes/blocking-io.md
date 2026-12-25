@@ -157,8 +157,9 @@ happens on a thread the rest of the daemon needs.
   `daemon_busy` with `Retry-After: 1` beyond it, never queued — the shape the preview routes
   already answer when both render slots are busy. `GET /status` is outside the cap (it keeps
   the time bound): it is the tray's health check, where any failure says the daemon is
-  offline, and the editor reads its only 503 as the render engine not answering, so a busy
-  daemon must not look like a broken engine or a dead one. Dropping the handler future at
+  offline, and the editor reads its 503 as the render engine not answering (the other 503, a
+  daemon that is stopping, lasts under two seconds), so a busy daemon must not look like a
+  broken engine or a dead one. Dropping the handler future at
   the bound gives back its locks and its slot; work it had already put on a task of its own
   (a chain commit, a readback) keeps running to its own end. The body side of a slow sender
   is covered (axum runs every extractor inside the handler future); the head side is covered
