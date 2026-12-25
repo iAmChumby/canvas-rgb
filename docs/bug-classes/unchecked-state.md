@@ -367,8 +367,9 @@ or acts as if a step worked without checking that it did.
   restarts never use up the names), the defaults are then used, and writes proceed - in the
   tray (`state_file::set_aside`) and in the service (`store::set_aside`), so crash-loop
   protection comes back after a bad `safe-start.json`. If the copy cannot be made, the writes
-  are refused for the run instead. The onboarding counter holds no user data: a garbled value
-  is replaced by the count as before, and an unreadable one is logged and not written. Tests:
+  are refused for the run instead. The onboarding counter holds no user data and keeps its
+  bytes: a garbled value stops the automatic open instead of resetting the count, and an
+  unreadable one is logged and not written (#926). Tests:
   `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
   `an_unreadable_state_file_is_left_alone_by_a_save_638`,
   `an_unreadable_counter_is_not_written_over_638`,
@@ -389,7 +390,8 @@ or acts as if a step worked without checking that it did.
   `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
   (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
   contents, each followed by a save; red on the old `read_to_string`, green after. The setup
-  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
+  window's open counter (`onboard.rs`) reads bytes too: a damaged value keeps its bytes, stops
+  the automatic open and is not counted; a leading byte-order mark reads fine. **The rule:**
   reading a text file means reading its bytes and decoding them yourself, so bad text is the
   damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`

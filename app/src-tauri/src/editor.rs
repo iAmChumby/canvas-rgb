@@ -158,6 +158,119 @@ fn harden_webview<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
 /// registered first. An event sent to a window with no listener is dropped.
 const NAVIGATE_DELAY: Duration = Duration::from_millis(800);
 
+/// How long the poll waits for the main thread to report whether the window exists.
+const OPEN_CONFIRM_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// What a page request or window event does next, kept without Tauri types so the whole sequence
+/// can be tested on its own (#926).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NavAction {
+    None,
+    Create { id: u64 },
+    Schedule { id: u64 },
+    Emit { id: u64, page: String },
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+enum NavState {
+    #[default]
+    Absent,
+    /// The window exists and its page is still loading.
+    Loading { id: u64, pending: Option<String> },
+    /// The page finished loading and the listener delay is running.
+    Settling { id: u64, pending: Option<String> },
+    /// The page is listening: a page request is emitted now.
+    Ready { id: u64 },
+}
+
+/// One editor window's load state and latest page request. A page asked for while the window is
+/// loading waits for the listener delay; a later request replaces an earlier one; a delayed
+/// delivery for a closed window never reaches the next window (#926).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NavQueue {
+    state: NavState,
+    next_id: u64,
+}
+
+impl Default for NavQueue {
+    fn default() -> Self {
+        NavQueue { state: NavState::Absent, next_id: 1 }
+    }
+}
+
+impl NavQueue {
+    fn request(&mut self, page: Option<&str>) -> NavAction {
+        let page = page.map(str::to_string);
+        match &mut self.state {
+            NavState::Absent => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.state = NavState::Loading { id, pending: page };
+                NavAction::Create { id }
+            }
+            NavState::Loading { pending, .. } | NavState::Settling { pending, .. } => {
+                if page.is_some() {
+                    *pending = page;
+                }
+                NavAction::None
+            }
+            NavState::Ready { id } => match page {
+                Some(page) => NavAction::Emit { id: *id, page },
+                None => NavAction::None,
+            },
+        }
+    }
+
+    fn loaded(&mut self, id: u64) -> NavAction {
+        match &mut self.state {
+            NavState::Loading { id: current, pending } if *current == id => {
+                let pending = pending.clone();
+                self.state = NavState::Settling { id, pending };
+                NavAction::Schedule { id }
+            }
+            _ => NavAction::None,
+        }
+    }
+
+    /// The listener delay passed: the window is ready and hands back the latest queued page.
+    fn due(&mut self, id: u64) -> Option<String> {
+        match &mut self.state {
+            NavState::Settling { id: current, pending } if *current == id => {
+                let page = pending.take();
+                self.state = NavState::Ready { id: *current };
+                page
+            }
+            _ => None,
+        }
+    }
+
+    fn create_failed(&mut self, id: u64) {
+        if matches!(self.state, NavState::Loading { id: current, .. } if current == id) {
+            self.state = NavState::Absent;
+        }
+    }
+
+    fn closed(&mut self, id: u64) {
+        let current = match &self.state {
+            NavState::Absent => None,
+            NavState::Loading { id, .. }
+            | NavState::Settling { id, .. }
+            | NavState::Ready { id } => Some(*id),
+        };
+        if current == Some(id) {
+            self.state = NavState::Absent;
+        }
+    }
+
+    fn forget_missing(&mut self) {
+        if !matches!(self.state, NavState::Absent) {
+            self.state = NavState::Absent;
+        }
+    }
+}
+
+static NAV: Mutex<NavQueue> = Mutex::new(NavQueue { state: NavState::Absent, next_id: 1 });
+
 /// Opens the editor, or focuses the open one. `page` (e.g. `"fans"`) is sent as
 /// `canvas://navigate` once the editor has loaded. Safe to call from any thread.
 ///
@@ -166,6 +279,28 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> EditorChoice 
     let choice = opened_editor(stored_editor(app));
     open_react(app, page);
     choice
+}
+
+/// Opens the editor and reports whether a window exists after the main thread handled the
+/// request. The tray poll uses this so a failed creation spends no automatic open (#926).
+pub fn open_confirmed<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) -> bool {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    let page = page.map(str::to_string);
+    if let Err(e) = app.run_on_main_thread(move || {
+        let opened = open_on_main(&handle, page);
+        let _ = tx.try_send(opened);
+    }) {
+        log::append(&format!("could not schedule the editor window: {e}"));
+        return false;
+    }
+    match rx.recv_timeout(OPEN_CONFIRM_TIMEOUT) {
+        Ok(opened) => opened,
+        Err(e) => {
+            log::append(&format!("could not confirm the editor window opened: {e}"));
+            false
+        }
+    }
 }
 
 /// The editor the tray opens: always React, whatever the prefs say. A prefs file written by a
@@ -185,37 +320,104 @@ fn stored_editor<R: Runtime>(app: &AppHandle<R>) -> EditorChoice {
 fn open_react<R: Runtime>(app: &AppHandle<R>, page: Option<&str>) {
     let handle = app.clone();
     let page = page.map(str::to_string);
-    if let Err(e) = app.run_on_main_thread(move || open_on_main(&handle, page)) {
+    if let Err(e) = app.run_on_main_thread(move || {
+        let _ = open_on_main(&handle, page);
+    }) {
         log::append(&format!("could not schedule the editor window: {e}"));
     }
 }
 
-fn open_on_main<R: Runtime>(app: &AppHandle<R>, page: Option<String>) {
-    if let Some(window) = app.get_webview_window(EDITOR_LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        if let Some(page) = page {
-            let _ = window.emit(EVT_NAVIGATE, NavigatePayload { page });
-        }
-        return;
-    }
+fn focus<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
 
+/// Runs on the main thread. Returns whether an editor window exists afterwards.
+fn open_on_main<R: Runtime>(app: &AppHandle<R>, page: Option<String>) -> bool {
+    if app.get_webview_window(EDITOR_LABEL).is_none() {
+        NAV.lock().unwrap_or_else(|p| p.into_inner()).forget_missing();
+    }
+    let action = {
+        let mut nav = NAV.lock().unwrap_or_else(|p| p.into_inner());
+        nav.request(page.as_deref())
+    };
+    match action {
+        NavAction::Create { id } => create_editor_window(app, id),
+        NavAction::Emit { id, page } => {
+            let Some(window) = app.get_webview_window(EDITOR_LABEL) else {
+                NAV.lock().unwrap_or_else(|p| p.into_inner()).closed(id);
+                return false;
+            };
+            focus(&window);
+            let _ = window.emit(EVT_NAVIGATE, NavigatePayload { page });
+            true
+        }
+        NavAction::None => match app.get_webview_window(EDITOR_LABEL) {
+            Some(window) => {
+                focus(&window);
+                true
+            }
+            None => false,
+        },
+        NavAction::Schedule { .. } => false,
+    }
+}
+
+fn create_editor_window<R: Runtime>(app: &AppHandle<R>, id: u64) -> bool {
     let saved = load_window_state(&window_state_path());
     let at = saved.value.as_ref().and_then(|saved| place(saved, &monitor_rects(app)));
-    let builder = match editor_builder_with(app, page, at.clone()) {
+    let builder = match editor_builder_with(app, id, at.clone()) {
         Ok(builder) => builder,
         Err(e) => {
             log::append(&e);
-            return;
+            NAV.lock().unwrap_or_else(|p| p.into_inner()).create_failed(id);
+            return false;
         }
     };
     match builder.build() {
         Ok(window) => {
             harden_webview(&window);
-            remember_window_place(&window, at, !saved.blocked);
+            remember_window_place(&window, id, at, !saved.blocked);
+            true
         }
-        Err(e) => log::append(&format!("could not create the editor window: {e}")),
+        Err(e) => {
+            log::append(&format!("could not create the editor window: {e}"));
+            NAV.lock().unwrap_or_else(|p| p.into_inner()).create_failed(id);
+            false
+        }
+    }
+}
+
+/// The page finished loading: wait the listener delay, then deliver the latest page requested.
+fn page_finished<R: Runtime>(app: &AppHandle<R>, id: u64) {
+    let action = {
+        let mut nav = NAV.lock().unwrap_or_else(|p| p.into_inner());
+        nav.loaded(id)
+    };
+    if let NavAction::Schedule { id } = action {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(NAVIGATE_DELAY);
+            let on_main = handle.clone();
+            if let Err(e) = handle.run_on_main_thread(move || deliver_navigate(&on_main, id)) {
+                log::append(&format!("could not deliver the editor page: {e}"));
+            }
+        });
+    }
+}
+
+fn deliver_navigate<R: Runtime>(app: &AppHandle<R>, id: u64) {
+    let page = {
+        let mut nav = NAV.lock().unwrap_or_else(|p| p.into_inner());
+        nav.due(id)
+    };
+    let Some(window) = app.get_webview_window(EDITOR_LABEL) else {
+        NAV.lock().unwrap_or_else(|p| p.into_inner()).closed(id);
+        return;
+    };
+    if let Some(page) = page {
+        let _ = window.emit(EVT_NAVIGATE, NavigatePayload { page });
     }
 }
 
@@ -468,6 +670,7 @@ fn save_kept_place<R: Runtime>(window: &tauri::WebviewWindow<R>) {
 /// shape.
 fn remember_window_place<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
+    id: u64,
     restored: Option<WindowState>,
     can_save: bool,
 ) {
@@ -485,6 +688,10 @@ fn remember_window_place<R: Runtime>(
         };
     }
     window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            NAV.lock().unwrap_or_else(|p| p.into_inner()).closed(id);
+            return;
+        }
         let Some(window) = app.get_webview_window(EDITOR_LABEL) else {
             return;
         };
@@ -516,13 +723,13 @@ pub fn save_place_now<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// The editor window's builder: its size and place (the last ones, or the default), its icon, its
-/// page request and the one address policy every navigation and new-window request goes through
-/// (#641, #753). `at` is already placed in logical pixels; a test passes it directly, so it never
-/// reads the person's file.
+/// The editor window's builder: its size and place (the last ones, or the default), its icon, and
+/// the one address policy every navigation and new-window request goes through (#641, #753).
+/// `at` is already placed in logical pixels; a test passes it directly, so it never reads the
+/// person's file. `id` ties the page-load callback to this window (#926).
 fn editor_builder_with<'a, R: Runtime>(
     app: &'a AppHandle<R>,
-    page: Option<String>,
+    id: u64,
     at: Option<WindowState>,
 ) -> Result<WebviewWindowBuilder<'a, R, AppHandle<R>>, String> {
     let mut builder = WebviewWindowBuilder::new(app, EDITOR_LABEL, WebviewUrl::App("index.html".into()))
@@ -551,22 +758,13 @@ fn editor_builder_with<'a, R: Runtime>(
         Err(e) => log::append(&format!("could not load the editor window icon: {e}")),
     }
 
-    if let Some(page) = page {
-        let handle = app.clone();
-        builder = builder.on_page_load(move |_window, payload| {
-            if payload.event() != PageLoadEvent::Finished {
-                return;
-            }
-            let handle = handle.clone();
-            let page = page.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(NAVIGATE_DELAY);
-                if let Some(window) = handle.get_webview_window(EDITOR_LABEL) {
-                    let _ = window.emit(EVT_NAVIGATE, NavigatePayload { page });
-                }
-            });
-        });
-    }
+    let handle = app.clone();
+    builder = builder.on_page_load(move |_window, payload| {
+        if payload.event() != PageLoadEvent::Finished {
+            return;
+        }
+        page_finished(&handle, id);
+    });
 
     Ok(builder)
 }
@@ -658,7 +856,7 @@ mod tests {
     #[test]
     fn the_editor_window_builds_with_the_policy_on_the_test_runtime() {
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        let window = editor_builder_with(app.handle(), None, None).unwrap().build().unwrap();
+        let window = editor_builder_with(app.handle(), 1, None).unwrap().build().unwrap();
         assert_eq!(window.label(), EDITOR_LABEL);
         assert_eq!(window_action(&window.url().unwrap()), WindowAction::Stay);
     }
@@ -961,5 +1159,62 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_page_asked_for_while_the_window_loads_arrives_once_it_listens() {
+        let mut nav = NavQueue::default();
+        assert_eq!(nav.request(Some("fans")), NavAction::Create { id: 1 });
+        // Still loading: the page waits instead of being dropped.
+        assert_eq!(nav.request(Some("updates")), NavAction::None);
+        assert_eq!(nav.loaded(1), NavAction::Schedule { id: 1 });
+        // The last page asked for wins.
+        assert_eq!(nav.due(1), Some("updates".to_string()));
+        // Once ready, a page goes out at once.
+        assert_eq!(nav.request(Some("fans")), NavAction::Emit { id: 1, page: "fans".to_string() });
+    }
+
+    #[test]
+    fn a_page_asked_for_during_the_listener_delay_is_queued_and_last_wins() {
+        let mut nav = NavQueue::default();
+        assert_eq!(nav.request(Some("fans")), NavAction::Create { id: 1 });
+        assert_eq!(nav.loaded(1), NavAction::Schedule { id: 1 });
+        assert_eq!(nav.request(Some("updates")), NavAction::None);
+        assert_eq!(nav.request(Some("scenes")), NavAction::None);
+        assert_eq!(nav.due(1), Some("scenes".to_string()));
+    }
+
+    #[test]
+    fn a_page_queued_for_a_closed_window_never_reaches_the_next_one() {
+        let mut nav = NavQueue::default();
+        assert_eq!(nav.request(Some("fans")), NavAction::Create { id: 1 });
+        nav.closed(1);
+        assert_eq!(nav.request(Some("updates")), NavAction::Create { id: 2 });
+        // The old window's load and delayed delivery do nothing.
+        assert_eq!(nav.loaded(1), NavAction::None);
+        assert_eq!(nav.due(1), None);
+        // The new window gets only its own page.
+        assert_eq!(nav.loaded(2), NavAction::Schedule { id: 2 });
+        assert_eq!(nav.due(2), Some("updates".to_string()));
+    }
+
+    #[test]
+    fn a_failed_creation_leaves_the_next_request_a_fresh_window() {
+        let mut nav = NavQueue::default();
+        assert_eq!(nav.request(Some("fans")), NavAction::Create { id: 1 });
+        nav.create_failed(1);
+        assert_eq!(nav.request(None), NavAction::Create { id: 2 });
+        assert_eq!(nav.loaded(1), NavAction::None, "the failed window stays forgotten");
+        assert_eq!(nav.loaded(2), NavAction::Schedule { id: 2 });
+        assert_eq!(nav.due(2), None, "focus without a page sends nothing");
+    }
+
+    #[test]
+    fn a_second_request_focuses_a_loading_window_without_dropping_the_page() {
+        let mut nav = NavQueue::default();
+        assert_eq!(nav.request(None), NavAction::Create { id: 1 });
+        assert_eq!(nav.request(Some("fans")), NavAction::None);
+        assert_eq!(nav.loaded(1), NavAction::Schedule { id: 1 });
+        assert_eq!(nav.due(1), Some("fans".to_string()));
     }
 }
