@@ -166,8 +166,8 @@ pub struct TrayState {
 }
 
 /// How long after an open the poll keeps asking the service to start the daemon (#949): a
-/// quick reopen can meet a daemon still exiting, whose pipe refuses the ask, so one refusal
-/// must not be the end of it.
+/// quick reopen can meet a daemon still exiting, which answers no status any more while the
+/// service still refuses the ask, so one refusal must not be the end of it.
 const ASK_WINDOW: Duration = Duration::from_secs(60);
 
 /// Whether the poll may ask the background service to start the daemon, and until when (#949).
@@ -343,9 +343,12 @@ fn ask_service_to_start_daemon() -> bool {
 /// One synchronous pipe conversation: `Hello` first, then the ask, as the service
 /// requires. The service pipe is byte-mode, so plain file IO speaks it.
 fn ask_over_pipe() -> Result<PipeResponse, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
     let mut pipe = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION.0 | SECURITY_SQOS_PRESENT.0)
         .open(PIPE_NAME)
         .map_err(|e| format!("the pipe is not there: {e}"))?;
     let hello = PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: std::process::id() };
@@ -1212,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_light_engine_says_so_in_each_row_it_disables() {
+    fn a_stopped_background_service_says_so_in_each_row_it_disables() {
         let offline = Snapshot { daemon: false, ..Snapshot::offline() };
         assert_eq!(tooltip(&offline), TOOLTIP_OFFLINE);
         assert_eq!(

@@ -482,6 +482,17 @@ pub async fn handle_client(
             }
             greeted = true;
         }
+        // After a quit no daemon runs, and the only client with something to ask is the tray, for a
+        // fresh start (#949). A heartbeat is answered without the core lock; see below.
+        let may_ask_after_a_quit =
+            matches!(request, Ok(PipeRequest::Hello { .. } | PipeRequest::StartDaemon | PipeRequest::Heartbeat) | Err(_));
+        if !may_ask_after_a_quit && core.lock().await.daemon.quit_and_gone() {
+            let refusal = error(error_codes::UNAUTHORIZED, "the daemon was quit; only a start is taken");
+            if write_response(&mut pipe, &refusal).await.is_err() {
+                return;
+            }
+            continue;
+        }
         let response = match request {
             Ok(PipeRequest::InstallUpdate { installer, signature }) => {
                 // Everything that touches the probe happens before the first await: it is not `Sync`.
@@ -1278,6 +1289,12 @@ pub(crate) mod tests {
         tokio::spawn(serve(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
         let mut client = connect(&name).await;
         greet(&mut client).await;
+        // Until then the pipe takes nothing else, as when the daemon that quit was still named.
+        let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
         let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
         assert_eq!(response, PipeResponse::Ok, "{response:?}");
         assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");

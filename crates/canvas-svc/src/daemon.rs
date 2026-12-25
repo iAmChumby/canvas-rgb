@@ -863,7 +863,7 @@ impl DaemonSupervisor {
     /// Starts the daemon again because the person opened the app after quitting it (#949):
     /// opening the app means they want it running. Ends the quit and launches through the
     /// usual bounded relaunch, so a still-exiting daemon is ended first and the start rate
-    /// limit still applies. A running daemon makes it a no-op. A crash stop is *not*
+    /// limit still applies. Without a quit to end it is a no-op. A crash stop is *not*
     /// cleared: that decision belongs to a new console session, as today, so a tray ask
     /// cannot resurrect a daemon the crash limit stopped. A wake from sleep, a service
     /// restart and the start with Windows never call this, so a Quit still stays ended
@@ -875,8 +875,10 @@ impl DaemonSupervisor {
         if self.crash_stopped {
             return Err("the daemon stopped after too many crashes; it starts again at the next sign-in");
         }
-        if self.child.is_some() && !self.quitting {
-            tracing::info!("the daemon is already running; the ask to start it changed nothing");
+        if !self.quitting {
+            // It runs, or its start is already planned: after a crash, or once a session that
+            // ended is settled. Those keep their own times.
+            tracing::info!("nobody quit the daemon; the ask to start it changed nothing");
             return Ok(());
         }
         self.quitting = false;
@@ -884,6 +886,12 @@ impl DaemonSupervisor {
         tracing::info!("the app was opened after a quit; starting the daemon again");
         self.relaunch(now);
         Ok(())
+    }
+
+    /// Whether the person quit the daemon and it is gone. Until a start ends the quit, the pipe
+    /// takes nothing but the ask for that start (#949).
+    pub fn quit_and_gone(&self) -> bool {
+        self.quitting && self.child.is_none()
     }
 
     /// The PID of the daemon this service launched, while that process is running. `None` when
@@ -1993,6 +2001,28 @@ mod tests {
         sup.start_daemon_again(t0).expect("the ask is accepted");
         assert_eq!(processes.spawns().len(), 1);
         assert!(sup.daemon_pid().is_some());
+    }
+
+    /// The ask while a start is already waiting its turn changes nothing (#949): opening the app
+    /// must not push that start further out.
+    #[test]
+    fn an_ask_during_a_start_wait_does_not_delay_the_start() {
+        let (mut sup, processes) = supervisor();
+        let mut now = Instant::now();
+        sup.start(now);
+        // Quit and opened until the start has to wait.
+        for _ in 0..START_BURST {
+            sup.on_quitting();
+            processes.exit_last_with(0);
+            now += Duration::from_secs(1);
+            sup.start_daemon_again(now).expect("the ask is accepted");
+        }
+        assert!(sup.retry_at.is_some(), "the start did not have to wait");
+        now += Duration::from_millis(500);
+        let (planned, level, spawned) = (sup.retry_at, sup.backoff_level, processes.spawns().len());
+        sup.start_daemon_again(now).expect("the ask is accepted");
+        assert_eq!((sup.retry_at, sup.backoff_level), (planned, level), "the ask moved the planned start");
+        assert_eq!(processes.spawns().len(), spawned);
     }
 
     /// The ask does not clear a crash stop (#949): the daemon that crashed too often stays
