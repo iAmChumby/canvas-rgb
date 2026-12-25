@@ -614,12 +614,12 @@ impl GpuFanApi for FakeGpuFans {
 
     fn policy_manual(&mut self, fan: u32) -> io::Result<bool> {
         let mut sim = gpu_lock(&self.sim);
-        if sim.fail_policy {
-            return Err(io::Error::other("fake NVML policy read failure"));
-        }
         if sim.policy_lag > 0 {
             sim.policy_lag -= 1;
             return Ok(true);
+        }
+        if sim.fail_policy {
+            return Err(io::Error::other("fake NVML policy read failure"));
         }
         sim.fans.get(fan as usize).map(|f| f.manual).ok_or_else(|| no_fan(fan))
     }

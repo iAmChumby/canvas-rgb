@@ -413,6 +413,9 @@ struct Slot {
     stuck_retry_at: Option<Instant>,
     /// Original safety reason while a failed hand-back is still retrying (#923).
     handback_reason: Option<String>,
+    /// True only while a header is held back because its startup BIOS restore failed (#922, F2).
+    /// Once the retry confirms BIOS control, the active profile is applied to it.
+    startup_deferred: bool,
 }
 
 /// Sleep and resume bookkeeping. Rust's `Instant` on Windows reads QueryPerformanceCounter, and the
@@ -865,12 +868,28 @@ impl FanController {
             self.enter_hold(now);
             return;
         }
-        if !restored {
-            tracing::error!("BIOS restore incomplete: the profile is not applied");
+        if !self.writes_allowed {
+            if !restored {
+                self.schedule_stuck_retries(now, false);
+            }
+            tracing::warn!("channel map unconfirmed: BIOS restored, profile not applied");
             return;
         }
-        if !self.writes_allowed {
-            tracing::warn!("channel map unconfirmed: BIOS restored, profile not applied");
+        if !restored {
+            // Issue #922: one header failing to hand back at startup no longer turns off the
+            // whole profile. Failed headers stay marked not on BIOS with their reason and retry
+            // (and apply the active profile once confirmed back on BIOS); headers that restored
+            // cleanly still follow the profile.
+            self.schedule_stuck_retries(now, true);
+            tracing::error!(
+                stuck = ?self.stuck,
+                "BIOS restore incomplete: failed header(s) stay held and retrying; applying the profile to the rest"
+            );
+            for ch in 0..self.slots.len() {
+                if !self.stuck.contains(&ch) {
+                    self.apply_header(ch, now);
+                }
+            }
             return;
         }
         self.apply_profile(now);
@@ -973,8 +992,8 @@ impl FanController {
     /// and the result is false.
     pub fn restore_all(&mut self, reason: &str) -> bool {
         let mut any_failed = self.chip.is_none();
-        let mut released = Vec::new();
-        let mut failed = Vec::new();
+        let mut released: Vec<(usize, &'static str)> = Vec::new();
+        let mut failed: Vec<(usize, &'static str, Option<u8>, String)> = Vec::new();
         let mut missing_board = Vec::new();
         let mut missing_gpu = Vec::new();
         if let Some(chip) = self.chip.as_mut() {
@@ -984,12 +1003,13 @@ impl FanController {
                 }
                 match return_to_bios(chip.as_mut(), ch) {
                     Ok(()) => {
-                        released.push(ch);
+                        released.push((ch, spec.id));
                         tracing::info!(header = spec.id, reason, "header returned to BIOS control");
                     }
                     Err(e) => {
                         any_failed = true;
-                        failed.push(ch);
+                        let duty = chip.read_duty_percent(ch).ok().flatten();
+                        failed.push((ch, spec.id, duty, e.clone()));
                         tracing::error!(header = spec.id, error = %e, reason, "could not return header to BIOS");
                     }
                 }
@@ -1000,16 +1020,23 @@ impl FanController {
         }
         if self.state_trusted {
             let path = paths::bios_state_path(&self.home);
-            if let (Some(chip), Ok(disk)) = (self.chip.as_ref(), self.read_state(&path)) {
-                let (board, gpu) = missing_saved_headers(&disk, chip.as_ref());
-                for id in board {
-                    if !missing_board.contains(&id) {
-                        missing_board.push(id);
-                    }
+            if let Ok(disk) = self.read_state(&path) {
+                // Issue #922 (F1): keep unconfirmed entries from disk in `self.bios_state` so a
+                // later `engage` or `remove_saved_header` never overwrites and erases them.
+                for (id, entry) in &disk.headers {
+                    self.bios_state.headers.entry(id.clone()).or_insert_with(|| entry.clone());
                 }
-                for id in gpu {
-                    if !missing_gpu.contains(&id) {
-                        missing_gpu.push(id);
+                if let Some(chip) = self.chip.as_ref() {
+                    let (board, gpu) = missing_saved_headers(&disk, chip.as_ref());
+                    for id in board {
+                        if !missing_board.contains(&id) {
+                            missing_board.push(id);
+                        }
+                    }
+                    for id in gpu {
+                        if !missing_gpu.contains(&id) {
+                            missing_gpu.push(id);
+                        }
                     }
                 }
             }
@@ -1026,14 +1053,31 @@ impl FanController {
         }
         // #577: a header that could not be released keeps `manual_since`. Clearing it on
         // failure would stop `tick` from driving it and leave it stuck at its last duty.
-        for ch in released {
+        for (ch, id) in released {
             self.slots[ch].manual_since = None;
             self.slots[ch].stuck_retries = 0;
             self.slots[ch].stuck_retry_at = None;
-            self.slots[ch].handback_reason = None;
-            self.stuck.remove(&ch);
+            self.slots[ch].startup_deferred = false;
+            // The "could not return" note goes once it did; a safety reason behind it comes back.
+            let reason = self.slots[ch].handback_reason.take();
+            if self.stuck.remove(&ch) {
+                self.slots[ch].override_reason = reason;
+            }
+            self.bios_state.headers.remove(id);
         }
-        self.stuck.extend(failed);
+        for (ch, id, duty, err) in failed {
+            // A header the safety logic had handed back keeps its reason for when this works again.
+            if self.stuck.insert(ch) && self.slots[ch].handed_back {
+                self.slots[ch].handback_reason = self.slots[ch].override_reason.take();
+            }
+            self.bios_state
+                .headers
+                .entry(id.to_string())
+                .or_insert(SavedHeader { manual: true, duty_percent: duty });
+            if let Some(slot) = self.slots.get_mut(ch) {
+                slot.override_reason = Some(format!("could not return to BIOS: {err}"));
+            }
+        }
         if any_failed {
             // A header may still be manual: keep bios-state.json so the next start restores it.
             tracing::error!(reason, "keeping bios-state.json: nothing or not every header was handed back");
@@ -1081,16 +1125,31 @@ impl FanController {
 
     /// Hands every controllable header to auto and touches no file. Used when the machine home
     /// could not be secured (it may be a junction), so no file operation happens there.
+    /// Tries every header even if an earlier one fails, and reports all failures at the end (#922).
     pub fn restore_chip_only(chip: &mut dyn FanChip) -> io::Result<usize> {
         // The saved state is not read here: every controllable header is set to auto regardless.
         let mut count = 0;
+        let mut failures = Vec::new();
         for (ch, spec) in chip.channels().iter().enumerate() {
             if !spec.controllable() {
                 continue;
             }
-            chip.set_manual(ch, false)?;
-            count += 1;
-            tracing::info!(header = spec.id, "restored BIOS control");
+            match return_to_bios(chip, ch) {
+                Ok(()) => {
+                    count += 1;
+                    tracing::info!(header = spec.id, "restored BIOS control");
+                }
+                Err(e) => {
+                    tracing::error!(header = spec.id, error = %e, "could not restore BIOS control");
+                    failures.push(format!("{}: {e}", spec.id));
+                }
+            }
+        }
+        if !failures.is_empty() {
+            return Err(io::Error::other(format!(
+                "could not restore BIOS control on {}",
+                failures.join("; ")
+            )));
         }
         Ok(count)
     }
@@ -1152,6 +1211,7 @@ impl FanController {
         self.slots[ch].stuck_retries = 0;
         self.slots[ch].stuck_retry_at = None;
         self.slots[ch].handback_reason = None;
+        self.slots[ch].startup_deferred = false;
         if self.slots[ch].manual_since.is_none() {
             // A header taken over afresh starts its hysteresis afresh. One that stays under control
             // keeps its held duty when the profile is applied again, unless its curve changed
@@ -1202,6 +1262,7 @@ impl FanController {
         slot.curve.boost_last_at = None;
         slot.mode = None;
         slot.handback_reason = None;
+        slot.startup_deferred = false;
         let id = self.chip.as_ref().and_then(|c| c.channels().get(ch)).map_or("", |s| s.id);
         let result = match self.chip.as_mut() {
             Some(chip) => return_to_bios(chip.as_mut(), ch),
@@ -1247,6 +1308,19 @@ impl FanController {
         }
     }
 
+    /// Schedules automatic BIOS-return retries for every currently stuck header.
+    /// `defer_apply` is true only when a header was held back solely because its startup restore
+    /// failed (#922, F2), so the active profile is applied once the retry confirms BIOS control.
+    fn schedule_stuck_retries(&mut self, now: Instant, defer_apply: bool) {
+        for &ch in &self.stuck {
+            if let Some(slot) = self.slots.get_mut(ch) {
+                slot.stuck_retries = 0;
+                slot.stuck_retry_at = Some(now + Duration::from_secs(1));
+                slot.startup_deferred = defer_apply;
+            }
+        }
+    }
+
     /// Retries stuck BIOS returns outside safe start: [`HOLD_RESTORE_RETRIES`] quick tries a
     /// second apart, then every [`HOLD_RESTORE_SLOW`] for as long as the header stays stuck (#923).
     /// Only ever calls `set_manual(ch, false)` (BIOS), so it never fights an explicit BIOS choice.
@@ -1271,10 +1345,12 @@ impl FanController {
             match result {
                 Ok(()) => {
                     self.stuck.remove(&ch);
+                    let mut apply_after = false;
                     if let Some(slot) = self.slots.get_mut(ch) {
                         slot.manual_since = None;
                         slot.stuck_retries = 0;
                         slot.stuck_retry_at = None;
+                        apply_after = std::mem::take(&mut slot.startup_deferred);
                         if let Some(base) = slot.handback_reason.take() {
                             slot.override_reason = Some(base);
                         } else if !slot.handed_back {
@@ -1283,6 +1359,9 @@ impl FanController {
                     }
                     self.remove_saved_header(id);
                     tracing::info!(header = id, "stuck header returned to BIOS control");
+                    if apply_after {
+                        self.apply_header(ch, now);
+                    }
                 }
                 Err(e) => {
                     let slot = &mut self.slots[ch];
@@ -1392,6 +1471,7 @@ impl FanController {
                     slot.stuck_retries = 0;
                     slot.stuck_retry_at = None;
                     slot.handback_reason = None;
+                    slot.startup_deferred = false;
                     // Issue #255: a handback ends the closed loop; the boost starts over when the
                     // header is applied again.
                     slot.curve.hot_boost = 0.0;
@@ -1409,6 +1489,7 @@ impl FanController {
                     slot.override_reason = Some(format!("{reason}; could not return to BIOS: {e}"));
                     slot.stuck_retries = 0;
                     slot.stuck_retry_at = Some(now + Duration::from_secs(1));
+                    slot.startup_deferred = false;
                     slot.curve.hot_boost = 0.0;
                     slot.curve.boost_last_at = None;
                     slot.mode = None;
@@ -2069,6 +2150,8 @@ fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
             Ok(false) => return Ok(()),
             Ok(true) if read < HANDBACK_READS => std::thread::sleep(HANDBACK_READ_WAIT),
             Ok(true) => break,
+            // It answered "manual" a moment ago: that answer stands.
+            Err(_) if read > 1 => break,
             Err(e) => {
                 tracing::warn!(channel = ch, error = %e, "handed back, but the control mode could not be read");
                 return Ok(());
