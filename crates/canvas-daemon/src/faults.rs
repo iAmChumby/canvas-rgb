@@ -1,9 +1,12 @@
-//! Hardware notes (#580): the words the daemon sends, their dismissal keys, and when a key is
-//! cleared. One place owns all three so the editor never has to guess which note a key belongs to.
+//! Notes in `Status.faults` (#580, #909): the words the daemon sends, their dismissal keys, and
+//! when a key is cleared. One place owns all three so the editor never has to guess which note a
+//! key belongs to.
 //!
-//! A fault is built only from a definite bad state (R3): OpenRGB `Down`, or an NCT open that was
-//! tried and returned a problem. Connecting, unknown and unchecked states are silent. A dismissed
-//! fault stays in `Status.faults` (R14) so the strip still counts it; only the page notes hide.
+//! A note is built only from a definite bad state (R3): OpenRGB `Down`, an NCT open that was tried
+//! and returned a problem, or a saved file that could not be read at load and was copied aside
+//! before defaults took its place. Connecting, unknown and unchecked states are silent. A
+//! dismissed note stays in `Status.faults` (R14) so the strip still counts it; only the page notes
+//! and the expanded popover details hide.
 
 use canvas_proto::api::{Fault, FaultKind, LinkState};
 use canvas_proto::fans::{ChipProblem, FansStatus};
@@ -29,6 +32,7 @@ fn kind_code(kind: FaultKind) -> &'static str {
     match kind {
         FaultKind::FanChip => "fan_chip",
         FaultKind::OpenRgbDown => "open_rgb_down",
+        FaultKind::SavedFileSetAside => "saved_file_set_aside",
     }
 }
 
@@ -103,8 +107,43 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
     })
 }
 
+/// One note for a saved file that was copied aside in this run (#909 A-200). The key includes both
+/// the file name and the copy name, so a different copy made later raises a new note even if an
+/// older one was dismissed. Only bare file names enter the words, never a full path.
+fn saved_file_note(entry: &crate::storage::SetAsideFile, dismissed: &[String]) -> Fault {
+    let cause_code = format!("{}\0{}", entry.file, entry.copy);
+    let affected = format!("{} could not be read and was reset.", entry.file);
+    let fix = format!(
+        "The old file is kept as {} in the canvas-rgb settings folder. Check it there if you need your old settings back, or dismiss this note.",
+        entry.copy
+    );
+    note(
+        FaultKind::SavedFileSetAside,
+        None,
+        &cause_code,
+        NoteWords {
+            affected: &affected,
+            cause: Some("It was damaged or written by a newer version of canvas-rgb, so defaults were used."),
+            fix: &fix,
+            ignore_if: Some("Everything you need is set up again."),
+        },
+        dismissed,
+    )
+}
+
 /// Every note the current state proves. Order is stable: fans first, then OpenRGB.
 pub fn build(openrgb: LinkState, fans: Option<&FansStatus>, dismissed: &[String]) -> Vec<Fault> {
+    build_with_files(openrgb, fans, &[], dismissed)
+}
+
+/// [`build`], plus one note per saved file that was copied aside in this run (#909 A-200).
+/// Order is stable: fans, OpenRGB, then set-aside files in file-name order.
+pub fn build_with_files(
+    openrgb: LinkState,
+    fans: Option<&FansStatus>,
+    set_aside: &[crate::storage::SetAsideFile],
+    dismissed: &[String],
+) -> Vec<Fault> {
     let mut out = Vec::new();
     if let Some(fans) = fans {
         if let Some(fault) = fan_note(fans, dismissed) {
@@ -124,6 +163,9 @@ pub fn build(openrgb: LinkState, fans: Option<&FansStatus>, dismissed: &[String]
             },
             dismissed,
         ));
+    }
+    for entry in set_aside {
+        out.push(saved_file_note(entry, dismissed));
     }
     out
 }
@@ -238,5 +280,27 @@ mod tests {
         let again = build(LinkState::Down, Some(&bad), &keys);
         assert_eq!(again.len(), 2);
         assert!(again.iter().all(|f| f.dismissed));
+    }
+
+    #[test]
+    fn saved_file_notes_key_on_file_and_copy_name() {
+        let first = crate::storage::SetAsideFile {
+            file: "config.toml".into(),
+            copy: "config.toml.20261224-235000.corrupt".into(),
+        };
+        let second = crate::storage::SetAsideFile {
+            file: "config.toml".into(),
+            copy: "config.toml.20261225-000100.corrupt".into(),
+        };
+        let notes = build_with_files(LinkState::Connected, None, std::slice::from_ref(&first), &[]);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].kind, FaultKind::SavedFileSetAside);
+        assert!(notes[0].affected.contains("config.toml"));
+        assert!(notes[0].fix.contains("config.toml.20261224-235000.corrupt"));
+        let again = build_with_files(LinkState::Connected, None, &[first], &[]);
+        assert_eq!(notes[0].key, again[0].key);
+        let newer = build_with_files(LinkState::Connected, None, &[second], std::slice::from_ref(&notes[0].key));
+        assert_ne!(notes[0].key, newer[0].key);
+        assert!(!newer[0].dismissed);
     }
 }

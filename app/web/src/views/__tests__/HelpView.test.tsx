@@ -148,6 +148,7 @@ describe("the Help & About page", () => {
     for (const [i, key] of keys.entries()) {
       const address = key.querySelector(".help-key-address");
       expect(address?.textContent).toBe(rows[i]!.address);
+      expect(address?.querySelectorAll("wbr")).toHaveLength(rows[i]!.address.split("/").length - 1);
       expect(address?.getAttribute("data-tip")).toBe(rows[i]!.tip);
       expect(key.querySelector(".help-key-hint")).toBeNull();
     }
@@ -162,7 +163,9 @@ describe("the Help & About page", () => {
     expect(keyRule).not.toMatch(/border-radius:\s*0/);
     const addressRule = css.match(/\.help-key-address\s*\{[^}]*\}/)?.[0] ?? "";
     expect(addressRule).toMatch(/white-space:\s*normal/);
-    expect(addressRule).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(addressRule).toMatch(/word-break:\s*keep-all/);
+    expect(addressRule).toMatch(/overflow-wrap:\s*normal/);
+    expect(addressRule).not.toMatch(/overflow-wrap:\s*anywhere/);
     expect(addressRule).not.toMatch(/text-overflow:\s*ellipsis/);
   });
 

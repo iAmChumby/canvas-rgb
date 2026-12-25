@@ -1279,13 +1279,21 @@ fn device_failure(error: &AdapterError) -> bool {
 /// replaces it. A failed copy is an error, so the hub has no path to save to and never writes
 /// over the file (#909).
 fn keep_unusable_copy(path: &Path) -> std::io::Result<()> {
-    crate::storage::quarantine(path).inspect_err(|error| {
-        tracing::warn!(
-            path = %path.display(),
-            error = %error,
-            "could not keep a copy of the unusable kept peripheral values"
-        );
-    })
+    match crate::storage::quarantine(path) {
+        Ok(Some(copy)) => {
+            crate::storage::record_set_aside(path, &copy);
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "could not keep a copy of the unusable kept peripheral values"
+            );
+            Err(error)
+        }
+    }
 }
 
 /// Reads the kept values file. A missing or empty file has nothing kept. One that does not

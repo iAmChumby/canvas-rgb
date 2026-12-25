@@ -654,10 +654,30 @@ pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     schema_version: u32,
     expected: &str,
 ) -> Result<Option<T>, StorageError> {
+    read_parsed_inner(path, schema_version, expected, false)
+}
+
+/// [`read_parsed`] for a startup load path that falls back to defaults when a damaged file is
+/// copied aside: records the bare file name and copy name so the app raises a dismissible note
+/// (#909 A-200). Do not call this from mid-run export/import reads.
+pub fn read_parsed_recorded<T: DeserializeOwned + SchemaVersioned>(
+    path: &Path,
+    schema_version: u32,
+    expected: &str,
+) -> Result<Option<T>, StorageError> {
+    read_parsed_inner(path, schema_version, expected, true)
+}
+
+fn read_parsed_inner<T: DeserializeOwned + SchemaVersioned>(
+    path: &Path,
+    schema_version: u32,
+    expected: &str,
+    record: bool,
+) -> Result<Option<T>, StorageError> {
     let Some(bytes) = paths::read_checked(path)? else {
         return Ok(None);
     };
-    match parse_bytes(path, &bytes, schema_version, expected)? {
+    match parse_bytes(path, &bytes, schema_version, expected, record)? {
         ParsedBytes::Parsed(value) => Ok(Some(value)),
         ParsedBytes::Empty | ParsedBytes::Damaged => Ok(None),
     }
@@ -683,6 +703,7 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
     bytes: &[u8],
     schema_version: u32,
     expected: &str,
+    record: bool,
 ) -> Result<ParsedBytes<T>, StorageError> {
     let bytes = without_bom(bytes);
     if is_blank(bytes) {
@@ -706,7 +727,11 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
                     expected = schema_version,
                     "schema version mismatch; starting from defaults"
                 );
-                quarantine(path)?;
+                if let Some(copy) = quarantine(path)? {
+                    if record {
+                        record_set_aside(path, &copy);
+                    }
+                }
                 Ok(ParsedBytes::Damaged)
             } else {
                 Ok(ParsedBytes::Parsed(value))
@@ -714,7 +739,11 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
         }
         Err(e) => {
             tracing::error!(path = %path.display(), error = %e, "{expected} did not parse; starting from defaults");
-            quarantine(path)?;
+            if let Some(copy) = quarantine(path)? {
+                if record {
+                    record_set_aside(path, &copy);
+                }
+            }
             Ok(ParsedBytes::Damaged)
         }
     }
@@ -753,7 +782,7 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
             return Loaded::Unreadable;
         }
     };
-    match parse_bytes(path, &bytes, schema_version, expected) {
+    match parse_bytes(path, &bytes, schema_version, expected, true) {
         Ok(ParsedBytes::Parsed(value)) => Loaded::Parsed(value),
         Ok(ParsedBytes::Empty) => Loaded::Empty,
         Ok(ParsedBytes::Damaged) => Loaded::Quarantined,
@@ -814,7 +843,7 @@ fn read_or_block<T: DeserializeOwned + SchemaVersioned>(
     name: &'static str,
     blocked: &mut BTreeSet<&'static str>,
 ) -> Option<T> {
-    match read_parsed(path, schema_version, name) {
+    match read_parsed_recorded(path, schema_version, name) {
         Ok(value) => value,
         Err(e) => {
             tracing::error!(
@@ -916,14 +945,63 @@ fn version_of<T: SchemaVersioned>(value: &T) -> u32 {
     value.schema_version()
 }
 
+/// One file set aside in this run because it could not be read as expected (#909 A-200).
+/// Only bare file names are kept, never a full path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAsideFile {
+    /// The original file name, e.g. `"config.toml"`.
+    pub file: String,
+    /// The copy kept beside it, e.g. `"config.toml.20261224-235000.corrupt"`.
+    pub copy: String,
+}
+
+static SET_ASIDE: std::sync::OnceLock<
+    std::sync::Mutex<BTreeMap<PathBuf, BTreeMap<String, SetAsideFile>>>,
+> = std::sync::OnceLock::new();
+
+/// Records that a saved file could not be read at load and was copied aside before defaults took
+/// its place (#909 A-200). Call only from those load paths — never from `check_before_replace`,
+/// `keep_aside_after_a_dropped_load`, exports, or imports.
+pub fn record_set_aside(path: &Path, copy: &str) {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let file = file_name(path);
+    let mut map = SET_ASIDE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(dir.to_path_buf()).or_default().insert(
+        file.clone(),
+        SetAsideFile {
+            file,
+            copy: copy.to_string(),
+        },
+    );
+}
+
+/// Every file directly in `home` recorded as set aside at load in this run, ordered by file name.
+/// One entry per file. Uses `home` directly with no filesystem syscall.
+pub fn set_aside_in(home: &Path) -> Vec<SetAsideFile> {
+    let Some(lock) = SET_ASIDE.get() else {
+        return Vec::new();
+    };
+    let map = lock.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(home)
+        .map(|entries| entries.values().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
 /// the next save replaces the original. The original is never renamed or deleted here: a failed
 /// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
 /// already beside it is reused, so restarts with the file still unfixed never make more copies; a
 /// different set of bytes takes a new name (`.corrupt`, then `-1`, `-2`, ... before `.corrupt`).
-pub fn quarantine(path: &Path) -> std::io::Result<()> {
+///
+/// Returns the bare copy file name when a copy was reused or written, or `Ok(None)` when `path`
+/// does not exist. Does NOT raise a user note on its own: callers that actually fall back to
+/// defaults at load pass the returned copy name to [`record_set_aside`].
+pub fn quarantine(path: &Path) -> std::io::Result<Option<String>> {
     let Some(bytes) = paths::read_checked(path)? else {
-        return Ok(());
+        return Ok(None);
     };
     let name = file_name(path);
     let stamp = timestamp();
@@ -934,19 +1012,20 @@ pub fn quarantine(path: &Path) -> std::io::Result<()> {
             if entry_name.starts_with(&format!("{name}.")) && entry_name.ends_with(".corrupt")
                 && std::fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
             {
-                return Ok(());
+                return Ok(Some(entry_name));
             }
         }
     }
     for attempt in 0..100u32 {
-        let target = path.with_file_name(if attempt == 0 {
+        let copy_name = if attempt == 0 {
             format!("{name}.{stamp}.corrupt")
         } else {
             format!("{name}.{stamp}-{attempt}.corrupt")
-        });
+        };
+        let target = path.with_file_name(&copy_name);
         if target.exists() {
             if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
-                return Ok(());
+                return Ok(Some(copy_name));
             }
             continue;
         }
@@ -955,7 +1034,7 @@ pub fn quarantine(path: &Path) -> std::io::Result<()> {
             path = %path.display(), copy = %target.display(),
             "the damaged file was copied aside before it is replaced"
         );
-        return Ok(());
+        return Ok(Some(copy_name));
     }
     Err(std::io::Error::other(format!("no free .corrupt name beside {name}")))
 }
@@ -1004,7 +1083,7 @@ pub fn check_before_replace(
         return Ok(());
     }
     tracing::error!(path = %path.display(), "{expected} did not parse; its copy is kept aside before it is replaced");
-    quarantine(path)
+    quarantine(path).map(|_| ())
 }
 
 pub fn timestamp() -> String {
