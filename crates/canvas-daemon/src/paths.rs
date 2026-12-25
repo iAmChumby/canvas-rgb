@@ -118,6 +118,10 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
 /// cannot stall the daemon or fill memory before the parse refuses it (#635).
 pub const MAX_CONFIG_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The largest request body `POST /api/v1/config/import` accepts, matched to [`MAX_CONFIG_BYTES`]
+/// so a backup the CLI can read from disk is also accepted over the API.
+pub const CONFIG_IMPORT_BODY_LIMIT: usize = MAX_CONFIG_BYTES as usize;
+
 /// Reads a file and tells "absent" from "could not read": `Ok(None)` when it does not exist,
 /// `Err` for any other failure (a sharing violation, a permission denial, a disk error).
 ///

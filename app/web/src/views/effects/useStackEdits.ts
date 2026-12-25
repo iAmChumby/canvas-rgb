@@ -14,9 +14,9 @@ import {
   addLayerRefusal,
   areaAsRect,
   duplicateLayer,
-  htmlLayers,
   insertLayerAt,
-  isHtmlEffect,
+  knownEffectIds,
+  layerEffectRefusal,
   layerNameProblem,
   layerValues,
   makeLayer,
@@ -28,6 +28,7 @@ import {
   MAX_HTML_LAYERS,
   MAX_LAYERS,
 } from "@/views/effects/stackDraft";
+import type { EffectSummary } from "@/proto/EffectSummary";
 import type { LayerArea } from "@/proto/LayerArea";
 import type { DraftMirror } from "@/views/effects/draftMirror";
 import type { GroupCanvas } from "@/lib/groupCanvas";
@@ -40,6 +41,7 @@ export function useStackEdits({
   draft,
   picked,
   canvas,
+  effects,
   draftRef,
   mounted,
   historyMoves,
@@ -53,6 +55,7 @@ export function useStackEdits({
   draft: Stack;
   picked: string | null;
   canvas: GroupCanvas | null;
+  effects?: EffectSummary[] | null;
   draftRef: DraftMirror;
   mounted: { current: boolean };
   historyMoves: { current: number };
@@ -68,8 +71,10 @@ export function useStackEdits({
   const [renameProblem, setRenameProblem] = useState<string | null>(null);
   // Read after an await too, so it is the screen as it is when the refusal is said.
   const onScreen = useRef(shown);
+  const knownIdsRef = useRef(knownEffectIds(effects));
   useEffect(() => {
     onScreen.current = shown;
+    knownIdsRef.current = knownEffectIds(effects);
   });
   // One add and one effect choice at a time: adds wait their turn in `addChain`, so two fast
   // clicks cannot share a layer id or pass the HTML cap twice.
@@ -129,8 +134,9 @@ export function useStackEdits({
     if (choosing.current) return;
     const layer = draftRef.current.layers.find((entry) => entry.id === id);
     if (!layer || effect === layer.effect) return;
-    if (isHtmlEffect(effect) && !isHtmlEffect(layer.effect) && htmlLayers(draftRef.current.layers) >= MAX_HTML_LAYERS) {
-      setLayerProblem(`A stack holds ${MAX_HTML_LAYERS} HTML layers`);
+    const refusal = layerEffectRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
+    if (refusal) {
+      setLayerProblem(refusal);
       return;
     }
     setLayerProblem(null);
@@ -148,8 +154,9 @@ export function useStackEdits({
       // The draft may have moved while the effect was read: check the cap again.
       const latest = draftRef.current.layers.find((entry) => entry.id === id);
       if (!latest || effect === latest.effect) return;
-      if (isHtmlEffect(effect) && !isHtmlEffect(latest.effect) && htmlLayers(draftRef.current.layers) >= MAX_HTML_LAYERS) {
-        setLayerProblem(`A stack holds ${MAX_HTML_LAYERS} HTML layers`);
+      const lateRefusal = layerEffectRefusal(draftRef.current.layers, id, effect, knownIdsRef.current);
+      if (lateRefusal) {
+        setLayerProblem(lateRefusal);
         return;
       }
       patch(id, { effect, props: detail ? layerValues(detail.schema, detail.props) : {} });
@@ -159,7 +166,7 @@ export function useStackEdits({
   };
 
   const addOne = async (effect: string, place?: { area?: LayerArea; at?: number }) => {
-    const refusal = addLayerRefusal(draftRef.current.layers, effect);
+    const refusal = addLayerRefusal(draftRef.current.layers, effect, knownIdsRef.current);
     if (refusal) {
       setAddProblem(refusal);
       sayUnless("list", refusal);
@@ -180,7 +187,7 @@ export function useStackEdits({
     // The draft may have moved while the effect was read: check the cap and pick the id
     // against the latest draft, so two fast clicks cannot exceed the HTML cap or share an id.
     const layers = draftRef.current.layers;
-    const lateRefusal = addLayerRefusal(layers, effect);
+    const lateRefusal = addLayerRefusal(layers, effect, knownIdsRef.current);
     if (lateRefusal) {
       setAddProblem(lateRefusal);
       sayUnless("list", lateRefusal);
@@ -352,7 +359,7 @@ export function useStackEdits({
       refuse(`A stack holds ${MAX_LAYERS} layers`);
       return;
     }
-    const answer = duplicateLayer(draft.layers, id);
+    const answer = duplicateLayer(draft.layers, id, knownIdsRef.current);
     if (!answer.id) {
       refuse(`A stack holds ${MAX_HTML_LAYERS} HTML layers`);
       return;

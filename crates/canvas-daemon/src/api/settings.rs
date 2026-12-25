@@ -366,8 +366,13 @@ impl ImportSeam {
 /// service has them, and a service that is down or refuses them does not fail the import.
 pub async fn config_import(
     State(app): State<Arc<App>>,
-    Json(bundle): Json<ExportBundle>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<ConfigImported>> {
+    // The body is read as bytes, so an oversized backup is answered with the API's own error
+    // shape and not axum's plain text.
+    let bytes = crate::api::limited_body(body, crate::paths::CONFIG_IMPORT_BODY_LIMIT)?;
+    let bundle: ExportBundle = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

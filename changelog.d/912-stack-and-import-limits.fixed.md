@@ -1,0 +1,3 @@
+- Large config exports with several animated patterns import again, and an oversized import shows a plain sentence instead of `HTTP 413`. (#912)
+- The stack builder counts a layer's HTML effect and HTML mask as two separate slots and stops labeling HTML effects as full when only one slot is used. (#912)
+- At eight layers, mask tiles in the stack Library can still be dragged onto existing layers while clicking to add a ninth layer is still refused. (#912)

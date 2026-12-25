@@ -437,3 +437,37 @@ describe("the demo backend and a request the caller lets go of", () => {
     expect(error?.name).toBe("AbortError");
   });
 });
+
+describe("a 413 answer with no JSON message", () => {
+  beforeEach(() => {
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = trayThatAnswers();
+    dropApiConfig();
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+    dropApiConfig();
+    vi.unstubAllGlobals();
+  });
+
+  it("explains that the file is too large instead of saying HTTP 413", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 413,
+        headers: new Headers(),
+        json: async () => {
+          throw new SyntaxError("Unexpected token F in JSON");
+        },
+      }) as unknown as Response),
+    );
+    const error = await request("POST", "/api/v1/config/import", {}).then(
+      () => null,
+      (e: unknown) => e as { status?: number; message?: string },
+    );
+    expect(error?.status).toBe(413);
+    expect(error?.message).not.toBe("HTTP 413");
+    expect(error?.message).toMatch(/too large/i);
+  });
+});
