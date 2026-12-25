@@ -6222,6 +6222,25 @@ async fn a_delete_whose_answer_timed_out_and_never_landed_stays_a_503() {
     );
 }
 
+/// F5 (#926 review): a delete whose answer timed out reads back as "gone" for a profile that
+/// was never there just as it does for one quietly deleted. Only a profile that was there
+/// before the delete was sent may be recovered from the read-back; otherwise the 503 stands,
+/// because the service's own answer (a 404 for an unknown name) may still be on its way.
+#[tokio::test]
+async fn a_timed_out_delete_of_a_profile_that_was_never_there_stays_a_503() {
+    let (router, _app, _home, service) =
+        build_with_model_service_timed(ConfigAnswer::Config, std::time::Duration::from_millis(100));
+    let (_entered, _release) = service.gate_delete();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        router.oneshot(request("DELETE", "/api/v1/fans/profiles/ghost")),
+    )
+    .await
+    .expect("the route answered within 5 s")
+    .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{:?}", json(response).await);
+}
+
 /// A service that saves a `PutProfile` and refuses every whole-config push.
 struct PushFailsPipe(std::sync::Mutex<canvas_proto::config::FansFile>);
 

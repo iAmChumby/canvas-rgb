@@ -271,6 +271,14 @@ pub async fn delete_profile(
     {
         let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
+        // Whether the daemon's copy holds the profile before the delete is sent (#926 review,
+        // F5): a timed-out delete reads back as "gone" for a profile that was never there just
+        // as it does for one quietly deleted, so only a profile that was there may be recovered
+        // from the read-back. Without it the failure stands, and the service's own answer (a
+        // 404 for an unknown name) or the 503 is what the caller gets.
+        let was_there = guard
+            .as_ref()
+            .map_or(false, |fans| fans.profiles.iter().any(|p| p.name == name));
         let sent = send_under_fans_lock(
             &app,
             &canvas_proto::pipe::PipeRequest::DeleteProfile { name: name.clone() },
@@ -283,9 +291,10 @@ pub async fn delete_profile(
                 // Issue #926 (A-178): no answer may mean the delete landed anyway (the written
                 // frame is still processed after this side gave up waiting). Read back what the
                 // service holds, as the later whole-config push in `put_profile` does: gone is
-                // deleted, still there keeps the failure.
+                // deleted, still there keeps the failure — but only for a profile that was there
+                // before the delete was sent (`was_there`, F5).
                 match base_fans_config(&app).await {
-                    Ok(held) if !held.profiles.iter().any(|p| p.name == name) => {
+                    Ok(held) if was_there && !held.profiles.iter().any(|p| p.name == name) => {
                         tracing::warn!(
                             error = %failure.message,
                             profile = %name,
