@@ -93,10 +93,28 @@ pub fn serve(app: Arc<App>, notices: Receiver<Notice>, handle: tokio::runtime::H
     }
 }
 
+/// Whether a session-end message only asks this application to close, from the flags in its
+/// `lParam` (Microsoft, "WM_ENDSESSION message" and "Guidelines for Applications"):
+///
+/// - `ENDSESSION_CLOSEAPP` alone: the Restart Manager wants a file or a resource back. The session
+///   goes on, and so does this process, so nothing is darkened and no closing line is written.
+/// - with `ENDSESSION_LOGOFF`: "the user is logging off", which ends the process: a session end.
+/// - with `ENDSESSION_CRITICAL`: "the application is forced to shut down": an end too.
+/// - without `ENDSESSION_CLOSEAPP` (a shutdown, a restart, a logoff): a session end.
+pub fn close_request(lparam: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{ENDSESSION_CLOSEAPP, ENDSESSION_CRITICAL, ENDSESSION_LOGOFF};
+    let flags = lparam as u32;
+    flags & ENDSESSION_CLOSEAPP != 0 && flags & (ENDSESSION_LOGOFF | ENDSESSION_CRITICAL) == 0
+}
+
 /// The event for one session-end message. `WM_QUERYENDSESSION` asks whether the session may end;
-/// `WM_ENDSESSION` says whether it does (`wParam` FALSE: someone canceled).
-pub fn session_event(message: u32, wparam: usize) -> Option<PowerEvent> {
+/// `WM_ENDSESSION` says whether it does (`wParam` FALSE: someone canceled). A [`close_request`]
+/// is no event.
+pub fn session_event(message: u32, wparam: usize, lparam: isize) -> Option<PowerEvent> {
     use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
+    if close_request(lparam) {
+        return None;
+    }
     match message {
         WM_QUERYENDSESSION => Some(PowerEvent::Shutdown),
         WM_ENDSESSION if wparam == 0 => Some(PowerEvent::ShutdownCanceled),
@@ -444,7 +462,7 @@ pub mod windows_watcher {
                 } else {
                     tracing::warn!(session_ending = wparam.0 != 0, logoff, "WM_ENDSESSION received");
                 }
-                if let (Some(event), Some(sender)) = (session_event(message, wparam.0), sender(hwnd)) {
+                if let (Some(event), Some(sender)) = (session_event(message, wparam.0, lparam.0), sender(hwnd)) {
                     notify(sender, event);
                 }
                 if message == WM_QUERYENDSESSION {
@@ -452,7 +470,7 @@ pub mod windows_watcher {
                 }
                 // wParam is TRUE when the session really ends. Windows ends this process once the
                 // handler returns, so the closing line is written and flushed now (#19).
-                if wparam.0 != 0 {
+                if wparam.0 != 0 && !close_request(lparam.0) {
                     crate::exit_log::end_session_exit(logoff);
                 }
                 LRESULT(0)
@@ -485,7 +503,9 @@ pub mod windows_watcher {
     mod tests {
         use super::*;
         use windows::core::BOOL;
-        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, EnumWindows, IsWindow, IsWindowVisible, SendMessageW};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DestroyWindow, EnumWindows, IsWindow, IsWindowVisible, SendMessageW, ENDSESSION_CRITICAL,
+        };
 
         unsafe extern "system" fn find(hwnd: HWND, wanted: LPARAM) -> BOOL {
             BOOL::from(hwnd.0 as isize != wanted.0)
@@ -510,6 +530,55 @@ pub mod windows_watcher {
                 SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
                 assert!(IsWindow(Some(hwnd)).as_bool(), "a close destroyed the window");
                 DestroyWindow(hwnd).expect("the window goes");
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct Log(std::sync::Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// #947: a Restart Manager close request ends no process by itself, so it blacks nothing and
+        /// writes no closing line. With a logoff or a forced shutdown the process does end.
+        #[test]
+        fn a_restart_manager_close_request_is_not_the_end_of_the_session() {
+            const CLOSEAPP: isize = 0x1;
+            let heard = |message: u32, wparam: usize, lparam: isize| unsafe {
+                let hwnd = create_window().expect("the window");
+                let (tx, rx) = std::sync::mpsc::channel();
+                set_sender(hwnd, tx);
+                // The lock after it marks the end of what the message sent.
+                let events = std::thread::spawn(move || {
+                    rx.iter().map(|n| n.event).take_while(|e| *e != PowerEvent::Lock).collect::<Vec<_>>()
+                });
+                let log = Log::default();
+                let writer = log.clone();
+                let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+                tracing::subscriber::with_default(subscriber, || {
+                    SendMessageW(hwnd, message, Some(WPARAM(wparam)), Some(LPARAM(lparam)));
+                });
+                SendMessageW(hwnd, WM_WTSSESSION_CHANGE, Some(WPARAM(7)), Some(LPARAM(0)));
+                let events = events.join().unwrap();
+                DestroyWindow(hwnd).expect("the window goes");
+                let closed = String::from_utf8_lossy(&log.0.lock().unwrap()).contains("asked to stop");
+                (events, closed)
+            };
+            let logoff = ENDSESSION_LOGOFF as isize;
+            let critical = ENDSESSION_CRITICAL as isize;
+            assert_eq!(heard(WM_QUERYENDSESSION, 0, CLOSEAPP), (vec![], false), "query");
+            assert_eq!(heard(WM_ENDSESSION, 1, CLOSEAPP), (vec![], false), "end");
+            assert_eq!(heard(WM_ENDSESSION, 0, CLOSEAPP), (vec![], false), "canceled");
+            for flags in [CLOSEAPP | logoff, CLOSEAPP | critical] {
+                assert_eq!(heard(WM_QUERYENDSESSION, 0, flags), (vec![PowerEvent::Shutdown], false), "{flags:#x}");
+                assert_eq!(heard(WM_ENDSESSION, 1, flags), (vec![PowerEvent::Shutdown], true), "{flags:#x}");
             }
         }
     }

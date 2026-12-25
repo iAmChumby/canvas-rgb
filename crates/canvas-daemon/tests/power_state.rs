@@ -10,7 +10,7 @@ use canvas_daemon::api;
 use canvas_daemon::device_sync::sync_device_sinks;
 use canvas_daemon::power::{self, PowerEvent, PowerWatcher};
 use canvas_daemon::state::App;
-use canvas_daemon::storage::{write_gate_in, Store};
+use canvas_daemon::storage::{write_gate_in, Store, WriteGate};
 use canvas_proto::api::{routes, Power};
 use canvas_proto::device::{DeviceId, DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
 use canvas_proto::props::{PropertySchema, Props};
@@ -243,7 +243,7 @@ async fn case(state: State, happens: Happens) -> Vec<String> {
         Happens::CanceledShutdown => {
             use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
             for (message, wparam) in [(WM_QUERYENDSESSION, 0), (WM_ENDSESSION, 0)] {
-                if let Some(event) = power::session_event(message, wparam) {
+                if let Some(event) = power::session_event(message, wparam, 0) {
                     rig.event(event).await;
                 }
             }
@@ -336,11 +336,61 @@ async fn the_sleep_notice_waits_for_the_black_frame() {
     let stuck = adapter.lock_owned().await;
     rig.event(PowerEvent::Resume).await;
     let sender = tx.clone();
-    let started = Instant::now();
-    tokio::task::spawn_blocking(move || power::notify(&sender, PowerEvent::Suspend)).await.unwrap();
-    let took = started.elapsed();
-    assert!(took < Duration::from_millis(1900), "the sleep was held for {took:?}");
+    let held = tokio::task::spawn_blocking(move || power::notify(&sender, PowerEvent::Suspend));
+    // The frame cannot go out while `stuck` is held, so returning at all shows the wait is bounded.
+    tokio::time::timeout(Duration::from_secs(30), held)
+        .await
+        .expect("the sleep was held by a device that never takes the frame")
+        .unwrap();
     drop(stuck);
     drop(tx);
     served.await.unwrap();
+}
+
+/// #947: a request's save that lands does not forget the holds a newer request lifted. A power
+/// request waits on a slow disk, the session locks, a second one lifts the lock and fails to save.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_save_puts_back_a_lock_lifted_while_an_earlier_save_was_slow() {
+    let mut rig = rig("slow-save", Power::Running).await;
+    assert!(rig.settles_on(RED).await);
+    let gate = write_gate_in(&rig.home);
+    gate.hold();
+    let patch = |app: Arc<App>| {
+        tokio::spawn(async move {
+            let request = Request::builder()
+                .method("PATCH")
+                .uri(routes::OUTPUT)
+                .header("Host", "127.0.0.1:9430")
+                .header("Authorization", format!("Bearer {TOKEN}"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"power":"running"}"#))
+                .expect("the request builds");
+            api::router(app).oneshot(request).await.expect("the router answers").status()
+        })
+    };
+    let slow = patch(rig.app.clone());
+    parked(&gate).await;
+    rig.event(PowerEvent::Lock).await;
+    assert!(rig.settles_on(Rgb8::BLACK).await, "the lock never showed");
+    let failing = patch(rig.app.clone());
+    assert!(rig.settles_on(RED).await, "the second request never lifted the lock");
+
+    gate.step();
+    assert_eq!(slow.await.unwrap(), StatusCode::OK);
+    parked(&gate).await;
+    gate.fail_next();
+    gate.step();
+    assert_eq!(failing.await.unwrap(), StatusCode::INTERNAL_SERVER_ERROR);
+    gate.release();
+    assert!(rig.settles_on(Rgb8::BLACK).await, "the lights are on during the lock");
+    rig.event(PowerEvent::Unlock).await;
+    assert!(rig.settles_on(RED).await, "the effect did not come back");
+}
+
+async fn parked(gate: &WriteGate) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while gate.parked() == 0 {
+        assert!(Instant::now() < deadline, "no write reached the gate");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }

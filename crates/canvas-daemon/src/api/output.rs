@@ -3,7 +3,7 @@
 use axum::extract::State;
 use axum::Json;
 use canvas_proto::api::{OutputState, PatchOutput, Power};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::api::ApiResult;
@@ -31,8 +31,12 @@ pub struct OutputPending {
     wanted: Option<Power>,
     /// Why the lights are held black; empty outside a blackout.
     held: BTreeSet<Hold>,
-    /// Holds a power request ended that is not saved yet; a failed save puts them back.
-    lifted: BTreeSet<Hold>,
+    /// Holds a power request ended that is not saved yet, each with the newest request that found
+    /// it ended or ended it. A save that lands forgets those of its own request and older ones,
+    /// never a newer one's; what is left when the last request settles is put back.
+    lifted: BTreeMap<Hold, u64>,
+    /// Numbers the power requests.
+    asked: u64,
 }
 
 /// One reason to hold the lights black. The blackout ends when the last one does.
@@ -61,18 +65,21 @@ struct Pending {
     stored: Option<(Power, u8, u16)>,
     /// Whether the write landed.
     saved: bool,
+    /// This request's number among the power requests.
+    number: u64,
 }
 
 impl Pending {
     fn put_on(app: &Arc<App>, patch: &PatchOutput) -> Self {
         let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
-        let pending = Self {
+        let mut pending = Self {
             app: Arc::clone(app),
             brightness: patch.brightness.is_some(),
             warmth: patch.warmth.is_some(),
             power: patch.power.is_some(),
             stored: None,
             saved: false,
+            number: 0,
         };
         if let Some(brightness) = patch.brightness {
             count.brightness += 1;
@@ -84,8 +91,10 @@ impl Pending {
         }
         if let Some(power) = patch.power {
             count.power += 1;
+            count.asked += 1;
+            pending.number = count.asked;
             let mut lifted = std::mem::take(&mut count.lifted);
-            lifted.append(&mut count.held);
+            lifted.extend(count.held.iter().map(|hold| (*hold, pending.number)));
             drive(app, &mut count, power);
             count.lifted = lifted;
         }
@@ -99,13 +108,14 @@ impl Drop for Pending {
         count.brightness -= u32::from(self.brightness);
         count.warmth -= u32::from(self.warmth);
         count.power -= u32::from(self.power);
-        // A saved request ended the holds for good. When the last one to settle failed, they are
-        // back (#947).
-        if self.power && self.saved {
-            count.lifted.clear();
-        } else if self.power && count.power == 0 && !count.lifted.is_empty() {
-            let mut lifted = std::mem::take(&mut count.lifted);
-            count.held.append(&mut lifted);
+        // A saved request ended its holds for good; those no save covered are back once the last
+        // request has settled (#947).
+        if self.saved {
+            count.lifted.retain(|_, number| *number > self.number);
+        }
+        if self.power && count.power == 0 && !count.lifted.is_empty() {
+            let lifted = std::mem::take(&mut count.lifted);
+            count.held.extend(lifted.into_keys());
             black(&self.app);
         }
         let Some((power, brightness, warmth)) = self.stored else { return };
