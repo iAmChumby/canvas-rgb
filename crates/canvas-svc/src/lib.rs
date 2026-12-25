@@ -34,6 +34,8 @@ mod app_tests;
 #[cfg(test)]
 mod fans_tests;
 #[cfg(test)]
+mod gpu_only_tests;
+#[cfg(test)]
 mod gpu_fans_tests;
 #[cfg(test)]
 mod openrgb_tests;

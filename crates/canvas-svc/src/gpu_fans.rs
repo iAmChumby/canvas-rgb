@@ -274,7 +274,8 @@ pub(crate) const GPU_CHANNELS: [Channel; MAX_GPU_FANS] = [
     gpu_channel("gpu_fan4", "GPU fan 4"),
 ];
 
-/// Map name when there is no NCT chip: never named in `chip.toml`, so nothing is written.
+/// Map name when there is no NCT chip. It cannot be confirmed: only the advanced setting
+/// `gpu_fans_without_board` in `chip.toml` allows writes then (issue #925).
 pub const NVML_ONLY_MAP: &str = "nvml-only";
 
 fn bad_channel(channel: usize) -> io::Error {
@@ -378,7 +379,8 @@ impl FanChip for CompositeChip {
     }
 
     /// The NCT chip's map: its confirmation in `chip.toml` gates writes for every header,
-    /// the GPU ones included. Without the NCT chip no map can be confirmed.
+    /// the GPU ones included. Without the NCT chip it is [`NVML_ONLY_MAP`], whatever
+    /// `chip.toml` confirms: the advanced setting decides then (issue #925).
     fn map_name(&self) -> &'static str {
         self.nct.as_ref().map_or(NVML_ONLY_MAP, |c| c.map_name())
     }

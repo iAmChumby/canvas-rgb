@@ -544,6 +544,7 @@ fn state_file_round_trips() {
         pending_since_ms: Some(1_790_000_000_000),
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
+        last_failed_settled: Some(state::FailedReport { version: "0.0.9".into(), modified_ms: 1_790_000_000_000 }),
     };
     state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
     assert_eq!(state::load(&path).value, stored);
@@ -1170,6 +1171,212 @@ fn an_unrecorded_report_that_does_not_match_is_ignored() {
     let ctl = after_update_controller(&h, "0.1.1");
     ctl.settle_unrecorded_update();
     assert_eq!(ctl.state().updated_to, None);
+}
+
+#[test]
+fn a_failed_update_started_elsewhere_is_shown_when_the_installer_starts_the_tray() {
+    // A-160: nothing pending in the tray (the command line started it), setup failed, and the
+    // installer started this tray with --after-update. The failure and its reason are shown.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not finish the background part."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    let s = ctl.state();
+    assert_eq!(s.phase, UpdatePhase::InstallFailed { message: "Setup could not finish the background part.".into() });
+    assert_eq!(s.available.as_ref().map(|u| u.version.as_str()), Some("0.1.1"));
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+    assert_eq!(s.updated_to, None);
+    // Not news again on a later --after-update start with the same stale report.
+    let again = after_update_controller(&h, "0.1.1");
+    again.settle_unrecorded_update();
+    assert_eq!(again.state().phase, UpdatePhase::Idle, "the same failure is not shown twice");
+}
+
+#[test]
+fn a_failed_unrecorded_report_for_another_version_is_ignored() {
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.0","ok":false,"code":10,"message":"Setup could not finish."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle);
+    assert_eq!(ctl.failed_version(), None);
+}
+
+#[test]
+fn a_failed_unrecorded_report_for_a_newer_version_is_shown() {
+    // A-160: setup fails before it copies anything (downloading a component in
+    // PrepareToInstall), so this tray is still the OLD version while the report names the newer
+    // one that did not install. The failure is shown either way; an ok report for a newer
+    // version still proves nothing here.
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"code":10,"message":"Setup could not download a component."}"#,
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.settle_unrecorded_update();
+    let s = ctl.state();
+    assert_eq!(s.phase, UpdatePhase::InstallFailed { message: "Setup could not download a component.".into() });
+    assert_eq!(s.available.as_ref().map(|u| u.version.as_str()), Some("0.1.1"));
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+    assert_eq!(s.updated_to, None);
+}
+
+#[test]
+fn a_failed_unrecorded_report_is_shown_again_when_the_same_version_fails_again_later() {
+    // The mark is the report file itself (its version and when setup wrote it), not the version
+    // alone: the same file is not news twice, but a second failed attempt at the same version
+    // writes a new report and is shown again.
+    let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+    let result_path = h.dir.path().join("update-result.json");
+    let write_report = |message: &str, later: std::time::Duration| {
+        std::fs::write(&result_path, format!(r#"{{"version":"0.1.1","ok":false,"message":"{message}"}}"#)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&result_path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + later)
+            .unwrap();
+    };
+    write_report("first failure", std::time::Duration::ZERO);
+    let ctl = after_update_controller(&h, "0.1.1");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "first failure".into() });
+    // The same stale file on a later start: not news again.
+    let again = after_update_controller(&h, "0.1.1");
+    again.settle_unrecorded_update();
+    assert_eq!(again.state().phase, UpdatePhase::Idle, "the same report file is not shown twice");
+    // The same version fails again later: setup writes a new report, and it is shown again.
+    write_report("second failure", std::time::Duration::from_secs(120));
+    let third = after_update_controller(&h, "0.1.1");
+    third.settle_unrecorded_update();
+    assert_eq!(third.state().phase, UpdatePhase::InstallFailed { message: "second failure".into() });
+}
+
+#[test]
+fn an_unrecorded_failure_is_not_shown_while_setup_still_runs() {
+    // Setup writes "did not finish" before it copies, and the service's resume can start this
+    // tray beside a repair that is still running (#950). While setup holds its lock the report
+    // is not an answer yet: the follow loop looks again and shows the failure once setup ends.
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    std::fs::write(
+        h.dir.path().join("update-result.json"),
+        r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#,
+    )
+    .unwrap();
+    let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.settle_unrecorded_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "not settled while setup runs");
+    assert_eq!(ctl.failed_version(), None);
+    assert!(ctl.is_following(), "the follow loop takes over");
+    assert!(ctl.follow_service_install(), "and looks again while setup runs");
+    drop(lock);
+    assert!(!ctl.follow_service_install(), "setup ended: settle now");
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+    assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+}
+
+#[test]
+fn an_after_update_start_with_no_report_settles_instead_of_waiting() {
+    // A-162: --after-update reaches this tray only after setup is over (the service starts it
+    // then, and setup writes its report before it relaunches the tray). No report then means
+    // setup died without finishing, not "still installing".
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
+    )
+    .unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.reconcile_pending();
+    assert_eq!(ctl.state().phase, UpdatePhase::Installing, "a plain start beside a running install still waits");
+    assert_eq!(state::load(&h.dir.path().join("update.json")).pending.as_ref().map(|p| p.version.as_str()), Some("0.1.1"));
+    ctl.reconcile_after_update();
+    let s = ctl.state();
+    assert!(matches!(&s.phase, UpdatePhase::InstallFailed { message } if message.contains("without finishing")), "{:?}", s.phase);
+    assert_eq!(s.available, Some(info("0.1.1")));
+    assert_eq!(state::load(&h.dir.path().join("update.json")).pending, None);
+}
+
+#[test]
+fn an_older_report_does_not_answer_for_the_pending_update() {
+    // The normal state after any update: its report is still on disk. Setup for the next version
+    // then dies before it writes anything. Both ways a tray learns of it: the running tray, which
+    // shows Installing, and a fresh one started by the service.
+    for report in [
+        r#"{"version":"0.1.0","ok":true}"#,
+        r#"{"version":"0.1.0","ok":false,"message":"the old failure"}"#,
+        r#"{"version":"0.1.2","ok":false,"message":"the old failure"}"#,
+    ] {
+        for running_tray in [true, false] {
+            let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+            std::fs::write(h.dir.path().join("update-result.json"), report).unwrap();
+            state::save(
+                &h.dir.path().join("update.json"),
+                &state::Loaded::new(Stored {
+                    pending: Some(info("0.1.1")),
+                    pending_since_ms: Some(now_ms() + 60_000),
+                    ..Stored::default()
+                }),
+            )
+            .unwrap();
+            let ctl = after_update_controller(&h, "0.1.0");
+            if running_tray {
+                ctl.set_phase(UpdatePhase::Installing);
+            }
+            ctl.settle_unrecorded_update();
+            ctl.reconcile_after_update();
+            let s = ctl.state();
+            assert!(
+                matches!(&s.phase, UpdatePhase::InstallFailed { message } if message.contains("without finishing")),
+                "{report} running={running_tray}: {:?}",
+                s.phase
+            );
+            assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+        }
+    }
+}
+
+#[test]
+fn a_newer_report_that_replaces_the_pending_update_ends_installing() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms() - 60_000), ..Stored::default() }),
+    )
+    .unwrap();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.0","ok":true}"#).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.set_phase(UpdatePhase::Installing);
+    ctl.settle_unrecorded_update();
+    ctl.reconcile_after_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "checks and installs are possible again");
+}
+
+#[test]
+fn an_update_started_elsewhere_is_not_called_failed_while_its_setup_runs_however_long() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    let result_path = h.dir.path().join("update-result.json");
+    std::fs::write(&result_path, r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#).unwrap();
+    let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0").with_clock(Box::new(|| now_ms() + 24 * 60 * 60 * 1000));
+    ctl.settle_unrecorded_update();
+    assert!(ctl.is_following());
+    assert!(ctl.follow_service_install(), "it looks again while setup runs");
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "setup can still finish");
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
 }
 
 #[test]
@@ -2406,6 +2613,9 @@ fn the_experimental_channel_prefers_a_stable_release_newer_than_the_dev_build() 
 fn the_experimental_channel_refuses_a_dev_build_that_is_not_newer() {
     for announced in [DEV, "0.1.2-dev.2", "0.1.1-dev.9", "0.1.1"] {
         let h = harness_on(DEV, "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+        // The stable feed answers with nothing newer, so the check's answer is the experimental
+        // feed's alone (a stable 404 would be a failed check, A-163).
+        h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
         h.server.experimental_release(announced, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
         let s = h.check(true);
         assert_eq!(s.phase, UpdatePhase::UpToDate, "{announced} is not newer than {DEV}");
@@ -2503,6 +2713,97 @@ fn turning_the_experimental_channel_off_offers_nothing_older() {
     assert_eq!(s.phase, UpdatePhase::UpToDate, "the older stable release is not offered: no downgrade");
     assert!(s.available.is_none());
     assert_eq!(h.server.hits("/experimental.json"), 1, "the experimental feed is not read again");
+}
+
+/// Every pairing of the two feeds' answers decides the check (A-163): any offer wins; with no
+/// offer, any failure is the check's failure (the stable feed's reason first); only two feeds
+/// that answered with nothing newer are "up to date". A 404 from the experimental feed is an
+/// empty feed (no experimental release exists yet); a 404 from the stable feed is a failure
+/// (its release may still be attaching).
+#[test]
+fn every_pair_of_feed_answers_decides_the_check() {
+    #[derive(Clone, Copy, Debug)]
+    enum Side {
+        Offer,
+        Nothing,
+        NotFound,
+        ServerError,
+    }
+    use Side::*;
+
+    #[derive(Debug)]
+    enum Expected {
+        Available(&'static str),
+        UpToDate,
+        Failed,
+    }
+    use Expected as E;
+
+    fn serve(h: &Harness, stable: Side, experimental: Side) {
+        match stable {
+            Offer => h.server.release("0.1.2", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            Nothing => h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            NotFound => h.server.set("/latest.json", Resp::status(404)),
+            ServerError => h.server.set("/latest.json", Resp::status(500)),
+        }
+        match experimental {
+            Offer => h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin")),
+            Nothing => h.server.experimental_release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            NotFound => h.server.set("/experimental.json", Resp::status(404)),
+            ServerError => h.server.set("/experimental.json", Resp::status(500)),
+        }
+    }
+
+    let rows: [(Side, Side, E); 16] = [
+        (Offer, Offer, E::Available("0.1.2")),
+        (Offer, Nothing, E::Available("0.1.2")),
+        (Offer, NotFound, E::Available("0.1.2")),
+        (Offer, ServerError, E::Available("0.1.2")),
+        (Nothing, Offer, E::Available(DEV)),
+        (Nothing, Nothing, E::UpToDate),
+        (Nothing, NotFound, E::UpToDate),
+        (Nothing, ServerError, E::Failed),
+        (NotFound, Offer, E::Available(DEV)),
+        (NotFound, Nothing, E::Failed),
+        (NotFound, NotFound, E::Failed),
+        (NotFound, ServerError, E::Failed),
+        (ServerError, Offer, E::Available(DEV)),
+        (ServerError, Nothing, E::Failed),
+        (ServerError, NotFound, E::Failed),
+        (ServerError, ServerError, E::Failed),
+    ];
+    for (stable, experimental, expected) in rows {
+        let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+        serve(&h, stable, experimental);
+        let s = h.check(true);
+        match expected {
+            E::Available(version) => {
+                assert_eq!(s.phase, UpdatePhase::Available, "stable {stable:?}, experimental {experimental:?}");
+                assert_eq!(s.available.as_ref().map(|a| a.version.as_str()), Some(version), "stable {stable:?}, experimental {experimental:?}");
+            }
+            E::UpToDate => {
+                assert_eq!(s.phase, UpdatePhase::UpToDate, "stable {stable:?}, experimental {experimental:?}");
+                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
+            }
+            E::Failed => {
+                assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }), "stable {stable:?}, experimental {experimental:?}: {s:?}");
+                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
+                assert_eq!(h.stored().last_check, None, "a failed check is not a check: stable {stable:?}, experimental {experimental:?}");
+                assert!(matches!(h.stored().last_result, Some(LastResult::Failed { .. })), "stable {stable:?}, experimental {experimental:?}");
+            }
+        }
+    }
+
+    // Both feeds failing: the stable feed's reason is the check's reason.
+    let limited = Resp::status(403).header("x-ratelimit-remaining", "0");
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    h.server.set("/latest.json", limited.clone());
+    h.server.set("/experimental.json", Resp::status(500));
+    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::RateLimited }, "the stable feed's reason wins");
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    h.server.set("/latest.json", Resp::status(500));
+    h.server.set("/experimental.json", limited);
+    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other }, "the stable feed's reason wins again");
 }
 
 /// The dev offer on screen is withdrawn the moment the channel goes back to stable, before any

@@ -93,6 +93,15 @@ pub async fn patch_light(
     let bytes = crate::api::limited_body(body, PATCH_BODY_LIMIT)?;
     let patch: LightPatch = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;
+    crate::unit::on_its_own("changing the light", patch_the_light(app, id, patch)).await
+}
+
+/// The change and its replan, on their own task: the apply finishes after the request leaves.
+async fn patch_the_light(
+    app: Arc<App>,
+    id: String,
+    patch: LightPatch,
+) -> ApiResult<Json<LightView>> {
     // Taken apart field by field: a field added to the patch and used nowhere here is a compiler
     // warning, which clippy refuses (#845).
     let LightPatch { name, arrangement, reversed, kind, first_led } = patch;
@@ -226,6 +235,11 @@ pub async fn delete_light(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<LightDeleted>> {
+    crate::unit::on_its_own("removing the light", delete_the_light(app, id)).await
+}
+
+/// The delete, snapshot and apply on its own task so they finish after the request leaves.
+async fn delete_the_light(app: Arc<App>, id: String) -> ApiResult<Json<LightDeleted>> {
     // The scene order, then the draft gate, then the store: the order every route that writes a
     // scene takes (api/scenes.rs, api/chains.rs). The scene order is held across the whole write
     // below, so a scene PUT that validated against this light cannot write it back after it is

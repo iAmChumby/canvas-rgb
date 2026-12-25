@@ -293,6 +293,18 @@ impl OpenRgbSupervisor {
         self.state
     }
 
+    /// The state the pipe reports (#948): a service that has disabled its server for good
+    /// says so, so the daemon starts its own instead of waiting for a server that will
+    /// never come. `NotStarted` alone cannot say that: it is also the state before the
+    /// first supervision tick.
+    pub fn pipe_state(&self) -> OpenRgbServerState {
+        if self.disabled.is_some() {
+            OpenRgbServerState::Disabled
+        } else {
+            self.state
+        }
+    }
+
     pub fn port(&self) -> u16 {
         self.port
     }

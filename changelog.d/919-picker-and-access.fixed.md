@@ -1,0 +1,1 @@
+- Picking an effect again now previews its current starting values, and a peripheral access switch shows the saved access even when the device could not be opened afterwards. (#919)

@@ -169,6 +169,8 @@ pub struct FakeEngine {
     /// Every `set_group_preview` call, oldest first: the group asked for (`None` stops the
     /// tap) and whether a sink was given. Read it with [`FakeEngine::group_preview_calls`].
     pub group_preview: Mutex<Vec<(Option<String>, bool)>>,
+    /// Every group's brightness call, by group id, as last recorded.
+    pub group_brightness: Mutex<BTreeMap<String, u8>>,
     /// The sink the last `set_group_preview` call gave (`None` after a stop): a test submits
     /// pictures through it as the engine would.
     pub group_preview_sink: Mutex<Option<Arc<dyn PreviewSink>>>,
@@ -200,6 +202,7 @@ impl Default for FakeEngine {
             panic_on_set_scene: AtomicU32::new(0),
             set_scene_panics: AtomicU32::new(0),
             group_preview: Mutex::new(Vec::new()),
+            group_brightness: Mutex::new(BTreeMap::new()),
             group_preview_sink: Mutex::new(None),
             kept: Mutex::new(None),
         }
@@ -316,7 +319,9 @@ impl Engine for FakeEngine {
         self.publish_running(first);
     }
 
-    fn set_group_brightness(&self, _group: &str, _brightness: u8) {}
+    fn set_group_brightness(&self, group: &str, brightness: u8) {
+        self.group_brightness.lock().unwrap().insert(group.to_string(), brightness);
+    }
 
     fn set_light_preview(&self, _sink: Option<std::sync::Arc<dyn canvas_proto::LightPreviewSink>>) {}
 
@@ -780,6 +785,13 @@ pub struct PeripheralLog {
     pub fail_discover: bool,
     /// Makes this many writes fail with an I/O error (a cable pulled mid-write).
     pub fail_write: u32,
+    /// Makes this many connects fail with an I/O error (a device that will not open).
+    pub fail_connect: u32,
+    /// Makes this many disconnects fail with an I/O error (a device that will not close).
+    pub fail_disconnect: u32,
+    /// Holds a write on its own task, as a real adapter's blocking write does, so the write
+    /// finishes on the device even if its caller goes away.
+    pub write_gate: Option<StageGate>,
     /// A person-written refusal from the adapter, sent back on the next write before any bytes
     /// reach the device. The adapter's own refusal is already in words (#572).
     pub write_refusal: Option<String>,
@@ -893,6 +905,9 @@ impl Default for FakePeripheral {
             side_effect: None,
             fail_discover: false,
             fail_write: 0,
+            fail_connect: 0,
+            fail_disconnect: 0,
+            write_gate: None,
             write_refusal: None,
             battery: None,
             battery_reads: 0,
@@ -909,6 +924,16 @@ impl FakePeripheral {
     /// What the fake was asked to do.
     pub fn log(&self) -> PeripheralLog {
         self.0.lock().unwrap().clone()
+    }
+
+    /// The write itself, without a hold: validated, recorded and merged as the hub expects.
+    async fn write_now(&mut self, device: &DeviceId, props: &Props) -> Result<Props, AdapterError> {
+        canvas_proto::traits::PeripheralAdapter::write_settings(self, device, props).await?;
+        let mut effective = props.clone();
+        if let Some((key, value)) = self.0.lock().unwrap().side_effect.clone() {
+            effective.insert(key, value);
+        }
+        Ok(effective)
     }
 }
 
@@ -993,6 +1018,13 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
         }
         let mut log = self.0.lock().unwrap();
         log.connects += 1;
+        if log.fail_connect > 0 {
+            log.fail_connect -= 1;
+            return Err(AdapterError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the device did not open",
+            )));
+        }
         log.connected = true;
         Ok(())
     }
@@ -1000,6 +1032,13 @@ impl canvas_proto::traits::PeripheralAdapter for FakePeripheral {
     async fn disconnect(&mut self) -> Result<(), AdapterError> {
         let mut log = self.0.lock().unwrap();
         log.disconnects += 1;
+        if log.fail_disconnect > 0 {
+            log.fail_disconnect -= 1;
+            return Err(AdapterError::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the device did not close",
+            )));
+        }
         log.connected = false;
         Ok(())
     }
@@ -1114,12 +1153,23 @@ impl canvas_daemon::peripherals::Peripheral for FakePeripheral {
     }
 
     async fn write_effective(&mut self, device: &DeviceId, props: &Props) -> Result<Props, AdapterError> {
-        canvas_proto::traits::PeripheralAdapter::write_settings(self, device, props).await?;
-        let mut effective = props.clone();
-        if let Some((key, value)) = self.0.lock().unwrap().side_effect.clone() {
-            effective.insert(key, value);
-        }
-        Ok(effective)
+        let gate = self.0.lock().unwrap().write_gate.clone();
+        let Some(gate) = gate else {
+            return self.write_now(device, props).await;
+        };
+        // A real adapter's write runs on a thread that outlives a dropped caller; the hold is
+        // outside the future the hub awaits, so the same is true here.
+        let mut writer = self.clone();
+        let device = device.clone();
+        let props = props.clone();
+        let (done, answer) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _ = gate.reached.send(());
+            let _ = gate.go.acquire().await;
+            let result = writer.write_now(&device, &props).await;
+            let _ = done.send(result);
+        });
+        answer.await.map_err(|_| AdapterError::NotConnected)?
     }
 
     fn set_config_writes(&mut self, on: bool) {

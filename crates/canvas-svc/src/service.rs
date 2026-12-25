@@ -134,12 +134,13 @@ impl Core {
                 Some(available) => ok_or(self.fans.set_header_override(&header, available)),
                 None => ok_or(self.fans.clear_header_override(&header, now)),
             },
+            PipeRequest::SetGpuFansWithoutBoard { enabled } => ok_or(self.fans.set_gpu_fans_without_board(enabled, now)),
             PipeRequest::SetProfile { name } => ok_or(self.fans.set_profile(&name, now)),
             PipeRequest::PutProfile { profile } => ok_or(self.fans.put_profile(profile, now)),
             PipeRequest::DeleteProfile { name } => ok_or(self.fans.delete_profile(&name)),
             PipeRequest::PutFanConfig { config } => ok_or(self.fans.put_config(config, now)),
             PipeRequest::OpenRgbState => PipeResponse::OpenRgb {
-                state: self.openrgb.state(),
+                state: self.openrgb.pipe_state(),
                 port: self.openrgb.port(),
             },
             PipeRequest::RestartOpenRgb => {

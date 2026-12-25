@@ -59,7 +59,7 @@ Lists every device that carries a white balance, with its red, green and blue ga
 
 `canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`
 
-Sets one device's white-balance gains, each a number from 0 to 1. The device need not be connected. Neutral gains (1, 1, 1) store no entry.
+Sets one device's white-balance gains, each a number from 0 to 1. The id must be one `devices list` knows, one with a saved light, or one that already carries a white balance (a device that is away counts); any other id is refused and nothing is changed. While the daemon is still starting and the device list is empty, the write goes through. Neutral gains (1, 1, 1) store no entry.
 
 `canvas-rgb devices white-balance clear <id>`
 
@@ -352,6 +352,10 @@ Deletes a fan profile this run saved, after copying it into the run's folder. `-
 
 Sets the temperatures not to exceed, in degrees C; `auto` returns one to its automatic value. A limit you do not name stays as it is.
 
+`canvas-rgb fans gpu-without-board <on|off>`
+
+An advanced setting, off by default, for a PC whose graphics card answers but whose motherboard fan chip does not (the PawnIO driver is missing, or the board has no supported chip). `on` lets curves, fixed speeds and profiles drive the graphics fans as they would beside the chip; a fixed speed is watched against the graphics card's own temperature, and goes back to automatic if that reading is lost. `off` hands the graphics fans back to automatic at once. It never unlocks motherboard headers and changes nothing when the chip is there.
+
 `canvas-rgb fans availability <header> <shown|hidden|auto>`
 
 Says whether a header is on your board. `hidden` is "not on my board", `shown` is "show anyway" and `auto` leaves it to the board's own list.
@@ -364,7 +368,7 @@ Lists numeric displays, their saved config and what they show now.
 
 `canvas-rgb displays set <id> [--source <s>] [--unit <u>] [--decimals <n>] [--blink-above <v|off>]`
 
-Saves what a numeric display shows. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
+Saves what a numeric display shows. The id must be one `displays list` knows (found now, or with a saved config); any other id is refused and nothing is changed, except that the display list can be empty right after a start, and then a `--source` goes through with a default config. On a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. A `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking.
 
 `canvas-rgb displays delete <id>`
 

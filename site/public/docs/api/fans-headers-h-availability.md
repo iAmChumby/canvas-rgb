@@ -54,6 +54,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
 | `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -64,6 +65,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | Method / path | Body | Answer |
 | --- | --- | --- |
 | GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
 | PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
 | PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
 | PUT `/api/v1/fans/hot` | HotLimits | FansStatus |

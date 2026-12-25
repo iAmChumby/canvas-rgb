@@ -138,8 +138,20 @@ pub async fn patch_peripheral(
         return Err(ApiFailure::not_found(no_longer_there("The device")));
     }
     // A write failure is told in the adapter's own words when it has them, and with the
-    // partial-change warning when the link failed mid-write (#572).
-    app.peripherals.write(&device, &props).await.map_err(write_failure)?;
+    // partial-change warning when the link failed mid-write (#572). The write and the bookkeeping
+    // that follows it run on a task of their own, so a client that leaves while the reports go out
+    // still leaves the remembered values matching the device, and a second write waits its turn.
+    let write_app = Arc::clone(&app);
+    let write_device = device.clone();
+    let write_props = props.clone();
+    crate::unit::on_its_own("writing the peripheral settings", async move {
+        write_app
+            .peripherals
+            .write(&write_device, &write_props)
+            .await
+            .map_err(write_failure)
+    })
+    .await?;
     tracing::info!(
         device = %id,
         keys = ?props.keys().collect::<Vec<_>>(),
@@ -171,62 +183,65 @@ pub async fn put_peripheral_access(
         ));
     }
     let device = DeviceId(id.clone());
-    // The access is saved first: it is what the daemon may do from now on, whether or not the
-    // device answers right now.
-    // Published to memory only after the file is written: an access that failed to save never
-    // takes effect, which is the fail-closed direction.
-    let key = device.clone();
-    crate::store_io::store_publish(
-        &app,
-        |store| {
-            // The decision runs under the writer mutex, so two PUTs cannot both find the map
-            // below the cap and then both store a new id. The caps are for a new id: an entry
-            // already in the file may hold a longer id or sit over the cap and still be changed.
-            let is_new = !store.peripherals.peripherals.contains_key(&key.0);
-            if is_new && (key.0.is_empty() || key.0.len() > PERIPHERAL_ACCESS_MAX_ID_LEN) {
-                return Err(ApiFailure::validation(format!(
-                    "a device id is 1..={PERIPHERAL_ACCESS_MAX_ID_LEN} bytes"
+    crate::unit::on_its_own("saving the peripheral access", async move {
+        // The access is saved first: it is what the daemon may do from now on, whether or not the
+        // device answers right now.
+        // Published to memory only after the file is written: an access that failed to save never
+        // takes effect, which is the fail-closed direction.
+        let key = device.clone();
+        crate::store_io::store_publish(
+            &app,
+            |store| {
+                // The decision runs under the writer mutex, so two PUTs cannot both find the map
+                // below the cap and then both store a new id. The caps are for a new id: an entry
+                // already in the file may hold a longer id or sit over the cap and still be changed.
+                let is_new = !store.peripherals.peripherals.contains_key(&key.0);
+                if is_new && (key.0.is_empty() || key.0.len() > PERIPHERAL_ACCESS_MAX_ID_LEN) {
+                    return Err(ApiFailure::validation(format!(
+                        "a device id is 1..={PERIPHERAL_ACCESS_MAX_ID_LEN} bytes"
+                    )));
+                }
+                let stores_an_entry = access.reads || access.writes;
+                if is_new
+                    && stores_an_entry
+                    && store.peripherals.peripherals.len() >= PERIPHERAL_ACCESS_MAX_DEVICES
+                {
+                    return Err(ApiFailure::validation(format!(
+                        "at most {PERIPHERAL_ACCESS_MAX_DEVICES} devices can carry an access"
+                    )));
+                }
+                store.peripherals.set(&key, access);
+                Ok(())
+            },
+            |store, ()| {
+                store.save_peripherals().map_err(|e| {
+                    ApiFailure::internal(
+                        "The change could not be saved. In Settings, choose Open logs folder to see why.",
+                    )
+                    .logged(e)
+                })
+            },
+        )
+        .await?;
+        // Then the hardware follows it.
+        match app.peripherals.apply(&device, access).await {
+            Ok(()) => {}
+            Err(AdapterError::UnknownDevice(_)) => {
+                // The device is not here. The access is saved and applies when it comes back.
+                tracing::info!(device = %id, "the peripheral is not here; the access is saved for later");
+            }
+            Err(error) => {
+                tracing::warn!(device = %id, error = %error, "the peripheral could not be opened");
+                return Err(ApiFailure::internal(format!(
+                    "The access is saved, but the device could not be opened. {}",
+                    user_words(&error)
                 )));
             }
-            let stores_an_entry = access.reads || access.writes;
-            if is_new
-                && stores_an_entry
-                && store.peripherals.peripherals.len() >= PERIPHERAL_ACCESS_MAX_DEVICES
-            {
-                return Err(ApiFailure::validation(format!(
-                    "at most {PERIPHERAL_ACCESS_MAX_DEVICES} devices can carry an access"
-                )));
-            }
-            store.peripherals.set(&key, access);
-            Ok(())
-        },
-        |store, ()| {
-            store.save_peripherals().map_err(|e| {
-                ApiFailure::internal(
-                    "The change could not be saved. In Settings, choose Open logs folder to see why.",
-                )
-                .logged(e)
-            })
-        },
-    )
-    .await?;
-    // Then the hardware follows it.
-    match app.peripherals.apply(&device, access).await {
-        Ok(()) => {}
-        Err(AdapterError::UnknownDevice(_)) => {
-            // The device is not here. The access is saved and applies when it comes back.
-            tracing::info!(device = %id, "the peripheral is not here; the access is saved for later");
         }
-        Err(error) => {
-            tracing::warn!(device = %id, error = %error, "the peripheral could not be opened");
-            return Err(ApiFailure::internal(format!(
-                "The access is saved, but the device could not be opened. {}",
-                user_words(&error)
-            )));
-        }
-    }
-    tracing::info!(device = %id, reads = access.reads, writes = access.writes, "the peripheral access was saved");
-    Ok(Json(access))
+        tracing::info!(device = %id, reads = access.reads, writes = access.writes, "the peripheral access was saved");
+        Ok(Json(access))
+    })
+    .await
 }
 
 /// `GET /api/v1/peripherals/{id}/read`: the stage of the read of this device that is open now.

@@ -81,13 +81,18 @@ impl Pending {
             saved: false,
             number: 0,
         };
+        let quiet = app.quitting();
         if let Some(brightness) = patch.brightness {
             count.brightness += 1;
-            app.engine.set_brightness(brightness);
+            if !quiet {
+                app.engine.set_brightness(brightness);
+            }
         }
         if let Some(warmth) = patch.warmth {
             count.warmth += 1;
-            app.engine.set_warmth(warmth);
+            if !quiet {
+                app.engine.set_warmth(warmth);
+            }
         }
         if let Some(power) = patch.power {
             count.power += 1;
@@ -95,7 +100,9 @@ impl Pending {
             pending.number = count.asked;
             let mut lifted = std::mem::take(&mut count.lifted);
             lifted.extend(count.held.iter().map(|hold| (*hold, pending.number)));
-            drive(app, &mut count, power);
+            if !quiet {
+                drive(app, &mut count, power);
+            }
             count.lifted = lifted;
         }
         pending
@@ -119,6 +126,9 @@ impl Drop for Pending {
             black(&self.app);
         }
         let Some((power, brightness, warmth)) = self.stored else { return };
+        if self.app.quitting() {
+            return;
+        }
         if self.brightness && count.brightness == 0 {
             self.app.engine.set_brightness(brightness);
         }
@@ -157,6 +167,12 @@ pub async fn patch_output(
     if let Some(warmth) = patch.warmth {
         validate_warmth(warmth)?;
     }
+    crate::unit::on_its_own("saving the lighting output", patch_the_output(app, patch)).await
+}
+
+/// The change and its save, on their own task: the lights show the new values before the save, so
+/// a request that goes away in between must still be saved.
+async fn patch_the_output(app: Arc<App>, patch: PatchOutput) -> ApiResult<Json<OutputState>> {
     // The lights change at once, so a drag is seen while the disk is slow (#473).
     let mut pending = Pending::put_on(&app, &patch);
 
@@ -242,6 +258,10 @@ fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
     count.wanted = Some(power);
     count.held.clear();
     count.lifted.clear();
+    // Quit stops the lights: nothing is put on the engine after it has begun.
+    if app.quitting() {
+        return;
+    }
     match power {
         Power::Paused => {
             // Paused writes black once, then stops the render loop.

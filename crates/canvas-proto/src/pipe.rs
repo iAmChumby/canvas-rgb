@@ -26,6 +26,10 @@ pub enum PipeRequest {
     /// "Show anyway", `None` clears the override so the board table decides again. Saved in
     /// `chip.toml` `header_overrides`; an unknown header is a validation error.
     SetHeaderAvailability { header: HeaderId, available: Option<bool> },
+    /// Issue #925: the advanced setting that lets the graphics fans be controlled with no
+    /// motherboard fan chip. Saved in `chip.toml`; off hands them back to automatic. An older
+    /// service does not know this request and refuses it.
+    SetGpuFansWithoutBoard { enabled: bool },
     SetProfile { name: String },
     PutProfile { profile: FanProfile },
     /// Refused with `conflict` for the active profile or the last one.
@@ -68,6 +72,10 @@ pub enum OpenRgbServerState {
     Starting,
     Running,
     Crashed,
+    /// The service will not run OpenRGB at all (its machine home could not be secured, or
+    /// the server exe is outside the install directory): the daemon starts its own (#948).
+    /// An older daemon reads this as an unknown state and starts its own too.
+    Disabled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -177,6 +185,16 @@ mod tests {
         .unwrap();
         assert_eq!(old.override_available, None);
         assert!(old.available);
+    }
+
+    #[test]
+    fn openrgb_disabled_wire_shape() {
+        // The service has given up running OpenRGB for good (#948): the daemon reads this
+        // and starts its own server.
+        let res = PipeResponse::OpenRgb { state: OpenRgbServerState::Disabled, port: 6742 };
+        let json = serde_json::to_value(&res).unwrap();
+        assert_eq!(json["state"], "disabled");
+        assert_eq!(decode::<PipeResponse>(&encode(&res).unwrap()).unwrap(), res);
     }
 
     #[test]

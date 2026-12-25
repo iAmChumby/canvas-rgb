@@ -31,7 +31,7 @@ vi.mock("@/components/Notify", () => ({ notify: vi.fn(), dismissNotification: vi
 import { patchSnap } from "@/lib/store";
 import { DEMO_LIGHTS } from "@/lib/fixtures";
 import { htmlLimitSentence, SCENE_HTML_MAX } from "@/lib/htmlLimit";
-import { EffectPicker } from "@/views/scenes/EffectPicker";
+import { effectDetail, EffectPicker, useEffectDetail } from "@/views/scenes/EffectPicker";
 import { useScene } from "@/views/scenes/useScene";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { EffectSummary } from "@/proto/EffectSummary";
@@ -670,5 +670,66 @@ describe("the effect picker", () => {
     fireEvent(window, new Event("pagehide"));
     await act(async () => Promise.resolve());
     expect(lastPlays()).toEqual({ type: "effect", effect: "fire" });
+  });
+
+  it("reopening the picker previews the effect's current starting values, not the last visit's (#919 A-222)", async () => {
+    const withHeat = (heat: number): EffectDetail => ({
+      ...clone(DETAIL),
+      props: { heat: { type: "number", value: heat } },
+    });
+    const lastFireHeat = () => {
+      for (const call of [...api.scenes.put.mock.calls].reverse()) {
+        const body = call[1] as { scene: Scene };
+        const plays = body.scene.groups[0]!.plays;
+        if (plays.type === "effect" && plays.effect === "fire") {
+          return plays.props.heat?.type === "number" ? plays.props.heat.value : null;
+        }
+      }
+      return null;
+    };
+    api.effect.mockResolvedValue(withHeat(5));
+    const first = render(<Harness />);
+    fireEvent.pointerEnter(await screen.findByRole("button", { name: /Fire/ }));
+    await waitFor(() => expect(lastFireHeat()).toBe(5));
+    first.unmount();
+
+    // The effect's starting values change while the picker is away (the Effects page, or
+    // another window): the next visit asks again instead of previewing the remembered ones.
+    api.effect.mockResolvedValue(withHeat(9));
+    render(<Harness />);
+    fireEvent.pointerEnter(await screen.findByRole("button", { name: /Fire/ }));
+    await waitFor(() => expect(lastFireHeat()).toBe(9));
+  });
+});
+
+/** Shows one effect detail's starting heat, as the group sheet reads it. */
+function HeatProbe({ id }: { id: string }) {
+  const detail = useEffectDetail(id);
+  const heat = detail?.props.heat;
+  return <div>{heat?.type === "number" ? heat.value : "none"}</div>;
+}
+
+describe("an effect detail read again (#919 A-222)", () => {
+  const withHeat = (heat: number): EffectDetail => ({
+    ...clone(DETAIL),
+    props: { heat: { type: "number", value: heat } },
+  });
+
+  it("a fresh effectDetail call asks the daemon again instead of answering from the session memory", async () => {
+    api.effect.mockResolvedValue(withHeat(5));
+    expect((await effectDetail("direct-fire"))?.props.heat).toEqual({ type: "number", value: 5 });
+    api.effect.mockResolvedValue(withHeat(9));
+    expect((await effectDetail("direct-fire"))?.props.heat).toEqual({ type: "number", value: 9 });
+    expect(api.effect).toHaveBeenCalledTimes(2);
+  });
+
+  it("the sheet's detail hook refetches when it opens again after the effect changed", async () => {
+    api.effect.mockResolvedValue(withHeat(5));
+    const first = render(<HeatProbe id="hook-fire" />);
+    await screen.findByText("5");
+    first.unmount();
+    api.effect.mockResolvedValue(withHeat(9));
+    render(<HeatProbe id="hook-fire" />);
+    await screen.findByText("9");
   });
 });
