@@ -66,7 +66,8 @@ export function useStripSlots(): StripSlots | null {
 
 /**
  * One of the strip's two slots. The strip puts it on the page; the page's title or actions are
- * drawn into it.
+ * drawn into it. The slot holds nothing of its own: a crashed page's title is written by the
+ * error page instead (#936 A-263), so no second heading ever stands beside the page's own.
  */
 export function StripSlot({ kind }: { kind: "title" | "actions" }) {
   const slots = useStripSlots();
