@@ -773,7 +773,7 @@ export function EffectsView() {
         const name = `${titleOf(source.source) || "Effect"} copy`;
         setNewBusy(null);
         setNewOpen(false);
-            setEditorTarget({
+        setEditorTarget({
           id: null,
           name,
           fileName: copyFileName(source.file_name, libraryIds),

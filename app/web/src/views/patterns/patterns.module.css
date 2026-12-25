@@ -110,11 +110,6 @@
   white-space: nowrap;
 }
 
-/* The phone's shorter word: the same state, in the room a narrow head has. */
-.dirtyShort {
-  display: none;
-}
-
 .headKeys {
   flex: none;
   display: flex;

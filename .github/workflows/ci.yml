@@ -19,7 +19,7 @@ concurrency:
 #   changes      which areas a pull request touches (dorny/paths-filter)
 #   versions     every copy of the version matches Cargo.toml
 #   editor       the editor builds
-#   editor-layout the page bar, the phone nav and the rail measure right in a real browser, in three shards
+#   editor-layout the page bar and the rail measure right in a real browser, in three shards
 #   editor-tests the editor's tests pass, in three shards side by side
 #   clippy       clippy is clean, in a job of its own beside the tests
 #   rust         the tests of every crate but the daemon pass, and the skill docs lint

@@ -89,7 +89,6 @@ const SCROLL_PANES = [
   ".rd-effects .rd-eff-gallery",
   ".eff-edit-side",
   ".eff-errors",
-  ".eff-layer-chooser",
   ".eff-choose-list",
   ".rd-devices .rd-dev-list",
   ".rd-fans .rd-headers .table-scroll",
@@ -125,7 +124,6 @@ const SCROLL_PANES = [
   ".disclosureBody", // the Credits page's licence text pane (#578)
   ".rd-help .help-scroll",
   ".receipt-text",
-  ".sheet", // the setup checklist's sheet on a phone (#579)
   ".files", // the diagnostics bundle's file list (#575)
   ".preview", // the Report issue preview of the prefilled text (#575)
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)

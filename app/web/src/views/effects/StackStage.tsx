@@ -19,7 +19,6 @@ import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
-import s from "./StackStage.module.css";
 
 export function StackStage({
   draft,
@@ -183,7 +182,6 @@ export function StackStage({
               onClick={startDraft}
             >
               <span className="rd-btn-text">Try on the lights</span>
-              <span className={s.short}>Try</span>
             </Button>
           </span>
         </div>

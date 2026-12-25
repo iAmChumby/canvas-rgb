@@ -75,6 +75,26 @@ describe("the command palette", () => {
     expect(ran).toEqual(["details"]);
   });
 
+  it("resets the highlight to the first row when the filtered list changes (a search), so Enter always has a row to run", async () => {
+    render(<CommandPalette commands={commands()} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+
+    // Highlight the last row: two ArrowDowns land on "Switch the theme".
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(field.getAttribute("aria-activedescendant")).toBe(within(screen.getByRole("listbox")).getAllByRole("option")[3]!.id),
+    );
+
+    // Searching narrows the list under the highlight. The highlight resets to the first
+    // actionable row, so Enter has a row to run.
+    fireEvent.change(field, { target: { value: "status" } });
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    await waitFor(() => expect(field.getAttribute("aria-activedescendant")).toBe(options[1]!.id));
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(ran).toEqual(["details"]);
+  });
+
   it("traps Tab and Shift+Tab inside the palette while it is open", async () => {
     render(
       <>

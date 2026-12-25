@@ -96,7 +96,7 @@ const RAW: Record<string, [number, string]> = {
   "views/editor/onboarding.module.css | animation-delay: 360ms": [1, "the waiting dots' phase within their loop"],
   "views/editor/onboarding.module.css | animation-delay: 480ms": [1, "the waiting dots' phase within their loop"],
   "views/editor/onboarding.module.css | font-size: 64px": [1, "the hello, a display size used nowhere else"],
-  "views/editor/onboarding.module.css | font-size: 52px": [1, "the hello on a phone"],
+  "views/editor/onboarding.module.css | font-size: 52px": [1, "the hello at a narrow width"],
   "styles/app.css | font: 500 8px var(--fm)": [1, "text in the desk drawing's own units"],
   "styles/app.css | border-radius: 1px": [1, "a hairline mark"],
   "views/patterns/patterns.module.css | border-radius: 1px": [1, "a hairline mark"],

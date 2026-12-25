@@ -143,11 +143,6 @@ html[data-motion="reduced"] *::after {
 
 /* ---------- shell ---------- */
 
-:root {
-  /* The height of the phone's bottom dock. */
-  --dock-h: 65px;
-}
-
 .app {
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
@@ -3736,43 +3731,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   text-transform: none;
 }
 
-/* The phone's code layer: full screen over the sheet, with Back (D2.2). */
-.eff-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  background: var(--g1);
-  padding: var(--s2) var(--s3) var(--s3);
-  animation: push-in-right var(--dur-slow) var(--ease) both;
-}
-
-.eff-layer-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* The leave prompt while the code layer is up: over the code, not behind it. */
-.eff-layer-leave {
-  flex: none;
-  padding-bottom: var(--s2);
-}
-
-.eff-layer-body .eff-code {
-  flex: 1 1 auto;
-}
-
-.eff-layer-body .eff-code-body {
-  min-height: 0;
-}
-
-.eff-layer-chooser {
-  overflow: auto;
-}
-
 /* The overflow menu: the code editor is the advanced way in, under its own heading. */
 .eff-menu {
   gap: var(--s2);
@@ -3812,11 +3770,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The phone sheet's way back to the group it came from. */
-.effect-sheet-group {
-  margin-left: auto;
 }
 
 .play-on {
@@ -4462,7 +4415,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     left: 0;
     right: 0;
     top: var(--strip-h, 48px);
-    bottom: var(--dock-h, 65px);
+    bottom: 65px;
     z-index: 25;
     padding: var(--s3);
     overflow: auto;
@@ -5393,11 +5346,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
    scrolls, so the update card stays in view. In one column (960 px and under) the whole grid
    is the pane. */
 
-/* The loading frame stands in the page, not in the grid's scroll pane: the shape is as tall as
-   the loaded page, which at the shortest window (600 px) is taller than the page. The frame
-   takes the page's height and clips the shape inside itself rather than running past the pane
-   with no scroller to reach it (#934). */
-.rd-updates .load-frame {
+/* While loading, the frame stands in the page, not in the grid's scroll pane: the shape is as
+   tall as the loaded page, which at the shortest window (600 px) is taller than the page. The
+   frame takes the page's height and clips the shape inside itself rather than running past the
+   pane with no scroller to reach it (#934). Scoped to loading: an error or empty state is never
+   clipped, however tall it grows. */
+.rd-updates .load-frame[data-state="loading"] {
   flex: 0 1 auto;
   min-height: 0;
   overflow: hidden;
@@ -8353,9 +8307,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 /* The chip's hit areas (#257 review): each control is 44px tall (the row is 50px or more, so
-   nothing clips the band), and neither takes width from the other. The thumb is 20px wide on a
-   phone and the x sits against it, so the x reaches 13px right, over the row's gap, and keeps
-   its own width to the left: a finger that means the thumb never lands on the x. */
+   nothing clips the band), and neither takes width from the other. The thumb is 20px wide and
+   the x sits against it, so the x reaches 13px right, over the row's gap, and keeps its own
+   width to the left: a finger that means the thumb never lands on the x. */
 .rd-mask-chip-thumb {
   position: relative;
 }
@@ -9380,20 +9334,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list {
   max-height: none;
   overflow: visible;
-}
-
-/* The phone's tab strip: Layers or Library, under the stage. */
-.rd-phone-tabs .seg {
-  width: 100%;
-}
-
-.rd-phone-tabs .seg-item {
-  flex: 1 1 0;
-  justify-content: center;
-}
-
-.rd-library[data-mode="tab"] .rd-library-scroll {
-  max-height: 30dvh;
 }
 
 /* The insertion line while a drag is over the stack: one step of motion, then still. */
