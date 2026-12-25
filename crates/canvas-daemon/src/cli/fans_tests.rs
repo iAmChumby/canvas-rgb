@@ -290,6 +290,20 @@ fn profile_save_from_a_file_sends_its_rev_and_a_conflict_writes_nothing() {
 }
 
 #[test]
+fn profile_save_to_a_missing_name_with_a_rev_refuses_and_names_removing_rev() {
+    let home = TempHome::new("fans-copy-rev");
+    let with_rev = home.write("copy.json", &profile("CopyOfDefault", 6).to_string());
+    let api = profiles(vec![profile("Default", 6)], Ok(profile("CopyOfDefault", 1)));
+    let error = run(&api, &["profile-save", "CopyOfDefault", "--from", &with_rev]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the fan profile CopyOfDefault does not exist, and the file carries rev 6; remove rev from the file to create it"
+    );
+    assert_eq!(error.exit_code(), 1);
+    assert!(api.writes().is_empty(), "no PUT was sent: {:?}", api.writes());
+}
+
+#[test]
 fn a_file_or_a_profile_that_cannot_be_read_sends_no_write() {
     let home = TempHome::new("fans-bad-file");
     let broken = home.write("broken.json", "{");

@@ -27,7 +27,7 @@ Shows colored runs on the header while its setup is open, and keeps the session 
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
-| `--json` | `—` | Print the answer as JSON. Honored by every command except config export and diag dump-frames. |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
 | `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
 | `-h, --help` | `—` | Print help. No daemon needed. |
 | `-V, --version` | `—` | Print the version. |

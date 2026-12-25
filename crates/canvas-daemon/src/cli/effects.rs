@@ -533,7 +533,9 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
         record.note_effect(id, Some(crate::agent_run::fingerprint_text(&html)));
         record.finish("import", &file_name);
         record.save().map_err(|e| {
-            CliError::Other(format!("the effect {id} was imported, but its run record could not be written: {e}"))
+            CliError::SavedWithoutRecord(format!(
+                "the effect {id} was imported, but its run record could not be written: {e}"
+            ))
         })?;
     }
     let id = id.unwrap_or_else(|| "?".to_string());
@@ -1056,18 +1058,20 @@ pub fn draft_clear(api: &dyn Api, epoch: Option<&str>, json: bool) -> Result<Out
         None => canvas_proto::api::routes::EFFECT_DRAFT.to_string(),
     };
     let status = api.call("DELETE", &path, None)?;
+    if epoch.is_some() && status.get("applied").and_then(|v| v.as_bool()) == Some(false) {
+        let another = status.get("active").and_then(|v| v.as_bool()) == Some(true);
+        let message = if another {
+            "the draft on the lights belongs to another page; nothing was cleared"
+        } else {
+            "no draft with that epoch is on the lights; nothing was cleared"
+        };
+        return Err(CliError::Refused {
+            message: message.to_string(),
+            body: status,
+        });
+    }
     Ok(if json {
         Output::Json(status)
-    } else if epoch.is_some() && status.get("applied").and_then(|v| v.as_bool()) == Some(false) {
-        let another = status.get("active").and_then(|v| v.as_bool()) == Some(true);
-        Output::Text(
-            if another {
-                "the draft on the lights belongs to another page; nothing was cleared\n"
-            } else {
-                "no draft with that epoch is on the lights; nothing was cleared\n"
-            }
-            .to_string(),
-        )
     } else {
         match status.get("note").and_then(|v| v.as_str()) {
             Some(note) => Output::Text(format!("draft cleared; {note}\n")),
@@ -1213,7 +1217,9 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
     }
     record.finish("effect-delete", &made);
     record.save().map_err(|e| {
-        CliError::Other(format!("the effect {made} was deleted, but its run record could not be written: {e}"))
+        CliError::SavedWithoutRecord(format!(
+            "the effect {made} was deleted, but its run record could not be written: {e}"
+        ))
     })?;
     Ok(effect_deleted_output(&args.run, &made, Some(&answer), false, json))
 }
@@ -1355,7 +1361,7 @@ pub fn preset_replace(api: &dyn Api, args: &PresetReplaceArgs, json: bool) -> Re
     }
     record.finish("preset-replace", &what);
     record.save().map_err(|e| {
-        CliError::Other(format!(
+        CliError::SavedWithoutRecord(format!(
             "the preset \"{name}\" of {effect} was replaced, but its run record could not be written: {e}"
         ))
     })?;
@@ -1509,7 +1515,7 @@ pub fn preset_save(api: &dyn Api, args: &PresetSaveArgs, json: bool) -> Result<O
         record.note_preset(&effect, &name, fingerprint);
         record.finish("preset-save", &what);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the preset \"{name}\" of {effect} was saved, but its run record could not be written: {e}"
             ))
         })?;
@@ -1571,7 +1577,7 @@ pub fn preset_delete(api: &dyn Api, args: &PresetDeleteArgs, json: bool) -> Resu
         record.forget_preset(&effect, &name);
         record.finish("preset-delete", &what);
         record.save().map_err(|e| {
-            CliError::Other(format!(
+            CliError::SavedWithoutRecord(format!(
                 "the preset \"{name}\" of {effect} was deleted, but its run record could not be written: {e}"
             ))
         })?;
