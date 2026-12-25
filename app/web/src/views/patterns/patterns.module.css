@@ -110,11 +110,6 @@
   white-space: nowrap;
 }
 
-/* The phone's shorter word: the same state, in the room a narrow head has. */
-.dirtyShort {
-  display: none;
-}
-
 .headKeys {
   flex: none;
   display: flex;
@@ -501,31 +496,6 @@
   opacity: 0.45;
 }
 
-/* A phone: the frames take the strip's full width and the keys and the timing share the row under
-   them, so the strip is two rows and the device keeps its room. */
-@media (max-width: 720px) {
-  .frameStrip {
-    padding: 6px 8px;
-    gap: 4px 8px;
-  }
-
-  .frameKeys {
-    gap: 2px;
-  }
-
-  .frameTiming {
-    gap: 6px;
-  }
-
-  .frameField {
-    min-width: 0;
-  }
-
-  .frameField :global(.num) {
-    width: 56px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .frameKey,
   .connectorKey,
@@ -559,70 +529,8 @@
 
 /* The colour field sits inside the tool group, beside the keys that paint with it (#742). */
 
-/* On a phone the keys take two rows, and every key keeps its word: an icon alone is a guess
-   on a touch screen, which has no hover for a tooltip (#743). */
-@media (max-width: 520px) {
-  .editor {
-    gap: 6px;
-  }
-
-  .stage {
-    padding-top: 40px;
-  }
-}
-
 /* A narrow window: the name has its own line, so it is never squeezed to an ellipsis beside the
    keys. The note row and the device below keep every pixel they had. */
-/* Where the app's rail becomes the bottom bar (720 px) the page scrolls instead of filling the window,
-   so the device keeps a size a thumb can paint on. */
-@media (max-width: 720px) {
-  .stage {
-    min-height: 220px;
-  }
-
-  /* Here the row wraps, so it sits under the device: a reason and its keys appearing push what is
-     below them, never the device (#889). */
-  .noteRow {
-    order: 1;
-  }
-
-  .stage ~ * {
-    order: 2;
-  }
-}
-
-@media (max-width: 640px) {
-  /* The name and the two keys share the first row; the shape and the count take the second. The
-     kind ("ring of 12") is said again by the shape picker and the count, so it is dropped here. */
-  .who {
-    flex: 1 1 140px;
-  }
-
-  .kind {
-    display: none;
-  }
-
-  .name {
-    font-size: var(--t16);
-  }
-
-  .headKeys {
-    gap: 2px;
-  }
-
-  /* The head is narrow: the word stays, one word shorter. */
-  .dirtyLong {
-    display: none;
-  }
-
-  .dirtyShort {
-    display: inline;
-  }
-
-  .dirtyWords {
-    min-width: 7ch;
-  }
-}
 
 /* A line on the page itself, before the editor has a pattern (opening it, or why it is not). */
 .pageLine {
@@ -777,20 +685,6 @@
   width: 1px;
   height: 12px;
   background: var(--line-2);
-}
-
-/* A phone: the word and the arrows go, so the speed has the room it can. Where the track would
-   be under its floor beside the keys, the speed takes the next row. */
-@media (max-width: 520px) {
-  .motionKey,
-  .motionArrow {
-    display: none;
-  }
-
-  .motionSpeed {
-    flex: 1 1 220px;
-    gap: 6px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

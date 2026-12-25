@@ -177,8 +177,8 @@ function writeStored(records: Map<string, LightRecord>): void {
  * keeps a saved layout. `offer` is a record a closed window left behind, for the note row.
  */
 export function useLightOrder(): {
-  /** Writes one light patch; `after` runs inside the same queued step once it landed. */
-  write(lightId: string, patch: LightPatch, after?: () => void): Promise<void>;
+  /** Writes one light patch and answers with the light the daemon returned; `after` runs inside the same queued step once it landed. */
+  write(lightId: string, patch: LightPatch, after?: () => void): Promise<LightView>;
   /** Waits until every queued light write has settled, without touching the lights. */
   settle(): Promise<void>;
   restore(opts?: { quiet?: boolean }): Promise<RestoreResult>;
@@ -242,7 +242,7 @@ export function useLightOrder(): {
   }, []);
 
   const write = useCallback(
-    (lightId: string, patch: LightPatch, after?: () => void): Promise<void> => {
+    (lightId: string, patch: LightPatch, after?: () => void): Promise<LightView> => {
       // While the restore owns the lights, a write could land after it and leave the light
       // changed with no record of what it was: the keys are disabled for this, and the history's
       // own writes are refused too.
@@ -269,7 +269,7 @@ export function useLightOrder(): {
           records.current?.set(lightId, record);
           writeStored(records.current ?? new Map());
         }
-        await api.lights.patch(lightId, patch);
+        const answered = await api.lights.patch(lightId, patch);
         if (record) {
           record.last = applied(record.last, patch, view?.led_count);
           // Everything back where it started (an undo): nothing is left to restore or to offer.
@@ -284,6 +284,9 @@ export function useLightOrder(): {
           setDirty((records.current?.size ?? 0) > 0);
           setProblem(null);
         }
+        // The light the daemon answered is what this write left (#916 round 2): after the
+        // refresh above, a caller deciding a put-back compares the newest known light with it.
+        return answered;
       });
       return queued.catch((error: unknown) => {
         // The press changed nothing after all: the mark goes back to what the records hold.

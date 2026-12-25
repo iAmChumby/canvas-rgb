@@ -8,7 +8,6 @@ import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Tooltip } from "@/components/Tooltip";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Popover } from "@/components/Popover";
 import { Slider } from "@/components/Slider";
@@ -130,14 +129,7 @@ export function GroupRow({
   // A pattern plays the whole pattern on every device of the group, so the mode means nothing
   // for it: the words are kept for a screen reader's silence and the cell's own width.
   const pattern = effectId !== undefined && isPatternEffect(effectId);
-  // On a phone the two words do not fit beside the fader (#743): the icon keeps a short word
-  // beside it, and the full phrase stays the tooltip.
-  const narrow = useMediaQuery("(max-width: 520px)");
-  const modeWords = narrow
-    ? group.mode === "flow_across"
-      ? "Across"
-      : "Same"
-    : MODE_WORDS[group.mode];
+  const modeWords = MODE_WORDS[group.mode];
   const ModeIcon = group.mode === "flow_across" ? ArrowsHorizontal : CopySimple;
   const [picking, setPicking] = useState(false);
   const pickerAnchor = useRef<HTMLButtonElement>(null);

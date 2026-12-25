@@ -162,7 +162,7 @@ export function AudioSourcePanel() {
   const readSeq = useRef(0);
   // Reads still out: the timer waits for them, or a slow listing would never be shown.
   const reading = useRef(0);
-  const usePopover = useMediaQuery("(max-height: 899px), (max-width: 639px)");
+  const usePopover = useMediaQuery("(max-height: 899px)");
 
   useEffect(() => {
     let cancelled = false;

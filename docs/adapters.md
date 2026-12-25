@@ -630,4 +630,4 @@ what it did, because the adapter may have to hold the last color instead.
 7. If OpenRGB also drives the device, add its HID path to `NOT_DRIVEN`
    (`crates/canvas-adapters/src/drive.rs`).
 8. Add a `NOTICE` entry and a `docs/thanks.md` paragraph for any protocol you learned from others.
-9. Confirm the editor shows the new device's schema, with screenshots at 1440 and 390.
+9. Confirm the editor shows the new device's schema, with screenshots at 1440 and 900.

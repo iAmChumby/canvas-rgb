@@ -18,9 +18,9 @@ const measurement = () => ({
   fixtureError: false, forms: { nowName: false, railValue: false },
 });
 
-test("the check covers the seven sizes, every route and the driven states", () => {
+test("the check covers the five sizes, every route and the driven states", () => {
   assert.deepEqual(SIZES.map((s) => `${s.w}x${s.h}`), [
-    "1920x1040", "1440x900", "1280x800", "1024x768", "768x1024", "390x844", "360x780",
+    "1920x1040", "1440x900", "1280x800", "1024x768", "900x600",
   ]);
   assert.equal(ROUTES.length, 11);
   assert.ok(STATES.some((s) => s.state === "loading"));
@@ -46,10 +46,10 @@ test("B1: sideways scroll and a page that must fit are failures", () => {
   m.docOverflow = 7;
   assert.ok(judge(m, state()).some((b) => b.includes("sideways")));
   const n = measurement();
-  n.vw = 390;
+  n.vw = 900;
   n.docHidden = 7;
   assert.deepEqual(judge(n, state()), []);
-  // #593: the phone rule names states the check really drives.
+  // #593: the always-fit rule names states the check really drives.
   for (const name of ["scenes", "displays"]) {
     assert.ok(STATES.some((s) => s.name === name), `${name} is not a state`);
     assert.ok(judge({ ...n, playing: "" }, state(name)).some((b) => b.includes("down by 7px")), `${name} may scroll`);
@@ -103,7 +103,7 @@ test("B6: a builder fixture that shows the error panel is a failure", () => {
 
 test("B11: the playing name is on screen exactly once where the rail is collapsed", () => {
   const m = measurement();
-  m.vw = 390;
+  m.vw = 900;
   m.playing = "Gaming";
   m.nameCopies = ["span.strip-effect-name"];
   assert.deepEqual(judge(m, state("devices")), []);
@@ -120,15 +120,6 @@ test("B11: the long scene name state must be on screen", () => {
   assert.ok(judge(m, state("scenes", "long-scene")).some((b) => b.includes("not the one playing")));
   m.playing = LONG_SCENE;
   assert.deepEqual(judge(m, state("scenes", "long-scene")), []);
-});
-
-test("B12: Pause and search off the title's line is a failure on a phone", () => {
-  const m = measurement();
-  m.vw = 360;
-  m.controlsOff = 27;
-  assert.ok(judge(m, state("builder")).some((b) => b.includes("left the title's line")));
-  m.vw = 1440;
-  assert.ok(!judge(m, state("builder")).some((b) => b.includes("left the title's line")));
 });
 
 test("B9/B13: context and row count come from one measured rule, not the window", () => {
@@ -200,29 +191,9 @@ test("B8: status words with no home are a failure", () => {
   assert.ok(judge(m, state("devices")).some((b) => b.includes("no home")));
 });
 
-test("a phone says the unsent changes in words and keeps Revert in the overflow", () => {
-  const m = measurement();
-  m.vw = 390;
-  m.pendingWords = false;
-  m.barActions = ["Revert"];
-  m.menuActions = [];
-  const bad = judge(m, state("peripherals", "overflow"));
-  assert.ok(bad.some((b) => b.includes("not said in words")));
-  assert.ok(bad.some((b) => b.includes("not in the overflow menu on a phone")));
-});
-
-test("#591: a phone's bar keeps the primary key in view at the page's bottom", () => {
+test("#591: the sticky states are still driven (their phone-width checks went with the phone layout, #934)", () => {
   assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "fans"));
   assert.ok(STATES.some((s) => s.state === "sticky" && s.name === "peripherals"));
-  const m = measurement();
-  m.vw = 390;
-  m.scrollY = 0;
-  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("did not scroll")));
-  m.scrollY = 1400;
-  m.primaryPresent = false;
-  assert.ok(judge(m, state("fans", "sticky")).some((b) => b.includes("left the viewport")));
-  m.primaryPresent = true;
-  assert.deepEqual(judge(m, state("fans", "sticky")), []);
 });
 
 test("the layout class check reports clipped content and overlapping rows", () => {

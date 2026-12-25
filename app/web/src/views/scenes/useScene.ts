@@ -178,6 +178,8 @@ function sameGroups(a: Group[], b: Group[]): boolean {
     if (group.mode !== other.mode || group.brightness !== other.brightness) return false;
     if (group.members.length !== other.members.length) return false;
     if (!group.members.every((m, j) => m === other.members[j])) return false;
+    // A-229: the ring/line shape is part of the scene the move left.
+    if (JSON.stringify(group.sequence ?? null) !== JSON.stringify(other.sequence ?? null)) return false;
     return samePlays(group.plays, other.plays);
   });
 }
@@ -284,6 +286,12 @@ export interface Command {
   /** What the change was called. */
   label: string;
   /**
+   * The scene this change is about, when it is about one (#916 review): a poll that lands with
+   * a rev this window did not produce for that scene drops the step, so an Undo cannot write
+   * over another window's save.
+   */
+  sceneId?: string;
+  /**
    * Puts the world back the way it was. `false` when it could not: the step is dropped and the
    * page says why, so the undo stack never keeps a step that does nothing.
    */
@@ -296,6 +304,10 @@ export interface Command {
 interface Entry {
   /** The scene before the change, when the change was inside a scene. */
   scene?: Scene;
+  /** The scene after the change (#916 A-035): a redo reapplies it. */
+  after?: Scene;
+  /** The live burst this step coalesces (#916 A-037): "sceneId|groupId|kind". */
+  liveBurst?: string;
   /** The change to put back, when the change was to the scenes themselves. */
   command?: Command;
   /** What the change was called. */
@@ -376,7 +388,8 @@ export interface UseScene {
   setBrightness(groupId: string, n: number): void;
   setActive(id: string): void;
   create(name: string, copyOf?: string): void;
-  remove(id: string): void;
+  /** Deletes a scene; resolves false when the daemon refused, so no undo step exists (#916 A-235). */
+  remove(id: string): Promise<boolean>;
   /** A scene's own name, whether or not it is the one playing. */
   renameScene(id: string, name: string): void;
   /**
@@ -414,6 +427,10 @@ export interface UseScene {
   canRedo: boolean;
   /** What the Undo would take back: the label of the top step of the history, or null. */
   undoLabel: string | null;
+  /** The top undo step itself, so a toast can bind its Undo to that step (#916 A-238). */
+  undoStep(): object | null;
+  /** Whether the history on screen belongs to the scene that plays (#916 A-039). */
+  ownsHistory: boolean;
   error: Failure | null;
 }
 
@@ -455,8 +472,9 @@ function undoStepsFor(base: Scene, changes: Change[]): Entry[] {
   const steps: Entry[] = [];
   const state = clone(base);
   for (const c of changes) {
-    steps.push({ scene: clone(state), label: c.label, changeId: c.id });
+    const before = clone(state);
     c.apply(state);
+    steps.push({ scene: before, after: clone(state), label: c.label, changeId: c.id });
   }
   return steps;
 }
@@ -517,6 +535,16 @@ export function useScene(): UseScene {
   const outgoing = useRef(new Map<string, Pending>());
   /** The newest scene a write was answered with. */
   const saved = useRef<Scene | null>(null);
+  /** Revs this window produced, per scene (#916 A-234): a poll rev outside this set is foreign. */
+  const producedRevs = useRef(new Map<string, Set<number>>());
+  /** Scene ids a restore remade, old id to new id (#916 A-237). */
+  const idAliases = useRef(new Map<string, string>());
+  /** Every undo/redo runs one after another on this lane (#916 round 2): a fast second Undo waits for the first step to land — its restore alias set, its rev moved — before it takes its base. */
+  const undoLane = useRef<Promise<void>>(Promise.resolve());
+  /** The content steps whose turn on the lane has not come: nothing of them is on screen yet. */
+  const waitingSteps = useRef<{ step: Entry; undo: boolean }[]>([]);
+  /** When the last live history burst happened, keyed like `Entry.liveBurst` (#916 A-037). */
+  const liveBurstAt = useRef(new Map<string, number>());
   /** Numbers the changes, so a failed write can take its own off the undo stack. */
   const changeSeq = useRef(0);
   const history = useRef<History>({ sceneId: "", past: [], future: [] });
@@ -547,7 +575,9 @@ export function useScene(): UseScene {
    * takes the top step of the history back, so the toast may only offer the Undo while the move is
    * still on top: when it is not, the toast goes and the move is forgotten.
    */
-  const lastMove = useRef<{ text: string; tone: "ok" | "warn"; label: string; id: string } | null>(null);
+  const lastMove = useRef<{ text: string; tone: "ok" | "warn"; label: string; id: string; step?: object } | null>(
+    null,
+  );
   /**
    * Whether the toast of the last move offers the Undo now. The toast is taken away when that
    * changes, so a move is said once and a later change does not bring it back.
@@ -596,8 +626,50 @@ export function useScene(): UseScene {
     [],
   );
 
+  const noteProduced = useCallback((scene: Scene) => {
+    let set = producedRevs.current.get(scene.id);
+    if (!set) {
+      set = new Set();
+      producedRevs.current.set(scene.id, set);
+    }
+    set.add(scene.rev);
+  }, []);
+
+  /** Forgets the revs one scene produced: a deleted or recreated id starts empty (#916 review). */
+  const forgetProduced = useCallback((id: string) => {
+    producedRevs.current.delete(id);
+  }, []);
+
+  /**
+   * Refuses to take a scene away when its newest rev is not one this window produced: another
+   * window saved it since, so deleting it would take that save away (#916 review).
+   */
+  const assertOurs = useCallback(
+    async (id: string): Promise<number> => {
+      const answer = await api.scenes.list();
+      const scene = answer.scenes.find((s) => s.id === id);
+      if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${id}`);
+      if (!(producedRevs.current.get(id)?.has(scene.rev) ?? false)) {
+        throw new ApiFailure(409, "conflict", NOTHING_UNDONE);
+      }
+      return scene.rev;
+    },
+    [],
+  );
+
+  const resolveId = useCallback((id: string): string => {
+    let current = id;
+    const seen = new Set<string>();
+    while (idAliases.current.has(current) && !seen.has(current)) {
+      seen.add(current);
+      current = idAliases.current.get(current)!;
+    }
+    return current;
+  }, []);
+
   /** Puts the daemon's answer into the snapshot, so a later poll cannot bring an older scene back. */
   const adoptScene = useCallback((answer: Scene) => {
+    noteProduced(answer);
     saved.current = answer;
     const current = getSnap().scenes;
     if (!current) return;
@@ -607,7 +679,7 @@ export function useScene(): UseScene {
         scenes: current.scenes.map((s) => (s.id === answer.id && answer.rev >= s.rev ? answer : s)),
       },
     });
-  }, []);
+  }, [noteProduced]);
 
   /** Waits until no live write is on its way. */
   const waitForLive = useCallback(
@@ -635,6 +707,25 @@ export function useScene(): UseScene {
     if (!list) return;
     liveIdle.current.delete(key);
     for (const resolve of list) resolve();
+  }, []);
+
+  /**
+   * Drops a scene's unconfirmed live values (#916 A-037): a content undo or redo supersedes a
+   * drag that has not landed yet, so its values cannot ride back on the undo's own save.
+   */
+  const dropLiveScene = useCallback((sceneId: string) => {
+    for (const g of live.current.values()) {
+      if (g.sceneId !== sceneId) continue;
+      if (g.timer) {
+        clearTimeout(g.timer);
+        g.timer = null;
+      }
+      g.shown = {};
+      g.queued = {};
+      g.hurry = false;
+      g.version.props += 1;
+      g.version.brightness += 1;
+    }
   }, []);
 
   /** Resolves when the scene has no whole-scene write on its way or waiting. */
@@ -665,16 +756,25 @@ export function useScene(): UseScene {
    * A scene the answer is older than is left alone: a poll that landed in between must not take
    * a newer scene back.
    */
-  const adoptScenes = useCallback((scenes: Scene[]) => {
-    const current = getSnap().scenes;
-    if (!current) return;
-    const byId = new Map(current.scenes.map((s) => [s.id, s]));
-    for (const scene of scenes) {
-      const old = byId.get(scene.id);
-      if (!old || scene.rev >= old.rev) byId.set(scene.id, scene);
-    }
-    patchSnap({ scenes: { ...current, scenes: [...byId.values()] } });
-  }, []);
+  const adoptScenes = useCallback(
+    (scenes: Scene[], changedIds?: string[]) => {
+      // Only the scenes this write changed count as produced by this window (#916 review):
+      // an order answer carries every scene, including one another window saved in between.
+      if (changedIds) {
+        const changed = new Set(changedIds);
+        for (const scene of scenes) if (changed.has(scene.id)) noteProduced(scene);
+      }
+      const current = getSnap().scenes;
+      if (!current) return;
+      const byId = new Map(current.scenes.map((s) => [s.id, s]));
+      for (const scene of scenes) {
+        const old = byId.get(scene.id);
+        if (!old || scene.rev >= old.rev) byId.set(scene.id, scene);
+      }
+      patchSnap({ scenes: { ...current, scenes: [...byId.values()] } });
+    },
+    [noteProduced],
+  );
 
   /** The scene a whole-scene write sends: the draft with the live values on top. */
   const body = useCallback((scene: Scene): Scene => {
@@ -743,6 +843,28 @@ export function useScene(): UseScene {
 
   useEffect(() => {
     known.current = { server, activeId };
+    // #916 A-234: a rev this window did not produce is another window's save. The content
+    // history built on the older scene goes, so an Undo cannot write over that save. A command
+    // step about this scene goes the same way (#916 review): its undo or redo would write over
+    // that save too.
+    if (server && activeId && history.current.sceneId === activeId) {
+      const produced = producedRevs.current.get(activeId);
+      if (!(produced?.has(server.rev) ?? false)) {
+        const foreign = (e: Entry) =>
+          !e.command || (e.command.sceneId !== undefined && resolveId(e.command.sceneId) === activeId);
+        const h = history.current;
+        if (h.past.some(foreign) || h.future.some(foreign)) {
+          history.current = {
+            ...h,
+            past: h.past.filter((e) => !foreign(e)),
+            future: h.future.filter((e) => !foreign(e)),
+          };
+          waitingSteps.current = [];
+          if (saved.current && saved.current.id === activeId && saved.current.rev < server.rev) saved.current = null;
+          publish();
+        }
+      }
+    }
     if (history.current.sceneId !== (activeId ?? "")) {
       // The live values of the scene that goes go to that scene, not to the new one.
       // The entries stay until their queue has drained: they are keyed by their scene, so they
@@ -816,6 +938,7 @@ export function useScene(): UseScene {
           // Another window saved first. The changes that were on their way are dropped; the ones
           // that came while the daemon was answering stay and go again on the daemon's scene.
           history.current = { ...history.current, past: [], future: [] };
+          waitingSteps.current = [];
           await refreshScenes();
           // The changes that came in the meantime are read after the read: an edit made while
           // the daemon was answering is not lost.
@@ -858,6 +981,23 @@ export function useScene(): UseScene {
     }
   }, [adoptScene, body, fail, publish, settleQuiet, waitForLive]);
 
+  /**
+   * A new edit cancels the Undos and Redos that still wait for their turn: running one after the
+   * edit would put an older scene over it. Their steps go back to where they were.
+   */
+  const cancelWaitingSteps = useCallback(() => {
+    const h = history.current;
+    for (const { step, undo: undone } of waitingSteps.current.splice(0).reverse()) {
+      if (undone) {
+        h.future = h.future.filter((e) => e !== step);
+        h.past.push(step);
+      } else {
+        h.past = h.past.filter((e) => e !== step);
+        h.future.push(step);
+      }
+    }
+  }, []);
+
   /** Puts `next` on screen and on its way to the daemon. */
   const edit = useCallback(
     (change: (draft: Scene) => void, label: string, options?: EditOptions) => {
@@ -874,15 +1014,16 @@ export function useScene(): UseScene {
       // A preview is not the owner's decision: it goes to the lights, but the Undo stack keeps
       // the step before it, so an Undo never lands on a picture that was only a preview.
       if (!options?.transient) {
+        cancelWaitingSteps();
         const h = history.current;
-        h.past.push({ scene: clone(current), label, changeId: id });
+        h.past.push({ scene: clone(current), after: clone(next), label, changeId: id });
         if (h.past.length > HISTORY_DEPTH) h.past.shift();
         h.future = [];
       }
       publish();
       void flush();
     },
-    [base, flush, publish],
+    [base, cancelWaitingSteps, flush, publish],
   );
 
   /**
@@ -892,6 +1033,7 @@ export function useScene(): UseScene {
    */
   const pushCommand = useCallback(
     (command: Command, changesTheActive: boolean) => {
+      cancelWaitingSteps();
       const h = history.current;
       h.past.push({ label: command.label, command });
       if (h.past.length > HISTORY_DEPTH) h.past.shift();
@@ -901,7 +1043,7 @@ export function useScene(): UseScene {
       if (changesTheActive) h.keep = true;
       publish();
     },
-    [publish],
+    [cancelWaitingSteps, publish],
   );
 
   const undo = useCallback(() => {
@@ -911,43 +1053,63 @@ export function useScene(): UseScene {
     const previous = h.past.pop();
     if (!previous) return;
     h.future.push(previous);
-    if (previous.command) {
-      // A change to the scenes themselves: it is put back by its own command. The active scene
-      // may change under it, so the history keeps its steps.
-      h.keep = true;
-      const command = previous.command;
-      // The command is waited for: a command that could not put the world back says so, and its
-      // step is dropped (the future forgets it), so the next Undo is the one before it.
-      void (async () => {
-        const done = await command.undo();
+    // A change to the scenes themselves may change the active scene under it, so the history
+    // keeps its steps.
+    if (previous.command) h.keep = true;
+    publish();
+    // Every undo runs on the one lane (#916 round 2): a content step behind a command step
+    // takes its base when its turn comes, after the command's write has landed, so its save is
+    // sent on the rev that write moved the scene to — never against the rev before it. A
+    // command that could not put the world back says so, and its step is dropped (the future
+    // forgets it), so the next Undo is the one before it.
+    const ticket = { step: previous, undo: true };
+    if (!previous.command) waitingSteps.current.push(ticket);
+    const run = undoLane.current.then(async () => {
+      if (previous.command) {
+        const done = await previous.command.undo();
         if (done === false) {
           const now = history.current;
           history.current = { ...now, future: now.future.filter((e) => e !== previous) };
         }
         publish();
-      })();
+        return;
+      }
+      const at = waitingSteps.current.indexOf(ticket);
+      if (at < 0) return; // a newer edit canceled it
+      waitingSteps.current.splice(at, 1);
+      const id = resolveId(active);
+      const pending = outgoing.current.get(id);
+      const onDaemon = getSnap().scenes?.scenes.find((s) => s.id === id) ?? null;
+      const current = pending?.scene ?? newest(onDaemon, saved.current, id);
+      const before = previous.scene;
+      if (!current || !before) {
+        const now = history.current;
+        history.current = { ...now, future: now.future.filter((e) => e !== previous) };
+        publish();
+        return;
+      }
+      // #916 A-035/A-237: capture the after-state for the redo, and keep this scene's id (a
+      // restore may have remade it under a new id).
+      dropLiveScene(id);
+      if (!previous.after) previous.after = clone(current);
+      // The undo is a change of its own: it puts the older scene back.
+      const entry: Change = {
+        id: ++changeSeq.current,
+        label: previous.label,
+        apply: (d) => {
+          Object.assign(d, clone(before), { rev: d.rev, id: d.id });
+        },
+      };
+      outgoing.current.set(id, {
+        scene: withChanges(current, [entry]),
+        changes: [...(pending?.changes ?? []), entry],
+      });
       publish();
-      return;
-    }
-    const pending = outgoing.current.get(active);
-    const current = pending?.scene ?? base();
-    if (!current || !previous.scene) return;
-    // The undo is a change of its own: it puts the older scene back.
-    const id = ++changeSeq.current;
-    const entry: Change = {
-      id,
-      label: previous.label,
-      apply: (d) => {
-        Object.assign(d, clone(previous.scene!), { rev: d.rev });
-      },
-    };
-    outgoing.current.set(active, {
-      scene: withChanges(current, [entry]),
-      changes: [...(pending?.changes ?? []), entry],
+      await flush();
     });
-    publish();
-    void flush();
-  }, [base, flush, publish]);
+    undoLane.current = run.catch(() => undefined);
+    void run;
+  }, [dropLiveScene, flush, publish, resolveId]);
 
   const redo = useCallback(() => {
     const h = history.current;
@@ -956,39 +1118,55 @@ export function useScene(): UseScene {
     const next = h.future.pop();
     if (!next) return;
     h.past.push(next);
-    if (next.command) {
-      // A change to the scenes themselves: it is done again by its own command.
-      h.keep = true;
-      const command = next.command;
-      void (async () => {
-        const done = await command.redo();
+    if (next.command) h.keep = true;
+    publish();
+    // Redo runs on the same lane as undo (#916 round 2), for the same reason: a content redo
+    // behind a command redo takes its base only once that write has landed.
+    const ticket = { step: next, undo: false };
+    if (!next.command) waitingSteps.current.push(ticket);
+    const run = undoLane.current.then(async () => {
+      if (next.command) {
+        const done = await next.command.redo();
         if (done === false) {
           const now = history.current;
           history.current = { ...now, past: now.past.filter((e) => e !== next) };
         }
         publish();
-      })();
+        return;
+      }
+      const at = waitingSteps.current.indexOf(ticket);
+      if (at < 0) return; // a newer edit canceled it
+      waitingSteps.current.splice(at, 1);
+      const id = resolveId(active);
+      const pending = outgoing.current.get(id);
+      const onDaemon = getSnap().scenes?.scenes.find((s) => s.id === id) ?? null;
+      const current = pending?.scene ?? newest(onDaemon, saved.current, id);
+      const redoScene = next.after ?? next.scene;
+      if (!current || !redoScene) {
+        const now = history.current;
+        history.current = { ...now, past: now.past.filter((e) => e !== next) };
+        publish();
+        return;
+      }
+      dropLiveScene(id);
+      if (!next.scene) next.scene = clone(current);
+      const entry: Change = {
+        id: ++changeSeq.current,
+        label: next.label,
+        apply: (d) => {
+          Object.assign(d, clone(redoScene), { rev: d.rev, id: d.id });
+        },
+      };
+      outgoing.current.set(id, {
+        scene: withChanges(current, [entry]),
+        changes: [...(pending?.changes ?? []), entry],
+      });
       publish();
-      return;
-    }
-    const pending = outgoing.current.get(active);
-    const current = pending?.scene ?? base();
-    if (!current || !next.scene) return;
-    const id = ++changeSeq.current;
-    const entry: Change = {
-      id,
-      label: next.label,
-      apply: (d) => {
-        Object.assign(d, clone(next.scene!), { rev: d.rev });
-      },
-    };
-    outgoing.current.set(active, {
-      scene: withChanges(current, [entry]),
-      changes: [...(pending?.changes ?? []), entry],
+      await flush();
     });
-    publish();
-    void flush();
-  }, [base, flush, publish]);
+    undoLane.current = run.catch(() => undefined);
+    void run;
+  }, [dropLiveScene, flush, publish, resolveId]);
 
   /** The newest rev of one scene this window knows: the snapshot's, or the one a write answered with. */
   const knownRev = useCallback((sceneId: string): number | null => {
@@ -1018,7 +1196,10 @@ export function useScene(): UseScene {
     (answer: Scene, groupId: string, kind: LiveKind, version: number) => {
       outgoing.current.delete(answer.id);
       const h = history.current;
-      if (h.sceneId === answer.id) history.current = { ...h, past: [], future: [] };
+      if (h.sceneId === answer.id) {
+        history.current = { ...h, past: [], future: [] };
+        waitingSteps.current = [];
+      }
       adoptScene(answer);
       settleShown(answer.id, groupId, kind, version);
       error.current = CONFLICT_MESSAGE;
@@ -1178,7 +1359,20 @@ export function useScene(): UseScene {
             ? await api.scenes.patchGroupProps(g.sceneId, groupId, props as Props)
             : await api.scenes.putGroupBrightness(g.sceneId, groupId, brightness as number);
         if (sentRev !== null && answer.rev === sentRev + 1) {
-          adoptLive(answer, groupId, kind, version, written);
+          if (g.version[kind] === version) {
+            adoptLive(answer, groupId, kind, version, written);
+          } else {
+            // Superseded by an undo (#916 A-037): the answer counts for its rev only, so the
+            // waiting save carries the new rev without taking the drag's value back.
+            adoptScene(answer);
+            const pending = outgoing.current.get(g.sceneId);
+            if (pending) {
+              outgoing.current.set(g.sceneId, {
+                ...pending,
+                scene: { ...pending.scene, rev: Math.max(pending.scene.rev, answer.rev) },
+              });
+            }
+          }
         } else {
           liveConflict(answer, groupId, kind, version);
         }
@@ -1206,7 +1400,8 @@ export function useScene(): UseScene {
         // The write landed; only its answer was lost. It is taken as any other answer is: the
         // scene, its rev and the value go to the draft, and the value is not sent again.
         g.failures[kind] = 0;
-        adoptLive(lost.landed, groupId, kind, version, written);
+        if (g.version[kind] === version) adoptLive(lost.landed, groupId, kind, version, written);
+        else adoptScene(lost.landed);
         error.current = null;
         publish();
       } else if (lost && "conflict" in lost) {
@@ -1250,6 +1445,7 @@ export function useScene(): UseScene {
     },
     [
       adoptLive,
+      adoptScene,
       afterLostAnswer,
       fail,
       knownRev,
@@ -1287,6 +1483,39 @@ export function useScene(): UseScene {
           hurry: false,
         };
         live.current.set(key, g);
+      }
+      // #916 A-037: a live burst is one history step, so one Undo takes back only the drag.
+      {
+        const shownNow: Record<string, Live> = {};
+        for (const [id, entry] of live.current) shownNow[id] = entry.shown;
+        const pendingScene = outgoing.current.get(scene.id)?.scene ?? scene;
+        const beforeScene = overlayOn(pendingScene, shownNow);
+        const burstKey = liveKey(scene.id, groupId) + "|" + kind;
+        const nowMs = Date.now();
+        const lastBurst = liveBurstAt.current.get(burstKey) ?? -Infinity;
+        cancelWaitingSteps();
+        const h = history.current;
+        const top = h.past[h.past.length - 1];
+        const afterScene = clone(beforeScene);
+        const target = afterScene.groups.find((x) => x.id === groupId);
+        if (target) {
+          if (kind === "brightness") target.brightness = value as number;
+          else if (target.plays.type === "effect")
+            target.plays = { ...target.plays, props: { ...target.plays.props, ...(value as Props) } };
+        }
+        if (top?.liveBurst === burstKey && nowMs - lastBurst < 1000) {
+          top.after = afterScene;
+        } else {
+          h.past.push({
+            scene: beforeScene,
+            after: afterScene,
+            label: kind === "brightness" ? "Change brightness" : "Change effect values",
+            liveBurst: burstKey,
+          });
+          if (h.past.length > HISTORY_DEPTH) h.past.shift();
+          h.future = [];
+        }
+        liveBurstAt.current.set(burstKey, nowMs);
       }
       // The user moved this kind again: it tries again, whatever came before. The other kind's
       // failures are its own.
@@ -1339,29 +1568,46 @@ export function useScene(): UseScene {
     [fail],
   );
 
-  /** The same, for a call whose answer is waited for: a command's undo and redo. */
+  /** The same, for a call whose answer is waited for: a command's undo and redo. True when it landed (#916 A-235). */
   const runAsync = useCallback(
-    async (call: () => Promise<unknown>) => {
+    async (call: () => Promise<unknown>): Promise<boolean> => {
+      let ok = true;
       try {
         await call();
         fail(null);
       } catch (e) {
+        ok = false;
         fail(caught(e));
       }
       await refreshScenes();
+      return ok;
     },
     [fail],
   );
 
   const setActive = useCallback((id: string) => run(() => api.scenes.setActive(id)), [run]);
 
-  /** Puts a name on a scene. The scene's revision is read again, so the write is never stale. */
-  const putName = useCallback(async (id: string, name: string) => {
-    const answer = await api.scenes.list();
-    const scene = answer.scenes.find((s) => s.id === id);
-    if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${id}`);
-    await api.scenes.put(id, { scene: { ...scene, name }, expected_rev: scene.rev });
-  }, []);
+  /**
+   * Puts a name on a scene. The scene's revision is read again, so the write is never stale.
+   * `expected` is the name the undo or redo was made from (#916 review): a name another window
+   * put there since is that window's, and the write is refused instead of overwriting it.
+   */
+  const putName = useCallback(
+    async (id: string, name: string, expected?: string) => {
+      const realId = resolveId(id);
+      const answer = await api.scenes.list();
+      const scene = answer.scenes.find((s) => s.id === realId);
+      if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
+      if (expected !== undefined && scene.name !== expected) {
+        throw new ApiFailure(409, "conflict", NOTHING_UNDONE);
+      }
+      const savedScene = await api.scenes.put(realId, { scene: { ...scene, name }, expected_rev: scene.rev });
+      // The answer is the newest known scene, adopted at once: a content undo waiting in the
+      // lane behind this write takes its base (name and rev) from it (#916 round 2).
+      if (savedScene && typeof savedScene.rev === "number") adoptScene(savedScene);
+    },
+    [adoptScene, resolveId],
+  );
 
   /**
    * A new scene, and it plays: the owner made it to use it, not to keep it on a shelf. The daemon
@@ -1371,25 +1617,51 @@ export function useScene(): UseScene {
   const create = useCallback(
     (name: string, copyOf?: string) => {
       let madeId: string | null = null;
+      let command: Command | null = null;
       const make = async () => {
         const made = await api.scenes.create(copyOf ? { name, copy_of: copyOf } : { name });
         madeId = made.id;
+        // A redo makes the scene again under a new id: the command follows it (#916 round 2).
+        if (command) command.sceneId = made.id;
+        if (saved.current?.id === made.id) saved.current = null;
+        forgetProduced(made.id);
+        noteProduced(made);
         await api.scenes.setActive(made.id);
       };
-      pushCommand(
-        {
+      // #916 A-235: the step exists only once the daemon accepted the make.
+      void (async () => {
+        try {
+          await make();
+        } catch (e) {
+          fail(caught(e));
+          await refreshScenes();
+          return;
+        }
+        fail(null);
+        if (saved.current && madeId && saved.current.id === madeId) saved.current = null;
+        command = {
           label: copyOf ? "Duplicate the scene" : "Make a scene",
+          sceneId: madeId ?? undefined,
           undo: () =>
             runAsync(async () => {
-              if (madeId) await api.scenes.remove(madeId);
+              if (madeId) {
+                const realId = resolveId(madeId);
+                await assertOurs(realId);
+                try {
+                  await api.scenes.remove(realId);
+                  forgetProduced(realId);
+                } finally {
+                  if (saved.current?.id === realId) saved.current = null;
+                }
+              }
             }),
           redo: () => runAsync(make),
-        },
-        true,
-      );
-      run(make);
+        };
+        pushCommand(command, true);
+        await refreshScenes();
+      })();
     },
-    [pushCommand, run, runAsync],
+    [assertOurs, fail, forgetProduced, noteProduced, pushCommand, resolveId, runAsync],
   );
 
   /**
@@ -1397,37 +1669,91 @@ export function useScene(): UseScene {
    * groups, and plays it again if it was the one that played.
    */
   const remove = useCallback(
-    (id: string) => {
+    async (id: string): Promise<boolean> => {
       const answer = getSnap().scenes;
       const scene = answer?.scenes.find((s) => s.id === id);
-      if (!scene) return;
+      if (!scene) return false;
       const wasActive = answer?.active === id;
+      const originalIndex = answer?.scenes.findIndex((s) => s.id === id) ?? -1;
       let currentId = id;
       const restore = async () => {
         // The daemon has no route that makes a scene with these groups: a new scene is made with
         // the name, and the groups are put into it.
         const made = await api.scenes.create({ name: scene.name });
-        const saved = await api.scenes.put(made.id, {
-          scene: { ...scene, id: made.id },
-          expected_rev: made.rev,
-        });
-        currentId = saved.id;
-        if (wasActive) await api.scenes.setActive(saved.id);
+        forgetProduced(made.id);
+        noteProduced(made);
+        currentId = made.id;
+        let savedScene: Scene;
+        try {
+          savedScene = await api.scenes.put(made.id, {
+            scene: { ...scene, id: made.id },
+            expected_rev: made.rev,
+          });
+        } catch (e) {
+          // #916 A-236: a refused restore leaves no half-made scene behind.
+          try {
+            await api.scenes.remove(made.id);
+            forgetProduced(made.id);
+          } catch {
+            // The refusal is the error that matters; the cleanup is best effort.
+          }
+          throw e;
+        }
+        noteProduced(savedScene);
+        currentId = savedScene.id;
+        idAliases.current.set(id, savedScene.id);
+        if (saved.current && (saved.current.id === id || saved.current.id === savedScene.id)) saved.current = null;
+        // #916 A-237: put the scene back where it was, best effort.
+        try {
+          const now = await api.scenes.list();
+          const ids = now.scenes.map((s) => s.id);
+          if (originalIndex >= 0 && ids.includes(savedScene.id)) {
+            const without = ids.filter((x) => x !== savedScene.id);
+            const at = Math.min(originalIndex, without.length);
+            const order = [...without.slice(0, at), savedScene.id, ...without.slice(at)];
+            if (!sameOrder(order, ids)) {
+              const landed = await api.scenes.write({ order, expected_order: ids });
+              adoptScenes(landed.scenes);
+            }
+          }
+        } catch {
+          // The order is a nicety; the scene itself already landed.
+        }
+        if (wasActive) await api.scenes.setActive(savedScene.id);
       };
+      try {
+        await api.scenes.remove(id);
+      } catch (e) {
+        fail(caught(e));
+        await refreshScenes();
+        return false;
+      }
+      fail(null);
+      if (saved.current?.id === id) saved.current = null;
+      forgetProduced(id);
       pushCommand(
         {
           label: "Delete the scene",
+          sceneId: id,
           undo: () => runAsync(restore),
           redo: () =>
             runAsync(async () => {
-              await api.scenes.remove(currentId);
+              const realId = resolveId(currentId);
+              await assertOurs(realId);
+              try {
+                await api.scenes.remove(realId);
+                forgetProduced(realId);
+              } finally {
+                if (saved.current?.id === realId) saved.current = null;
+              }
             }),
         },
         true,
       );
-      run(() => api.scenes.remove(id));
+      await refreshScenes();
+      return true;
     },
-    [pushCommand, run, runAsync],
+    [adoptScenes, assertOurs, fail, forgetProduced, noteProduced, pushCommand, resolveId, runAsync],
   );
   /**
    * A scene's own name. The scene need not be the active one, so this goes to the scene's own
@@ -1440,17 +1766,29 @@ export function useScene(): UseScene {
       if (!clean) return;
       const scene = getSnap().scenes?.scenes.find((s) => s.id === id);
       if (!scene || scene.name === clean) return;
-      pushCommand(
-        {
-          label: "Rename the scene",
-          undo: () => runAsync(() => putName(id, scene.name)),
-          redo: () => runAsync(() => putName(id, clean)),
-        },
-        false,
-      );
-      run(() => putName(id, clean));
+      // #916 A-235: the step exists only once the daemon accepted the rename.
+      void (async () => {
+        try {
+          await putName(id, clean);
+        } catch (e) {
+          fail(caught(e));
+          await refreshScenes();
+          return;
+        }
+        fail(null);
+        pushCommand(
+          {
+            label: "Rename the scene",
+            sceneId: id,
+            undo: () => runAsync(() => putName(id, scene.name, clean)),
+            redo: () => runAsync(() => putName(id, clean, scene.name)),
+          },
+          false,
+        );
+        await refreshScenes();
+      })();
     },
-    [pushCommand, putName, run, runAsync],
+    [fail, pushCommand, putName, runAsync],
   );
 
   /**
@@ -1486,7 +1824,7 @@ export function useScene(): UseScene {
       }
       try {
         const saved = await api.scenes.write({ scenes: writes });
-        adoptScenes(saved.scenes);
+        adoptScenes(saved.scenes, ids);
         fail(null);
         return true;
       } catch (e) {
@@ -1597,7 +1935,7 @@ export function useScene(): UseScene {
         await refreshScenes();
         return null;
       }
-      adoptScenes(answer.scenes);
+      adoptScenes(answer.scenes, copy ? [toSceneId] : [fromId, toSceneId]);
       fail(null);
       // The undo: the scenes the move left are read again and compared, and the ones before are
       // written back. A copy leaves the source as it was, so the source is not written.
@@ -1617,14 +1955,18 @@ export function useScene(): UseScene {
       const tone = emptied ? "warn" : "ok";
       const label = copy ? COPY_STEP_LABEL : MOVE_STEP_LABEL;
       undoOffered.current = true;
-      // The toast's own id says which message it is: it is the one taken away when the move is
-      // no longer the top step of the history.
+      // #916 A-238: a new move's toast takes an earlier move's toast away, and each Undo is
+      // bound to its own step.
+      if (lastMove.current) dismissNotification(lastMove.current.id);
+      const step = history.current.past[history.current.past.length - 1] as object | undefined;
       const id = notify(
         text,
         tone,
         {
           label: "Undo",
           onClick: () => {
+            const h = history.current;
+            if (h.past[h.past.length - 1] !== step) return;
             // The toast goes with its answer: it is not said again.
             lastMove.current = null;
             undoOffered.current = false;
@@ -1633,9 +1975,9 @@ export function useScene(): UseScene {
         },
         // The reader takes the toast away: the move is forgotten, so no later change says it
         // again.
-        { onClose: () => { lastMove.current = null; undoOffered.current = false; } },
+        { onClose: () => { if (lastMove.current?.id === id) { lastMove.current = null; undoOffered.current = false; } } },
       );
-      lastMove.current = { text, tone, label, id };
+      lastMove.current = { text, tone, label, id, step };
       await refreshScenes();
       return answer;
     },
@@ -1675,6 +2017,8 @@ export function useScene(): UseScene {
         {
           label: "Undo",
           onClick: () => {
+            const h = history.current;
+            if (move.step && h.past[h.past.length - 1] !== move.step) return;
             lastMove.current = null;
             undoOffered.current = false;
             undo();
@@ -1682,7 +2026,7 @@ export function useScene(): UseScene {
         },
         // The reader takes the toast away: the move is forgotten, so no later change says it
         // again.
-        { onClose: () => { lastMove.current = null; undoOffered.current = false; } },
+        { onClose: () => { if (lastMove.current?.id === move.id) { lastMove.current = null; undoOffered.current = false; } } },
       );
       return;
     }
@@ -1896,6 +2240,13 @@ export function useScene(): UseScene {
     canUndo: ownsHistory && view.canUndo,
     canRedo: ownsHistory && view.canRedo,
     undoLabel: ownsHistory ? view.undoLabel : null,
+    undoStep: () => {
+      const h = history.current;
+      return h.sceneId === (known.current.activeId ?? "") && h.past.length > 0
+        ? (h.past[h.past.length - 1] ?? null)
+        : null;
+    },
+    ownsHistory,
     error: view.error,
   };
 }

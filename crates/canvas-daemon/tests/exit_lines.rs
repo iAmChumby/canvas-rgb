@@ -1,8 +1,13 @@
 //! #19: the real `canvas-rgbd` binary, run against a temporary home, leaves its closing line when
 //! its API port is taken, and an elevated run touches no log folder at all.
 //!
-//! The API port comes from the temporary config, so this test never needs 127.0.0.1:9430 and
-//! never reaches the user's running daemon. The OpenRGB port is a free port nothing listens on.
+//! The API port comes from `CANVAS_RGB_TEST_API_PORT` for the child (#952: the config
+//! file's port keys are ignored), so this test never needs 127.0.0.1:9430 and never reaches
+//! the user's running daemon. The OpenRGB port is a free port nothing listens on.
+
+// A release daemon ignores the test ports: it would take the installed app's API port and drive the
+// real OpenRGB (#952).
+#![cfg(debug_assertions)]
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -18,7 +23,12 @@ impl Drop for TempHome {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if port != canvas_proto::consts::API_PORT && port != canvas_proto::consts::OPENRGB_PORT {
+            return port;
+        }
+    }
 }
 
 fn log_text(home: &Path) -> String {
@@ -39,17 +49,15 @@ fn a_taken_api_port_leaves_an_exiting_line_that_names_the_holder() {
     let home = TempHome(home);
 
     // The stand-in: this test process holds the API port first.
-    let holder = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = holder.local_addr().unwrap().port();
-    let config = canvas_proto::config::ConfigFile {
-        api_port: port,
-        openrgb_port: free_port(),
-        ..Default::default()
-    };
+    let port = free_port();
+    let holder = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let config = canvas_proto::config::ConfigFile::default();
     std::fs::write(home.0.join(canvas_proto::config::CONFIG_FILE), toml::to_string(&config).unwrap()).unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_canvas-rgbd"))
         .env("CANVAS_RGB_HOME", &home.0)
+        .env(canvas_proto::consts::TEST_API_PORT_ENV, port.to_string())
+        .env(canvas_daemon::fakes::FAKE_OPENRGB_PORT_ENV, free_port().to_string())
         .env("CANVAS_RGB_OPENRGB", home.0.join("no-such-OpenRGB.exe"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())

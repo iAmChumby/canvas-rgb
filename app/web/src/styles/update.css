@@ -308,29 +308,6 @@
   outline-offset: 2px;
 }
 
-/* A phone has no room for the second column: the chips sit at the end of the sentence, in the
-   same block, so an item is one thing to read and not two rows. */
-@media (max-width: 520px) {
-  .notes-item {
-    display: block;
-    text-wrap: pretty;
-  }
-
-  .notes-text {
-    display: inline;
-  }
-
-  .notes-refs {
-    display: inline;
-    margin-left: var(--s2);
-    padding-top: 0;
-  }
-
-  .notes-ref + .notes-ref {
-    margin-left: var(--s1);
-  }
-}
-
 /* The ghost link starts at the row's left edge, so its words line up with the keys above it. */
 .upd-banner-acts .btn-ghost {
   padding-left: 0;
