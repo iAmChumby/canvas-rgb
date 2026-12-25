@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TauriGlobal } from "@/lib/host";
 import { patchSnap } from "@/lib/store";
@@ -52,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   delete window.__TAURI__;
 });
@@ -139,6 +140,80 @@ describe("useLightFeed", () => {
       again.onmessage?.({ data: frame([{ index: 0, rgb: [0, 255, 0] }]) } as MessageEvent);
     });
     expect(Array.from(result.current("lite-a") ?? [])).toEqual([0, 255, 0]);
+  });
+
+  it("goes dark for a light no group owns once its group is deleted (#919 A-214)", async () => {
+    const showGroups = (groups: string[][]) =>
+      patchSnap({
+        scenes: {
+          active: "s1",
+          scenes: [
+            {
+              id: "s1",
+              name: "S",
+              rev: 1,
+              groups: groups.map((members, i) => ({
+                id: `g${i + 1}`,
+                name: `G${i + 1}`,
+                members,
+                plays: { type: "effect" as const, effect: "aurora", props: {} },
+                mode: "flow_across" as const,
+                brightness: 100,
+              })),
+            },
+          ],
+          group_states: [],
+        },
+      });
+    showGroups([["lite-a"], ["lite-b"]]);
+    const { result, unmount } = renderHook(() => useLightFeed());
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
+    const socket = FakeSocket.opened[0]!;
+    act(() => {
+      socket.onmessage?.({ data: JSON.stringify({ "0": "lite-a", "1": "lite-b" }) } as MessageEvent);
+    });
+    act(() => {
+      socket.onmessage?.({
+        data: frame([
+          { index: 0, rgb: [255, 0, 0] },
+          { index: 1, rgb: [0, 0, 255] },
+        ]),
+      } as MessageEvent);
+    });
+    expect(Array.from(result.current("lite-b") ?? [])).toEqual([0, 0, 255]);
+
+    // lite-b's group is deleted with the page open: the daemon stops naming lite-b, and the
+    // index it resends still lists it. Its last colours must not stay on screen, while lite-a,
+    // still grouped, keeps showing the frames that name it.
+    showGroups([["lite-a"]]);
+    act(() => {
+      socket.onmessage?.({ data: frame([{ index: 0, rgb: [1, 2, 3] }]) } as MessageEvent);
+    });
+    expect(Array.from(result.current("lite-a") ?? [])).toEqual([1, 2, 3]);
+    expect(result.current("lite-b")).toBeNull();
+
+    // The light joins a group again: the next frame the daemon sends for it shows.
+    showGroups([["lite-b"]]);
+    act(() => {
+      socket.onmessage?.({ data: frame([{ index: 1, rgb: [9, 9, 9] }]) } as MessageEvent);
+    });
+    expect(Array.from(result.current("lite-b") ?? [])).toEqual([9, 9, 9]);
+    unmount();
+  });
+
+  it("answers from the feed while the scenes are not known yet", async () => {
+    patchSnap({ scenes: null });
+    const { result, unmount } = renderHook(() => useLightFeed());
+    await waitFor(() => expect(FakeSocket.opened).toHaveLength(1));
+    const socket = FakeSocket.opened[0]!;
+    act(() => {
+      socket.onmessage?.({ data: JSON.stringify({ "0": "lite-a" }) } as MessageEvent);
+    });
+    act(() => {
+      socket.onmessage?.({ data: frame([{ index: 0, rgb: [7, 8, 9] }]) } as MessageEvent);
+    });
+    expect(Array.from(result.current("lite-a") ?? [])).toEqual([7, 8, 9]);
+    unmount();
   });
 });
 
