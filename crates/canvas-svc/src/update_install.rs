@@ -132,12 +132,12 @@ pub trait UserCommands: Send {
     fn start(&mut self, command_line: &str, dir: &Path) -> io::Result<Box<dyn ChildProcess>>;
 }
 
-/// Whether the process that was started as `pid` at `created` still runs. A different creation time
-/// means the PID was reused, so it is not the process.
 /// One process: its PID and creation time (a `FILETIME`), against PID reuse.
 pub type ProcessId = (u32, u64);
 
 pub trait ProcessProbe: Send {
+    /// Whether the process that was started as `pid` at `created` still runs. A different creation time
+    /// means the PID was reused, so it is not the process.
     fn alive(&mut self, pid: u32, created: u64) -> bool;
     /// Ends these processes and everything they started, each only if it is that process (a reused PID
     /// is left alone). Returns those still running afterwards: empty when all are gone.
