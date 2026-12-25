@@ -52,7 +52,8 @@ pub enum WhiteBalanceCommand {
     List,
     /// Set one device's white-balance gains.
     Set {
-        /// The device's id. The device need not be connected.
+        /// The device's id, as `devices list` shows it, or a device that already carries a white
+        /// balance. An id neither list knows is refused.
         id: String,
         /// The red gain, from 0 to 1.
         #[arg(long)]
@@ -202,6 +203,42 @@ pub fn devices_white_balance_list(api: &dyn Api, json: bool) -> Result<Output, C
     })
 }
 
+/// Whether `id` is a device this command may set a white balance for: `devices list` knows it
+/// now, or a saved light carries it (a device that is away), or a saved white balance already
+/// carries it. Anything else is a mistyped id the API would store as a phantom entry (#913).
+/// While the daemon is still starting (or OpenRGB is not connected) the held device list is
+/// empty and nothing can be judged, so the write goes through as it did before. The API route
+/// itself still accepts a device before it is connected.
+fn white_balance_device_known(api: &dyn Api, id: &str) -> Result<bool, CliError> {
+    let devices = api.call("GET", canvas_proto::api::routes::DEVICES, None)?;
+    let listed_devices = devices.get("devices").and_then(|v| v.as_array());
+    if listed_devices.is_some_and(|devices| devices.is_empty()) {
+        return Ok(true);
+    }
+    if listed_devices
+        .into_iter()
+        .flatten()
+        .any(|device| device.get("id").and_then(|v| v.as_str()) == Some(id))
+    {
+        return Ok(true);
+    }
+    let lights = api.call("GET", canvas_proto::api::routes::LIGHTS, None)?;
+    if lights
+        .get("lights")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .any(|view| view.pointer("/light/device_id").and_then(|v| v.as_str()) == Some(id))
+    {
+        return Ok(true);
+    }
+    let balances = api.call("GET", canvas_proto::api::routes::WHITE_BALANCE, None)?;
+    Ok(balances
+        .get("devices")
+        .and_then(|v| v.as_object())
+        .is_some_and(|saved| saved.contains_key(id)))
+}
+
 /// `canvas-rgb devices white-balance set <id> --red <0..1> --green <0..1> --blue <0..1>`.
 pub fn devices_white_balance_set(
     api: &dyn Api,
@@ -219,6 +256,11 @@ pub fn devices_white_balance_set(
         }
     }
     let balance = canvas_proto::color::WhiteBalance { red, green, blue };
+    // Neutral gains store nothing and clear a leftover entry, so they need no known device; any
+    // other gains are refused for an id neither list knows, before anything is written (#913).
+    if balance != canvas_proto::color::WhiteBalance::NEUTRAL && !white_balance_device_known(api, id)? {
+        return Err(CliError::Other(format!("no device with the id {id}; nothing changed")));
+    }
     let body = serde_json::to_string(&balance).map_err(|e| CliError::Other(e.to_string()))?;
     let path =
         canvas_proto::api::routes::DEVICE_WHITE_BALANCE.replace("{id}", &path_segment(id));

@@ -126,6 +126,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`](/docs/cli/fans-profile-save)
 - [`canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`](/docs/cli/fans-profile-delete)
 - [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
+- [`canvas-rgb fans gpu-without-board <on|off>`](/docs/cli/fans-gpu-without-board)
 - [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
 
 ### displays

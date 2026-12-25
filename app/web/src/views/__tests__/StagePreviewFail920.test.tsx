@@ -85,6 +85,7 @@ function stage(previewError: ApiFailure | null) {
       schema={null}
       onPropChange={noop}
       onPropChangeEnd={noop}
+      previewApplied={0}
       previewError={previewError}
       draftError={null}
       feedProblem={null}

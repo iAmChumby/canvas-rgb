@@ -113,6 +113,20 @@ fn activate_props_are_pairs() {
 }
 
 #[test]
+fn a_repeated_activate_property_is_refused() {
+    let args = vec![
+        "--speed".to_string(),
+        "10".to_string(),
+        "--color".to_string(),
+        "red".to_string(),
+        "--speed".to_string(),
+        "90".to_string(),
+    ];
+    let error = parse_activate_props(&args).unwrap_err();
+    assert_eq!(error, "--speed is given twice; give each property once");
+}
+
+#[test]
 fn a_missing_property_value_is_an_error() {
     let args = vec!["--color".to_string()];
     assert!(parse_activate_props(&args).is_err());

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
 import { openExternal } from "@/lib/host";
 import { patchSnap, refreshDevices, refreshFans } from "@/lib/store";
 import { DevicesView } from "@/views/DevicesView";
@@ -152,6 +153,28 @@ describe("a preset that cannot be saved", () => {
     act(() => hook.result.current.setPresetName("Mine 2"));
     view.rerender(strip());
     await waitFor(() => expect(screen.queryByText(/The preset was not saved/)).toBeNull());
+  });
+
+  it("tells the person to choose a different name instead of pressing Save again on a 409 preset clash (#927)", async () => {
+    render(
+      <PresetStrip
+        builtIn={[]}
+        user={[]}
+        appliedPreset={null}
+        presetProblem={null}
+        presetName="A"
+        saveFailure={new ApiFailure(409, "conflict", "A is already a preset of this effect")}
+        onApply={() => undefined}
+        onStartSave={() => undefined}
+        onName={() => undefined}
+        onSave={() => undefined}
+        onEscape={() => undefined}
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("A is already a preset of this effect");
+    expect(alert.textContent).not.toContain("Press Save again");
+    expect(alert.textContent).toContain("Choose a different name");
   });
 });
 

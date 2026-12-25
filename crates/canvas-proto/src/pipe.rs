@@ -26,6 +26,10 @@ pub enum PipeRequest {
     /// "Show anyway", `None` clears the override so the board table decides again. Saved in
     /// `chip.toml` `header_overrides`; an unknown header is a validation error.
     SetHeaderAvailability { header: HeaderId, available: Option<bool> },
+    /// Issue #925: the advanced setting that lets the graphics fans be controlled with no
+    /// motherboard fan chip. Saved in `chip.toml`; off hands them back to automatic. An older
+    /// service does not know this request and refuses it.
+    SetGpuFansWithoutBoard { enabled: bool },
     SetProfile { name: String },
     PutProfile { profile: FanProfile },
     /// Refused with `conflict` for the active profile or the last one.
