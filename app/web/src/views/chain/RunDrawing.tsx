@@ -20,7 +20,7 @@ export function RunDrawing({ length }: { length: number }) {
   if (length > DRAWN_CELLS_MAX) {
     return (
       <div className={s.track} style={style} data-testid="run-drawing" data-solid="true" aria-hidden="true">
-        <span className={s.bar} />
+        <span className={s.runBar} />
         <span className={s.tick} />
       </div>
     );

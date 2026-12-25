@@ -149,6 +149,10 @@ pub struct FansStatus {
     /// older service sends no field and reads false, so a missing answer never reads as healthy.
     #[serde(default)]
     pub chip_checked: bool,
+    /// Issue #925: the advanced setting that lets the graphics fans be controlled with no
+    /// motherboard fan chip. An older service sends no field and reads false (off).
+    #[serde(default)]
+    pub gpu_fans_without_board: bool,
 }
 
 /// Why the fan chip cannot be reached (#580).
@@ -489,11 +493,21 @@ mod tests {
         let status: FansStatus = serde_json::from_str(old).expect("an old payload parses");
         assert!(!status.chip_checked);
         assert_eq!(status.chip_problem, None);
+        assert!(!status.gpu_fans_without_board, "no field means off");
         let back = serde_json::to_value(&status).unwrap();
         assert_eq!(back["chip_checked"], serde_json::json!(false));
         let checked = r#"{"chip":null,"hardware_watchdog":null,"headers":[],"temps":[],"active_profile":"Default","profiles":[],"floor_percent":20,"chip_checked":true,"chip_problem":"pawn_io_unavailable"}"#;
         let status: FansStatus = serde_json::from_str(checked).unwrap();
         assert_eq!(status.chip_problem, Some(ChipProblem::PawnIoUnavailable));
+    }
+
+    /// Issue #925: an older daemon reads a newer service's status and ignores what it does not
+    /// know; this stands in for it with a status that carries a field no build has yet.
+    #[test]
+    fn a_status_with_an_unknown_field_still_parses() {
+        let newer = r#"{"chip":null,"hardware_watchdog":null,"headers":[],"temps":[],"active_profile":"Default","profiles":[],"floor_percent":20,"gpu_fans_without_board":true,"added_later":1}"#;
+        let status: FansStatus = serde_json::from_str(newer).expect("an unknown field is ignored");
+        assert!(status.gpu_fans_without_board);
     }
 
     #[test]

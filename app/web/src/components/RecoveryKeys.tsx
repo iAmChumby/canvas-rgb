@@ -7,6 +7,7 @@ import { ErrorState, KeyRow } from "@/components/ErrorState";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { ReportIssue } from "@/components/ReportIssue";
+import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { isDemo, openLogsFolder, openServiceLogsFolder, reportPrefill } from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
 import type { AboutReport } from "@/proto/AboutReport";
@@ -30,7 +31,7 @@ export function RecoveryKeys({
   const [panel, setPanel] = useState<"none" | "diag" | "report">("none");
   const [report, setReport] = useState<AboutReport | null>(null);
   const [refused, setRefused] = useState<Failure | null>(null);
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboardCopy();
   const tray = !isDemo();
 
   const showReport = () => {
@@ -51,11 +52,10 @@ export function RecoveryKeys({
   };
 
   const copyDetails = () => {
-    void navigator.clipboard
-      .writeText([title, detail, version].filter(Boolean).join("\n"))
-      .then(() => setCopied(true))
-      .catch(() => setRefused("The clipboard refused the copy."));
+    setRefused(null);
+    void clipboard.copy([title, detail, version].filter(Boolean).join("\n"));
   };
+  const refusal = refused ?? (clipboard.refused ? COPY_REFUSED : null);
 
   return (
     <div className="recovery-keys">
@@ -76,11 +76,11 @@ export function RecoveryKeys({
         ) : null}
         <KeyRow icon={DownloadSimple} label="Save diagnostics" disabled={!tray} onClick={() => setPanel(panel === "diag" ? "none" : "diag")} />
         <KeyRow icon={ArrowSquareOut} label="Report issue" onClick={showReport} />
-        <Button size="sm" variant="ghost" icon={copied ? <Copy size={15} /> : <Copy size={15} />} onClick={copyDetails}>
-          {copied ? "Copied details" : "Copy details"}
+        <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={copyDetails}>
+          {clipboard.copied ? "Copied details" : "Copy details"}
         </Button>
       </div>
-      {refused ? <ErrorState compact error={refused} /> : null}
+      {refusal ? <ErrorState compact error={refusal} /> : null}
       {panel === "diag" ? <DiagnosticsPanel compact /> : null}
       {panel === "report" ? (
         <div className="recovery-panel">

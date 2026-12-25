@@ -690,6 +690,16 @@ select,
   }
 }
 
+/* The same swap, by measurement (#933 A-050): the strip fit (shell/barFit.ts) sets this when the
+   profile names do not fit the row at a wider strip than the 900 px rule above knows about. */
+:root[data-bar-profiles="dropdown"] .rd-actions .rd-profile-segments {
+  display: none;
+}
+
+:root[data-bar-profiles="dropdown"] .rd-actions .rd-profile-dropdown {
+  display: inline-flex;
+}
+
 /* Rank 7: the power words. The key keeps its icon and its own label ("Pause lights"). */
 @container strip (max-width: 838px) {
   .strip-power-text {
@@ -822,6 +832,32 @@ select,
 
 .strip-details-problems li[data-dismissed="true"] > span {
   color: var(--mute);
+}
+
+/* #909 A-200: a note with no page of its own expands inside the popover so the file copy name
+   and Dismiss sit together without pushing any page down. */
+.strip-details-problems li[data-detail="true"] {
+  display: block;
+}
+
+.strip-details-note {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s1) 0;
+}
+
+.strip-details-note-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.strip-details-note-body {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--t14);
+  overflow-wrap: anywhere;
 }
 
 /* Each link and what it is doing: the three links the app has, named. */
@@ -995,6 +1031,19 @@ select,
 /* The forms the strip switches between: one is drawn at a time by the container rules above. */
 .rd-profile-dropdown {
   display: none;
+}
+
+/* The dropdown names the active profile only, so it is capped and the name truncates (#933
+   A-050): a long name must not push Save off the strip. The full name stays in the list. */
+.rd-profile-dropdown .select-trigger {
+  max-width: 220px;
+}
+
+.rd-profile-dropdown .select-value > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* B10: one attribute, set by the strip's measurement, moves the secondary keys: they are in the
@@ -3851,6 +3900,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex-direction: column;
   gap: var(--s3);
   min-height: 0;
+  /* The chooser takes the pane's height so the copy list can grow into what is left (A-281). */
+  flex: 1 1 auto;
+}
+
+/* The copy panel is the chooser's growing part; Start blank keeps its own height below it. */
+.eff-choose-panel:first-of-type {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .eff-choose-head {
@@ -3878,12 +3937,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  max-height: 240px;
+  /* Grows into the panel's spare height and scrolls only when the window is too short for
+     every copy (A-281). */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
 }
 
 .eff-choose-row {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s2);
   width: 100%;
@@ -3919,6 +3982,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex: none;
   border-radius: var(--r-xs);
   overflow: hidden;
+}
+
+/* The thumb sized to the box it sits in: at 64px the waiting words give way to the mark
+   alone (ThumbState), instead of running past the box and being clipped (A-282). */
+.eff-choose-thumb .thumb-sm {
+  width: 64px;
+  height: 40px;
 }
 
 .eff-choose-name {
@@ -4198,6 +4268,23 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+}
+
+/* A short window with more on the page than the columns: a standing note, or the graphics-fans
+   setting (#925). The cards then grow with what they hold and the page scrolls; sharing out the
+   height left squeezed the headers card until its rows and switch spilled out below it. */
+@container page (max-height: 700px) {
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) .load-frame[data-state="ready"] {
+    flex: 0 0 auto;
+  }
+
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) :is(.rd-headers, .rd-fans-right > .panel) {
+    flex: 1 0 auto;
+  }
+
+  .rd-fans:has(> .fault-note, [data-slot="fan-gpu-without-board"]) .rd-headers .table-scroll {
+    flex: 0 0 auto;
+  }
 }
 
 .rd-fans .fan-table tbody tr {
@@ -4976,9 +5063,15 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   gap: var(--s2);
 }
 
-/* R6: at regular width the controls sit in two columns - Source | Unit, Decimals | Blink - and
+/* Each display panel is its own size container, so the rules below read the card's width, not
+   the page's (#933 A-052): two cards side by side are each far narrower than the page. */
+.rd-displays .display-panel {
+  container: display-card / inline-size;
+}
+
+/* R6: in a wide card the controls sit in two columns - Source | Unit, Decimals | Blink - and
    the readout keeps the left of the card. */
-@container page (min-width: 1000px) {
+@container display-card (min-width: 900px) {
   .rd-displays .display-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5352,6 +5445,22 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--s4);
   align-items: start;
+}
+
+/* The settings placeholder in the loaded grid's own columns, also where the loaded rule's
+   `.rd-settings` ancestor is absent (the shell's frame while the page loads). */
+.settings-shape {
+  columns: 340px auto;
+  column-gap: var(--s4);
+}
+
+.settings-shape > .panel {
+  break-inside: avoid;
+  margin: 0 0 var(--s4);
+}
+
+.settings-shape > .panel:last-child {
+  margin-bottom: 0;
 }
 
 /* What's new (#124): in two columns the grid fills the page and only the notes column
@@ -7459,6 +7568,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: visible;
   flex: 0 0 auto;
   height: auto;
+}
+
+/* Only the onboarding page draws its own full-window layout, so only it gives up the content
+   padding (#933 A-047). A takeover over a page (the light setup) keeps the page where it
+   normally sits, dimmed behind the flow, instead of sliding it into the corner. */
+.app[data-takeover="on"] .content:has(.onboarding-page) {
   padding: 0;
 }
 
@@ -7560,6 +7675,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   .rd-stacks .rd-stack-body[data-library="tab"] .rd-stack-main .rd-stack-stage {
     flex: 0 0 auto;
     height: 320px;
+  }
+
+  /* In a short window the stack's own layers come before the effect library: they are what
+     is being built, and the library is reached by scrolling past them (A-109). */
+  .rd-stacks .rd-stack-body[data-library="tray"] .rd-stack-main .rd-library-panel,
+  .rd-stacks .rd-stack-body[data-library="tab"] .rd-stack-main .rd-library-panel {
+    order: 1;
   }
 }
 
@@ -8123,6 +8245,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The rows key off this panel's own width: the rail and tray widths differ, and the
+     viewport width says nothing about either (A-105). */
+  container: rd-layers / inline-size;
 }
 
 .rd-layers .panel-head {
@@ -8365,6 +8490,26 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 
   .rd-layers .layer-keys > .btn .rd-btn-text::after {
+    content: attr(data-short);
+    font-size: var(--t14);
+  }
+}
+
+/* A panel too narrow for the meta line beside the keys: the keys wrap under the text (which
+   then has the row's whole width) and the mask key takes its short label. The short label
+   alone is not enough at the rail widths, where the meta still truncates (A-105). */
+@container rd-layers (max-width: 600px) {
+  .rd-layers .layer-row .layer-keys {
+    flex-basis: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .rd-layers .layer-row .layer-keys > .btn .rd-btn-text {
+    font-size: 0;
+  }
+
+  .rd-layers .layer-row .layer-keys > .btn .rd-btn-text::after {
     content: attr(data-short);
     font-size: var(--t14);
   }
@@ -9642,6 +9787,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   pointer-events: auto;
 }
 
+/* While the part outlines are drawn, their name chips sit along the frame's foot: the pill
+   rises above them instead of lying over a name (A-107). */
+.rd-canvas:has(> .rd-parts) .rd-speed-pill {
+  bottom: 24px;
+}
+
 /* The band's foot is the stage's edge (the pill sits 4px up), because the stage clips what
    passes it: 44px of hit height all inside the picture. */
 /* The band lies under the frame's resize handles (z-index 6 below): where they meet, a press
@@ -9964,9 +10115,14 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   font-size: var(--t14);
   line-height: 1.4;
   /* GO TO addresses are full URLs: wrap them instead of cutting them (U11). The title carries
-     the whole address as well, but a reader should not have to hover to see it. */
+     the whole address as well, but a reader should not have to hover to see it. keep-all with
+     normal overflow-wrapping gives no break inside a segment (not at its hyphen), and the
+     markup offers a break after each slash, so the address wraps at a slash with canvas-rgb
+     whole: anywhere and break-word both let the line fill up and split it mid-word (#933
+     A-049). */
   white-space: normal;
-  overflow-wrap: anywhere;
+  word-break: keep-all;
+  overflow-wrap: normal;
 }
 
 .help-key-arrow {

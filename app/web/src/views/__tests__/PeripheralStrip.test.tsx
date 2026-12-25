@@ -65,6 +65,7 @@ const mouse: PeripheralDetail = {
     serial: "",
     location: "",
     connected: true,
+    settings_rev: 0,
   },
   schema: {
     device: "x6:one",
@@ -98,6 +99,28 @@ function page() {
     </>,
   );
 }
+
+describe("the found count in the strip (#920 A-051)", () => {
+  it("shows no count when the list could not be read", async () => {
+    api.peripherals.mockRejectedValue(new Error("the service said: 503"));
+    page();
+    expect(await screen.findByText("The peripherals could not be listed")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("0 found");
+  });
+
+  it("shows no count while the list is still being read", () => {
+    api.peripherals.mockImplementation(() => new Promise<never>(() => {}));
+    page();
+    expect(document.body.textContent).not.toContain("0 found");
+  });
+
+  it("shows 0 found for a list that was read and is empty", async () => {
+    api.peripherals.mockResolvedValue({ peripherals: [] });
+    page();
+    expect(await screen.findByText("No peripheral found")).toBeTruthy();
+    expect(document.body.textContent).toContain("0 found");
+  });
+});
 
 describe("the pending edits in the strip", () => {
   it("count the edits, Revert drops them, and Apply sends them", async () => {

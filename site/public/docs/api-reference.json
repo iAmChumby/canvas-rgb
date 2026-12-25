@@ -1464,6 +1464,12 @@
               "name": "shown",
               "type": "DisplayValue or null",
               "meaning": "The value shown on the display, when one has been written."
+            },
+            {
+              "name": "saved",
+              "type": "boolean",
+              "meaning": "True when a config is stored for this display; left out by an older daemon.",
+              "optional": true
             }
           ],
           "note": "A list of DisplayStatus objects, with the fields below."
@@ -2792,12 +2798,123 @@
               "name": "chip_checked",
               "type": "boolean",
               "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+            },
+            {
+              "name": "gpu_fans_without_board",
+              "type": "boolean",
+              "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
             }
           ]
         }
       },
       "queryParams": {
         "GET": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/fans/gpu-without-board",
+      "title": "Graphics fans alone",
+      "area": "Fans",
+      "methods": [
+        "PUT"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "PUT": "Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic."
+      },
+      "examples": {
+        "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"enabled\":true}' \"http://127.0.0.1:9430/api/v1/fans/gpu-without-board\""
+      },
+      "requestType": {
+        "PUT": "PutGpuFansWithoutBoard"
+      },
+      "responseType": {
+        "PUT": "FansStatus"
+      },
+      "requestShape": {
+        "PUT": {
+          "label": "PutGpuFansWithoutBoard",
+          "fields": [
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "meaning": "True controls the graphics fans with no motherboard fan chip."
+            }
+          ]
+        }
+      },
+      "responseShape": {
+        "PUT": {
+          "label": "FansStatus",
+          "fields": [
+            {
+              "name": "chip",
+              "type": "string or null",
+              "meaning": "The name of the fan chip, once the fan service has detected it."
+            },
+            {
+              "name": "hardware_watchdog",
+              "type": "boolean or null",
+              "meaning": "Whether the chip has a hardware fan watchdog reachable via PawnIO; null while that is still being settled."
+            },
+            {
+              "name": "headers",
+              "type": "array of FanHeaderStatus",
+              "meaning": "One entry per fan header, with its mode and state."
+            },
+            {
+              "name": "temps",
+              "type": "array of TempReading",
+              "meaning": "The temperature readings the fan service reports."
+            },
+            {
+              "name": "active_profile",
+              "type": "string",
+              "meaning": "The fan profile in force."
+            },
+            {
+              "name": "profiles",
+              "type": "array of string",
+              "meaning": "The names of the profiles the fan service knows."
+            },
+            {
+              "name": "profile_revs",
+              "type": "an object keyed by text, with number values",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
+              "optional": true
+            },
+            {
+              "name": "floor_percent",
+              "type": "number",
+              "meaning": "The lowest duty the fan service allows, in percent."
+            },
+            {
+              "name": "hot",
+              "type": "array of HotLimitStatus",
+              "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+            },
+            {
+              "name": "chip_problem",
+              "type": "ChipProblem or null",
+              "meaning": "Why the fan chip could not be reached, when it could not.",
+              "optional": true
+            },
+            {
+              "name": "chip_checked",
+              "type": "boolean",
+              "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+            },
+            {
+              "name": "gpu_fans_without_board",
+              "type": "boolean",
+              "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "PUT": []
       },
       "queryType": {}
     },
@@ -2984,6 +3101,11 @@
               "name": "chip_checked",
               "type": "boolean",
               "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+            },
+            {
+              "name": "gpu_fans_without_board",
+              "type": "boolean",
+              "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
             }
           ]
         }
@@ -3098,6 +3220,11 @@
               "name": "chip_checked",
               "type": "boolean",
               "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+            },
+            {
+              "name": "gpu_fans_without_board",
+              "type": "boolean",
+              "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
             }
           ]
         }
@@ -5627,7 +5754,7 @@
             {
               "name": "faults",
               "type": "array of Fault",
-              "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
+              "meaning": "Active notes (fan chip, OpenRGB, or saved files that were set aside), dismissed ones included. Empty from an older daemon."
             }
           ]
         }
@@ -6330,6 +6457,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ],
       "note": "A list of DisplayStatus objects, with the fields below."
@@ -6353,6 +6486,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ]
     },
@@ -6847,6 +6986,22 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+        },
+        {
+          "name": "gpu_fans_without_board",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+        }
+      ]
+    },
+    "PutGpuFansWithoutBoard": {
+      "fields": [
+        {
+          "name": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True controls the graphics fans with no motherboard fan chip."
         }
       ]
     },
@@ -7839,7 +7994,7 @@
           "name": "faults",
           "type": "array of Fault",
           "optional": false,
-          "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
+          "meaning": "Active notes (fan chip, OpenRGB, or saved files that were set aside), dismissed ones included. Empty from an older daemon."
         }
       ]
     },
@@ -9325,7 +9480,13 @@
           "name": "charging",
           "type": "boolean",
           "optional": true,
-          "meaning": "True while the device charges, false while it does not; `null` with no battery"
+          "meaning": "True while the device charges, false while it does not. Present whenever a battery report is known, even when the level is not (`battery` absent): the page shows \"Charging\" with no number then"
+        },
+        {
+          "name": "settings_rev",
+          "type": "number",
+          "optional": false,
+          "meaning": "Bumped by the hub whenever the kept settings of this device change, a DPI button press included: an open page reloads the device's detail when it moves, so the kept values it serves follow the device by themselves. Older clients ignore it"
         }
       ]
     },
@@ -9808,7 +9969,7 @@
           "name": "kind",
           "type": "FaultKind",
           "optional": false,
-          "meaning": "What the note is about: the fan chip or OpenRGB."
+          "meaning": "What the note is about: the fan chip, OpenRGB, or a saved file that was set aside."
         },
         {
           "name": "key",
@@ -10514,7 +10675,7 @@
     },
     "FaultKind": {
       "fields": [],
-      "note": "One of: \"fan_chip\", \"open_rgb_down\".",
+      "note": "One of: \"fan_chip\", \"open_rgb_down\", \"saved_file_set_aside\".",
       "values": [
         {
           "value": "fan_chip",
@@ -10523,6 +10684,10 @@
         {
           "value": "open_rgb_down",
           "meaning": "The note is about lights reached through OpenRGB."
+        },
+        {
+          "value": "saved_file_set_aside",
+          "meaning": "The note is about a saved file that could not be read and was copied aside."
         }
       ]
     },

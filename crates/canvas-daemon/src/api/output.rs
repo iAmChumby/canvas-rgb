@@ -3,7 +3,7 @@
 use axum::extract::State;
 use axum::Json;
 use canvas_proto::api::{OutputState, PatchOutput, Power};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::api::ApiResult;
@@ -31,6 +31,12 @@ pub struct OutputPending {
     wanted: Option<Power>,
     /// Why the lights are held black; empty outside a blackout.
     held: BTreeSet<Hold>,
+    /// Holds a power request ended that is not saved yet, each with the number of that request. A
+    /// save that lands forgets those of its own request and older ones, never a newer one's; what
+    /// is left when the last request settles is put back.
+    lifted: BTreeMap<Hold, u64>,
+    /// Numbers the power requests.
+    asked: u64,
 }
 
 /// One reason to hold the lights black. The blackout ends when the last one does.
@@ -57,17 +63,23 @@ struct Pending {
     power: bool,
     /// What is stored once the write has settled. Dropped without it, only the count goes down.
     stored: Option<(Power, u8, u16)>,
+    /// Whether the write landed.
+    saved: bool,
+    /// This request's number among the power requests.
+    number: u64,
 }
 
 impl Pending {
     fn put_on(app: &Arc<App>, patch: &PatchOutput) -> Self {
         let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
-        let pending = Self {
+        let mut pending = Self {
             app: Arc::clone(app),
             brightness: patch.brightness.is_some(),
             warmth: patch.warmth.is_some(),
             power: patch.power.is_some(),
             stored: None,
+            saved: false,
+            number: 0,
         };
         if let Some(brightness) = patch.brightness {
             count.brightness += 1;
@@ -79,7 +91,12 @@ impl Pending {
         }
         if let Some(power) = patch.power {
             count.power += 1;
+            count.asked += 1;
+            pending.number = count.asked;
+            let mut lifted = std::mem::take(&mut count.lifted);
+            lifted.extend(count.held.iter().map(|hold| (*hold, pending.number)));
             drive(app, &mut count, power);
+            count.lifted = lifted;
         }
         pending
     }
@@ -91,6 +108,16 @@ impl Drop for Pending {
         count.brightness -= u32::from(self.brightness);
         count.warmth -= u32::from(self.warmth);
         count.power -= u32::from(self.power);
+        // A saved request ended its holds for good; those no save covered are back once the last
+        // request has settled (#947).
+        if self.saved {
+            count.lifted.retain(|_, number| *number > self.number);
+        }
+        if self.power && count.power == 0 && !count.lifted.is_empty() {
+            let lifted = std::mem::take(&mut count.lifted);
+            count.held.extend(lifted.into_keys());
+            black(&self.app);
+        }
         let Some((power, brightness, warmth)) = self.stored else { return };
         if self.brightness && count.brightness == 0 {
             self.app.engine.set_brightness(brightness);
@@ -170,6 +197,7 @@ pub async fn patch_output(
             };
             let (power, brightness) = saving.effective_output(&settings);
             pending.stored = Some((power, brightness, settings.warmth));
+            pending.saved = written.is_ok();
             drop(pending);
             written.map_err(|e| {
                 crate::api::ApiFailure::internal(crate::api::unwritten("save the lighting output")).logged(e)
@@ -213,6 +241,7 @@ pub(crate) fn follow_power(app: &Arc<App>, power: Power) {
 fn drive(app: &Arc<App>, count: &mut OutputPending, power: Power) {
     count.wanted = Some(power);
     count.held.clear();
+    count.lifted.clear();
     match power {
         Power::Paused => {
             // Paused writes black once, then stops the render loop.
@@ -240,6 +269,7 @@ pub(crate) fn park(app: &Arc<App>, hold: Hold) {
 /// another hold writes black again: the sleep reset the controllers.
 pub(crate) fn unpark(app: &Arc<App>, hold: Hold, stored: Power) -> bool {
     let mut count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    count.lifted.remove(&hold);
     // A resume is applied even with nothing held, as it always was. The end of a lock or
     // monitors-off that never held (the setting is off, or its start was lost) does nothing.
     if !count.held.remove(&hold) && hold != Hold::Suspend {
@@ -266,12 +296,21 @@ pub(crate) fn is_held(app: &Arc<App>) -> bool {
     !app.output_pending.lock().unwrap_or_else(|e| e.into_inner()).held.is_empty()
 }
 
+/// Whether the lights should be dark: held, or paused. `stored` answers until a state is asked for.
+pub(crate) fn is_dark(app: &Arc<App>, stored: Power) -> bool {
+    let count = app.output_pending.lock().unwrap_or_else(|e| e.into_inner());
+    !count.held.is_empty() || count.wanted.unwrap_or(stored) == Power::Paused
+}
+
 /// The engine's power outside a hold. The rings take frames again only once it runs: ending
 /// paused, the hold's black frame may still be unwritten.
 fn run(app: &Arc<App>, power: Power) {
     app.engine.set_power(power);
     if power == Power::Running {
         app.identify.shield_rings(false);
+    } else {
+        // An engine already paused writes nothing, and a sleep loses the controllers' black.
+        app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
     }
 }
 

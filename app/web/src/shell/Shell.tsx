@@ -3,7 +3,7 @@
 import { TooltipLayer } from "@/components/AppTooltip";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
+import { serviceDown, startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
 import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
 import { onNavigate } from "@/lib/host";
@@ -131,7 +131,7 @@ function Frame({ children }: { children: ReactNode }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   // The daemon is not answering: the editor cannot show any live data.
-  const daemonDown = status === null && statusError !== null;
+  const daemonDown = useSnap(serviceDown);
   // The page is not drawn until the daemon has answered once. The standing notices depend on that
   // first answer, so drawing the page first would push it down after it had been painted.
   const answered = status !== null || statusError !== null;

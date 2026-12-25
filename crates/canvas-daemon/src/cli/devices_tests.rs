@@ -42,6 +42,83 @@ impl Api for DevicesRecordingApi {
     }
 }
 
+/// An API that answers each route from a table, for the white-balance known-device checks (#913 review).
+struct RoutedDevicesApi {
+    answers: std::collections::BTreeMap<String, serde_json::Value>,
+    calls: Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+impl RoutedDevicesApi {
+    fn new() -> Self {
+        Self { answers: std::collections::BTreeMap::new(), calls: Mutex::new(Vec::new()) }
+    }
+
+    fn on(mut self, method: &str, path: &str, value: serde_json::Value) -> Self {
+        self.answers.insert(format!("{method} {path}"), value);
+        self
+    }
+
+    fn calls(&self) -> Vec<(String, String, Option<String>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Api for RoutedDevicesApi {
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<serde_json::Value, CliError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_string(), body.map(str::to_string)));
+        let key = format!("{method} {path}");
+        self.answers
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| CliError::Other(format!("unexpected call: {key}")))
+    }
+}
+
+/// #913 review: a device with a saved light is known even while unplugged, so setting its
+/// white balance writes; the saved lights list is the evidence, not the held device list.
+#[test]
+fn white_balance_set_accepts_a_device_known_from_a_saved_light() {
+    let api = RoutedDevicesApi::new()
+        .on("GET", canvas_proto::api::routes::DEVICES, serde_json::json!({"devices": [{"id": "other"}]}))
+        .on(
+            "GET",
+            canvas_proto::api::routes::LIGHTS,
+            serde_json::json!({"lights": [{"light": {"id": "l1", "device_id": "dev1"}, "led_count": 0, "connected": false, "label": "dev1"}]}),
+        )
+        .on("GET", canvas_proto::api::routes::WHITE_BALANCE, serde_json::json!({"devices": {}}))
+        .on(
+            "PUT",
+            "/api/v1/devices/dev1/white-balance",
+            serde_json::json!({"devices": {"dev1": {"red": 0.5, "green": 1.0, "blue": 0.25}}}),
+        );
+    let text = text_of(devices_white_balance_set(&api, "dev1", 0.5, 1.0, 0.25, false).unwrap());
+    assert_eq!(text, "dev1: red 0.5 green 1 blue 0.25\n");
+    assert!(api.calls().iter().any(|(method, _, _)| method == "PUT"), "the write went through");
+}
+
+/// #913 review: while the daemon is still starting (or OpenRGB is not connected) the held
+/// device list is empty and nothing can be judged, so the write goes through as it did before.
+#[test]
+fn white_balance_set_goes_through_when_the_device_list_is_empty() {
+    let api = RoutedDevicesApi::new()
+        .on("GET", canvas_proto::api::routes::DEVICES, serde_json::json!({"devices": []}))
+        .on(
+            "PUT",
+            "/api/v1/devices/dev1/white-balance",
+            serde_json::json!({"devices": {"dev1": {"red": 0.5, "green": 1.0, "blue": 0.25}}}),
+        );
+    text_of(devices_white_balance_set(&api, "dev1", 0.5, 1.0, 0.25, false).unwrap());
+    assert!(api.calls().iter().any(|(method, _, _)| method == "PUT"), "the write went through");
+}
+
 fn body_of(call: &(String, String, Option<String>)) -> serde_json::Value {
     serde_json::from_str(call.2.as_deref().expect("a body")).expect("the body is JSON")
 }
@@ -224,12 +301,15 @@ fn white_balance_list_set_and_clear() {
     );
 
     // Set: the gains go up whole; an out-of-range gain is the daemon's refusal to pass through.
+    // The device is known from the saved balances this fake answers, so the write follows the
+    // two list reads that check it (#913).
     let api = DevicesRecordingApi::new(both.clone());
     let text = text_of(devices_white_balance_set(&api, "dev1", 0.5, 1.0, 0.25, false).unwrap());
     assert_eq!(text, "dev1: red 0.5 green 1 blue 0.25\n");
     let calls = api.calls();
-    assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("PUT", "/api/v1/devices/dev1/white-balance"));
-    assert_eq!(body_of(&calls[0]), serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
+    let write = calls.iter().find(|(method, _, _)| method == "PUT").expect("one write");
+    assert_eq!((write.0.as_str(), write.1.as_str()), ("PUT", "/api/v1/devices/dev1/white-balance"));
+    assert_eq!(body_of(write), serde_json::json!({"red": 0.5, "green": 1.0, "blue": 0.25}));
 
     let api = DevicesRecordingApi::new(serde_json::json!({"devices": {}}));
     let text = text_of(devices_white_balance_set(&api, "dev1", 1.0, 1.0, 1.0, false).unwrap());
@@ -244,6 +324,25 @@ fn white_balance_list_set_and_clear() {
     let calls = api.calls();
     assert_eq!((calls[0].0.as_str(), calls[0].1.as_str()), ("DELETE", "/api/v1/devices/dev1/white-balance"));
     assert!(calls[0].2.is_none());
+}
+
+#[test]
+fn white_balance_set_refuses_non_finite_and_out_of_range_gains_without_sending() {
+    for (red, green, blue, channel) in [
+        (f32::NAN, 1.0, 1.0, "--red"),
+        (1.0, f32::INFINITY, 1.0, "--green"),
+        (1.0, 1.0, f32::NEG_INFINITY, "--blue"),
+        (-0.1, 1.0, 1.0, "--red"),
+        (1.0, 1.5, 1.0, "--green"),
+    ] {
+        let api = DevicesRecordingApi::new(serde_json::json!({"devices": {}}));
+        let err = devices_white_balance_set(&api, "dev1", red, green, blue, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(channel), "{err}");
+        assert!(err.contains("0 to 1"), "{err}");
+        assert!(api.calls().is_empty(), "must not send invalid gains: {:?}", api.calls());
+    }
 }
 
 fn a_light_view() -> serde_json::Value {

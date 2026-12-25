@@ -58,9 +58,29 @@ describe("the words on the page", () => {
       status: { ...status, service: "connected", service_down_ms: null, conflicts: [{ kind: "signal_rgb", process: true, service: false }] } as Status,
     });
     render(<StandingNotices />);
-    const banner = screen.getByText(/Close SignalRGB/);
-    expect(banner.textContent).toContain("right-click its icon by the clock, then Exit");
+    const banner = screen.getByText(/Quit SignalRGB from its tray icon/);
+    expect(banner.textContent).toContain("SignalRgb.exe");
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
+  it("tells the person to stop SignalRgb.Service in Windows Services when only the service runs (#927)", () => {
+    patchSnap({
+      status: { ...status, service: "connected", service_down_ms: null, conflicts: [{ kind: "signal_rgb", process: false, service: true }] } as Status,
+    });
+    render(<StandingNotices />);
+    const banner = screen.getByText(/SignalRgb\.Service/);
+    expect(banner.textContent).toContain("Windows Services");
+    expect(banner.textContent).not.toMatch(/tray icon|icon by the clock/i);
+  });
+
+  it("gives both steps when both SignalRgb.exe and SignalRgb.Service run (#927)", () => {
+    patchSnap({
+      status: { ...status, service: "connected", service_down_ms: null, conflicts: [{ kind: "signal_rgb", process: true, service: true }] } as Status,
+    });
+    render(<StandingNotices />);
+    const banner = screen.getByText(/SignalRgb\.exe and SignalRgb\.Service/);
+    expect(banner.textContent).toContain("tray icon");
+    expect(banner.textContent).toContain("Windows Services");
   });
 
   it("says canvas-rgb, not the daemon, when the fan service is away", () => {

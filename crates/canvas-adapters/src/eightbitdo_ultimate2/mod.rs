@@ -1456,6 +1456,7 @@ impl EightBitDoUltimate2 {
         PeripheralInfo {
             battery: None,
             charging: None,
+            settings_rev: 0,
             id: self.device_id(),
             name: format!("{DISPLAY_NAME} ({})", personality.label()),
             vendor: MANUFACTURER.into(),

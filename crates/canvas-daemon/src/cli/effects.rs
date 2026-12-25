@@ -1639,7 +1639,14 @@ pub fn effects_activate(api: &dyn Api, args: &ActivateArgs, json: bool) -> Resul
     // `--preset` is taken out the same way. A property an effect calls `preset` or `group` is set
     // with `effects defaults --prop` or `scenes group props --prop`.
     let (from_props, prop_args) = split_flag("--preset", &prop_args);
-    let preset = from_props.last().or(args.preset.as_ref());
+    // A preset given twice, trailing or once as the named flag and once trailing, is refused
+    // rather than silently taking the last one (#913).
+    if from_props.len() > 1 || (from_props.len() == 1 && args.preset.is_some()) {
+        return Err(CliError::Other(
+            "--preset is given twice; give each property once".to_string(),
+        ));
+    }
+    let preset = from_props.first().or(args.preset.as_ref());
 
     let raw = parse_activate_props(&prop_args)?;
     let mut props = serde_json::Map::new();

@@ -114,6 +114,8 @@ pub mod routes {
     pub const FAN_HOT: &str = "/api/v1/fans/hot";
     /// `PUT`: [`PutFanHeaderAvailability`] (issue #146).
     pub const FAN_HEADER_AVAILABILITY: &str = "/api/v1/fans/headers/{h}/availability";
+    /// `PUT`: [`PutGpuFansWithoutBoard`] (issue #925). Answers the new [`FansStatus`].
+    pub const FAN_GPU_WITHOUT_BOARD: &str = "/api/v1/fans/gpu-without-board";
     /// `PUT` a [`crate::fans::FanProfile`] to create or replace it. `DELETE` removes it
     /// (409 `conflict` for the active profile or the last remaining one).
     pub const FAN_PROFILES: &str = "/api/v1/fans/profiles/{name}";
@@ -353,8 +355,8 @@ pub enum Power {
     Paused,
 }
 
-/// What a hardware note is about (#580). SignalRGB stays a [`Conflict`]; a controller in a mode
-/// with no settings stays on the Peripherals page.
+/// What a note in `Status.faults` is about (#580, #909). SignalRGB stays a [`Conflict`]; a
+/// controller in a mode with no settings stays on the Peripherals page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
@@ -363,6 +365,8 @@ pub enum FaultKind {
     FanChip,
     /// OpenRGB is down, so the lights reached through it are not available.
     OpenRgbDown,
+    /// A saved file could not be understood, so a copy was kept beside it and defaults were used.
+    SavedFileSetAside,
 }
 
 /// One hardware note in plain words (#580): what is affected, the cause, the fix and when to
@@ -591,7 +595,8 @@ pub struct Status {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub safe_start: Option<SafeStart>,
-    /// Hardware notes (#580), dismissed ones included. Empty from an older daemon.
+    /// Active notes (#580, #909): fan chip, OpenRGB, or saved files set aside at load, dismissed
+    /// ones included. Empty from an older daemon.
     #[serde(default)]
     pub faults: Vec<Fault>,
 }
@@ -1190,6 +1195,15 @@ pub struct PutFanHeaderAvailability {
     pub available: Option<bool>,
 }
 
+/// `PUT /fans/gpu-without-board` body (issue #925): control the graphics fans with no
+/// motherboard fan chip. Off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct PutGpuFansWithoutBoard {
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ReadbackDevice {
@@ -1205,13 +1219,19 @@ pub struct ReadbackResponse {
 }
 
 /// One display as `GET /displays` reports it: what it is, how it is set, and what it shows now
-/// (`shown: None` when it is blank or not written yet).
+/// (`shown: None` when it is blank or not written yet). `saved` says whether a config is stored
+/// for the display, so a stored display that shows nothing (unplugged, held by another app, or
+/// with no value to show) is not mistaken for one that was never set up. An older daemon sends
+/// no `saved`; the editor then falls back to `shown`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DisplayStatus {
     pub info: crate::display::DisplayInfo,
     pub config: crate::display::DisplayConfig,
     pub shown: Option<crate::display::DisplayValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub saved: Option<bool>,
 }
 
 /// Body of `PUT /displays/{id}/value`. `value: None` blanks the display.

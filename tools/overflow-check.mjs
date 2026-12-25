@@ -99,13 +99,8 @@ const flag = (name) => {
 };
 const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 // Playwright lives in tools/poison-compare/js (as for tools/rail-check.mjs). A worktree that has not
-// run `npm ci` there can point PLAYWRIGHT_DIR at another checkout's copy of that folder.
-const pwDir = [process.env.PLAYWRIGHT_DIR && path.resolve(process.env.PLAYWRIGHT_DIR), path.join(repo, "tools", "poison-compare", "js")]
-  .filter(Boolean)
-  .find((d) => fs.existsSync(path.join(d, "node_modules", "playwright")));
-if (!pwDir) throw new Error("Playwright not found: run `npm ci` in tools/poison-compare/js, or set PLAYWRIGHT_DIR");
-const require = createRequire(path.join(pwDir, "package.json"));
-const { chromium } = require("playwright");
+// run `npm ci` there can point PLAYWRIGHT_DIR at another checkout's copy of that folder. It is
+// loaded inside main(), so tools/tests can import verdict() without needing Playwright installed.
 
 const shotsDir = flag("--shots");
 const shotTag = shotsDir ? args[args.indexOf("--shots") + 2] : null;
@@ -1109,7 +1104,31 @@ async function settle(page, anchor) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
 
+/**
+ * Exit verdict for a run: no checks, any hit, or any unmeasured portal is a failure.
+ * Returns one reason string per problem, or an empty array when the run passed.
+ */
+export function verdict({ checks, failures, unknownTotal }) {
+  const reasons = [];
+  if (checks === 0) reasons.push("0 view checks (nothing was measured)");
+  if (failures > 0) reasons.push(`${failures} hit(s)`);
+  if (unknownTotal > 0) reasons.push(`${unknownTotal} unknown portal(s) (not measured, so not a pass)`);
+  return reasons;
+}
+
 async function main() {
+  const pwDir = [process.env.PLAYWRIGHT_DIR && path.resolve(process.env.PLAYWRIGHT_DIR), path.join(repo, "tools", "poison-compare", "js")]
+    .filter(Boolean)
+    .find((d) => fs.existsSync(path.join(d, "node_modules", "playwright")));
+  if (!pwDir) throw new Error("Playwright not found: run `npm ci` in tools/poison-compare/js, or set PLAYWRIGHT_DIR");
+  const require = createRequire(path.join(pwDir, "package.json"));
+  const { chromium } = require("playwright");
+  if (only) {
+    const cleaned = only.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.length === 0) throw new Error(`--views is empty; available: ${VIEWS.map((v) => v.name).join(", ")}`);
+    const unmatched = cleaned.filter((o) => !VIEWS.some((v) => v.name === o || v.name.startsWith(`${o}-`)));
+    if (unmatched.length > 0) throw new Error(`--views names no row: ${unmatched.join(", ")} (available: ${VIEWS.map((v) => v.name).join(", ")})`);
+  }
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
@@ -1126,6 +1145,7 @@ async function main() {
   if (mutate) console.log(`overflow-check: MUTATION on, planted in every row, one at a time: ${mutateModes.join(", ")}: every row must report each`);
   const failures = [];
   let checks = 0;
+  let portalsTotal = 0;
   const caught = Object.fromEntries(mutateModes.map((m) => [m, 0]));
   const missed = Object.fromEntries(mutateModes.map((m) => [m, 0]));
   let unknownTotal = 0;
@@ -1183,6 +1203,7 @@ async function main() {
             } else {
               const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
               m = run.base;
+              portalsTotal += m.portals;
               detail = `${m.panels} panels, ${m.boxes - m.panels} other boxes, ${m.portals} portals`;
               for (const u of m.unknowns) unknown.push(`UNKNOWN: ${u.el} "${u.text}" was not measured against its opening control's box (${u.why}); its window edges were`);
               if (m.boxes === 0) bad.push("nothing was measured: no box drawn");
@@ -1247,7 +1268,7 @@ async function main() {
     await browser.close();
     server.close();
   }
-  console.log(`\n${checks} view checks, ${failures.length} hits, ${unknownTotal} unknown (not measured, so not a pass)`);
+  console.log(`\n${checks} view checks, ${portalsTotal} portals measured, ${failures.length} hits, ${unknownTotal} unknown (not measured, so not a pass)`);
   if (hoverTips) console.log(
     `${tipTotal} tooltips hovered (${hoverTotal} showed their bubble) over ${checks} rows; ` +
       `${coveredTotal} more under an open sheet or picker: covered, not measured`,
@@ -1256,10 +1277,17 @@ async function main() {
     console.log("mutation, rows that reported the planted overflow:");
     for (const mode of mutateModes) console.log(`  ${mode.padEnd(13)} ${caught[mode]} of ${caught[mode] + missed[mode]} rows, missed in ${missed[mode]}`);
   }
-  if (checks === 0 || failures.length) process.exitCode = 1;
+  const failReasons = verdict({ checks, failures: failures.length, unknownTotal });
+  if (failReasons.length > 0) {
+    console.error(`overflow-check: failed (${failReasons.join("; ")})`);
+    process.exitCode = 1;
+  }
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(2);
-});
+// Only run the CLI when invoked as a script; tools/tests imports verdict() without a browser.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(2);
+  });
+}

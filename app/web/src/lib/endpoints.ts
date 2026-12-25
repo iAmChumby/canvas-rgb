@@ -59,6 +59,7 @@ import type { FansStatus } from "@/proto/FansStatus";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { FanMode } from "@/proto/FanMode";
 import type { PutFanHeaderAvailability } from "@/proto/PutFanHeaderAvailability";
+import type { PutGpuFansWithoutBoard } from "@/proto/PutGpuFansWithoutBoard";
 import type { FanProfile } from "@/proto/FanProfile";
 import type { FanProfileName } from "@/proto/FanProfileName";
 import type { WhiteBalance } from "@/proto/WhiteBalance";
@@ -368,6 +369,9 @@ export const api = {
   fans: () => request<FansStatus>("GET", routes.fans),
   /** The user's "don't exceed" temperatures, one per kind of source (`null` = automatic). */
   putFanHot: (body: HotLimits) => request<FansStatus>("PUT", routes.fanHot, body),
+  /** Control the graphics fans with no motherboard fan chip (#925). Answers the new fan status. */
+  putGpuFansWithoutBoard: (body: PutGpuFansWithoutBoard) =>
+    request<FansStatus>("PUT", routes.fanGpuWithoutBoard, body),
   patchFanHeader: (header: string, mode: FanMode) =>
     request<unknown>("PATCH", routes.fanHeader(header), mode),
   /** The owner's word on whether a header is on this board (#146): `false` "Not on my board",

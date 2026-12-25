@@ -24,7 +24,7 @@ const { api } = vi.hoisted(() => ({ api: { completeOnboarding: vi.fn(), status: 
 vi.mock("@/lib/endpoints", () => ({ api }));
 
 import { NotifyHost } from "@/components/Notify";
-import { patchSnap } from "@/lib/store";
+import { patchSnap, refreshStatus } from "@/lib/store";
 import { chainLaterThisLaunch, markHelloSeen, offerSetupAgain, shouldOpen } from "@/views/editor/flow";
 import { setHeaderTakeover } from "@/views/editor/takeover";
 import { SetupHelpRow } from "@/views/setup/SetupHelpRow";
@@ -299,6 +299,48 @@ describe("the setup checklist", () => {
     expect(panel()).toBeNull();
   });
 });
+
+  it("stays closed after a saved finish when the status re-read fails (A-295)", async () => {
+    patchSnap({ status: status() });
+    // A clean read first, so the next failure is the first miss that keeps the old status.
+    api.status.mockResolvedValueOnce(status());
+    await act(async () => {
+      await refreshStatus();
+    });
+    api.completeOnboarding.mockResolvedValueOnce(undefined);
+    api.status.mockRejectedValueOnce(new Error("the daemon is not answering"));
+    mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    });
+    expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+    expect(panel()).toBeNull();
+    expect(screen.queryByText(/Setup was not finished/)).toBeNull();
+  });
+
+  it("stays closed after a saved finish while the status re-read is still waiting (A-295)", async () => {
+    patchSnap({ status: status() });
+    api.completeOnboarding.mockResolvedValueOnce(undefined);
+    api.status.mockReturnValueOnce(new Promise<Status>(() => {}));
+    mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    });
+    expect(api.completeOnboarding).toHaveBeenCalledTimes(1);
+    expect(panel()).toBeNull();
+    expect(screen.queryByText(/Setup was not finished/)).toBeNull();
+  });
+
+  it("stays open and says so when the finish save itself fails (A-295)", async () => {
+    patchSnap({ status: status() });
+    api.completeOnboarding.mockRejectedValueOnce(new Error("the settings file is locked"));
+    mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    });
+    expect(panel()).not.toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Setup was not finished: the settings file is locked.");
+  });
 
 describe("Finish setup that fails (#798)", () => {
   it("says so under the keys, with no toast, and the retry clears it", async () => {
