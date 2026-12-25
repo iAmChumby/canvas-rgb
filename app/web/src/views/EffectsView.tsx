@@ -344,6 +344,26 @@ export function EffectsView() {
   const startActivating = () => setActivations((n) => n + 1);
   const endActivating = () => setActivations((n) => Math.max(0, n - 1));
 
+  // Writes already on their way — a debounced flush whose patch is out, a star toggle — and
+  // their promises, so a delete can wait for them before capturing what is true at the delete
+  // (#916 round 2): `flush` clears `pending` before its write answers, so awaiting nothing but
+  // it would read the old values.
+  const writesInFlight = useRef<Array<Promise<unknown>>>([]);
+  const trackWrite = (write: Promise<unknown>): Promise<unknown> => {
+    writesInFlight.current.push(write);
+    void write.finally(() => {
+      writesInFlight.current = writesInFlight.current.filter((w) => w !== write);
+    });
+    return write;
+  };
+
+  /** Waits until every write already on its way has settled. */
+  const settleWrites = async () => {
+    while (writesInFlight.current.length > 0) {
+      await Promise.allSettled([...writesInFlight.current]);
+    }
+  };
+
   /** Sends the waiting values to the effect they were edited on, and to no other. */
   const flush = async () => {
     if (timer.current) clearTimeout(timer.current);
@@ -354,26 +374,31 @@ export function EffectsView() {
     pendingFor.current = null;
     if (!id || Object.keys(batch).length === 0) return;
     if (selectedRef.current === id) setSaveState("saving");
-    try {
-      // The Effects page's controls are the effect's starting values: what the next group to
-      // play it starts from. A group that already plays it keeps its own values.
-      await api.patchEffectDefaults(id, batch);
-      if (selectedRef.current === id) {
-        saved.current = { ...saved.current, ...batch };
-        // The write landed: the panel says so beside the values (#740).
-        setSaveState("saved");
-      }
-      failedSave.current = null;
-      clearWrite(id);
-    } catch (e) {
-      failWrite(id, e);
-      // The control goes back to the value the daemon has: nothing fails silently.
-      if (selectedRef.current === id) {
-        setValues(saved.current);
-        setSaveState("failed");
-        failedSave.current = { id, batch };
-      }
-    }
+    const sending = trackWrite(
+      (async () => {
+        try {
+          // The Effects page's controls are the effect's starting values: what the next group to
+          // play it starts from. A group that already plays it keeps its own values.
+          await api.patchEffectDefaults(id, batch);
+          if (selectedRef.current === id) {
+            saved.current = { ...saved.current, ...batch };
+            // The write landed: the panel says so beside the values (#740).
+            setSaveState("saved");
+          }
+          failedSave.current = null;
+          clearWrite(id);
+        } catch (e) {
+          failWrite(id, e);
+          // The control goes back to the value the daemon has: nothing fails silently.
+          if (selectedRef.current === id) {
+            setValues(saved.current);
+            setSaveState("failed");
+            failedSave.current = { id, batch };
+          }
+        }
+      })(),
+    );
+    await sending;
   };
 
   /** Sends the values of a failed write again, from the panel that made them (#740). */
@@ -597,12 +622,18 @@ export function EffectsView() {
     setFavPop(id);
     setTimeout(() => setFavPop(null), 260);
     clearWrite(null);
-    try {
-      await api.setFavorite(id, { favorite });
-      await refreshAll();
-    } catch (e) {
-      failWrite(null, e);
-    }
+    // Tracked like a flush (#916 round 2): a delete right after the star must wait for it.
+    const sending = trackWrite(
+      (async () => {
+        try {
+          await api.setFavorite(id, { favorite });
+          await refreshAll();
+        } catch (e) {
+          failWrite(null, e);
+        }
+      })(),
+    );
+    await sending;
   };
 
   /** Sends an HTML effect to the daemon. A clash asks for a replace first. */
@@ -640,7 +671,32 @@ export function EffectsView() {
   const deleteEffect = async (id: string, keepPresets = false) => {
     setDeleting(null);
     clearWrite(null);
-    const name = detailRef.current?.schema.name ?? id;
+    // What is true at the delete is captured, not the detail as it loaded: edits since then may
+    // still be in their debounce (flushed here first) and the star may have been toggled since,
+    // so the loaded detail's values would reverse both on Undo (#916 review). A write already
+    // on its way is waited for too (#916 round 2): flushing sends what is pending, but a patch
+    // or a star whose debounce already fired is in flight and `pending` no longer holds it.
+    await flush();
+    await settleWrites();
+    let fresh: EffectDetail | null = null;
+    try {
+      fresh = await api.effect(id);
+    } catch {
+      fresh = null;
+    }
+    const name = fresh?.schema.name ?? detailRef.current?.schema.name ?? id;
+    // What the delete takes with the file — starting values, the star, the presets — is held
+    // here so Undo can replay it onto the re-imported effect (#916). `props` is the saved values
+    // over the schema defaults, which is what the defaults write expects. A detail that could
+    // not be read leaves Undo to say which pieces it could not put back.
+    const heldDetail = fresh
+      ? {
+          props: { ...fresh.props },
+          favorite: fresh.favorite,
+          user_presets: fresh.user_presets.map((p) => ({ name: p.name, props: { ...p.props } })),
+        }
+      : null;
+    const detailLost = fresh === null;
     // The file's source is read before the delete, so the offer to Undo can put the effect
     // back exactly as it was (#737). Without a source the delete still goes, with no offer.
     let held: { file_name: string; source: string } | null = null;
@@ -674,6 +730,42 @@ export function EffectsView() {
               html: keep.source,
               replace: false,
             });
+            // The import brings the file back; its starting values, star and presets were
+            // deleted with it, so they are replayed onto the new id (#916). A piece that
+            // fails is named in a warning rather than failing the whole put-back.
+            if (heldDetail) {
+              const newId = r.effect.id;
+              const missing: string[] = [];
+              try {
+                await api.patchEffectDefaults(newId, heldDetail.props);
+              } catch {
+                missing.push("starting values");
+              }
+              if (heldDetail.favorite) {
+                try {
+                  await api.setFavorite(newId, { favorite: true });
+                } catch {
+                  missing.push("star");
+                }
+              }
+              if (!keepPresets) {
+                for (const preset of heldDetail.user_presets) {
+                  try {
+                    await api.createPreset(newId, { name: preset.name, props: preset.props });
+                  } catch {
+                    missing.push(`preset “${preset.name}”`);
+                  }
+                }
+              }
+              if (missing.length > 0) {
+                notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+              }
+            } else if (detailLost) {
+              // The detail could not be read before the delete, so nothing was captured to
+              // replay: the file is back, and what went with it is named rather than silent.
+              const missing = ["starting values", "star", ...(keepPresets ? [] : ["presets"])];
+              notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+            }
             setPicked(r.effect.id);
             await refreshAll();
           } catch (e) {
