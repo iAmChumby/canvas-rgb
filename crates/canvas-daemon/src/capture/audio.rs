@@ -237,6 +237,16 @@ pub const SILENT_WARNING: &str = "the audio capture has heard only silence";
 /// The loudest sample that still counts as silence (-80 dBFS).
 pub const SILENCE_FLOOR: f32 = 0.0001;
 
+/// How long the last published spectrum is held when no sound arrives before it falls to
+/// silence (#919 A-042). A pause shorter than this between two packets looks as it did
+/// before: the last picture stays. Once the sound stops, or the audio device goes quiet or
+/// away, the levels fall to zero magnitudes (a quiet passage, so effects that smooth levels
+/// decay as they do in a quiet passage) and return when sound does.
+pub const SPECTRUM_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The interval between spectrum publications (about 30 a second).
+pub const SPECTRUM_PUBLISH_EVERY: std::time::Duration = std::time::Duration::from_millis(33);
+
 /// What the capture has heard, and whether it should warn that it has heard nothing.
 ///
 /// The clock is handed in, so the warning is decided by the samples and not by the wall
@@ -306,8 +316,17 @@ pub struct Shared {
 }
 
 /// The shared state.
+/// One spectrum as published: its time on the caller's clock, the spectrum, and the
+/// zero-magnitude twin that stands in once it is stale or the capture has failed.
+struct Published {
+    at: std::time::Instant,
+    spectrum: Arc<AudioSpectrum>,
+    silent: Arc<AudioSpectrum>,
+}
+
+/// The shared state.
 pub struct Inner {
-    pub spectrum: std::sync::Mutex<Option<Arc<AudioSpectrum>>>,
+    published: std::sync::Mutex<Option<Published>>,
     pub running: std::sync::atomic::AtomicBool,
     /// Whether the capture thread died after `open` returned `Ok` (B3).
     pub failed: std::sync::atomic::AtomicBool,
@@ -321,7 +340,7 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
-                spectrum: std::sync::Mutex::new(None),
+                published: std::sync::Mutex::new(None),
                 running: std::sync::atomic::AtomicBool::new(false),
                 failed: std::sync::atomic::AtomicBool::new(false),
                 first_packet: std::sync::atomic::AtomicBool::new(false),
@@ -362,14 +381,45 @@ impl Shared {
         self.inner.failed.store(false, std::sync::atomic::Ordering::SeqCst);
         // The next capture is a new run, so it says again that its first packet arrived.
         self.inner.first_packet.store(false, std::sync::atomic::Ordering::SeqCst);
-        if let Ok(mut s) = self.inner.spectrum.lock() {
-            *s = None;
+        if let Ok(mut p) = self.inner.published.lock() {
+            *p = None;
         }
+    }
+
+    /// Publishes a spectrum at `at`, with its zero-magnitude twin for when it goes stale.
+    /// The time is passed in so tests can move it by hand.
+    pub fn publish_at(&self, spectrum: Arc<AudioSpectrum>, at: std::time::Instant) {
+        let silent = Arc::new(AudioSpectrum {
+            centers_hz: spectrum.centers_hz.clone(),
+            magnitudes: vec![0.0; spectrum.magnitudes.len()],
+        });
+        if let Ok(mut p) = self.inner.published.lock() {
+            *p = Some(Published { at, spectrum, silent });
+        }
+    }
+
+    /// Publishes a spectrum now.
+    pub fn publish(&self, spectrum: Arc<AudioSpectrum>) {
+        self.publish_at(spectrum, std::time::Instant::now());
+    }
+
+    /// The latest spectrum as of `now`, if any. Once the published spectrum is older than
+    /// [`SPECTRUM_MAX_AGE`], or the capture has failed (the device went away), this is the
+    /// zero-magnitude twin: levels fall to silence the way they do in a quiet passage.
+    pub fn latest_at(&self, now: std::time::Instant) -> Option<Arc<AudioSpectrum>> {
+        let published = self.inner.published.lock().ok()?;
+        let p = published.as_ref()?;
+        if self.failed()
+            || now.saturating_duration_since(p.at) >= SPECTRUM_MAX_AGE
+        {
+            return Some(Arc::clone(&p.silent));
+        }
+        Some(Arc::clone(&p.spectrum))
     }
 
     /// The latest spectrum, if any.
     pub fn latest(&self) -> Option<Arc<AudioSpectrum>> {
-        self.inner.spectrum.lock().ok().and_then(|s| s.clone())
+        self.latest_at(std::time::Instant::now())
     }
 }
 
@@ -553,6 +603,39 @@ impl Default for CaptureSnapshot {
             silent_packets: 0,
         }
     }
+}
+
+/// Publishes the newest window of `samples` at `now`: an empty slice is silence and publishes
+/// zero magnitudes. Updates the shared spectrum and the test snapshot's bands together.
+fn publish_spectrum(
+    shared: &Shared,
+    snapshot: &std::sync::Mutex<CaptureSnapshot>,
+    samples: &[f32],
+    sample_rate: u32,
+    now: std::time::Instant,
+) -> Arc<AudioSpectrum> {
+    let window: Vec<f32> = if samples.is_empty() {
+        Vec::new()
+    } else {
+        samples.iter().rev().take(FFT_SIZE).rev().copied().collect()
+    };
+    let spectrum = Arc::new(spectrum_from_samples_at(&window, sample_rate));
+    shared.publish_at(Arc::clone(&spectrum), now);
+    let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
+    snap.bands = spectrum.magnitudes.clone();
+    spectrum
+}
+
+/// Whether a silence spectrum is due: a publish interval has passed since the last publish and
+/// no sound has arrived for [`SPECTRUM_MAX_AGE`]. Both times are passed in, so tests move time
+/// by hand and never wait on the clock.
+fn silence_publish_due(
+    last_publish: std::time::Instant,
+    last_sound: std::time::Instant,
+    now: std::time::Instant,
+) -> bool {
+    now.saturating_duration_since(last_publish) >= SPECTRUM_PUBLISH_EVERY
+        && now.saturating_duration_since(last_sound) >= SPECTRUM_MAX_AGE
 }
 
 /// Why opening the resolved endpoint failed.
@@ -818,6 +901,20 @@ impl FakeBackend {
     /// Simulates a capture thread that dies right after `open` returned `Ok` (B3).
     pub fn set_die_after_open(&self, die: bool) { self.script.lock().unwrap_or_else(|e| e.into_inner()).die_after_open = die; }
     pub fn set_samples(&self, samples: Vec<f32>) { self.script.lock().unwrap_or_else(|e| e.into_inner()).samples = samples; }
+    /// The capture has published a block of samples at `at`: for a test that moves time by hand.
+    pub fn deliver_at(&self, samples: &[f32], at: std::time::Instant) {
+        let rate = self.script.lock().unwrap_or_else(|e| e.into_inner()).format.sample_rate;
+        let spectrum = Arc::new(spectrum_from_samples_at(samples, rate));
+        if let Some(shared) = self.opened.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            shared.publish_at(spectrum, at);
+        }
+    }
+    /// The running capture thread has died or its device has gone away.
+    pub fn fail_opened(&self) {
+        if let Some(shared) = self.opened.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            shared.mark_failed();
+        }
+    }
     pub fn events(&self) -> Vec<BackendEvent> { self.script.lock().unwrap_or_else(|e| e.into_inner()).events.clone() }
     pub fn post_event(&self, event: BackendEvent) { self.script.lock().unwrap_or_else(|e| e.into_inner()).events.push(event); }
 }
@@ -899,12 +996,17 @@ impl AudioBackend for FakeBackend {
                 } else {
                     snap.status = AudioTestStatus::Live;
                 }
-                let samples = if script.samples.is_empty() { vec![0.5f32; FFT_SIZE] } else { script.samples.clone() };
+                let quiet = script.packets == 0 || script.peak.map(|p| p <= SILENCE_FLOOR).unwrap_or(true);
+                let samples = if quiet {
+                    Vec::new()
+                } else if script.samples.is_empty() {
+                    vec![0.5f32; FFT_SIZE]
+                } else {
+                    script.samples.clone()
+                };
                 let spectrum = spectrum_from_samples_at(&samples, script.format.sample_rate);
                 snap.bands = spectrum.magnitudes.clone();
-                if let Ok(mut s) = shared.inner.spectrum.lock() {
-                    *s = Some(std::sync::Arc::new(spectrum));
-                }
+                shared.publish(Arc::new(spectrum));
                 Ok(())
             }
         }
@@ -1330,6 +1432,7 @@ pub mod wasapi {
                 let capture: IAudioCaptureClient = unsafe { audio_client.GetService().map_err(|e| OpenError::OpenFailed { message: e.to_string() })? };
                 let mut samples: Vec<f32> = Vec::with_capacity(FFT_SIZE);
                 let mut last_publish = std::time::Instant::now();
+                let mut last_sound = std::time::Instant::now();
                 let mut watch = SilenceWatch::new(std::time::Instant::now());
                 loop {
                     if stop.load(Ordering::SeqCst) || !shared.inner.running.load(Ordering::SeqCst) {
@@ -1371,14 +1474,32 @@ pub mod wasapi {
                         // removing the fallback device posts an event too.
                         *inner.pinned.lock().unwrap_or_else(|e| e.into_inner()) =
                             pinned_ids_for_resolved(&current_resolved);
+                        // The device went away or the default moved: the old picture is not
+                        // sound from this endpoint. Publish silence so levels fall now and
+                        // come back with the new capture's packets (#919 A-042).
+                        let now = std::time::Instant::now();
+                        publish_spectrum(shared, snapshot, &[], mix.sample_rate, now);
                         continue 'open;
                     }
                     let available = match unsafe { capture.GetNextPacketSize() } {
                         Ok(n) => n,
-                        Err(_) => { std::thread::sleep(std::time::Duration::from_millis(10)); continue; }
+                        Err(_) => {
+                            let now = std::time::Instant::now();
+                            if silence_publish_due(last_publish, last_sound, now) {
+                                last_publish = now;
+                                publish_spectrum(shared, snapshot, &[], mix.sample_rate, now);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                            continue;
+                        }
                     };
                     if available == 0 {
-                        if let Some(warning) = watch.warning(std::time::Instant::now()) { tracing::warn!("{warning}"); }
+                        let now = std::time::Instant::now();
+                        if silence_publish_due(last_publish, last_sound, now) {
+                            last_publish = now;
+                            publish_spectrum(shared, snapshot, &[], mix.sample_rate, now);
+                        }
+                        if let Some(warning) = watch.warning(now) { tracing::warn!("{warning}"); }
                         std::thread::sleep(std::time::Duration::from_millis(5));
                         continue;
                     }
@@ -1400,7 +1521,11 @@ pub mod wasapi {
                         samples.extend_from_slice(&mono);
                     }
                     let _ = unsafe { capture.ReleaseBuffer(frames) };
-                    watch.packet(std::time::Instant::now(), peak);
+                    let now = std::time::Instant::now();
+                    if !samples.is_empty() && peak > SILENCE_FLOOR {
+                        last_sound = now;
+                    }
+                    watch.packet(now, peak);
                     {
                         let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
                         snap.packets += 1;
@@ -1410,13 +1535,15 @@ pub mod wasapi {
                         } else { snap.peak = Some(peak); }
                         snap.status = if snap.packets == 0 { canvas_proto::audio::AudioTestStatus::NoPackets } else if peak <= SILENCE_FLOOR { canvas_proto::audio::AudioTestStatus::Silent } else { canvas_proto::audio::AudioTestStatus::Live };
                     }
-                    if last_publish.elapsed() >= std::time::Duration::from_millis(33) && !samples.is_empty() {
-                        last_publish = std::time::Instant::now();
-                        let window: Vec<f32> = samples.iter().rev().take(FFT_SIZE).rev().copied().collect();
-                        let spectrum = std::sync::Arc::new(super::spectrum_from_samples_at(&window, mix.sample_rate));
-                        if let Ok(mut s) = shared.inner.spectrum.lock() { *s = Some(spectrum.clone()); }
-                        let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
-                        snap.bands = spectrum.magnitudes.clone();
+                    // Publish every interval: a quiet PCM packet publishes zero magnitudes as
+                    // before; a buffer flagged silent holds the last picture briefly, then
+                    // publishes zero magnitudes once the sound has been gone for the hold time.
+                    if now.saturating_duration_since(last_publish) >= SPECTRUM_PUBLISH_EVERY
+                        && (!samples.is_empty()
+                            || now.saturating_duration_since(last_sound) >= SPECTRUM_MAX_AGE)
+                    {
+                        last_publish = now;
+                        publish_spectrum(shared, snapshot, &samples, mix.sample_rate, now);
                     }
                 }
             }
@@ -2027,5 +2154,86 @@ mod tests {
         );
         // Ten seconds after the sound the window is over again.
         assert_eq!(watch.warning(at(start, 19)), Some(NO_PACKET_WARNING));
+    }
+
+    #[test]
+    fn a_published_spectrum_holds_for_a_short_pause_and_expires_to_zero_magnitudes() {
+        use std::time::{Duration, Instant};
+        let shared = Shared::new();
+        let loud_samples: Vec<f32> = (0..FFT_SIZE)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / SAMPLE_RATE as f32).sin() * 0.1)
+            .collect();
+        let spectrum = Arc::new(spectrum_from_samples_at(&loud_samples, SAMPLE_RATE));
+        let t0 = Instant::now();
+        shared.publish_at(Arc::clone(&spectrum), t0);
+        assert_eq!(
+            shared.latest_at(t0).expect("the published spectrum").magnitudes,
+            spectrum.magnitudes,
+            "sound is heard at once"
+        );
+        assert_eq!(
+            shared.latest_at(t0 + SPECTRUM_MAX_AGE / 2).expect("held").magnitudes,
+            spectrum.magnitudes,
+            "a pause between two beats looks as it did before"
+        );
+        let quiet = shared.latest_at(t0 + SPECTRUM_MAX_AGE).expect("silence");
+        assert_eq!(quiet.centers_hz, spectrum.centers_hz);
+        assert!(
+            quiet.magnitudes.iter().all(|m| *m == 0.0),
+            "after the hold the levels are zero magnitudes: {:?}",
+            quiet.magnitudes
+        );
+        // A new sound publishes again and wakes it up.
+        let back = t0 + SPECTRUM_MAX_AGE + Duration::from_millis(500);
+        shared.publish_at(Arc::clone(&spectrum), back);
+        assert_eq!(shared.latest_at(back).expect("back").magnitudes, spectrum.magnitudes);
+    }
+
+    #[test]
+    fn a_failed_capture_reports_silence_before_the_hold_expires() {
+        use std::time::{Duration, Instant};
+        let shared = Shared::new();
+        let loud_samples: Vec<f32> = (0..FFT_SIZE)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / SAMPLE_RATE as f32).sin() * 0.1)
+            .collect();
+        let spectrum = Arc::new(spectrum_from_samples_at(&loud_samples, SAMPLE_RATE));
+        let t0 = Instant::now();
+        shared.publish_at(spectrum, t0);
+        shared.mark_failed();
+        let quiet = shared.latest_at(t0 + Duration::from_millis(1)).expect("silence");
+        assert!(
+            quiet.magnitudes.iter().all(|m| *m == 0.0),
+            "a device that went away leaves zero magnitudes: {:?}",
+            quiet.magnitudes
+        );
+    }
+
+    #[test]
+    fn silence_is_published_on_the_interval_after_the_hold() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        assert!(!silence_publish_due(t0, t0, t0 + SPECTRUM_MAX_AGE / 2), "hold not over");
+        let recent_publish = t0 + SPECTRUM_MAX_AGE - SPECTRUM_PUBLISH_EVERY / 2;
+        assert!(
+            !silence_publish_due(recent_publish, t0, t0 + SPECTRUM_MAX_AGE),
+            "the publish interval has not passed yet"
+        );
+        assert!(silence_publish_due(t0, t0, t0 + SPECTRUM_MAX_AGE), "both passed");
+        let published = t0 + Duration::from_millis(5);
+        assert!(!silence_publish_due(published, t0, t0 + SPECTRUM_PUBLISH_EVERY), "just published");
+    }
+
+    #[test]
+    fn publishing_silence_updates_both_the_shared_spectrum_and_the_bands() {
+        use std::time::Instant;
+        let shared = Shared::new();
+        let snapshot = std::sync::Arc::new(std::sync::Mutex::new(CaptureSnapshot::default()));
+        let t0 = Instant::now();
+        publish_spectrum(&shared, &snapshot, &[], SAMPLE_RATE, t0);
+        let bands = snapshot.lock().unwrap().bands.clone();
+        assert_eq!(bands.len(), BAND_COUNT);
+        assert!(bands.iter().all(|b| *b == 0.0), "silent bands: {bands:?}");
+        let published = shared.latest_at(t0).expect("a silent spectrum is published");
+        assert!(published.magnitudes.iter().all(|m| *m == 0.0));
     }
 }
