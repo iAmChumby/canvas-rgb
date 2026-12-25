@@ -1,0 +1,1 @@
+- A saved stack can now be deleted from its detail pane, with the same confirm, Undo and refusal sentence an effect delete gives; and a file dropped anywhere else in the window is ignored instead of opening. (#937)

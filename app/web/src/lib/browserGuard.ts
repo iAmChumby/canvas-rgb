@@ -11,6 +11,12 @@
 // textarea or a contenteditable. Everything else — links, images, labels, empty space — gets no
 // menu. The webview-level context-menu switch is deliberately left on: it would also take the
 // native menu away from a text field, and a page cannot put it back.
+//
+// A file dropped anywhere in the window is refused too (#937 A-025): the browser's own answer to
+// a drop is to navigate to the file, which would lose the editor's place. The one drop the app
+// owns — a file onto the Effects page, for import — still lands: its handlers run on the way up
+// and this guard only refuses the default. The window's own drag-drop handler is off as well
+// (`with_editor_policy` in `app/src-tauri/src/editor.rs`), so nothing outside the page sees it.
 
 import { tauriHost } from "@/lib/host";
 
@@ -71,17 +77,28 @@ export function installBrowserGuard(): () => void {
     if (event.ctrlKey) event.preventDefault();
   };
 
+  const onDragOverOrDrop = (event: DragEvent) => {
+    // Refusing dragover is what stops the browser offering a navigation; refusing the drop is
+    // the belt to its braces. A page that owns a drop (the Effects import) has already had its
+    // handlers by the time the event reaches the window.
+    event.preventDefault();
+  };
+
   document.addEventListener("contextmenu", onContextMenu);
   document.addEventListener("dragstart", onDragStart);
   window.addEventListener("keydown", onKeyDown);
   // Not passive: a passive listener cannot stop the browser's Ctrl+wheel zoom.
   window.addEventListener("wheel", onWheel, { passive: false });
+  window.addEventListener("dragover", onDragOverOrDrop);
+  window.addEventListener("drop", onDragOverOrDrop);
 
   remove = () => {
     document.removeEventListener("contextmenu", onContextMenu);
     document.removeEventListener("dragstart", onDragStart);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("wheel", onWheel);
+    window.removeEventListener("dragover", onDragOverOrDrop);
+    window.removeEventListener("drop", onDragOverOrDrop);
     remove = null;
   };
   return remove;

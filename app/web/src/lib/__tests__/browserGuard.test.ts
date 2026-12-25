@@ -142,6 +142,15 @@ describe("the browser guard in the Tauri host", () => {
     expect(wheel({ deltaY: 120 }).defaultPrevented).toBe(false);
   });
 
+  it("refuses a file dropped anywhere in the window (#937 A-025)", () => {
+    // A drop outside the Effects import area must not navigate the window to the file.
+    for (const type of ["dragover", "drop"]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented, type).toBe(true);
+    }
+  });
+
   it("installs nothing when the editor runs in a plain browser", () => {
     cleanup?.();
     cleanup = null;
