@@ -42,3 +42,13 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   the same headless `selectstart` evidence as #105 (UNKNOWN per control until one real
   press-drag); the stage's own `user-select: none` stays as the second guard for the empty-desk
   marquee.
+
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): a drag surface that captured every
+  pointer let a second finger fight the first over the value, and a drag the browser interrupted
+  (pointercancel or lost capture) stranded the live-changed value uncommitted. The class rule,
+  already on the AngleDial, the Slider and the rail handle, now covers the HueRing and the color
+  picker's square and strip: one owner pointer per surface, freed by up, cancel or lost capture,
+  and the HueRing saves the last shown angle when its drag is interrupted. The disabled HueRing
+  also leaves the tab order, as the dial and slider already did. Covered by
+  `app/web/src/components/__tests__/TypedValues931.test.tsx`, driving real pointer events
+  (down, move, a second pointer, cancel) through the controls.
