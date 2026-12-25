@@ -432,7 +432,7 @@ export function SettingsView() {
           words={{
             name: "Import everything",
             title: "Replace your setup?",
-            body: `Importing ${pendingImport.name} replaces your settings, scenes, lights, zones, effects, stacks, patterns, displays, and fan profiles (when the file includes them). Your current files are copied to the backups folder first.`,
+            body: `Importing ${pendingImport.name} replaces your scenes, lights, zone sizes, stacks, patterns, displays, effect presets and general settings, even where the file has none. Fan profiles change only if the file includes them. Installed effects and your audio source stay. Your current files are copied to the backups folder first.`,
             discard: { label: "Replace setup", letter: "r" },
             keep: { label: "Cancel", letter: "c" },
           }}

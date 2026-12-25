@@ -190,16 +190,14 @@ describe("Import everything confirmation (#911)", () => {
     const dialog = screen.getByRole("alertdialog", { name: "Import everything" });
     expect(within(dialog).getByRole("heading", { name: "Replace your setup?" })).toBeTruthy();
     expect(dialog.textContent).toContain("old-backup.json");
-    expect(dialog.textContent).toMatch(/settings/i);
-    expect(dialog.textContent).toMatch(/scenes/i);
-    expect(dialog.textContent).toMatch(/lights/i);
-    expect(dialog.textContent).toMatch(/zones/i);
-    expect(dialog.textContent).toMatch(/effects/i);
-    expect(dialog.textContent).toMatch(/stacks/i);
-    expect(dialog.textContent).toMatch(/patterns/i);
-    expect(dialog.textContent).toMatch(/displays/i);
-    expect(dialog.textContent).toMatch(/fan profiles/i);
-    expect(dialog.textContent).toMatch(/backups folder/i);
+    // What the daemon's import really writes, and what it leaves: the file carries no effect
+    // files, and the audio source stays this PC's.
+    expect(dialog.textContent).toContain(
+      "replaces your scenes, lights, zone sizes, stacks, patterns, displays, effect presets and general settings, even where the file has none.",
+    );
+    expect(dialog.textContent).toContain("Fan profiles change only if the file includes them.");
+    expect(dialog.textContent).toContain("Installed effects and your audio source stay.");
+    expect(dialog.textContent).toContain("Your current files are copied to the backups folder first.");
 
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
     const replace = within(dialog).getByRole("button", { name: "Replace setup" });
