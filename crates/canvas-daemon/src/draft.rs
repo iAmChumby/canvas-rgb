@@ -562,7 +562,13 @@ pub async fn put(
                 Some(offer) => taken = Some(offer),
                 None => return Ok(false),
             },
-            _ if app.draft.epochs.live().is_some() => return Ok(false),
+            // Only a draft on the lights, or one being built, can turn away a caller without an
+            // epoch: the book alone never locks it out.
+            _ if app.draft.epochs.live().is_some()
+                && (app.draft.is_active() || app.draft.find_build(|_| true).is_some()) =>
+            {
+                return Ok(false)
+            }
             _ => {}
         }
         let existing = app.draft.snapshot();
@@ -616,6 +622,16 @@ pub async fn put(
             return Err(PutError::Build(message));
         }
 
+        // The scene must not start more HTML runtimes than it may (#917): the check needs only the
+        // effect id and its groups, so a draft it refuses is turned away before its scripts run
+        // and before it takes the place of a build on its way. The same check runs again when the
+        // build lands.
+        let pre_effect_id = saved_effect_id(app, &source_hash).unwrap_or_else(|| id.clone());
+        let pre_target = crate::scenes::takeover_groups(app, &pre_effect_id).await;
+        crate::scenes::check_takeover_html_limit(app, &pre_effect_id, &pre_target, None)
+            .await
+            .map_err(PutError::Validation)?;
+
         let Ok(acquired) = app.draft_slots.clone().try_acquire_owned() else {
             return Err(PutError::Busy);
         };
@@ -639,15 +655,6 @@ pub async fn put(
     if !app.draft.is_current(token) {
         return Ok(false);
     }
-
-    // The scene must not start more HTML runtimes than it may (#917): the check needs only the
-    // effect id and its groups, so a draft it refuses is turned away before its scripts run,
-    // as a stack draft's is. The same check runs again when the build lands.
-    let pre_effect_id = saved_effect_id(app, &source_hash).unwrap_or_else(|| id.clone());
-    let pre_target = crate::scenes::takeover_groups(app, &pre_effect_id).await;
-    crate::scenes::check_takeover_html_limit(app, &pre_effect_id, &pre_target, None)
-        .await
-        .map_err(PutError::Validation)?;
 
     // Building it runs the file's scripts, so it goes on a blocking thread, and the gate is not
     // held while it runs: Stop and expiry answer at once.

@@ -1,3 +1,3 @@
 - With two windows trying effects on the lights, the one you used last keeps them.
-- An HTML effect draft that would take a scene over how many HTML effects it may run is refused with a plain sentence first, instead of after it was built.
+- Trying an HTML effect that the scene has no room for is refused at once, instead of after it was loaded.
 - `scenes delete` no longer deletes a scene that was changed or switched on while the command was running.

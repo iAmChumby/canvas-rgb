@@ -741,6 +741,17 @@ async fn a_refused_put_leaves_the_running_draft_and_its_owner_alone() {
     assert_eq!(stopped.applied, Some(true), "the owner's Stop still ends its draft");
 }
 
+/// #917: a page that owns the route on paper, with no draft on the lights and none being built,
+/// does not lock the command line (which sends no epoch) out.
+#[tokio::test]
+async fn an_owner_with_nothing_on_the_lights_does_not_lock_the_command_line_out() {
+    let (router, app, _engine, _home, _folder, _clock) = build_with_clock().await;
+    prior_effect(&app, "solid", color("#112233")).await;
+    assert!(app.draft.epochs.offer("bbbbbbbbbbbbbbbb", 1));
+    assert_eq!(put_draft(router.clone(), MOVING, serde_json::json!({})).await.status(), StatusCode::OK);
+    assert!(draft_state(router.clone()).await.active, "the draft without an epoch is on the lights");
+}
+
 /// #917 round 2: a refused PUT with nothing running leaves no owner behind, so an epoch-less
 /// PUT (the command line) still works.
 #[tokio::test]
