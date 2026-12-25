@@ -25,12 +25,61 @@ describe("layout contracts (#933)", () => {
     expect(block(css, ".bar")).toContain("border-bottom");
   });
 
+  it("chain: the stage gives up height in a short window so the whole card fits (A-047)", () => {
+    // The stage was a fixed 440px inside a card centred in the window: at 900x600 the card
+    // (bar, steps, reason, stage, foot) was taller than the window and its top and foot were
+    // cut off. The frame is capped at the root's height and the stage is the one part that
+    // shrinks (its basis keeps the full 440px wherever there is room); the stage's own scroll
+    // takes the overflow, so no step moves the card.
+    const css = read("views/chain/chain.module.css");
+    expect(block(css, ".root")).toContain("height: 100%");
+    expect(block(css, ".frame")).toContain("max-height: 100%");
+    const stage = block(css, ".chainStage");
+    expect(stage).toContain("flex: 1 1 440px");
+    expect(stage).toContain("min-height: 0");
+    expect(stage).not.toContain("height: 440px");
+    expect(block(css, ".bar")).toContain("flex: none");
+    expect(block(css, ".steps")).toContain("flex: none");
+    expect(block(css, ".why")).toContain("flex: none");
+    expect(block(css, ".foot")).toContain("flex: none");
+  });
+
   it("chain: the colour chip takes its 12px size (A-219)", () => {
     expect(block(read("views/chain/chain.module.css"), ".chip")).toContain("display: block");
   });
 
   it("scenes: the group preview strip does not shrink away (A-033)", () => {
     expect(block(read("views/scenes/scenes.module.css"), ".sheetRun")).toContain("flex: none");
+  });
+
+  it("fans: the profile dropdown is capped, and the strip swaps to it by measurement (A-050)", () => {
+    const css = read("styles/app.css");
+    expect(css).toContain('[data-bar-profiles="dropdown"]');
+    expect(block(css, ".rd-profile-dropdown .select-trigger")).toContain("max-width: 220px");
+  });
+
+  it("displays: the two-column controls key off the card width, not the page (A-052)", () => {
+    const css = read("styles/app.css");
+    expect(css).toContain("container: display-card / inline-size");
+    expect(css).toContain("@container display-card (min-width: 900px)");
+  });
+
+  it("setup: only the onboarding page gives up the content padding (A-047)", () => {
+    const css = read("styles/app.css");
+    expect(block(css, '.app[data-takeover="on"] .content')).not.toContain("padding: 0");
+    expect(css).toContain(".content:has(.onboarding-page)");
+  });
+
+  it("help: a web address wraps at separators, never mid-word (A-049)", () => {
+    const address = block(read("styles/app.css"), ".help-key-address");
+    expect(address).toContain("overflow-wrap: normal");
+    expect(address).toContain("word-break: keep-all");
+    expect(address).not.toContain("anywhere");
+    expect(address).not.toContain("break-word");
+    // The only break opportunities the markup offers are after slashes.
+    const help = read("views/HelpView.tsx");
+    expect(help).toContain("<wbr />");
+    expect(help).toContain('address.split("/")');
   });
 
   it("patterns: the LED-order keys sit in the band above the surface, not over its foot (A-015/A-106)", () => {
