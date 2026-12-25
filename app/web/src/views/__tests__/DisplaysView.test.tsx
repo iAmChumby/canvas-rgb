@@ -73,6 +73,7 @@ const fans: FansStatus = {
 function display(
   over: Partial<DisplayStatus["config"]> = {},
   shown: DisplayStatus["shown"] = { value: 2400, decimals: 0, unit: "celsius", mode: "fan_rpm", blink: false },
+  saved?: boolean,
 ): DisplayStatus {
   return {
     info: {
@@ -93,8 +94,17 @@ function display(
       ...over,
     },
     shown,
+    saved,
   };
 }
+
+/** The config a found display is listed with before anything is saved for it. */
+const DEFAULT_CONFIG: Partial<DisplayStatus["config"]> = {
+  source: { kind: "cpu_temp" },
+  unit: "celsius",
+  decimals: 1,
+  blink_above: null,
+};
 
 function page(rows: DisplayStatus[]) {
   world.state = {
@@ -165,7 +175,8 @@ describe("Stop driving (#737)", () => {
   it("calls a 404 from Stop nothing to forget, not a failure", async () => {
     const failure = new ApiFailure(404, "not_found", "no saved config for display");
     (api as unknown as Record<string, unknown>).deleteDisplay = vi.fn().mockRejectedValue(failure);
-    page([display({}, null)]);
+    // The default config a found display is listed with: nothing stored, so "if it has one".
+    page([display(DEFAULT_CONFIG, null, false)]);
     fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
     expect(screen.getByText(/if it has one/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop and forget" }));
@@ -180,6 +191,8 @@ describe("Stop driving (#737)", () => {
       .mockResolvedValue(undefined);
     (api as unknown as Record<string, unknown>).putDisplay = put;
     page([display({}, null)]);
+    // The stored config is saved already (#920 A-053): an edit is what Save is pressed for.
+    fireEvent.click(screen.getByRole("checkbox", { name: /blinks/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
     expect(screen.getByText(/Save failed:/)).toBeTruthy();
@@ -196,6 +209,7 @@ describe("Stop driving (#737)", () => {
     });
     (api as unknown as Record<string, unknown>).putDisplay = vi.fn().mockRejectedValue(failure);
     page([display({}, null)]);
+    fireEvent.click(screen.getByRole("checkbox", { name: /blinks/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Save failed:/)).toBeTruthy();
     expect(screen.queryByText(/os error/)).toBeNull();
@@ -221,6 +235,89 @@ describe("a source the list no longer offers (#920 A-072)", () => {
     await vi.waitFor(() => expect(put).toHaveBeenCalled());
     const saved = put.mock.calls[0]![1] as DisplayStatus["config"];
     expect(saved.source).toEqual({ kind: "fan_rpm", header: "gone_fan" });
+  });
+});
+
+describe("a display that is not connected (#920 A-053, A-146)", () => {
+  it("clears Unsaved for an unplugged display whose default config is saved", () => {
+    // The daemon says a config is stored (`saved: true`) even though the head is unplugged and
+    // shows nothing, and even though the stored config is exactly the default one.
+    const base = display(DEFAULT_CONFIG, null, true);
+    page([{ ...base, info: { ...base.info, digits: 0, connected: false, name: "display not found", modes: [] } }]);
+    expect(screen.getByText("Unsaved").getAttribute("data-on")).toBe("false");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("clears Unsaved for a display held by another app whose default config is saved", () => {
+    const base = display(DEFAULT_CONFIG, null, true);
+    page([{ ...base, info: { ...base.info, blocked_by: "CHIONE_DisplayControl" } }]);
+    expect(screen.getByText("Unsaved").getAttribute("data-on")).toBe("false");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("still marks a found display that was never saved as Unsaved", () => {
+    // The default config a newly found display is listed with, never written (`saved: false`).
+    page([display(DEFAULT_CONFIG, null, false)]);
+    expect(screen.getByText("Unsaved").getAttribute("data-on")).toBe("true");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("falls back to what the head shows with an older daemon that sends no saved", () => {
+    // No `saved` field: main's rule. A head showing a value has a stored config; a blank one
+    // is marked Unsaved even when its config is not the default.
+    page([display({}, null)]);
+    expect(screen.getByText("Unsaved").getAttribute("data-on")).toBe("true");
+  });
+
+  it("says Stop forgets the saved source of a stored display that shows nothing", () => {
+    page([display(DEFAULT_CONFIG, null, true)]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    expect(screen.getByText(/Its saved\s+source/)).toBeTruthy();
+  });
+
+  it("marks an edit on a saved, unplugged display as Unsaved again", () => {
+    page([display(DEFAULT_CONFIG, null, true)]);
+    fireEvent.click(screen.getByRole("checkbox", { name: /blinks/ }));
+    expect(screen.getByText("Unsaved").getAttribute("data-on")).toBe("true");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says not connected instead of 0 digits for a display whose digits are unknown", () => {
+    const base = display({}, null);
+    page([{ ...base, info: { ...base.info, digits: 0, connected: false, name: "display not found", modes: [] } }]);
+    const readout = document.querySelector(".digit-readout");
+    expect(readout?.textContent).toContain("Not connected");
+    expect(document.body.textContent).not.toContain("0 digits");
+    expect(document.body.textContent).not.toContain("does not fit");
+  });
+
+  it("shows no connected count while the displays have not been read", () => {
+    world.state = {
+      displays: null,
+      displaysError: null,
+      displaysUnsupported: false,
+      fans,
+      fansError: null,
+      pending: [],
+      statusError: null,
+    };
+    render(<DisplaysView />);
+    expect(document.body.textContent).not.toContain("0 connected");
+  });
+
+  it("shows no connected count when the displays could not be read", () => {
+    world.state = {
+      displays: null,
+      displaysError: "the read failed",
+      displaysUnsupported: false,
+      fans,
+      fansError: null,
+      pending: [],
+      statusError: null,
+    };
+    render(<DisplaysView />);
+    expect(screen.getByText("The displays could not be read")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("0 connected");
   });
 });
 

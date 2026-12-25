@@ -40,7 +40,7 @@ import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { UnreadValue } from "@/components/UnreadValue";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
-import { POLL_MS, usePoll } from "@/lib/usePoll";
+import { usePoll } from "@/lib/usePoll";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
@@ -195,8 +195,13 @@ function waitingFor(detail: PeripheralDetail): string | null {
 /** How often the page asks again while it waits. A plain GET never touches the device. */
 export const UNREAD_POLL_MS = 5000;
 
-/** How often the device list is asked again while the page is open, to catch a connection change. */
-export const LIST_POLL_MS = POLL_MS;
+/**
+ * How often the device list is asked again while this page alone is open, to catch a
+ * connection change and a DPI button press (#937): the hub bumps the device's
+ * `settings_rev` when its kept settings move, and the poll is the only thing that sees it.
+ * A plain GET never touches the device, so three seconds is cheap here.
+ */
+export const LIST_POLL_MS = 3000;
 
 /** The clock, ticking every `everyMs`, so "Read 3 min ago" moves on by itself. */
 function useNowMs(everyMs: number): number {
@@ -460,6 +465,41 @@ export function PeripheralsView() {
     loadList(true);
   }, [loadList]);
   usePoll(pollList, LIST_POLL_MS);
+
+  // The kept settings of the selected device moved on the daemon (#937): a DPI button
+  // press is the case the person cannot make happen here, and the hub's `settings_rev`
+  // on the list row is how an open page hears about it. Reload the detail (a plain GET,
+  // answered from the kept values) so the page follows the button by itself — but never
+  // over a value being edited or being saved. While guarded, the old rev is kept, so the
+  // reload happens as soon as the guard clears instead of being lost.
+  const prevRevs = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!list) return;
+    const prev = prevRevs.current;
+    const next = new Map<string, number>();
+    let reload = false;
+    for (const row of list) {
+      const rev = row.settings_rev ?? 0;
+      const moved =
+        row.id === selectedId && prev.has(row.id) && prev.get(row.id) !== rev;
+      if (moved && (Object.keys(staged).length > 0 || saving)) {
+        // Editing or saving: keep the old rev so this fires again when that ends.
+        next.set(row.id, prev.get(row.id) ?? rev);
+        continue;
+      }
+      if (moved && detail && detail.info.id === selectedId) reload = true;
+      next.set(row.id, rev);
+    }
+    prevRevs.current = next;
+    if (reload && selectedId) {
+      const id = selectedId;
+      queueMicrotask(() => {
+        void loadDetail(id);
+      });
+    }
+    // `detail` identity changes with every load; the rev comparison is the gate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, selectedId, staged, saving, loadDetail]);
 
   // The retry: the frame goes back to its placeholder while the list is asked for again, so the
   // button is gone and a second press cannot start a second load.
@@ -774,7 +814,7 @@ export function PeripheralsView() {
 
   return (
     <div className="rd-page rd-peripherals">
-      <PageTitle title="Peripherals" contextBusy={list === null && !listError} context={list === null && !listError ? <InlineSkeleton width="8ch" /> : <>{rows.length} found</>} />
+      <PageTitle title="Peripherals" contextBusy={list === null && !listError} context={list === null ? (listError ? undefined : <InlineSkeleton width="8ch" />) : <>{rows.length} found</>} />
       {list && <BarContextMirror className="fig">{rows.length} found</BarContextMirror>}
       {/* The pending changes and the way to send them sit in the strip, beside the save (R4). */}
       <PageActions>
@@ -871,12 +911,17 @@ export function PeripheralsView() {
                 <span className="peripheral-text">
                   <span className="peripheral-name">{p.name}</span>
                 </span>
-                {battery !== null && (
+                {battery !== null ? (
                   <span className="peripheral-battery fig">
                     {p.charging ? <BatteryCharging size={14} /> : <BatteryFull size={14} />}
                     {battery}%
                   </span>
-                )}
+                ) : p.charging === true ? (
+                  <span className="peripheral-battery fig">
+                    <BatteryCharging size={14} />
+                    Charging
+                  </span>
+                ) : null}
                 <StateDot tone={p.connected ? "ok" : "mute"}>
                   <span className="sr-only">{p.connected ? "connected" : "not connected"}</span>
                 </StateDot>
@@ -1258,7 +1303,11 @@ function DpiPanel({
     });
   }
   const others = section.properties.filter((p) => !p.key.startsWith("dpi-stage-"));
-  const pickedDefs = picked
+  // A picked stage the read says is no longer there has no settings to show (#920 A-148): the
+  // schema carries every stage the mouse can have, so without the count the editor would stay
+  // for a stage the chip row no longer holds. An unread count (null) hides it too.
+  const pickedInRange = picked !== null && count !== null && picked >= 1 && picked <= count;
+  const pickedDefs = pickedInRange
     ? section.properties.filter(
         (p) => p.key === `dpi-stage-${picked}` || p.key === `dpi-stage-${picked}-colour`,
       )
@@ -1302,7 +1351,7 @@ function DpiPanel({
           </button>
         ))}
       </div>
-      {picked !== null && pickedDefs.length > 0 && (
+      {pickedInRange && pickedDefs.length > 0 && (
         <div className="dpi-stage-edit">
           <PropertyControls
             fromDevice

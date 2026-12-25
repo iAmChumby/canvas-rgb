@@ -39,8 +39,11 @@ powershell -NoProfile -File tools/with-build-lock.ps1 npm --prefix app/web run b
 x theme, plus `report.json` with page errors, console errors and failed API
 requests per shot. The capture exits non-zero when any shot has a page error, an
 API 4xx/5xx, a failed request to the daemon, a page that did not load, a view that
-never showed the daemon's data (`data-live="on"`), or a console error, and when the
-daemon never answers the thumbnail prewarm. `UI_CAPTURE_API_BASE` must be a
+never showed the daemon's data (`data-live="on"`), or a console error, when the
+daemon never answers the thumbnail prewarm, when `UI_CAPTURE_VIEWS` or
+`UI_CAPTURE_VIEWPORTS` is empty or names an unknown entry, when
+`UI_CAPTURE_SCROLL_TO` or `UI_CAPTURE_CLICK` matches no element, or when fewer
+shots were saved than requested. `UI_CAPTURE_API_BASE` must be a
 loopback URL, because the token is sent there. One exception is listed instead of failed: an effect thumbnail
 that answers 503 because it went over the daemon's render budget (a debug build
 can take over 30 s on the heavier stock effects). The editor shows no picture for

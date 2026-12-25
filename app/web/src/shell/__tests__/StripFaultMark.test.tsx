@@ -180,6 +180,47 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
   });
 });
 
+describe("a dismissed note does not hide a live problem (#920 A-057)", () => {
+  it("names the device that is not connected instead of the dismissed count", () => {
+    patchSnap({
+      status: status({ faults: [fault("1111111111111111", true)], devices_connected: 12, devices_total: 13 }),
+      devices: [{ id: "a", name: "Strip", connected: false, zones: [] }, { id: "b", name: "Stick", connected: true, zones: [] }] as never,
+    });
+    openStrip();
+    expect(mark().textContent).toBe("1 device not connected");
+    expect(mark().getAttribute("data-tone")).toBe("warn");
+    expect(mark().getAttribute("data-dismissed")).toBeNull();
+    expect(mark().querySelector("[data-count]")).toBeNull();
+    // The dismissed note is still in the popover, with its way back.
+    expect(problemText()).toContain("Fan note 1111111111111111");
+    expect(screen.getByRole("button", { name: "Show again" })).toBeTruthy();
+  });
+
+  it("names a red problem in words and color over a dismissed amber note", () => {
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true)], service: "down" }) });
+    openStrip();
+    expect(mark().textContent).toBe("Fan control off");
+    expect(mark().getAttribute("data-tone")).toBe("down");
+    expect(mark().getAttribute("data-dismissed")).toBeNull();
+  });
+
+  it("takes the tone from a live red fault behind a dismissed amber one", () => {
+    const red: Fault = { kind: "open_rgb_down", key: "2222222222222222", affected: "OpenRGB is not connected", fix: "Start OpenRGB.", dismissed: false };
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true), red] }) });
+    openStrip();
+    expect(mark().textContent).toBe("2 warnings");
+    expect(mark().getAttribute("data-tone")).toBe("down");
+  });
+
+  it("keeps the count as it was when a new fault of the same kind is not dismissed", () => {
+    patchSnap({ status: status({ faults: [fault("1111111111111111", true), fault("2222222222222222")] }) });
+    openStrip();
+    expect(mark().textContent).toContain("2 warnings");
+    expect(mark().textContent).not.toContain("dismissed");
+    expect(mark().getAttribute("data-tone")).toBe("warn");
+  });
+});
+
 describe("a refused key in the strip (#798)", () => {
   it("says a refused pause under the key, with no toast, and a change of power clears it", async () => {
     vi.mocked(api.patchOutput).mockRejectedValueOnce(new Error("the daemon is busy"));

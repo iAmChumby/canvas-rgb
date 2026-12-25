@@ -65,6 +65,7 @@ function mouse(id: string, readAt: number | null): PeripheralDetail {
       serial: "",
       location: "",
       connected: true,
+      settings_rev: 0,
     },
     schema: {
       device: id,

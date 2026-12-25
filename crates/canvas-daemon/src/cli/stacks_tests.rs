@@ -659,7 +659,7 @@ fn a_run_stack_delete_copies_it_sends_the_api_force_and_forgets_it() {
             { "kind": "stack", "id": "stack:Sunset glow", "name": "Sunset glow", "rev": 3 }
         ])),
     );
-    let note = "stack:Sunset glow was deleted while a group played it, so that group is dark";
+    let note = "Sunset glow was deleted, so the groups that played it are dark";
     let api = Fake::new()
         .answers("GET", &stack_path("stack:Sunset glow"), stack_detail_named("stack:Sunset glow", 3))
         .answers(

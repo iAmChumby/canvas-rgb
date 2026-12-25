@@ -11,6 +11,11 @@
 // textarea or a contenteditable. Everything else — links, images, labels, empty space — gets no
 // menu. The webview-level context-menu switch is deliberately left on: it would also take the
 // native menu away from a text field, and a page cannot put it back.
+//
+// A file dropped on a page that takes none is refused too (#937 A-025): the browser's own answer
+// is to open the file in place of the editor. The window hands file drops to the page
+// (`with_editor_policy` in `app/src-tauri/src/editor.rs`), because the Effects page imports a
+// dropped effect; its handlers run first, and this guard leaves a drag they took alone.
 
 import { tauriHost } from "@/lib/host";
 
@@ -71,17 +76,29 @@ export function installBrowserGuard(): () => void {
     if (event.ctrlKey) event.preventDefault();
   };
 
+  const onDragOverOrDrop = (event: DragEvent) => {
+    // Only files: text dragged into a field stays the field's own business.
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    // The pointer says that this place takes no file.
+    event.dataTransfer.dropEffect = "none";
+  };
+
   document.addEventListener("contextmenu", onContextMenu);
   document.addEventListener("dragstart", onDragStart);
   window.addEventListener("keydown", onKeyDown);
   // Not passive: a passive listener cannot stop the browser's Ctrl+wheel zoom.
   window.addEventListener("wheel", onWheel, { passive: false });
+  window.addEventListener("dragover", onDragOverOrDrop);
+  window.addEventListener("drop", onDragOverOrDrop);
 
   remove = () => {
     document.removeEventListener("contextmenu", onContextMenu);
     document.removeEventListener("dragstart", onDragStart);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("wheel", onWheel);
+    window.removeEventListener("dragover", onDragOverOrDrop);
+    window.removeEventListener("drop", onDragOverOrDrop);
     remove = null;
   };
   return remove;

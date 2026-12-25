@@ -37,3 +37,13 @@ retries can wait for one busy answer.
 - Left: the installed-app checks on #97 (Back/Forward and mouse back with unsaved code, the close/reload
   warning, CSS `round()` in WebView2), the phone code layer and screen readers need the installed app
   and are out of the fakes' reach. #97 carries no `cause:` label (not applied; left to the main agent).
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): a failed "tell the tray" was treated
+  as done. Opening What's new sent `update_dismiss_updated` and marked the notes seen whether or
+  not the tray answered; a failure also blocked any retry for that visit. Fixed in
+  `app/web/src/views/UpdatesView.tsx`: only a confirmed dismiss marks the release seen, the
+  in-flight version clears on failure, and the next tray state push tries again. Test:
+  `UpdatesViewDismiss926.test.tsx` (`retries after a failed dismiss on the next tray update and
+  only then counts the notes seen`); fail-before expected 2 dismiss calls and saw 1, pass-after
+  sends 2 and keeps the notes readable after the tray clears `updated_to`. **The rule:** a failed
+  send is not a finished action; leave it retryable and mark it seen only after the answer
+  confirms it.
