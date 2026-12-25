@@ -8,6 +8,7 @@ use crate::chip::{
     Channel, PortIo, RegisterMap, BOARD_SENSORS, CMD_DONE, CMD_REQUEST, COMMAND_REG, ENGINE_STS_REG,
     STS_CHECK_DONE, STS_LOCK, STS_PHASE, TEMP_BASE_REG,
 };
+use crate::daemon::NO_USER_ENVIRONMENT;
 use crate::gpu_fans::GpuFanApi;
 use crate::process::{ChildProcess, ProcessSpawner};
 use crate::temps::TempReader;
@@ -694,6 +695,8 @@ pub struct FakeProcesses {
     console: Arc<AtomicU32>,
     /// While set, every spawn fails the way a launch does before anyone has logged on.
     no_session: Arc<AtomicBool>,
+    /// While set, every spawn fails as when Windows cannot prepare the user's environment.
+    no_environment: Arc<AtomicBool>,
     /// Sessions whose user has logged off (the console id does not change).
     dead_sessions: Arc<Mutex<Vec<u32>>>,
     /// Sessions whose liveness query fails while a launch into them still works.
@@ -816,13 +819,21 @@ impl FakeProcesses {
         self.no_session.store(none, Ordering::SeqCst);
     }
 
+    /// While `true`, spawns fail as when Windows cannot prepare the user's environment.
+    pub fn refuse_environment(&self, refused: bool) {
+        self.no_environment.store(refused, Ordering::SeqCst);
+    }
+
     fn start(&self, exe: &Path, args: &[String]) -> io::Result<Box<dyn ChildProcess>> {
         let console = self.console.load(Ordering::SeqCst);
         if self.dead_sessions.lock().unwrap_or_else(|p| p.into_inner()).contains(&console) {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on in the console session (fake)"));
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "nobody is logged on in that session (fake)"));
         }
         if self.no_session.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "no user session yet (fake)"));
+        }
+        if self.no_environment.load(Ordering::SeqCst) {
+            return Err(io::Error::new(NO_USER_ENVIRONMENT, "no environment block (fake)"));
         }
         let pending = self.fail_spawns.load(Ordering::SeqCst);
         if pending > 0 {
