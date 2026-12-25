@@ -63,6 +63,21 @@ describe("layout contracts (#933)", () => {
     expect(help).toContain('address.split("/")');
   });
 
+  it("patterns: the LED-order keys sit in the band above the surface, not over its foot (A-015/A-106)", () => {
+    // The stepper bar is lifted out of the surface's foot (`bottom: 0` in LedOrderControl's own
+    // CSS) into the stage's top band, so no key lies over a dot and the dots keep the full height.
+    const stepper = block(read("views/patterns/patterns.module.css"), ".ledOrderOverlay .orderStepper");
+    expect(stepper).toContain("bottom: auto");
+    expect(stepper).toContain("top: calc(var(--s2) - 44px)");
+    const stage = block(read("views/patterns/patterns.module.css"), ".stage");
+    expect(stage).toContain("padding: 44px");
+    // A ring's LED 1 (top centre) and its arrow take the band's rightward run, so its keys sit at
+    // the band's left end, clear of the thumb and arrow.
+    const left = block(read("views/patterns/patterns.module.css"), ".ledOrderOverlay .orderStepperLeft");
+    expect(left).toContain("left: 0");
+    expect(left).toContain("right: auto");
+  });
+
   it("scenes: the where line truncates before the device name does (A-216)", () => {
     const where = block(read("views/scenes/scenes.module.css"), ".addWhere");
     expect(where).toContain("min-width: 0");

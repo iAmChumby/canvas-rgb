@@ -91,11 +91,28 @@ describe("the LED 1 marker after the #715 redesign", () => {
     const thumb = screen.getByTestId("first-led-thumb");
     const notch = screen.getByTestId("first-led-notch");
     const between = Math.hypot(Number(thumb.getAttribute("cx")) - led.x, Number(thumb.getAttribute("cy")) - led.y);
-    // The thumb and its hit circle both clear the LED they name, and sit on each other.
-    expect(between).toBeGreaterThan(Number(thumb.getAttribute("r")));
-    expect(between).toBeGreaterThan(Number(notch.getAttribute("r")));
+    // Neither the thumb nor its hit circle covers the LED it names (#933): each clears the dot's
+    // own radius as well as its own, and thumb and handle sit on each other.
+    expect(between).toBeGreaterThan(Number(thumb.getAttribute("r")) + led.r);
+    expect(between).toBeGreaterThan(Number(notch.getAttribute("r")) + led.r);
     expect(notch.getAttribute("cx")).toBe(thumb.getAttribute("cx"));
     expect(notch.getAttribute("cy")).toBe(thumb.getAttribute("cy"));
+  });
+
+  it("puts the line thumb fully clear of its LED, above the run", () => {
+    // The pattern editor's line geometry (grid/strip): LED 0's thumb above it, far enough that
+    // neither the thumb nor its hit circle covers the dot (#933 redo).
+    const dots = Array.from({ length: 12 }, (_, j) => ({ index: j, x: 6 + j * 6, y: 18, r: 5 }));
+    render(
+      <LedOrderControl ledCount={12} firstLed={0} reversed={false} ring={false} label="Strip" width={76} height={36} dots={dots} onFirstLed={vi.fn()} />,
+    );
+    const led = dots[0]!;
+    const thumb = screen.getByTestId("first-led-thumb");
+    const notch = screen.getByTestId("first-led-notch");
+    const between = Math.hypot(Number(thumb.getAttribute("cx")) - led.x, Number(thumb.getAttribute("cy")) - led.y);
+    expect(Number(thumb.getAttribute("cy"))).toBeLessThan(led.y);
+    expect(between).toBeGreaterThan(Number(thumb.getAttribute("r")) + led.r);
+    expect(between).toBeGreaterThan(Number(notch.getAttribute("r")) + led.r);
   });
 
   it("has a visible thumb ring on the marker", () => {

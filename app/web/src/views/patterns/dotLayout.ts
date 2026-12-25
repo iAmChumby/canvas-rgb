@@ -51,11 +51,9 @@ const GAP = 2;
  *
  * A box with no room in it (a surface that has not been measured yet) has no dots.
  */
-export function layoutDots(builtOn: BuiltOn, width: number, height: number, bottomInset = 0): Dot[] {
+export function layoutDots(builtOn: BuiltOn, width: number, height: number): Dot[] {
   const w = Math.max(0, width);
-  // A strip at the foot of the box stays empty (the pattern editor's LED-order keys lie there):
-  // the dots fill what is left, so no dot sits under a key that would steal its press.
-  const h = Math.max(0, Math.min(height, height - Math.max(0, bottomInset)));
+  const h = Math.max(0, height);
   if (w <= 0 || h <= 0) return [];
   const n = Math.max(1, Math.floor(builtOn.led_count));
   switch (builtOn.arrangement) {
