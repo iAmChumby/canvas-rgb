@@ -39,8 +39,12 @@ async fn configured_floor(app: &Arc<App>) -> u8 {
 
 /// `GET /api/v1/fans`.
 ///
-/// 503 `service_unavailable` when the service is down.
+/// 503 `service_unavailable` when the service is down (even when a status is kept for writes) or
+/// when none has been read yet.
 pub async fn get_fans(State(app): State<Arc<App>>) -> ApiResult<Json<FansStatus>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()
@@ -214,7 +218,12 @@ pub async fn put_gpu_without_board(
 }
 
 /// `GET /api/v1/fans/profile`.
+///
+/// 503 `service_unavailable` when the service is down or no status has been read yet.
 pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfileName>> {
+    if app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        return Err(ApiFailure::service_unavailable("the fan service is not reachable"));
+    }
     let status = app
         .fans
         .read()

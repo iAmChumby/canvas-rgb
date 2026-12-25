@@ -80,7 +80,7 @@ fn render_status(status: &serde_json::Value) -> String {
     let service = status.get("service").and_then(|v| v.as_str()).unwrap_or("?");
     let _ = writeln!(out, "  service      {service}");
     if let Some(down) = status.get("service_down_ms").and_then(|v| v.as_u64()) {
-        let _ = writeln!(out, "               down for {down} ms");
+        let _ = writeln!(out, "               not answered for {down} ms");
     }
     // The active scene: its name, and its id beside it.
     let scene = status.get("active_scene");
@@ -216,5 +216,27 @@ mod tests {
         let text = render_status(&status);
 
         assert!(text.contains("  effects      none\n"), "{text}");
+    }
+
+    /// The service line says how long the fan service has not answered, from the down clock.
+    #[test]
+    fn the_status_table_shows_how_long_the_service_has_not_answered() {
+        let down = serde_json::json!({
+            "version": "0.24.0",
+            "service": "down",
+            "service_down_ms": 3000,
+            "conflicts": [],
+        });
+        let text = render_status(&down);
+        assert!(text.contains("  service      down\n"), "{text}");
+        assert!(text.contains("               not answered for 3000 ms\n"), "{text}");
+
+        let up = serde_json::json!({
+            "version": "0.24.0",
+            "service": "connected",
+            "service_down_ms": null,
+            "conflicts": [],
+        });
+        assert!(!render_status(&up).contains("not answered"), "{up}");
     }
 }

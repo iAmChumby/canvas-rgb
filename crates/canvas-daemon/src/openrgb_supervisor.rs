@@ -586,6 +586,9 @@ enum Verdict {
 /// A list that drops devices, and since when it has stayed the same.
 struct Seen {
     key: Vec<(String, bool, Vec<u32>)>,
+    /// The quiet time this same dropped list has spent on live connections.
+    live: Duration,
+    /// When the current live stretch began being counted.
     since: tokio::time::Instant,
     signals: u64,
 }
@@ -607,14 +610,27 @@ struct Shrinks {
 
 impl Shrinks {
     /// A new connection counts its own 101 and detection 102 from zero. A shrink already being
-    /// timed keeps its start across the reconnect while the list is unchanged and this connection
-    /// has heard no signal yet; a signal heard on the new connection restarts the quiet wait when
-    /// the list is judged.
-    fn reconnected(&mut self, list: ListView) {
+    /// timed keeps the quiet time it spent on earlier live connections while the list is
+    /// unchanged and this connection has heard no signal yet; the time without a connection is
+    /// never counted. A signal heard on the new connection restarts the quiet wait when the list
+    /// is judged.
+    fn reconnected(&mut self, list: ListView, now: tokio::time::Instant) {
         match self.seen.as_mut() {
-            Some(seen) if list.signals == 0 => seen.signals = 0,
+            Some(seen) if list.signals == 0 => {
+                seen.signals = 0;
+                seen.since = now;
+            }
             Some(_) => self.seen = None,
             None => {}
+        }
+    }
+
+    /// The link is gone: count the live stretch up to `now`, and count no quiet time until the
+    /// next connection is made.
+    fn disconnected(&mut self, now: tokio::time::Instant) {
+        if let Some(seen) = self.seen.as_mut() {
+            seen.live += now.duration_since(seen.since);
+            seen.since = now;
         }
     }
 
@@ -637,14 +653,23 @@ impl Shrinks {
             return Verdict::Keep;
         }
         let key = device_key(read);
-        match &self.seen {
+        match self.seen.as_mut() {
             Some(seen) if seen.key == key && seen.signals == list.signals => {
-                if now.duration_since(seen.since) >= UNPLUG_QUIET {
+                seen.live += now.duration_since(seen.since);
+                seen.since = now;
+                if seen.live >= UNPLUG_QUIET {
                     self.seen = None;
                     return Verdict::Apply;
                 }
             }
-            _ => self.seen = Some(Seen { key, since: now, signals: list.signals }),
+            _ => {
+                self.seen = Some(Seen {
+                    key,
+                    live: Duration::ZERO,
+                    since: now,
+                    signals: list.signals,
+                });
+            }
         }
         Verdict::Keep
     }
@@ -1021,9 +1046,10 @@ pub async fn supervise_with_lane<D, L>(
                 // a part of the detection's (`Shrinks`): a list that adds devices applies, one that drops a held
                 // device waits for a 103, the owner's rescan or the quiet period. With no list held, the read is
                 // what there is. A quiet wait already running carries over a reconnect that has heard no signal.
+                let now = tokio::time::Instant::now();
                 let view = list_view(lane.as_ref());
-                shrinks.reconnected(view);
-                let devices = match shrinks.judge(&held, &devices, view, false, tokio::time::Instant::now()) {
+                shrinks.reconnected(view, now);
+                let devices = match shrinks.judge(&held, &devices, view, false, now) {
                     Verdict::Keep => {
                         tracing::info!(
                             read = devices.len(),
@@ -1145,6 +1171,7 @@ pub async fn supervise_with_lane<D, L>(
                     };
                     if !connected {
                         tracing::info!("OpenRGB went away; reconnecting");
+                        shrinks.disconnected(tokio::time::Instant::now());
                         on_link(LinkState::Connecting).await;
                         break;
                     }
@@ -1277,6 +1304,40 @@ mod tests {
         assert_eq!(seen[1], Duration::from_millis(500));
         assert_eq!(*seen.last().unwrap(), BACKOFF_MAX);
         assert_eq!(backoff.reset().current(), Duration::from_millis(250));
+    }
+
+    /// A gap with no connection is not quiet time: after OpenRGB is gone for 40 s, the same
+    /// partial list still waits its 30 s on the live connection.
+    #[test]
+    fn a_gap_without_a_connection_does_not_count_toward_the_unplug_quiet_period() {
+        let held = [device("one"), device("two"), device("three")];
+        let partial = [device("one"), device("two")];
+        let view = ListView { final_list: false, signals: 0 };
+        let t0 = tokio::time::Instant::now();
+        let mut shrinks = Shrinks::default();
+        shrinks.reconnected(view, t0);
+        assert_eq!(shrinks.judge(&held, &partial, view, false, t0), Verdict::Keep);
+        shrinks.disconnected(t0);
+
+        let back = t0 + Duration::from_secs(40);
+        shrinks.reconnected(view, back);
+        assert_eq!(
+            shrinks.judge(&held, &partial, view, false, back),
+            Verdict::Keep,
+            "the 40 s without a connection counted toward the quiet period"
+        );
+        let almost = back + UNPLUG_QUIET - Duration::from_millis(1);
+        assert_eq!(
+            shrinks.judge(&held, &partial, view, false, almost),
+            Verdict::Keep,
+            "the devices left before 30 s on the live connection"
+        );
+        let quiet = back + UNPLUG_QUIET;
+        assert_eq!(
+            shrinks.judge(&held, &partial, view, false, quiet),
+            Verdict::Apply,
+            "the devices stayed past 30 s on the live connection"
+        );
     }
 
     #[test]

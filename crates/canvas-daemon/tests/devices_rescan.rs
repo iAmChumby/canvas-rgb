@@ -882,6 +882,11 @@ async fn until_devices(rig: &Rig, count: usize) {
     }
 }
 
+/// Lets paused-clock I/O and supervisor ticks finish before the next check.
+async fn settle(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
 /// #290 review 3 (B2): a detection can run for a minute. The old 45 s and 30 s distrust guesses ran
 /// out and the 5 s refresh applied the empty list. No list OpenRGB has while it is changing is
 /// applied at any point, however long it takes, and the final list is applied once it has settled.
@@ -1171,6 +1176,73 @@ async fn an_unplugged_device_is_removed_after_the_quiet_period_while_the_connect
     assert!(
         samples[..samples.len() - 1].iter().all(|&count| count == (3, 3)),
         "a part list or partial state appeared: {samples:?}"
+    );
+    assert_eq!(sink_ids(&rig), ["openrgb:one", "openrgb:two"]);
+}
+
+/// A long outage must not use up the unplug quiet wait: after OpenRGB is gone for 40 s and
+/// returns with a partial list, the missing devices stay until the quiet period runs on the
+/// new, live connection.
+#[tokio::test(start_paused = true)]
+async fn a_gap_without_openrgb_does_not_count_toward_the_unplug_quiet_period() {
+    let server = FakeOpenRgbServer::start(vec![stick("one"), stick("two"), stick("three")])
+        .await
+        .expect("fake server");
+    let port = server.port();
+    let rig = rig_timed("gone-unplug", port, RESCAN_BUDGET, RescanTiming::default()).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    wait_for_sink(&rig, "openrgb:three").await;
+
+    let reads = server.list_reads_probe();
+    let before = reads();
+    server.unplug_device(2);
+    server.list_changed();
+    until("the daemon read the partial list on the live connection", || reads() > before).await;
+    settle(100).await;
+    assert_eq!(rig.app.devices.read().await.len(), 3, "the first partial list was not kept");
+
+    drop(server);
+    rig.app.adapter.lock().await.disconnect().await.expect("the fake link disconnects");
+    settle(40_000).await;
+    assert_ne!(
+        *rig.app.openrgb.read().await,
+        LinkState::Connected,
+        "the link stayed connected while OpenRGB was gone"
+    );
+    assert_eq!(rig.app.devices.read().await.len(), 3, "the held devices went while OpenRGB was gone");
+
+    let _server = server_on_port(port, vec![stick("one"), stick("two")]).await;
+    // Let the supervisor's reconnect backoff reach the next attempt, then wait for its I/O.
+    settle(6_000).await;
+    wait_for_link(&rig, LinkState::Connected).await;
+    assert_eq!(
+        rig.app.devices.read().await.len(),
+        3,
+        "the first partial list after the 40 s outage was applied at once"
+    );
+
+    let mut samples = Vec::new();
+    for second in 1..=40 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let count = rig.app.devices.read().await.len();
+        samples.push((second, count));
+        if count == 2 {
+            break;
+        }
+    }
+    let removed_at = samples.iter().find(|&&(_, count)| count == 2).map(|&(second, _)| second);
+    assert!(
+        removed_at.is_some(),
+        "the unplugged device never left after OpenRGB returned: {samples:?}"
+    );
+    let removed_at = removed_at.expect("checked");
+    assert!(
+        removed_at >= 29,
+        "the 40 s without a connection counted toward the quiet period; removed after {removed_at} s: {samples:?}"
+    );
+    assert!(
+        samples.iter().take_while(|&&(_, count)| count == 3).count() >= 29,
+        "the missing device left before 30 s on the live connection: {samples:?}"
     );
     assert_eq!(sink_ids(&rig), ["openrgb:one", "openrgb:two"]);
 }
