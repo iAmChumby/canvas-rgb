@@ -277,6 +277,26 @@ async fn a_rescan_with_openrgb_down_says_so_and_keeps_the_held_list() {
 
     let (status, body) = get(&rig, "/api/v1/devices?rescan=1").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).expect("JSON error body");
+    let message = answer["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.contains("os error") && !message.contains("io:") && !message.contains("10061"),
+        "rescan message leaked a raw error: {message}"
+    );
+    assert!(
+        message.to_ascii_lowercase().contains("openrgb")
+            && message.to_ascii_lowercase().contains("not running"),
+        "rescan message should say OpenRGB is not running: {message}"
+    );
+    assert_eq!(
+        answer.get("hint").and_then(|v| v.as_str()),
+        Some("Start OpenRGB, then try again."),
+        "rescan hint should tell the person to start OpenRGB: {answer}"
+    );
+    assert!(
+        answer.get("details").and_then(|v| v.as_str()).is_some_and(|d| !d.is_empty()),
+        "raw error should remain in details: {answer}"
+    );
     assert_eq!(ids(&rig, "/api/v1/devices").await, ["openrgb:one"], "the held list is untouched");
     assert_ne!(*rig.app.openrgb.read().await, LinkState::Connected);
 }

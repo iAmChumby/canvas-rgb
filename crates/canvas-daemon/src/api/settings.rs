@@ -422,8 +422,11 @@ pub async fn config_import(
     // The body is read as bytes, so an oversized backup is answered with the API's own error
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
-    let bundle: ExportBundle = serde_json::from_slice(&bytes)
-        .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
+    let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
+        ApiFailure::validation("This file is not a canvas-rgb backup.")
+            .with_hint("Choose a backup file exported from canvas-rgb, then try again.")
+            .logged(e)
+    })?;
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

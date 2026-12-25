@@ -539,3 +539,79 @@ async fn a_binary_4xx_body_is_byte_identical() {
         vec![0xff, 0xfe, 0x00, b'a', 0x80, 0x00]
     );
 }
+
+#[tokio::test]
+async fn wrong_config_import_file_says_it_is_not_a_backup() {
+    let (router, _app, _home) = build();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(routes::CONFIG_IMPORT)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"not":"a backup"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+    assert_eq!(parsed["error"], "validation");
+    assert_eq!(parsed["message"], "This file is not a canvas-rgb backup.");
+    assert!(
+        parsed["details"].as_str().is_some_and(|d| d.contains("schema_version")),
+        "raw serde detail stays in details: {parsed}"
+    );
+}
+
+#[tokio::test]
+async fn conflict_and_service_unavailable_have_no_wrong_generic_hint() {
+    let (router, app, _home) = build();
+
+    // 1. Conflict: deleting the last scene has no "close the other editor" step.
+    let scenes = app.store.read().await.scenes.scenes.clone();
+    assert_eq!(scenes.len(), 1);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("{}/{}", routes::SCENES, scenes[0].id))
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+    assert_eq!(parsed["error"], "conflict");
+    assert!(parsed.get("hint").is_none(), "conflict must not carry a generic hint: {parsed}");
+
+    // 2. Service unavailable: a third preview at once has no "fan service is not answering" step.
+    let _p1 = app.preview_slots.clone().try_acquire_owned().unwrap();
+    let _p2 = app.preview_slots.clone().try_acquire_owned().unwrap();
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(routes::EFFECT_PREVIEW)
+                .header("host", "127.0.0.1:9430")
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"html":"<canvas></canvas>","props":{}}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let parsed: serde_json::Value = serde_json::from_slice(&raw_bytes(response).await).unwrap();
+    assert_eq!(parsed["error"], "service_unavailable");
+    assert!(
+        parsed.get("hint").is_none(),
+        "service_unavailable must not carry a fan-service hint: {parsed}"
+    );
+}

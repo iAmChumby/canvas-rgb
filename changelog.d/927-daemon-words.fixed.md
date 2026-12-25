@@ -1,0 +1,5 @@
+- A failed device rescan when OpenRGB is stopped now says OpenRGB is not running instead of showing a Windows error code. (#927)
+- Conflict and unavailable errors no longer add an unrelated next step (such as telling you to close another editor or check the fan service). (#927)
+- Importing a JSON file that is not a canvas-rgb backup now says "This file is not a canvas-rgb backup." instead of showing a parse error. (#927)
+- Refusing an effect or stack name with non-English letters or symbols now says only English letters (A-Z, a-z) are allowed and names the characters that caused it. (#927)
+- Setting a white-balance gain or numeric property in the command line to `NaN`, `inf`, `-inf`, or an out-of-range gain is now refused before sending with a plain message. (#927)
