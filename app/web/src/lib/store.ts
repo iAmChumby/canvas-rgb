@@ -35,6 +35,11 @@ export const SLOW_POLL_MS = 4000;
 /** When the daemon last refused to answer, 0 when it is answering. */
 let lastStatusFailureAt = 0;
 
+/** When the last fans read landed, 0 before the first. The RPM history is one slot per poll
+ * (#279), so a long absence (a hidden window, the daemon away) is drawn as the empty slots it
+ * spans instead of joining old readings to new ones as if a minute apart (A-266). */
+let lastFansAt = 0;
+
 /** Failed status reads in a row. One blip keeps the last status on screen; a second one drops it. */
 let statusFailures = 0;
 
@@ -332,13 +337,20 @@ export async function refreshFans(n?: number): Promise<void> {
     const fans = await api.fans();
     if (!isNewest("fans", req)) return;
     markAnswered("fans", req);
+    const now = Date.now();
+    // Empty slots for the polls that never landed. One slow poll (about two beats) adds none;
+    // past that, each missed beat is a slot, capped at the history's length.
+    const missed =
+      lastFansAt > 0 ? Math.max(0, Math.floor((now - lastFansAt) / FAST_POLL_MS) - 2) : 0;
+    lastFansAt = now;
     const rpm = { ...snap.rpm };
     for (const h of fans.headers) {
       const prev = rpm[h.id] ?? [];
       // Issue #279: a header with no reading adds an empty slot, never a made-up 0 (that would
       // draw a fan that stopped). The slot keeps the history true to time: one slot per poll,
       // and the sparkline breaks its line there instead of bridging the gap.
-      rpm[h.id] = [...prev.slice(-(RPM_HISTORY - 1)), h.rpm];
+      const gap = prev.length > 0 ? Array(Math.min(missed, RPM_HISTORY - 1)).fill(null) : [];
+      rpm[h.id] = [...prev, ...gap, h.rpm].slice(-RPM_HISTORY);
     }
     patchSnap({ fans, fansError: null, rpm });
   } catch (e) {

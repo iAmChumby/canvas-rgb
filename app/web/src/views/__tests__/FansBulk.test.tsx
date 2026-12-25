@@ -112,6 +112,19 @@ describe("ticking several headers", () => {
     expect((await header("sys_fan2")).mode).toEqual({ mode: "bios" });
   });
 
+  it("drops the bulk summary and its Details when the selection empties (A-288)", async () => {
+    await page();
+    await screen.findByRole("checkbox", { name: "Select CPU fan" });
+    fireEvent.click(tick("CPU fan"));
+    await setFixed("40");
+    await waitFor(() => expect(screen.getByText(/1 set to Fixed 40%/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(await screen.findByRole("dialog", { name: "What each header did" })).toBeTruthy();
+    fireEvent.click(tick("CPU fan"));
+    await waitFor(() => expect(screen.queryByText(/1 set to Fixed 40%/)).toBeNull());
+    expect(screen.queryByRole("dialog", { name: "What each header did" })).toBeNull();
+  });
+
   it("raises a duty under a header's own floor to that floor and says so", async () => {
     await page();
     await screen.findByRole("checkbox", { name: "Select CPU fan" });

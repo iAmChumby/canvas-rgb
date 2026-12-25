@@ -417,7 +417,7 @@ export function FansView() {
                   variant={selectMode ? "primary" : "default"}
                   icon={<ListChecks size={14} />}
                   aria-pressed={selectMode}
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || headers.length === 0}
                   className="fan-select-key"
                   onClick={() => {
                     if (selectMode) clearTicks();
@@ -430,7 +430,7 @@ export function FansView() {
             }
           >
           <GraphicsWithoutBoard fans={fans} />
-          {(!narrow || selectMode) && (
+          {headers.length > 0 && (!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
               checked={checked}
@@ -440,7 +440,9 @@ export function FansView() {
               write={writeFanMode}
             />
           )}
-          {narrow ? (
+          {headers.length === 0 ? (
+            <p className="mute">No fan headers are reported, so there is nothing to set here.</p>
+          ) : narrow ? (
             <div className="fan-cards">
               {headers.map((h) => (
                 <FanCard
@@ -1036,9 +1038,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
       </Popover>
     </PageActions>
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
-        save clears it; the popover's copy keeps the refusal's own words. */}
+        save clears it. The card carries the caught error (`err`), so the reason is visible here
+        and not only in the popover's copy (#927, A-147). */}
     {saveErr && (
-      <ErrorState compact message={saveErr} />
+      <ErrorState className="fan-save-error" message={saveErr} error={err ?? undefined} />
     )}
     </>
   );
@@ -1490,7 +1493,9 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     isStopped(header) && chosen !== "bios"
       ? chosen === "fixed"
         ? `Fixed asks for ${Math.round(percent)}%; this header is at ${header.pwm_percent ?? 0}%.`
-        : `The curve asks for ${Math.round(currentDuty ?? base)}%; this header is at ${header.pwm_percent ?? 0}%.`
+        : currentDuty === null
+          ? `The curve has no temperature reading; this header is at ${header.pwm_percent ?? 0}%.`
+          : `The curve asks for ${Math.round(currentDuty)}%; this header is at ${header.pwm_percent ?? 0}%.`
       : null;
   const quiet =
     stoppedAsk ??

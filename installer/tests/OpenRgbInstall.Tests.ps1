@@ -1402,6 +1402,32 @@ function Set-Service { param($Name, $StartupType) Write-Host "CALL Set-Service $
         Assert-True ($iss -match 'Utf8Decode') 'the log is decoded as UTF-8, not as the system code page'
         Assert-True ($iss -match 'Result\[1\] = #65279') 'a BOM, if one is there, is dropped'
     }
+    # A-023: the zip path crosses from fetch-openrgb.ps1 to the Inno installer as UTF-8 without a
+    # BOM. Folder names here are built from code points so this file stays pure ASCII.
+    Test-Case 'the zip path file survives accented and Japanese folder names (A-023)' {
+        $box = Join-Path $dir 'fetch-box'
+        New-Item -ItemType Directory -Path $box -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\fetch-openrgb.ps1') -Destination $box
+        [System.IO.File]::WriteAllText((Join-Path $box 'lib.ps1'), @'
+function Get-CanvasConst { return @{} }
+function Test-OpenRgbLock { param([string]$Path) return @{ Ok = $true; Message = ''; Url = ''; File = 'openrgb.zip'; Sha256 = '' } }
+function Get-VerifiedOpenRgbZip { param($Lock, [string]$OutDir) return (Join-Path $OutDir 'openrgb.zip') }
+function Get-FileSha256Hex { param([string]$Path) return 'fake' }
+'@)
+        foreach ($n in @('plain', ('Jos' + [char]0x00E9), ([string][char]0x65E5 + [char]0x672C + [char]0x8A9E))) {
+            $sub = Join-Path $dir $n
+            New-Item -ItemType Directory -Path $sub -Force | Out-Null
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $box 'fetch-openrgb.ps1') -OutDir $sub 2>&1 | Out-String
+            Assert-True ($LASTEXITCODE -eq 0) "fetch-openrgb.ps1 ran: $out"
+            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $sub 'zip-path.txt'))
+            Assert-Equal ([System.Text.Encoding]::UTF8.GetString($bytes)) (Join-Path $sub 'openrgb.zip') "the path under $n, with no BOM before it"
+        }
+    }
+    Test-Case 'the Inno installer reads the zip path back as UTF-8 (A-023)' {
+        $iss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\inno\canvas-rgb.iss'))
+        Assert-True ($iss -match 'Utf8Decode\(FOpenRgbZip\)') 'the zip path is decoded as UTF-8'
+        Assert-True ($iss -notmatch 'String\(FOpenRgbZip\)') 'reading it as the system code page corrupts non-ASCII names'
+    }
 } finally {
     # Only the fake OpenRGBs of this test, never one of the owner's own.
     foreach ($f in $script:fakes) { try { if (-not $f.HasExited) { $f.Kill() } } catch { } }
