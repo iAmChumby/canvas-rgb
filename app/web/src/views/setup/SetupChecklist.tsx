@@ -13,7 +13,7 @@ import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { doneCount, setupFinished, setupRows, type SetupRow } from "@/lib/setup";
-import { getSnap, refreshStatus, useSnap } from "@/lib/store";
+import { getSnap, patchSnap, refreshStatus, useSnap } from "@/lib/store";
 import { closeSetup, putOffAllSetup, welcomeBack } from "@/views/editor/flow";
 import s from "@/views/setup/setup.module.css";
 
@@ -142,9 +142,13 @@ export function SetupChecklist({
     setFinishError(null);
     try {
       await api.completeOnboarding();
-      await refreshStatus();
+      // The save landed: the checklist stays closed even if the status re-read fails or waits
+      // (#926). The local status agrees until the next answer replaces it.
+      const current = getSnap().status;
+      if (current) patchSnap({ status: { ...current, onboarding_complete: true } });
       closeSetup();
       onLeave?.();
+      void refreshStatus();
     } catch (e) {
       finishPlace("Setup was not finished:", e, () => setFinishError(caught(e)));
     } finally {

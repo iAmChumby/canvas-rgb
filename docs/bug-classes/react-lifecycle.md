@@ -60,6 +60,35 @@ second on the status poll, so the effect tears down and starts again before it c
   (`app/web/src/components/Slider.tsx`, `components/__tests__/SliderGesture.test.tsx`). Rule: a
   gesture that brackets history is owned by the control that sees every input of it, not by flags the
   callers flip.
+- [#917](https://github.com/iAmChumby/canvas-rgb/issues/917) round 2: the effect editor's draft
+  answers were applied in arrival order, so with one window open a slow PUT could answer a Stop
+  or a preset pressed after it and the window said another window had the lights. Fix: every PUT
+  and Stop takes the next request number and an older answer is ignored outright; every Try
+  starts a new session (epoch) and only beats and presets reuse it; a preset's answer schedules
+  the next beat. Adoption on open took any HTML draft on the lights: now only this tab's own,
+  told by the epoch kept in session storage for that effect when its PUT was applied.
+  Regression tests: `views/__tests__/EffectDraftAdopt917.test.tsx` (Stop during a slow start,
+  preset while a beat builds, Try after losing the lights, this tab's draft after a reload, a
+  different effect's draft and another window's draft left alone). Rule: an async answer is
+  applied only when it is still the newest request its owner sent.
+- [#917](https://github.com/iAmChumby/canvas-rgb/issues/917) round 2, the scene rename: a rename
+  waiting behind a saving group edit was written through `edit`, which writes to whichever scene
+  is active when it runs, so switching the active scene while it waited put the name on the
+  wrong scene. Fix: the rename re-checks its scene is still active just before the queued write
+  and otherwise goes to its own scene's route by id. Regression test: `scenes/__tests__/useScene.test.ts`
+  "a rename waiting while the active scene changes is written to the scene it was made for".
+  Rule: an async continuation writes to the target it captured, never to a "current" target it
+  re-reads after an await.
+- [#917](https://github.com/iAmChumby/canvas-rgb/issues/917) round 2, the pattern editor's light
+  records: the next open after a close decided a light's whole record at once instead of field
+  by field, so one field changed elsewhere lost the put-back of the fields still ours and
+  dropped the record; and the record held the last written value only after the PATCH answered,
+  so a close in between reported our own change as another window's. Fix: the open uses the same
+  per-field plan as the restore, and the intended value is persisted before the PATCH is sent
+  and taken back when the PATCH is refused. Regression tests:
+  `patterns/__tests__/PatternOrderRestore.test.tsx` (mixed record decided per field; intended
+  value in the record before the PATCH answers). Rule: a record of a write is updated to what
+  the write intends before the write is sent, and a refusal puts it back.
 - [#886](https://github.com/iAmChumby/canvas-rgb/issues/886), and #800 before it on the status strip:
   a surface's own window or document listener (a press outside, Escape, an Alt key) was added in
   `useEffect`. React runs that after the surface is painted unless a press or a key drew it, so a

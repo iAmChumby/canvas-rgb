@@ -25,7 +25,7 @@ export function StaleNotice({
   error: string | null;
   everyMs: number;
   /** The store's name for the read, so the line shows its Try again running. */
-  area: "devices" | "displays" | "effects" | "fans" | "settings";
+  area: "devices" | "displays" | "effects" | "fans" | "lights" | "settings";
   className?: string;
   onRetry: () => void;
   /** The line carries its own Try again, beside Details. */

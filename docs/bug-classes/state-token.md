@@ -15,6 +15,19 @@ that is already dead or is refused, and nothing can clear it until a restart.
   failure is known. Tests: `a_failed_draft_build_answers_its_error_on_every_beat`,
   `a_builder_that_panics_leaves_the_draft_route_free`,
   `a_builder_that_panics_leaves_the_preview_route_free` (`crates/canvas-daemon/tests/stacks.rs`).
+- [#917](https://github.com/iAmChumby/canvas-rgb/issues/917) round 2: the draft routes took
+  ownership of the lights route (`EpochBook::offer` in `crates/canvas-daemon/src/draft.rs`)
+  before the build, the busy check and the HTML limit, and gave it back nowhere: a refused PUT
+  (broken source, busy, limit, safe start) left its epoch owning the route, so the running
+  draft's owner got `applied: false` on its next beat and an epoch-less PUT was locked out.
+  Fix: `EpochBook::take` hands the PUT the route as a guard (`Taken`). `keep` makes it the page's
+  once the draft is accepted; dropped without that, on any way out, the owner, ceiling and live
+  sequence are as they were before the offer. Regression tests:
+  `a_refused_put_leaves_the_running_draft_and_its_owner_alone` and
+  `a_refused_put_with_nothing_running_leaves_no_owner_behind`
+  (`crates/canvas-daemon/tests/effects_editor.rs`), plus the `undoing_an_offer_*` unit tests in
+  `crates/canvas-daemon/src/epoch.rs`. Rule: a PUT takes ownership of the route only when its
+  draft is accepted; a refused PUT rewinds the offer it made.
 - **Class fix:** done for this PR's routes, with the drop guard as the pattern the sibling guards
   already use (`peripherals::ReadingGuard`, `thumbnail::GiveUpAtGuard`). Sibling search, same PR:
   `api/preview.rs` `run` gave the subscriber count and the engine's preview sink back only at the end
