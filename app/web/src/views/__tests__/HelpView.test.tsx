@@ -114,6 +114,17 @@ describe("the Help & About page", () => {
     expect(writeText.mock.calls[1]?.[0]).toBe(receipt.textContent);
   });
 
+  it("returns to Copy when a later copy is refused (sibling of A-270)", async () => {
+    writeText.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("clipboard refused"));
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await screen.findByRole("button", { name: "Copied" });
+    fireEvent.click(screen.getByRole("button", { name: "Copied" }));
+    await screen.findByRole("button", { name: "Copy" });
+    expect(screen.getByText(/The report could not be copied/)).toBeTruthy();
+  });
+
   it("says unknown or gives a reason for every value the daemon did not send", async () => {
     api.about.mockResolvedValueOnce({
       version: "0.20.0",
@@ -148,6 +159,7 @@ describe("the Help & About page", () => {
     for (const [i, key] of keys.entries()) {
       const address = key.querySelector(".help-key-address");
       expect(address?.textContent).toBe(rows[i]!.address);
+      expect(address?.querySelectorAll("wbr")).toHaveLength(rows[i]!.address.split("/").length - 1);
       expect(address?.getAttribute("data-tip")).toBe(rows[i]!.tip);
       expect(key.querySelector(".help-key-hint")).toBeNull();
     }
@@ -162,7 +174,9 @@ describe("the Help & About page", () => {
     expect(keyRule).not.toMatch(/border-radius:\s*0/);
     const addressRule = css.match(/\.help-key-address\s*\{[^}]*\}/)?.[0] ?? "";
     expect(addressRule).toMatch(/white-space:\s*normal/);
-    expect(addressRule).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(addressRule).toMatch(/word-break:\s*keep-all/);
+    expect(addressRule).toMatch(/overflow-wrap:\s*normal/);
+    expect(addressRule).not.toMatch(/overflow-wrap:\s*anywhere/);
     expect(addressRule).not.toMatch(/text-overflow:\s*ellipsis/);
   });
 

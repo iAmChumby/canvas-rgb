@@ -249,6 +249,25 @@ or acts as if a step worked without checking that it did.
   carries 0 to 127 in its low seven bits, and the value was shown as-is, over 100% included.
   `decode_dinput` now caps any reading at 100 at the decode, the one place a DInput percent
   enters the app. Test: `a_dinput_battery_reading_above_full_is_capped_at_100`.
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): the ROYUAN picture-mode hourly
+  budget (`may_enter_picture` in `crates/canvas-adapters/src/royuan.rs`) counted an entry in
+  memory and swallowed the save (`let _ = self.persist(now)`), so when the counter file could
+  not be written the board still entered light mode 13 and spent its flash: the entry lived
+  only in memory, a restart forgot it, and the hour's cap was beaten by restarting while the
+  picture mode wore the flash at every still scene change. `start_upload` already refused on
+  the same save failure; the entry path now does too: the stamp is popped back and the entry
+  refused, so the caller keeps the whole-board color streaming and no picture mode report
+  goes out. A failed save refuses that attempt only, not the run: `persist` records when it
+  failed, retries the save at most once a second, and logs the cause once an hour ("no picture
+  will be uploaded until it can be written"), so a disk that comes back lets the picture return.
+  The other swallowed saves are benign by
+  their own comments: `drop_picture` ("a failed save here only costs a rewrite later") and
+  the hash saves in `picture_shown` and page 6 of an upload (a failed save costs a rewrite
+  next run, never an uncounted entry). Tests:
+  `an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode` and
+  `an_entry_comes_back_once_the_save_works_again`. **The rule:** a counter
+  that caps wear on a device is spent only once its save is durable; a failed save takes the
+  stamp back.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
   file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
   daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
@@ -367,8 +386,9 @@ or acts as if a step worked without checking that it did.
   restarts never use up the names), the defaults are then used, and writes proceed - in the
   tray (`state_file::set_aside`) and in the service (`store::set_aside`), so crash-loop
   protection comes back after a bad `safe-start.json`. If the copy cannot be made, the writes
-  are refused for the run instead. The onboarding counter holds no user data: a garbled value
-  is replaced by the count as before, and an unreadable one is logged and not written. Tests:
+  are refused for the run instead. The onboarding counter holds no user data and keeps its
+  bytes: a garbled value stops the automatic open instead of resetting the count, and an
+  unreadable one is logged and not written (#926). Tests:
   `an_unreadable_prefs_file_is_left_alone_by_a_save_638`,
   `an_unreadable_state_file_is_left_alone_by_a_save_638`,
   `an_unreadable_counter_is_not_written_over_638`,
@@ -389,7 +409,8 @@ or acts as if a step worked without checking that it did.
   `every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210`
   (`editor.rs`), over all three files with damaged, non-text, byte-order-mark and locked
   contents, each followed by a save; red on the old `read_to_string`, green after. The setup
-  window's open counter (`onboard.rs`) had the same read and never counted again; fixed the same way. **The rule:**
+  window's open counter (`onboard.rs`) reads bytes too: a damaged value keeps its bytes, stops
+  the automatic open and is not counted; a leading byte-order mark reads fine. **The rule:**
   reading a text file means reading its bytes and decoding them yourself, so bad text is the
   damaged case and only a real read failure is the unreadable case.
 - [#684](https://github.com/iAmChumby/canvas-rgb/issues/684): `PUT /peripherals/{id}/access`
@@ -681,9 +702,28 @@ or acts as if a step worked without checking that it did.
   (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
   scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
   carries defaults for a file that was not read, and a missing section means leave that part alone.
-  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
-  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
-  cannot carry it without that spine change.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), A-200: a damaged saved file that
+  was copied aside as `*.corrupt` logged once and left the person looking at reset settings with no
+  in-app notice. Fixed: `storage::quarantine` returns the bare copy name without recording on its
+  own, and only load paths that fall back to defaults (`storage::read_parsed_recorded` for the
+  store, `stacks::reload_with`, and `load_zone_sizes`, plus `storage::record_set_aside` from
+  `patterns::Patterns::quarantine` and `peripherals::keep_unusable_copy`) record the entry (one
+  per file, keyed by home path with no `canonicalize` syscall). Partial loads that drop bad
+  entries (`keep_aside_after_a_dropped_load`), `check_before_replace` (chain recovery records,
+  agent runs), and mid-run export/import reads raise no note. `faults::build_with_files` emits a
+  `FaultKind::SavedFileSetAside` note whose dismissal key hashes the file name and copy name
+  together (so a new copy later always shows even if an older one was dismissed). The status strip
+  counts it, the popover shows its full words and Dismiss / Show again buttons (keeping keyboard
+  focus on the replacement button in the same row), and `canvas-rgb status` prints it. Clean
+  starts, first runs, empty files and locked files raise no note. Tests:
+  `damaged_saved_files_raise_notes_that_can_be_dismissed`,
+  `a_dropped_pattern_entry_and_save_raise_no_set_aside_note`,
+  `a_dropped_stack_entry_and_save_raise_no_set_aside_note`,
+  `chain_recovery_records_and_mid_run_reads_raise_no_set_aside_note`,
+  `every_file_that_falls_back_to_defaults_raises_one_note` and
+  `clean_first_run_empty_and_locked_files_raise_no_set_aside_note` (`tests/faults.rs`),
+  `the_status_table_prints_notes_and_their_fix` (`cli/status.rs`), `statusFaults.test.ts` and
+  `StripFaultMark.test.tsx`.
 - [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
   out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
   layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask

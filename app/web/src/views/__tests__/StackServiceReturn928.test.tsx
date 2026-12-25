@@ -167,4 +167,88 @@ describe("the stack builder when the service answers again (#928)", () => {
       vi.useRealTimers();
     }
   }, 60_000);
+
+  it("a draft that recovers while restore polling runs is not reported as restore-error (A-116)", async () => {
+    vi.useFakeTimers();
+    try {
+      let down = false;
+      const putSpy = vi.spyOn(api, "putDraft").mockImplementation(() => {
+        if (down) {
+          return Promise.reject(new ApiFailure(0, "unreachable", "canvas-rgb did not answer."));
+        }
+        return Promise.resolve({
+          active: true,
+          props: {},
+          lease_remaining_ms: 2_000,
+          heartbeat_ms: 1_000,
+          lease_ms: 2_000,
+        });
+      });
+      let reads = 0;
+      const readSpy = vi.spyOn(api, "draft").mockImplementation(() => {
+        reads += 1;
+        // The draft is still on the lights: the lease has not run out on the daemon yet.
+        return Promise.resolve({
+          active: true,
+          props: {},
+          lease_remaining_ms: 2_000,
+          heartbeat_ms: 1_000,
+          lease_ms: 2_000,
+        });
+      });
+      const stack = { id: "stack:Sunset glow", layers: [] } as unknown as Stack;
+      const { result } = renderHook(() =>
+        useDraftOnLights({
+          count: 1,
+          session: { current: new StackSession(newEpoch()) },
+          mounted: { current: true },
+          stackForServer: () => stack,
+        }),
+      );
+      await act(async () => {
+        await result.current.startDraft();
+      });
+      expect(result.current.draftState).toBe("running");
+
+      // A beat fails: the draft is expiring, and the lease counts down to zero.
+      down = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(result.current.draftState).toBe("expiring");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      // The countdown ended: the editor polls the daemon, once so far, and the draft is there.
+      expect(result.current.draftState).toBe("restoring");
+      expect(reads).toBe(1);
+      const readsAtRecovery = reads;
+
+      // The service answers again: the beat lands and the draft is running again.
+      down = false;
+      await act(async () => {
+        patchSnap({ statusError: "canvas-rgb did not answer" });
+      });
+      await act(async () => {
+        patchSnap({ statusError: null });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(result.current.draftState).toBe("running");
+
+      // Well past where the restore poll would have given up (five tries, one a second): the
+      // recovered draft stays running, and no further restore read is made.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8_000);
+      });
+      expect(result.current.draftState).toBe("running");
+      expect(result.current.draftError).toBeNull();
+      expect(reads).toBe(readsAtRecovery);
+      putSpy.mockRestore();
+      readSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
 });

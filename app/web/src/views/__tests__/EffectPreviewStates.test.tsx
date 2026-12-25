@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
 import { demoHash } from "@/lib/demo";
 import { SAMPLE_SOURCE } from "@/lib/demoEffects";
+import { ApiFailure } from "@/lib/errors";
 import { refreshAll } from "@/lib/store";
 import { editorContent, lintMarker } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
@@ -141,5 +143,41 @@ describe("the editor's live preview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(calls.length).toBe(3), { timeout: 3000 });
     expect(await screen.findByText("Busy: two other previews are being drawn. Try again in a moment.")).toBeTruthy();
+  });
+
+  it("maps a 422 load error to the file line, marks the gutter, and rewrites the message (#927)", async () => {
+    setState("html");
+    const spy = vi.spyOn(api, "previewEffect").mockRejectedValue(
+      new ApiFailure(
+        422,
+        "validation",
+        "script: script 0: Error: variable name expected at eval_script:2:5",
+        undefined,
+        "Change the value shown and try again.",
+        {
+          error: "validation",
+          message: "script: script 0: Error: variable name expected at eval_script:2:5",
+          line: 2,
+          column: 5,
+        },
+      ),
+    );
+    try {
+      await openEditor();
+      const draft = [
+        "<!doctype html>",
+        "<title>Broken</title>",
+        "<script>",
+        "var = 5;",
+        "</script>",
+      ].join("\n");
+      await replaceSource(draft);
+      expect(await screen.findByText("line 4")).toBeTruthy();
+      expect(screen.getByText(/at line 4:5/)).toBeTruthy();
+      expect(screen.queryByText(/eval_script/)).toBeNull();
+      expect(await lintMarker()).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

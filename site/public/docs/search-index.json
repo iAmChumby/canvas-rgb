@@ -204,6 +204,12 @@
     "keywords": "fans fans reports the fan headers, the temperatures and the active profile. /docs/api/fans"
   },
   {
+    "title": "Graphics fans alone",
+    "hint": "Fans",
+    "href": "/docs/api/fans-gpu-without-board",
+    "keywords": "graphics fans alone fans turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. it is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic. /docs/api/fans-gpu-without-board"
+  },
+  {
     "title": "Fan header",
     "hint": "Fans",
     "href": "/docs/api/fans-headers-h",
@@ -483,7 +489,7 @@
     "title": "Set a white balance",
     "hint": "devices",
     "href": "/docs/cli/devices-white-balance-set",
-    "keywords": "set a white balance devices sets one device's white-balance gains, each a number from 0 to 1. the device need not be connected. neutral gains (1, 1, 1) store no entry. /docs/cli/devices-white-balance-set"
+    "keywords": "set a white balance devices sets one device's white-balance gains, each a number from 0 to 1. the id must be one `devices list` knows, one with a saved light, or one that already carries a white balance (a device that is away counts); any other id is refused and nothing is changed. while the daemon is still starting and the device list is empty, the write goes through. neutral gains (1, 1, 1) store no entry. /docs/cli/devices-white-balance-set"
   },
   {
     "title": "Clear a white balance",
@@ -864,6 +870,12 @@
     "keywords": "set temperature limits fans sets the temperatures not to exceed, in degrees c; `auto` returns one to its automatic value. a limit you do not name stays as it is. /docs/cli/fans-hot"
   },
   {
+    "title": "Drive graphics fans alone",
+    "hint": "fans",
+    "href": "/docs/cli/fans-gpu-without-board",
+    "keywords": "drive graphics fans alone fans an advanced setting, off by default, for a pc whose graphics card answers but whose motherboard fan chip does not (the pawnio driver is missing, or the board has no supported chip). `on` lets curves, fixed speeds and profiles drive the graphics fans as they would beside the chip; a fixed speed is watched against the graphics card's own temperature, and goes back to automatic if that reading is lost. `off` hands the graphics fans back to automatic at once. it never unlocks motherboard headers and changes nothing when the chip is there. /docs/cli/fans-gpu-without-board"
+  },
+  {
     "title": "Set header availability",
     "hint": "fans",
     "href": "/docs/cli/fans-availability",
@@ -879,7 +891,7 @@
     "title": "Save display settings",
     "hint": "displays",
     "href": "/docs/cli/displays-set",
-    "keywords": "save display settings displays saves what a numeric display shows. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. a `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
+    "keywords": "save display settings displays saves what a numeric display shows. the id must be one `displays list` knows (found now, or with a saved config); any other id is refused and nothing is changed, except that the display list can be empty right after a start, and then a `--source` goes through with a default config. on a display that already has a saved config, any flag not given keeps its value. `--source` takes `cpu-temp`, `gpu-temp`, `board-temp:<sensor>`, `fan-rpm:<header>`, `fixed:<value>` or `api`. `--unit` takes `celsius` (`c`) or `fahrenheit` (`f`). `--decimals` is `0` or `1`. a `fan-rpm` source takes `0`, and gets it when the flag is not given. `--blink-above` blinks while the shown value is at or above that number, or takes `off` to stop blinking. /docs/cli/displays-set"
   },
   {
     "title": "Delete display settings",

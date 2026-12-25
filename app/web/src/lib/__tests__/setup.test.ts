@@ -122,6 +122,13 @@ describe("the setup rows", () => {
     expect(row(chosen, "effect")).toMatchObject({ state: "done", value: "Fire" });
   });
 
+  it("says what the graphics fans do without a motherboard chip (#925)", () => {
+    const headers = [{ id: "gpu_fan1", available: true, rpm: null }] as FansStatus["headers"];
+    const noChip = { chip: "NVML 1 fans", chip_problem: "pawn_io_unavailable" as const, headers };
+    expect(row(read({ fans: fans(noChip) }), "fans").value).toContain("Graphics fans stay automatic");
+    expect(row(read({ fans: fans({ ...noChip, gpu_fans_without_board: true }) }), "fans").state).toBe("done");
+  });
+
   it("counts only the headers that answer", () => {
     expect(row(read(), "fans")).toMatchObject({ state: "done", value: "1 header answering" });
   });

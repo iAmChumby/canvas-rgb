@@ -148,6 +148,7 @@ async fn settle_scenes_wait(app: Arc<App>, wait: std::time::Duration) {
 /// task that sends each frame to the adapter. Devices that went away lose theirs. Without this the
 /// engine has no sinks, stays parked, and nothing reaches the lights.
 pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
+    let stored = app.effective_output(&app.store.read().await.config.settings).0;
     let mut sinks = app.device_sinks.lock().await;
     let live: std::collections::HashSet<_> = devices
         .iter()
@@ -167,9 +168,16 @@ pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
         }
         app.engine.remove_sink(id);
         writer.abort();
+        app.last_frame.forget(id);
         tracing::info!(target: crate::logging::LOG_TARGET, device = %id, "device gone; its frame sink is removed");
         false
     });
+    // A paused engine sends nothing, and a controller that came back (a replug, a reconnect, a
+    // start while paused) shows its own lighting: dark is written again (#875, #947).
+    let dark = crate::api::output::is_dark(app, stored);
+    if dark {
+        app.identify.paint_solid(app.engine.as_ref(), canvas_proto::Rgb8::BLACK);
+    }
     for id in live {
         if sinks.contains_key(&id) {
             continue;
@@ -187,11 +195,11 @@ pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
             rx,
             Arc::clone(&app.last_frame),
         ));
-        let sink = Arc::new(crate::state::DeviceSink::with_gate(id.clone(), tx, app.identify.clone()));
+        let sink = crate::state::DeviceSink::with_gate(id.clone(), tx, app.identify.clone());
+        let sink = Arc::new(sink.tracking(Arc::clone(&app.last_frame)));
         app.engine.add_sink(id.clone(), sink.clone());
-        // A paused engine sends a new sink nothing, so under a hold a device that connects
-        // would keep its own lighting (#875). The rings' sink drops this.
-        if crate::api::output::is_held(app) {
+        // The paint above knows no sink added after it. No black goes to the rings (#376).
+        if dark && !id.0.starts_with(canvas_adapters::eightbitdo_ultimate2::ring::RING_PREFIX) {
             let leds = devices.iter().find(|d| d.id == id).map_or(0, |d| d.led_count() as usize);
             canvas_proto::traits::FrameSink::submit(sink.as_ref(), vec![canvas_proto::Rgb8::BLACK; leds]);
         }

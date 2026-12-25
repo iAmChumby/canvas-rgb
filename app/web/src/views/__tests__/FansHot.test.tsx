@@ -209,6 +209,61 @@ describe("the hot line handle", () => {
     await waitFor(() => expect(line.getAttribute("aria-valuenow")).toBe("74"));
   });
 
+  it("puts the limit figure clear of the curve's end point (A-045)", async () => {
+    render(
+      <FanCurveEditor
+        header="CPU"
+        points={[{ temp_c: 30, percent: 30 }, { temp_c: 70, percent: 100 }]}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        hot={{ kind: "cpu", limit_c: 74, user_set: false, auto_c: 74, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }}
+        onChange={vi.fn()}
+        onCommit={vi.fn()}
+        onHotCommit={vi.fn(async () => true)}
+      />,
+    );
+    // The curve ends at 70 °C / 100 %, just left of the 74 °C line: the figure belongs on the
+    // other side of the line, where neither the point nor the rising line runs.
+    const label = await screen.findByText("74 °C");
+    expect(label.getAttribute("text-anchor")).toBe("start");
+  });
+
+  it("keeps the figure where it is clear when the curve ends past the line (A-045)", async () => {
+    render(
+      <FanCurveEditor
+        header="CPU"
+        points={[{ temp_c: 30, percent: 30 }, { temp_c: 85, percent: 100 }]}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        hot={{ kind: "cpu", limit_c: 74, user_set: false, auto_c: 74, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }}
+        onChange={vi.fn()}
+        onCommit={vi.fn()}
+        onHotCommit={vi.fn(async () => true)}
+      />,
+    );
+    const label = await screen.findByText("74 °C");
+    expect(label.getAttribute("text-anchor")).toBe("end");
+  });
+
+  it("keeps a usable minimum chart height (A-055)", async () => {
+    const { container } = render(
+      <FanCurveEditor
+        header="CPU"
+        points={[{ temp_c: 30, percent: 30 }, { temp_c: 70, percent: 100 }]}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        hot={null}
+        onChange={vi.fn()}
+        onCommit={vi.fn()}
+      />,
+    );
+    const svg = container.querySelector("svg");
+    expect(Number(svg?.getAttribute("height"))).toBeGreaterThanOrEqual(240);
+  });
+
   it("is disabled when the hot line is unknown", async () => {
     render(
       <FanCurveEditor

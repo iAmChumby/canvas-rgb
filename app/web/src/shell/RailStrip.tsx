@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { onFrame } from "@/lib/preview";
-import { getSnap } from "@/lib/store";
+import { getSnap, useSnap } from "@/lib/store";
 import { loadThumb } from "@/lib/thumbs";
 import { stillFrame } from "@/lib/still";
 import { onLightFrame, useLightFeed, type LightColours } from "@/views/scenes/useLightFeed";
@@ -149,6 +149,10 @@ function Cells({ paused, setRef }: { paused: boolean; setRef: (i: number) => (el
 function SceneStrip({ paused }: { paused: boolean }) {
   const feed = useLightFeed();
   const { paint, setRef } = useCells();
+  // Redraw on a scenes answer too, not only on a frame: deleting the last group stops the
+  // frames for its lights, and without this the cells would keep the deleted run's colours
+  // (#919 A-214). The value itself is read through `getSnap` in `draw`.
+  const scenes = useSnap((s) => s.scenes);
 
   useEffect(() => {
     const draw = () => {
@@ -161,7 +165,7 @@ function SceneStrip({ paused }: { paused: boolean }) {
     };
     draw();
     return onLightFrame(draw);
-  }, [feed, paint]);
+  }, [feed, paint, scenes]);
 
   return <Cells paused={paused} setRef={setRef} />;
 }

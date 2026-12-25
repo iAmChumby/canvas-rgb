@@ -152,7 +152,7 @@
      must not hold the stage open when the window gets shorter (the frame strip took height from it). */
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  /* The top band holds the LED-order keys and the room the notch's arrow needs above the run. */
+  /* The top band holds the LED-order keys, clear of the surface and of the thumb on it. */
   padding: 44px var(--s3) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -161,13 +161,15 @@
   overflow: hidden;
 }
 
-/* Find LED and Reverse: flat keys in the stage's top-left band, clear of the notch at the top. */
-.orderKeys {
-  position: absolute;
-  top: var(--s2);
-  left: var(--s2);
-  display: flex;
-  align-items: center;
+/* Find LED, Reverse and the < LED n > stepper: one group in the stage's top band, at its right
+   end (the bar's own `right: 0`) for every arrangement, clear of the surface. The overlay shares
+   the surface's box, so from its top edge the band sits 44px (the stage's top padding) above it.
+   The thumb stays on the surface — inside the ring on a ring, beside its LED on a line — so it
+   never meets these keys wherever LED 1 is. Descendant specificity so `top` here beats `.bar`'s
+   `bottom: 0`. */
+.ledOrderOverlay .orderStepper {
+  bottom: auto;
+  top: calc(var(--s2) - 44px);
   gap: 6px;
   z-index: 1;
 }
