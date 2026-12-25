@@ -562,3 +562,13 @@ or acts as if a step worked without checking that it did.
   `update_install` (`app/src-tauri/src/update/mod.rs`) reads the feed first and installs what it offers.
   **Sibling search:** the tray menu's Update row and the editor's banner and Updates page all go through
   that command or open the page; no other caller installs a stored release.
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): a failed service update started the
+  service without asking how far setup got, so a copy that broke half way ran old and new programs
+  together. Every unfinished install now asks one function, `Get-InstallRestartDecision`
+  (`installer/lib.ps1`), and a mix of files is also kept from starting with Windows. In the service,
+  `check_tree` (`crates/canvas-svc/src/secure.rs`) read "listed" as "still there": a setup temp file
+  deleted under the walk distrusted the whole home. An entry that is gone is now skipped; every
+  other failure still refuses, and a resume with a pending update tries a refused folder again.
+  **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
+  in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
+  uninstall paths, which start nothing from a half-copied folder).

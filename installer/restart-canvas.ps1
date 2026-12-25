@@ -6,9 +6,10 @@
   -StoppedRunningService: the first step of this run stopped a running service.
   -ElevatedStepRan: the machine-wide step ran. It starts the service itself when it fails, so it is
     not started a second time here.
-  -CopyStarted: Inno's copy of the files started, so the install folder holds a mix of the old and
-    the new files. The service is not started from that: the fans stay on the motherboard's own
-    curve, which is safe.
+  -CopyStarted: Inno's copy of the files started. Without -ElevatedStepRan the install folder may
+    hold a mix of the old and the new files. The service is not started from that, now or with
+    Windows: the fans stay on the motherboard's own curve, which is safe.
+  -ServiceUpdate: the service ran this setup (/SERVICEUPDATE), and its start finishes the update.
   Exit 0: the service runs again. Exit 1: it could not be started (it failed to start, or there is
   no such service). Exit 2: it was left stopped on
   purpose (the copy had started). Exit 3: there was nothing to start.
@@ -17,6 +18,7 @@ param(
     [switch]$StoppedRunningService,
     [switch]$ElevatedStepRan,
     [switch]$CopyStarted,
+    [switch]$ServiceUpdate,
     [string]$LogFile = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -26,7 +28,7 @@ function Say([string]$t) { Write-Step $t $LogFile }
 try {
     if (-not (Test-IsAdmin)) { throw 'restart-canvas.ps1 must run elevated.' }
     $decision = Get-InstallRestartDecision -StoppedRunningService ([bool]$StoppedRunningService) `
-        -ElevatedStepRan ([bool]$ElevatedStepRan) -CopyStarted ([bool]$CopyStarted)
+        -ElevatedStepRan ([bool]$ElevatedStepRan) -CopyStarted ([bool]$CopyStarted) -ServiceUpdate ([bool]$ServiceUpdate)
     switch ($decision) {
         'not-stopped' {
             Say '  this run did not stop canvas-rgb, so there is nothing to start again'
@@ -37,6 +39,7 @@ try {
             exit 3
         }
         'leave-stopped' {
+            Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ }
             Say '  canvas-rgb is not started again: the install folder may hold a mix of the old and the new files, so it could run the wrong program. Your fans stay on your motherboard''s own settings. Run setup again.'
             exit 2
         }

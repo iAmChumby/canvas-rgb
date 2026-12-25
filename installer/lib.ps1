@@ -1081,25 +1081,48 @@ function Start-CanvasRgbService {
     return $out
 }
 
-# Whether the service may be started again after an install that did not finish (#65).
+# Whether the service may be started again after an install that did not finish (#65, #950).
 #   StoppedRunningService: this run stopped a running service (the first step did).
 #   ElevatedStepRan: the machine-wide step ran; it starts the service itself when it fails, so
 #     starting it again here would be a second start.
-#   CopyStarted: Inno's copy of the files started, so the install folder holds a mix of the old and
-#     the new files: the service must not be started from that.
+#   CopyStarted: Inno's copy of the files started. Until the machine-wide step has run, the install
+#     folder may hold a mix of the old and the new files: the service must not be started from that.
+#   ServiceUpdate: the service ran this setup, so it was running. Its start is what finishes the
+#     update (the tray, the message), so it is asked for whenever the files allow it, even after
+#     the machine-wide step: a service that already runs is not started twice.
 # Returns:
 #   'restart'         - start the service again
 #   'not-stopped'     - this run stopped no running service: there is nothing to start
 #   'already-handled' - the machine-wide step starts the service itself
-#   'leave-stopped'   - the copy started: the service stays stopped (the fans are then on the
-#                        motherboard's own curve, which is safe)
-# Pure: it looks at nothing but these three facts.
+#   'leave-stopped'   - a mix of files: the service stays stopped, also after a restart of the PC
+#                        (the fans are then on the motherboard's own curve, which is safe)
+# Pure: it looks at nothing but these four facts.
 function Get-InstallRestartDecision {
-    param([bool]$StoppedRunningService = $false, [bool]$ElevatedStepRan = $false, [bool]$CopyStarted = $false)
+    param([bool]$StoppedRunningService = $false, [bool]$ElevatedStepRan = $false, [bool]$CopyStarted = $false, [bool]$ServiceUpdate = $false)
+    if ($CopyStarted -and -not $ElevatedStepRan) { return 'leave-stopped' }
+    if ($ServiceUpdate) { return 'restart' }
     if (-not $StoppedRunningService) { return 'not-stopped' }
     if ($ElevatedStepRan) { return 'already-handled' }
-    if ($CopyStarted) { return 'leave-stopped' }
     return 'restart'
+}
+
+# Keeps a service whose files are a mix from starting with Windows (Manual), or gives that back
+# (Automatic) once the folder holds a whole set again (#950). Release touches only a service this
+# held. No service, or one the user disabled: nothing to do.
+function Set-CanvasRgbServiceHold {
+    param([bool]$Hold)
+    $c = $script:CanvasConst
+    $svc = Get-Service -Name $c.ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) { return }
+    $from = if ($Hold) { 'Automatic' } else { 'Manual' }
+    if ([string]$svc.StartType -ne $from) { return }
+    $to = if ($Hold) { 'Manual' } else { 'Automatic' }
+    try {
+        Set-Service -Name $c.ServiceName -StartupType $to
+        "  $($c.ServiceName) start type is now $to"
+    } catch {
+        "  could not set $($c.ServiceName) to $to start ($($_.Exception.Message))"
+    }
 }
 
 # Runs the service exe to hand every fan header back to BIOS. Split out so a test can stand in for

@@ -1,0 +1,2 @@
+- When an update fails while the program files are being copied, the background service now stays stopped, also after a restart, until setup finishes. Your fans stay on the motherboard's own settings meanwhile, and canvas-rgb tells you at your next sign-in. (#950)
+- An update no longer leaves fans and lighting off because a temporary file disappeared while the new service was checking its folder. (#950)

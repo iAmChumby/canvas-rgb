@@ -257,19 +257,19 @@ end;
 // the fans would stay on the motherboard's own settings.
 // The script decides (it knows what this run did), it writes what it did to a log, and its exit
 // code says what happened: 0 the service runs again, 1 it could not be started, 2 it was left
-// stopped on purpose (the copy had started), 3 there was nothing to start (this run stopped no
-// running service, so the script is not even looked for).
+// stopped on purpose (a half-copied folder), 3 there was nothing to start.
+// A service update asks too: its service was running, and its start finishes the update (#950).
 function RestartCanvasRgb: Integer;
 var
   Code: Integer;
   Script, Args: String;
 begin
-  // This run stopped no running service (a wizard Cancel, or a service the user had stopped): there
-  // is nothing to start and nothing to say. This comes before the script is looked for, because
+  // This run stopped no running service and copied nothing (a wizard Cancel, or a service the user
+  // had stopped): there is nothing to start and nothing to say. This comes before the script is looked for, because
   // the script is extracted only in PrepareToInstall and a Setup that ends earlier does not have
   // it; a missing script must not be read as "could not start" when nothing was stopped (#65).
   Result := 3;
-  if not FStoppedRunningService then Exit;
+  if not (FStoppedRunningService or IsServiceUpdateRun or FCopyStarted) then Exit;
   // A service was stopped but there is no script to start it: the caller says canvas-rgb is
   // stopped, which is then true.
   Result := 1;
@@ -279,6 +279,7 @@ begin
   if FStoppedRunningService then Args := Args + ' -StoppedRunningService';
   if FElevatedStepRan then Args := Args + ' -ElevatedStepRan';
   if FCopyStarted then Args := Args + ' -CopyStarted';
+  if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
   Args := Args + ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"';
   // token: Exec runs as Setup's own administrator token; the script only starts the service.
   if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
@@ -785,7 +786,7 @@ begin
       motherboard's own settings until the service runs again, so it is started again now (#65).
       What came of that is said to the person: a service that could not be started, or one that
       was left stopped on purpose, is named as stopped, so the message is true. }
-    if (not Ok) and (not IsServiceUpdateRun) then
+    if not Ok then
     begin
       // A restart stop-canvas.ps1 tried and failed is the most specific account of why canvas-rgb
       // is down: show its plain words instead of only the log tail (#77). The generic restart-code
@@ -793,8 +794,11 @@ begin
       // Only a marker this run wrote: a cancel or an earlier failure never reached the stop step, and
       // a marker left by an older run says nothing about this one.
       if FStopStepRan then Note := RestartFailedNote else Note := '';
-      if Note = '' then
+      // A service update starts the service whatever the stop step noted: its start finishes the
+      // update, so what this second try says is the current account (#950).
+      if (Note = '') or IsServiceUpdateRun then
       begin
+        Note := '';
         RestartCode := RestartCanvasRgb;
         if RestartCode = 2 then
           Note := 'canvas-rgb is stopped: the install folder may hold a mix of the old and the new files, so it was not started again. Your fans are on your motherboard''s own settings. Run setup again.'
@@ -824,13 +828,9 @@ begin
     Exe := ExpandConstant('{app}\canvas-rgb.exe');
     // token: the original user's, non-elevated (see CurStepChanged).
     // /SERVICEUPDATE: the original user is SYSTEM, so no relaunch here; the service starts the tray.
-    // /SERVICEUPDATE that did not finish: setup-elevated.ps1 may have stopped the service and failed before
-    // it started the new one, which leaves nobody to start the tray. Start the service; it finds the marker,
-    // runs setup-user.ps1 and starts the tray, which shows update-result.json. The result is ignored (the
-    // service may already be running: error 1056).
-    // token: Setup's own (SYSTEM for a service update); sc.exe only starts the service.
-    if (not Ok) and IsServiceUpdateRun then
-      Exec(ExpandConstant('{sys}\sc.exe'), 'start canvas-rgb-svc', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // A service update that did not finish gets its tray from the service, started above
+    // (RestartCanvasRgb) once this setup ends. When the service was left stopped, the tray
+    // shows update-result.json at the next sign-in.
     if (not Ok) and FileExists(Exe) and (not IsServiceUpdateRun) then
       ExecAsOriginalUser(Exe, '--after-update', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
   except

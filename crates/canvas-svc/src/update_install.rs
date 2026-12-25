@@ -50,6 +50,8 @@ pub const MAX_SIGNATURE_BYTES: usize = 4096;
 pub const MARKER_FILE: &str = "update-pending.json";
 /// A marker older than this is stale: it is dropped, with the staged file it names.
 pub const MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often a resume checks the update folder again after the check refused it, while a marker is there.
+pub const FOLDER_CHECK_RETRIES: u32 = 6;
 const STAGED_PREFIX: &str = "canvas-rgb-setup-";
 const STAGED_SUFFIX: &str = ".exe";
 const TMP_PREFIX: &str = "tmp-";
@@ -911,25 +913,48 @@ impl UpdateInstaller {
     /// When nobody is logged on it tries again every `resume_retry` until the marker is stale
     /// ([`MARKER_MAX_AGE`]) or another install supersedes it. Blocking: run it on its own thread.
     pub fn resume_pending(self: &Arc<Self>) -> Option<Finish> {
+        let mut retries = FOLDER_CHECK_RETRIES;
         loop {
-            match self.resume_once() {
-                Some(Finish::NoUser) => std::thread::sleep(self.cfg.resume_retry),
-                other => return other,
+            match self.resume_attempt() {
+                Ok(Some(Finish::NoUser)) => std::thread::sleep(self.cfg.resume_retry),
+                Ok(other) => return other,
+                // The folder was refused while a marker may be in it. That can pass: setup is still
+                // writing and deleting in the home while the new service starts (#950).
+                Err(e) if retries > 0 => {
+                    retries -= 1;
+                    tracing::warn!(error = %e, retries, "the update folder was refused; checking it again");
+                    std::thread::sleep(self.cfg.resume_retry);
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "the update folder cannot be trusted; no pending update is resumed");
+                    return None;
+                }
             }
         }
     }
 
-    /// One attempt of [`Self::resume_pending`]. The install slot is held only during the attempt.
+    #[cfg(test)]
     pub(crate) fn resume_once(self: &Arc<Self>) -> Option<Finish> {
-        let _guard = BusyGuard::claim(&self.busy)?;
+        self.resume_attempt().unwrap_or(None)
+    }
+
+    /// One attempt of [`Self::resume_pending`]. The install slot is held only during the attempt.
+    /// `Err` is a refused update folder with a marker that may be there.
+    fn resume_attempt(self: &Arc<Self>) -> io::Result<Option<Finish>> {
+        let Some(_guard) = BusyGuard::claim(&self.busy) else { return Ok(None) };
         let updates = match self.secure_updates_dir(false) {
             Ok(Some(dir)) => dir,
-            Ok(None) => return None,
-            Err(e) => {
-                tracing::error!(error = %e, "the update folder cannot be trusted; no pending update is resumed");
-                return None;
+            Ok(None) => return Ok(None),
+            Err(e) if matches!(lock(&self.fs).exists(&self.marker_path()), Ok(false)) => {
+                tracing::error!(error = %e, "the update folder cannot be trusted; there is no pending update");
+                return Ok(None);
             }
+            Err(e) => return Err(e),
         };
+        Ok(self.resume_in(&updates))
+    }
+
+    fn resume_in(self: &Arc<Self>, updates: &Path) -> Option<Finish> {
         let marker = self.marker_path();
         if !matches!(lock(&self.fs).exists(&marker), Ok(true)) {
             return None;
@@ -943,13 +968,13 @@ impl UpdateInstaller {
         };
         if self.marker_age_ms(&pending) > MARKER_MAX_AGE.as_millis() {
             tracing::warn!(version = %pending.version, "dropping a stale update marker");
-            self.discard(&updates, &pending);
+            self.discard(updates, &pending);
             return None;
         }
         tracing::info!(version = %pending.version, setup_pid = pending.setup_pid, "a pending update was found; waiting for setup to end");
         if pending.setup_pid != 0 && self.marker_is_overdue(&pending) && lock(&self.probe).alive(pending.setup_pid, pending.setup_created) {
             self.end_stranded_setup(&pending);
-            self.discard(&updates, &pending);
+            self.discard(updates, &pending);
             return None;
         }
         if pending.setup_pid != 0 {
@@ -964,7 +989,7 @@ impl UpdateInstaller {
         }
         let outcome = self.finish_user_steps(&pending);
         if outcome == Finish::Done {
-            self.discard(&updates, &pending);
+            self.discard(updates, &pending);
         }
         Some(outcome)
     }

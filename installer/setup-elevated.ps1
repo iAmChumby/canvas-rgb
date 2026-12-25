@@ -25,6 +25,7 @@ $c = Get-CanvasConst
 function Say([string]$t) { Write-Step $t $LogFile }
 
 $stopState = @{ ServiceWasRunning = $false }
+$halfCopied = $false
 try {
     if (-not (Test-IsAdmin)) { throw 'setup-elevated.ps1 must run elevated (setup.ps1 starts it).' }
     $programData = Join-Path $env:ProgramData $c.AppName
@@ -54,6 +55,7 @@ try {
     # 4. Install dir: binaries, shim, OpenRGB.
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $source = Resolve-PayloadSource -PayloadDir $PayloadDir -RepoRoot $RepoRoot
+    $halfCopied = -not $InnoMode
     foreach ($row in (Get-PayloadCopyPlan -SourceDir $source -InstallDir $InstallDir)) {
         if (-not (Test-Path -LiteralPath $row.From -PathType Leaf)) { throw "missing in the payload: $($row.From)" }
         if ($row.Copy) {
@@ -63,6 +65,7 @@ try {
             Say "  $($row.Exe) already in place"
         }
     }
+    $halfCopied = $false
     $binDir = Join-Path $InstallDir 'bin'
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $binDir 'canvas-rgb.cmd'), (Get-ShimContent), (New-Object System.Text.ASCIIEncoding))
@@ -204,6 +207,15 @@ try {
     # service before it copied the files, so this step finds the service stopped and would leave it
     # stopped after a failure (#60).
     $wasRunning = ($stopState.ServiceWasRunning -or [bool]$StoppedRunningService)
-    Start-CanvasRgbService -WasRunning $wasRunning | ForEach-Object { Say $_ }
+    # A script install that failed in the middle of its own copy leaves a mix of files: the
+    # service stays stopped. Otherwise the set is whole, and a hold from an earlier half-copied
+    # update ends (#950).
+    if ($halfCopied) {
+        Say "  $($c.ServiceName) stays stopped: the install folder holds a mix of the old and the new files. Run setup again."
+        Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ }
+    } else {
+        Set-CanvasRgbServiceHold -Hold $false | ForEach-Object { Say $_ }
+        Start-CanvasRgbService -WasRunning $wasRunning | ForEach-Object { Say $_ }
+    }
     exit 1
 }

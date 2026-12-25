@@ -231,13 +231,10 @@ try {
         $un = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\uninstall-elevated.ps1'))
         Assert-True ($un.Contains('Remove-CanvasRgbService')) 'the uninstall script deletes the service through the helper'
     }
-    Test-Case 'iss: a failed /SERVICEUPDATE starts the service so something finishes the update (#43)' {
+    Test-Case 'iss: a failed /SERVICEUPDATE goes to the restart decision so something can finish the update (#43, #950)' {
         $a = $iss.IndexOf('procedure DeinitializeSetup;')
         $body = $iss.Substring($a, $iss.IndexOf('// ---- uninstall') - $a)
-        Assert-True ($body -match '(?s)\(not Ok\) and IsServiceUpdateRun then\s+Exec\(' -and $body.Contains("'start canvas-rgb-svc'") -and $body.Contains('{sys}'+[char]92+'sc.exe')) 'a failed service update starts the service with sc.exe'
-        Assert-True ($body.IndexOf('update-result.json') -lt $body.IndexOf('start canvas-rgb-svc')) 'the result file is written before the service starts'
-        Assert-True ($body -match '(?s)token:[^
-]*\s+if \(not Ok\) and IsServiceUpdateRun') 'the Exec says which token it runs with'
+        Assert-True ($body -match '\(Note = ''''\) or IsServiceUpdateRun') 'a service update always asks, whatever the stop step noted'
         Assert-True (-not $iss.Contains('CheckForMutexes') -and -not $iss.Contains('CreateMutex') -and -not $iss.Contains('FBlocked')) 'no Global named mutex: any standard user could create it and block every install'
     }
     Test-Case 'iss: /UPDATE writes update-result.json on every exit and starts the tray again after a failure' {
