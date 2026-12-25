@@ -186,11 +186,9 @@ pub async fn activate(
             .get(&schema.id)
             .cloned()
             .unwrap_or_default();
-        let preset = schema
-            .presets
-            .iter()
-            .chain(user_presets.iter())
-            .find(|p| p.name.eq_ignore_ascii_case(preset_name))
+        let preset = preset_index(&schema.presets, preset_name)
+            .map(|i| &schema.presets[i])
+            .or_else(|| preset_index(&user_presets, preset_name).map(|i| &user_presets[i]))
             .ok_or_else(|| ApiFailure::not_found(format!("no preset named {preset_name}")))?;
         // A preset sits on the defaults and never on the saved values, so a key it does not
         // mention is the default, not whatever the last session left behind.
@@ -540,14 +538,27 @@ pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) ->
     fitted
 }
 
+/// Whether a preset is the one `name` asks for, ignoring ASCII case: the one comparison every
+/// preset route makes. Create refuses a second case-variant of a name and activate matches
+/// ignoring case, so lookup, clash, rename and delete match the same way (#946).
+fn preset_named(preset: &Preset, name: &str) -> bool {
+    preset.name.eq_ignore_ascii_case(name)
+}
+
+/// The place of the preset named `name`: the exact name first, then ignoring ASCII case. A saved
+/// list can already hold two names that differ only in case, and each must stay reachable.
+fn preset_index(presets: &[Preset], name: &str) -> Option<usize> {
+    presets
+        .iter()
+        .position(|p| p.name == name)
+        .or_else(|| presets.iter().position(|p| preset_named(p, name)))
+}
+
 /// Whether a name is taken by a built-in or user preset, ignoring ASCII case. `except` is the
-/// user preset being renamed, which may keep its own name in another case.
-fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<&str>) -> bool {
-    schema.presets.iter().any(|p| p.name.eq_ignore_ascii_case(name))
-        || user.iter().any(|p| {
-            p.name.eq_ignore_ascii_case(name)
-                && !except.is_some_and(|e| p.name.eq_ignore_ascii_case(e))
-        })
+/// place of the user preset being renamed, which may keep its own name in another case.
+fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<usize>) -> bool {
+    schema.presets.iter().any(|p| preset_named(p, name))
+        || user.iter().enumerate().any(|(i, p)| preset_named(p, name) && except != Some(i))
 }
 
 /// Puts an effect's preset list back after a failed save, so the answer to the client and the
@@ -637,15 +648,13 @@ pub async fn replace_preset(
         |store| {
             let before = store.effects.presets.get(&id).cloned();
             let mut list = before.clone().unwrap_or_default();
-            let index = list
-                .iter()
-                .position(|p| p.name == name)
+            let index = preset_index(&list, &name)
                 .ok_or_else(|| ApiFailure::not_found(format!("no preset named {name}")))?;
             if list[index].props != request.expected {
                 return Err(ApiFailure::conflict(format!("{name} was changed in another window")));
             }
             if let Some(new_name) = &rename_to {
-                if clash(&schema, &list, new_name, Some(&name)) {
+                if *new_name != list[index].name && clash(&schema, &list, new_name, Some(index)) {
                     return Err(ApiFailure::conflict(format!(
                         "{new_name} is already a preset of this effect"
                     )));
@@ -681,9 +690,7 @@ pub async fn delete_preset(
         |store| {
             let before = store.effects.presets.get(&id).cloned();
             let mut list = before.clone().unwrap_or_default();
-            let index = list
-                .iter()
-                .position(|p| p.name == name)
+            let index = preset_index(&list, &name)
                 .ok_or_else(|| ApiFailure::not_found(format!("no preset named {name}")))?;
             list.remove(index);
             store.effects.presets.insert(id.clone(), list.clone());
