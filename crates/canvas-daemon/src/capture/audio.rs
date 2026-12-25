@@ -315,7 +315,6 @@ pub struct Shared {
     inner: Arc<Inner>,
 }
 
-/// The shared state.
 /// One spectrum as published: its time on the caller's clock, the spectrum, and the
 /// zero-magnitude twin that stands in once it is stale or the capture has failed.
 struct Published {
@@ -623,6 +622,11 @@ fn publish_spectrum(
     shared.publish_at(Arc::clone(&spectrum), now);
     let mut snap = snapshot.lock().unwrap_or_else(|e| e.into_inner());
     snap.bands = spectrum.magnitudes.clone();
+    // No packets come once the last player has stopped, so nothing else would end "live".
+    if samples.is_empty() && snap.status == canvas_proto::audio::AudioTestStatus::Live {
+        snap.status = canvas_proto::audio::AudioTestStatus::Silent;
+        snap.peak = Some(0.0);
+    }
     spectrum
 }
 
@@ -1279,9 +1283,7 @@ pub mod wasapi {
                             OpenError::UnsupportedFormat { .. } => canvas_proto::audio::AudioTestStatus::UnsupportedFormat,
                             OpenError::NoDevice | OpenError::OpenFailed { .. } => canvas_proto::audio::AudioTestStatus::NoDevice,
                         };
-                        if snap.status == canvas_proto::audio::AudioTestStatus::HeldExclusive {
-                            snap.peak = None;
-                        }
+                        snap.peak = None;
                         tracing::warn!(error = %error, "the audio capture thread died");
                     }
                 })
@@ -1474,11 +1476,6 @@ pub mod wasapi {
                         // removing the fallback device posts an event too.
                         *inner.pinned.lock().unwrap_or_else(|e| e.into_inner()) =
                             pinned_ids_for_resolved(&current_resolved);
-                        // The device went away or the default moved: the old picture is not
-                        // sound from this endpoint. Publish silence so levels fall now and
-                        // come back with the new capture's packets (#919 A-042).
-                        let now = std::time::Instant::now();
-                        publish_spectrum(shared, snapshot, &[], mix.sample_rate, now);
                         continue 'open;
                     }
                     let available = match unsafe { capture.GetNextPacketSize() } {
@@ -2227,10 +2224,17 @@ mod tests {
     fn publishing_silence_updates_both_the_shared_spectrum_and_the_bands() {
         use std::time::Instant;
         let shared = Shared::new();
-        let snapshot = std::sync::Arc::new(std::sync::Mutex::new(CaptureSnapshot::default()));
+        let snapshot = std::sync::Arc::new(std::sync::Mutex::new(CaptureSnapshot {
+            status: canvas_proto::audio::AudioTestStatus::Live,
+            peak: Some(0.5),
+            ..CaptureSnapshot::default()
+        }));
         let t0 = Instant::now();
         publish_spectrum(&shared, &snapshot, &[], SAMPLE_RATE, t0);
-        let bands = snapshot.lock().unwrap().bands.clone();
+        let snap = snapshot.lock().unwrap().clone();
+        assert_eq!(snap.status, canvas_proto::audio::AudioTestStatus::Silent, "the audio test says so");
+        assert_eq!(snap.peak, Some(0.0), "the meter falls");
+        let bands = snap.bands;
         assert_eq!(bands.len(), BAND_COUNT);
         assert!(bands.iter().all(|b| *b == 0.0), "silent bands: {bands:?}");
         let published = shared.latest_at(t0).expect("a silent spectrum is published");
