@@ -36,6 +36,17 @@ toast at the bottom right.
 
 ## A control that says the opposite of what happened
 
+- [#919](https://github.com/iAmChumby/canvas-rgb/issues/919) A-214: lights removed from every
+  group held their last colors on screen. The daemon's feed (`/api/v1/preview/lights`) names
+  only the lights a group plays, so deleting the last group stopped frames for its lights while
+  the resend index still listed them, and `useLightFeed` only overwrote lights a frame named.
+  The shared lookup now answers nothing for a light no group of the active scene owns and drops
+  its held colors — the same rule the demo feed always had (`demoLightColours` leaves an
+  ungrouped light black). A frame that merely skips a grouped light never blanks it. The rail
+  strip repainted only on frames, so it also redraws when the scenes answer changes. Tests:
+  `useLightFeed.test.ts` ("goes dark for a light no group owns once its group is deleted (#919
+  A-214)") and `RailStripLive.test.tsx`, red before (the removed light kept `[0, 0, 255]`, the
+  cells stayed purple), green after.
 - [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): copy buttons and Finish setup.
   `Copy details` on the fan warning copied `Windows: unknown` unless Report issue had already
   fetched the report (`app/web/src/shell/GlobalBanners.tsx`); it now asks `api.aboutReport()` once
@@ -53,17 +64,6 @@ toast at the bottom right.
   re-read, failed save), `HelpView.test.tsx`, `site/tests/clipboard.test.mjs`; red before the
   fixes, green after. **The rule:** a control claims success only after the action confirmed it,
   and a later refusal clears the earlier success.
-- [#919](https://github.com/iAmChumby/canvas-rgb/issues/919) A-214: lights removed from every
-  group held their last colours on screen. The daemon's feed (`/api/v1/preview/lights`) names
-  only the lights a group plays, so deleting the last group stopped frames for its lights while
-  the resend index still listed them, and `useLightFeed` only overwrote lights a frame named.
-  The shared lookup now answers nothing for a light no group of the active scene owns and drops
-  its held colours — the same rule the demo feed always had (`demoLightColours` leaves an
-  ungrouped light black). A frame that merely skips a grouped light never blanks it. The rail
-  strip repainted only on frames, so it also redraws when the scenes answer changes. Tests:
-  `useLightFeed.test.ts` ("goes dark for a light no group owns once its group is deleted (#919
-  A-214)") and `RailStripLive.test.tsx`, red before (the removed light kept `[0, 0, 255]`, the
-  cells stayed purple), green after.
 
 ## Command-line exit codes and JSON answers
 
