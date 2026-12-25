@@ -648,8 +648,8 @@ impl Default for SceneRunner {
 ///
 /// Tracks the next deadline and advances it by one interval when a picture is built, with a
 /// small early tolerance (one eighth of an interval, about 8 ms) so a wake-up a little early at
-/// 15, 30 or 60 fps still lands on pace instead of slipping to the next tick. A gap longer than
-/// one interval restarts from `now` so a stalled loop never bursts to catch up.
+/// 15, 30 or 60 fps still lands on pace instead of slipping to the next tick. A picture more than
+/// half an interval late restarts the pace from `now`, so a stalled loop never bursts to catch up.
 #[derive(Default)]
 struct PreviewPace {
     next_at: Option<Instant>,
@@ -671,7 +671,7 @@ impl PreviewPace {
     fn mark(&mut self, now: Instant) {
         let interval = Self::interval();
         self.next_at = Some(match self.next_at.and_then(|at| at.checked_add(interval)) {
-            Some(next) if now < next => next,
+            Some(next) if now + interval / 2 <= next => next,
             _ => now + interval,
         });
     }
@@ -4541,6 +4541,21 @@ mod group_preview_tests {
             .group_frame
             .expect("a picture");
         assert_eq!(second.generation, 2);
+    }
+
+    #[test]
+    fn a_late_picture_is_never_followed_by_a_burst() {
+        let interval = PreviewPace::interval();
+        for late_ms in 0..200u64 {
+            let mut pace = PreviewPace::default();
+            let t0 = Instant::now();
+            pace.mark(t0);
+            let late = t0 + interval + Duration::from_millis(late_ms);
+            assert!(pace.due(late));
+            pace.mark(late);
+            let next = (0..200u64).find(|ms| pace.due(late + Duration::from_millis(*ms)));
+            assert!(next.is_some_and(|ms| ms >= 25), "{late_ms} ms late: the next picture came after {next:?} ms");
+        }
     }
 
     #[test]
