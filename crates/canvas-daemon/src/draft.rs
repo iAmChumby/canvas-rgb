@@ -1494,6 +1494,9 @@ pub const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 pub fn spawn_sweeper(app: Arc<App>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
+        // Lease expiry compares deadlines, so missed ticks after a sleep are
+        // skipped, not burst through back to back.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
             if app.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0 {
