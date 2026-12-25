@@ -520,7 +520,6 @@ export const MEASURE = () => {
     renameFields: renameFields.length, renameFocused: renameFields.includes(document.activeElement),
     fanFixed: [...document.querySelectorAll("main [role='radio']")].some((el) => norm(el.textContent) === "Fixed %" && el.getAttribute("aria-checked") === "true"),
     stripW: box(".strip-inner")?.w ?? null,
-    barRows: document.querySelector(".strip")?.getAttribute("data-bar-rows") ?? null,
     barContext: document.documentElement.dataset.barContext ?? null,
     title: box(".rd-title h1"), rail: box(".rail-value"),
     context: box(".rd-context"),
@@ -620,8 +619,8 @@ export function judge(m, state) {
   for (const o of m.overlaps ?? []) bad.push(`${where}: ${o}`);
   for (const c of m.stackedCaptions ?? []) bad.push(`${where}: the "${c}" caption is stacked above its field in the bar`);
   if ((m.titleMoved ?? 0) > 1) bad.push(`${where}: the title moved ${m.titleMoved}px when the rename opened`);
-  // #816: on one row the title stays on the line of the keys, whatever the row holds beside it.
-  if (m.barRows !== "2" && (m.controlsOff ?? 0) > TITLE_LINE_SLACK) bad.push(`${where}: the title left the bar's line by ${m.controlsOff}px`);
+  // #816: the title stays on the line of the keys, whatever the row holds beside it.
+  if ((m.controlsOff ?? 0) > TITLE_LINE_SLACK) bad.push(`${where}: the title left the bar's line by ${m.controlsOff}px`);
   // The `cause:css-layout` class check (#591, #596, #597): clipped with no way to reach it, or
   // two rows drawn over each other.
   for (const c of m.classIssues ?? []) bad.push(`${where}: ${c}`);

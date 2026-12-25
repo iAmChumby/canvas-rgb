@@ -82,28 +82,27 @@ function fit(width: number, now = 0, segments = 0, dropdown = 0) {
 
 describe("the strip's fit", () => {
   it("keeps everything that fits in the bar", () => {
-    expect(fit(600)).toEqual({ context: "bar", secondary: "bar", rows: "1", now: "first" });
+    expect(fit(600)).toEqual({ context: "bar", secondary: "bar", now: "first" });
   });
 
   it("gives up the context before a key", () => {
-    expect(fit(400)).toEqual({ context: "body", secondary: "bar", rows: "1", now: "first" });
+    expect(fit(400)).toEqual({ context: "body", secondary: "bar", now: "first" });
   });
 
   it("moves the secondary key to the overflow only when it still does not fit", () => {
-    expect(fit(200)).toEqual({ context: "body", secondary: "menu", rows: "1", now: "first" });
+    expect(fit(200)).toEqual({ context: "body", secondary: "menu", now: "first" });
   });
 
   it("keeps one row when a primary key does not fit", () => {
-    expect(fit(175)).toEqual({ context: "body", secondary: "menu", rows: "1", now: "first" });
-    expect(document.querySelector<HTMLElement>(".strip")?.dataset.barRows).toBe("1");
+    expect(fit(175)).toEqual({ context: "body", secondary: "menu", now: "first" });
   });
 
   it("keeps only the swatch when the name does not fit", () => {
-    expect(fit(200, 150)).toEqual({ context: "body", secondary: "menu", rows: "1", now: "gone" });
+    expect(fit(200, 150)).toEqual({ context: "body", secondary: "menu", now: "gone" });
   });
 
   it("never draws now playing over a neighbour on a one-line bar", () => {
-    expect(fit(175, 100)).toEqual({ context: "body", secondary: "menu", rows: "1", now: "gone" });
+    expect(fit(175, 100)).toEqual({ context: "body", secondary: "menu", now: "gone" });
     expect(document.querySelector<HTMLElement>(".strip")?.dataset.barNow).toBe("gone");
   });
 
@@ -114,7 +113,6 @@ describe("the strip's fit", () => {
     const answer = fit(500, 0, 380, 150);
     expect(answer.profiles).toBe("dropdown");
     expect(document.documentElement.dataset.barProfiles).toBe("dropdown");
-    expect(answer.rows).toBe("1");
   });
 
   it("keeps the profile switch where the names fit", () => {

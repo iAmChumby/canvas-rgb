@@ -51,10 +51,9 @@ export type BarFit = {
   /** The fan profile switch: the segmented strip, or its dropdown when the names do not fit
    * at any window width (#933 A-050). Absent where the page has no profile switch. */
   profiles?: "segments" | "dropdown";
-  rows: "1" | "2";
-  /** Where the name of what is playing is drawn: beside the title, on the keys' line, or only its
-   *  swatch (the page body then says the name). */
-  now: "first" | "second" | "gone";
+  /** What is drawn of what is playing: its name beside the title, or only its swatch (the page
+   *  body then says the name). */
+  now: "first" | "gone";
 };
 
 /**
@@ -62,19 +61,18 @@ export type BarFit = {
  * the context leaves first, then the secondary keys go to the overflow, then the fan profile
  * switch becomes its dropdown (#933 A-050), and a name a person typed is cut. Each step is taken
  * only when the row does not fit without it, so a thing is in the bar whenever it fits there, and
- * nothing is ever drawn over its neighbour. A name that fits on no line leaves only its swatch.
+ * nothing is ever drawn over its neighbour. A name that still does not fit leaves only its swatch.
  *
  * It must run with `data-measure` on the strip (nothing shrinks), and it leaves the attributes it
  * tried in place; the caller publishes the answer.
  */
 export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
   const root = document.documentElement;
-  const answer: BarFit = { context: "bar", secondary: "bar", rows: "1", now: "first" };
+  const answer: BarFit = { context: "bar", secondary: "bar", now: "first" };
   const apply = () => {
     root.dataset.barContext = answer.context;
     root.dataset.barSecondary = answer.secondary;
     root.dataset.barProfiles = answer.profiles ?? "segments";
-    strip.dataset.barRows = answer.rows;
     strip.dataset.barNow = answer.now;
   };
   apply();
@@ -89,14 +87,6 @@ export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
   const all = () => rowItems(row);
   const floor = middleCut(full, USER_TITLE_FLOOR);
   const now = row.querySelector<HTMLElement>(".strip-now");
-  /** The last step of a one-line bar: the swatch stays and the page body says the name. */
-  const oneLine = () => {
-    if (now && !fits(all, floor)) {
-      answer.now = "gone";
-      apply();
-    }
-    return answer;
-  };
   // The context leaves first (1), then the secondary keys (5), then the name is cut.
   if (!fits(all)) {
     answer.context = "body";
@@ -112,5 +102,10 @@ export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
     answer.profiles = "dropdown";
     apply();
   }
-  return oneLine();
+  // The last step: the swatch stays and the page body says the name.
+  if (now && !fits(all, floor)) {
+    answer.now = "gone";
+    apply();
+  }
+  return answer;
 }
