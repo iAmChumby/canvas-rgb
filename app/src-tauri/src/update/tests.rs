@@ -2825,8 +2825,11 @@ fn a_repair_of_the_same_version_starts_the_installer_without_asking_the_service(
 fn a_repair_that_never_ran_is_not_reported_as_updated() {
     let started = || {
         let h = harness("0.1.1", "test.key.pub", Launch::Starts);
-        std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":false,"message":"half copied"}"#).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        let report = h.dir.path().join("update-result.json");
+        std::fs::write(&report, r#"{"version":"0.1.1","ok":false,"message":"half copied"}"#).unwrap();
+        // Written by an earlier run.
+        let file = std::fs::File::options().write(true).open(&report).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
         good_release(&h);
         h.check(true);
         assert_eq!(h.install().phase, UpdatePhase::Installing);
@@ -2864,10 +2867,10 @@ fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
         let h = harness("0.1.1", "test.key.pub", Launch::Starts);
         state::save(
             &h.dir.path().join("update.json"),
-            &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
+            // Started a moment before setup wrote its report.
+            &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms() - 1000), ..Stored::default() }),
         )
         .unwrap();
-        std::thread::sleep(Duration::from_millis(50));
         let report = h.dir.path().join("update-result.json");
         std::fs::write(&report, r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#).unwrap();
         // Setup's own handle on the lock.
