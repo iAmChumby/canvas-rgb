@@ -16,11 +16,9 @@ import { LoadFrame, ErrorPanel } from "@/components/Loading";
 import { ErrorState } from "@/components/ErrorState";
 import { Skeleton } from "@/components/Skeleton";
 import { Panel } from "@/components/Panel";
-import { Segmented } from "@/components/Segmented";
 import { useMediaQuery } from "@/components/MediaQuery";
 import { BuilderHeader } from "@/views/effects/BuilderHeader";
 import { BuilderNotices } from "@/views/effects/BuilderNotices";
-import { PhoneSummary } from "@/views/effects/PhoneSummary";
 import { BuilderSide } from "@/views/effects/BuilderSide";
 import { Library, type LibraryMode } from "@/views/effects/Library";
 import { LayerList } from "@/views/effects/LayerList";
@@ -63,7 +61,6 @@ import { useDragSession } from "@/views/effects/useDragSession";
 import { usePreview } from "@/views/effects/usePreview";
 import { useDraftOnLights } from "@/views/effects/useDraftOnLights";
 import { SAVE_ERROR_ID, useSaveAndLeave } from "@/views/effects/useSaveAndLeave";
-import { useSheetFocus } from "@/views/effects/useSheetFocus";
 import { useBuilderKeys } from "@/views/effects/useBuilderKeys";
 import { useAreaPicker } from "@/views/effects/useAreaPicker";
 import type { Stack } from "@/proto/Stack";
@@ -116,22 +113,15 @@ export function StackBuilder({
   const [parts, setParts] = useState(true);
   /** The live region's line: every lift, target and drop is said here. */
   const [announce, setAnnounce] = useState("");
-  /** The phone's tab under the stage: the layer list, or the library. */
-  const [phoneTab, setPhoneTab] = useState<"layers" | "library">("layers");
   const [chooseFor, setChooseFor] = useState<string | null>(null);
-  // The phone's layer sheet: Tune pushes it over the builder (D95.5.7).
-  const [sheetOpen, setSheetOpen] = useState(false);
   /** A mask control's own refusal (the HTML cap), shown beside the mask effect Select (#256). */
   const [maskProblem, setMaskProblem] = useState<string | null>(null);
-  const narrow = useMediaQuery("(max-width: 720px)");
-  /** The library's shape at this width (spec §3): a rail, a tray under the stage, or a tab. */
+  /** The library's shape at this width (spec §3): a rail, or a tray under the stage. */
   const wide = useMediaQuery("(min-width: 1180px)");
-  const libraryMode: LibraryMode = narrow ? "tab" : wide ? "rail" : "tray";
+  const libraryMode: LibraryMode = wide ? "rail" : "tray";
 
   const libraryRef = useRef<HTMLDivElement>(null);
-  const tuneRef = useRef<HTMLSpanElement>(null);
   const chooseRef = useRef<HTMLSpanElement>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLSpanElement>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   /** A pointer drag or resize on the stage is in progress: undo and redo wait for it. */
@@ -189,10 +179,10 @@ export function StackBuilder({
   });
 
   const edits = useStackEdits({
-    // Where a refusal's line can be read: the inspector (a sheet on a phone) and the library.
+    // Where a refusal's line can be read: the inspector and the library, both on screen.
     shown: {
-      inspector: !narrow || sheetOpen,
-      list: !narrow || phoneTab === "library" || draft.layers.length === 0,
+      inspector: true,
+      list: true,
     },
     draft,
     picked,
@@ -202,7 +192,6 @@ export function StackBuilder({
     historyMoves,
     setDraft,
     pick,
-    setSheetOpen,
     setSchemas: load.setSchemas,
   });
 
@@ -310,14 +299,12 @@ export function StackBuilder({
     pick,
     count,
     dirty,
-    setSheetOpen,
     onClose,
     onName,
     onWriteCode,
     endDraft: lights.endDraft,
     loadPresets: load.loadPresets,
     backRef,
-    tuneRef,
     libraryRef,
     promptRef,
   });
@@ -330,22 +317,8 @@ export function StackBuilder({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, load.phase, load.loadDetails]);
 
-  useSheetFocus({
-    sheetOpen,
-    pickerFor: area.pickerFor,
-    leaving: saver.leaving,
-    setSheetOpen,
-    phoneTab,
-    setPhoneTab,
-    narrow,
-    picked,
-    sheetRef,
-    tuneRef,
-    libraryRef,
-  });
-
   // After a step: a pick that the draft no longer holds (an undo took the layer back) moves to
-  // the top layer. The layer sheet closes too: it was the removed layer's.
+  // the top layer.
   useEffect(() => {
     if (!steppedRef.current) return;
     steppedRef.current = false;
@@ -353,12 +326,10 @@ export function StackBuilder({
     if (current === null || edit.draft.layers.some((layer) => layer.id === current)) return;
     setMaskProblem(null);
     setPicked(edit.draft.layers[edit.draft.layers.length - 1]?.id ?? null);
-    setSheetOpen(false);
   }, [edit, steppedRef]);
 
   useBuilderKeys({
     draft,
-    sheetOpen,
     pickerFor: area.pickerFor,
     leaving: saver.leaving,
     naming: saver.naming,
@@ -390,11 +361,10 @@ export function StackBuilder({
   );
 
   return (
-    <div className={narrow ? "rd-page rd-stacks rd-stacks-phone" : "rd-page rd-stacks"} data-testid="stack-builder">
+    <div className="rd-page rd-stacks" data-testid="stack-builder">
       <BuilderHeader
         name={name}
         count={count}
-        narrow={narrow}
         dirty={dirty}
         saveState={saver.saveState}
         canSave={count > 0 && load.phase === "ready" && load.loadError === null}
@@ -542,36 +512,13 @@ export function StackBuilder({
                   starters={STARTER_STACKS}
                   onAdd={(starter) => {
                     void edits.addStack(starter);
-                    if (narrow) setPhoneTab("layers");
                   }}
                 />
               )}
 
-              {/* An empty stack shows the library with the stage (spec §5). On a phone the library
-                  is a tab normally; the empty state puts one row of tiles under the starters
-                  instead, so "Drag an effect here" has something to drag without a second tap. */}
-              {narrow && count === 0 && phoneTab === "layers" && libraryPanel("tray")}
-
               {libraryMode === "tray" && libraryPanel("tray")}
 
-              {narrow && (
-                <div className="rd-phone-tabs">
-                  <Segmented<"layers" | "library">
-                    label="What shows under the stage"
-                    value={phoneTab}
-                    options={[
-                      { value: "layers", label: "Layers" },
-                      { value: "library", label: "Library" },
-                    ]}
-                    onChange={setPhoneTab}
-                  />
-                </div>
-              )}
-
-              {narrow && phoneTab === "library" && libraryPanel("tab")}
-
-              {(!narrow || phoneTab === "layers") && (
-                <Panel
+              <Panel
                   className="rd-layers"
                   title="Layers"
                   actions={
@@ -617,26 +564,10 @@ export function StackBuilder({
                     onRemoveMask={mask.removeMask}
                     onOpenMaskPicker={mask.openMaskPicker}
                   />
-                </Panel>
-              )}
-
-              {narrow && pickedLayer && (
-                <PhoneSummary
-                  layer={pickedLayer}
-                  schemas={load.schemas}
-                  effects={effects}
-                  canvas={canvas}
-                  devices={devices}
-                  tuneRef={tuneRef}
-                  onTune={() => setSheetOpen(true)}
-                />
-              )}
+              </Panel>
             </div>
 
             <BuilderSide
-              narrow={narrow}
-              sheetOpen={sheetOpen}
-              sheetRef={sheetRef}
               pickedLayer={pickedLayer}
               draft={draft}
               count={count}
@@ -652,7 +583,6 @@ export function StackBuilder({
               presets={presets}
               load={load}
               setEdit={setEdit}
-              setSheetOpen={setSheetOpen}
               onOpenArea={area.open}
               chooseRef={chooseRef}
               onChooseEffectOpen={setChooseFor}

@@ -289,7 +289,7 @@ describe("review round 1 of the last part (#898)", () => {
   });
 });
 
-describe("a panel opened on a phone", () => {
+describe("a panel opened in a narrow window", () => {
   it("is scrolled so the pressed row stays under the top bar", async () => {
     reduced = true;
     const bar = document.body.appendChild(document.createElement("div"));
