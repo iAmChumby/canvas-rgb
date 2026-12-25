@@ -54,6 +54,13 @@ pub const MARKER_FILE: &str = "update-pending.json";
 pub const MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a resume checks the update folder again after the check refused it, while a marker is there.
 pub const FOLDER_CHECK_RETRIES: u32 = 6;
+/// How long the failure path waits for the suspended setup to end after the
+/// watcher thread could not start. Short on purpose (#941 review): setup has
+/// not run yet and was just told to end, so a few seconds is ample; the
+/// 30-minute `setup_wait_limit` is for a setup that is genuinely installing,
+/// and using it here would hold the pipe answer (and the busy slot) behind a
+/// setup that never starts.
+pub(crate) const SETUP_END_WAIT_LIMIT: Duration = Duration::from_secs(5);
 const STAGED_PREFIX: &str = "canvas-rgb-setup-";
 const STAGED_SUFFIX: &str = ".exe";
 const TMP_PREFIX: &str = "tmp-";
@@ -323,6 +330,13 @@ impl BusyGuard {
             .ok()
             .map(|_| Self(Arc::clone(flag)))
     }
+
+    /// Frees the slot now, ahead of the drop. The watcher releases before its
+    /// retry check, so a new install is not locked out while nobody is logged
+    /// on; the drop does the same when the last holder lets go.
+    fn release(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Drop for BusyGuard {
@@ -559,8 +573,11 @@ impl UpdateInstaller {
     fn try_install(self: &Arc<Self>, who: Admitted, installer: &str, signature: &str, reader: &mut dyn ClientFileReader) -> Result<String, Refusal> {
         let source = validate_request(installer, signature)?;
         // The slot is taken before anything is read, so concurrent requests cannot each hold a buffer
-        // of up to 256 MiB.
-        let guard = BusyGuard::claim(&self.busy).ok_or_else(|| Refusal::conflict("an update is already being installed"))?;
+        // of up to 256 MiB. Shared with the watcher (and held here until this
+        // call returns): the slot stays taken until the last holder lets go,
+        // so on the watcher-failure path below it is still held while the
+        // staged file and the marker are taken back (#941 review).
+        let guard = Arc::new(BusyGuard::claim(&self.busy).ok_or_else(|| Refusal::conflict("an update is already being installed"))?);
 
         self.check_app_dir()
             .map_err(|e| Refusal::internal(format!("the install folder cannot be trusted, so no update is staged: {e}")))?;
@@ -631,13 +648,14 @@ impl UpdateInstaller {
         // exe, so that first delete is refused. The failure path deletes the path
         // again after the suspended setup has ended.
         let staged_path = staged.path.clone();
+        let watcher_guard = Arc::clone(&guard);
         let work = move || {
             let mut staged = staged;
             let mut tmp = tmp;
             if go_wait.recv() == Ok(true) {
                 let outcome = me.watch_setup(&watched, &watcher_pending, &mut staged, &mut tmp);
                 // The slot frees before a retry, so a new install is not locked out while nobody is logged on.
-                drop(guard);
+                watcher_guard.release();
                 if outcome == Some(Finish::NoUser) {
                     me.resume_pending();
                 }
@@ -645,7 +663,7 @@ impl UpdateInstaller {
                 // Setup never ran: take back what was made for it.
                 staged.file.take();
                 me.discard(&me.updates_dir(), &watcher_pending);
-                drop(guard);
+                watcher_guard.release();
             }
         };
         let spawned = if self.fail_watcher {
@@ -660,7 +678,7 @@ impl UpdateInstaller {
             // (bounded) for the end, drop our process handle, and only then delete
             // the staged file: the dropped closure's delete was refused while the
             // suspended setup still held the image mapped.
-            let deadline = Instant::now() + self.cfg.setup_wait_limit;
+            let deadline = Instant::now() + SETUP_END_WAIT_LIMIT;
             loop {
                 match lock(&process).try_wait() {
                     Ok(Some(_)) => break,

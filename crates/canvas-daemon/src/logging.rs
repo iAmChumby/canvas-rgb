@@ -284,9 +284,10 @@ fn utc_day() -> u64 {
 /// Wraps a writer with a per-day byte cap, seeded with what today already holds so a
 /// restart does not hand the day a fresh allowance. A line that would take the day
 /// over the cap is dropped and the cap note written once in its place; output resumes
-/// when the day key changes. The same shape as the service's capped writer
-/// (`canvas-svc`'s logging), seeded here from today's file.
-struct CappedWriter<W: std::io::Write> {
+/// when the day key moves forward. A clock set back does not hand out a new
+/// allowance: the day key only ever moves forward. The same shape as the service's
+/// capped writer (`canvas-svc`'s logging), seeded here from today's file.
+pub(crate) struct CappedWriter<W: std::io::Write> {
     inner: W,
     cap: u64,
     clock: Box<dyn Fn() -> u64 + Send>,
@@ -296,16 +297,19 @@ struct CappedWriter<W: std::io::Write> {
 }
 
 impl<W: std::io::Write> CappedWriter<W> {
-    fn new(inner: W, cap: u64, written: u64, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
+    pub(crate) fn new(inner: W, cap: u64, written: u64, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
         let day = clock();
-        Self { inner, cap, clock, day, written, capped: false }
+        // Seeded at the cap, the day is already capped: the note was written by
+        // whoever reached the cap first, so it is not written again (#941 review).
+        let capped = written >= cap;
+        Self { inner, cap, clock, day, written, capped }
     }
 }
 
 impl<W: std::io::Write> std::io::Write for CappedWriter<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let today = (self.clock)();
-        if today != self.day {
+        if today > self.day {
             self.day = today;
             self.written = 0;
             self.capped = false;
@@ -1013,6 +1017,46 @@ mod tests {
         assert!(after <= before + 1024, "the day grew past its cap: {before} -> {after}");
         assert!(!text.contains("a line past the cap"), "the past-cap line was written");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_hand_out_a_new_allowance() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let day = std::sync::Arc::new(AtomicU64::new(10));
+        let clock_day = std::sync::Arc::clone(&day);
+        let mut writer = CappedWriter::new(
+            Vec::new(),
+            10,
+            0,
+            Box::new(move || clock_day.load(Ordering::SeqCst)),
+        );
+        writer.write_all(b"12345").unwrap();
+        // The clock goes back a day: no fresh allowance, and no second note.
+        day.store(9, Ordering::SeqCst);
+        writer.write_all(b"123456").unwrap();
+        writer.write_all(b"123456").unwrap();
+        assert_eq!(
+            String::from_utf8(writer.inner.clone()).unwrap(),
+            format!("12345{CAP_NOTE}"),
+            "a clock set back reset the day's allowance"
+        );
+        // A day moving forward does start a new allowance.
+        day.store(11, Ordering::SeqCst);
+        writer.write_all(b"ok\n").unwrap();
+        assert_eq!(
+            String::from_utf8(writer.inner).unwrap(),
+            format!("12345{CAP_NOTE}ok\n")
+        );
+    }
+
+    #[test]
+    fn a_file_already_at_the_cap_gets_no_second_cap_note() {
+        use std::io::Write;
+        let mut writer = CappedWriter::new(Vec::new(), 10, 10, Box::new(|| 10));
+        writer.write_all(b"past the cap\n").unwrap();
+        writer.write_all(b"still past\n").unwrap();
+        assert!(writer.inner.is_empty(), "a second cap note was written: {:?}", String::from_utf8_lossy(&writer.inner));
     }
 
     #[test]

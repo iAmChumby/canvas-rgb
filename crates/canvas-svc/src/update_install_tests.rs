@@ -1226,6 +1226,12 @@ fn a_watcher_that_cannot_start_takes_the_staged_file_back_after_ending_setup() {
     assert!(r.staged_files().is_empty(), "the staged installer was left on disk: {:?}", r.staged_files());
     assert!(!r.marker_exists());
     assert!(!r.installer.is_busy());
+    // The wait for the ended setup is bounded short (#941 review), not by the
+    // 30-minute setup_wait_limit: this path must answer the pipe promptly.
+    assert!(
+        SETUP_END_WAIT_LIMIT < Duration::from_secs(60),
+        "the failed-watcher wait must be a few seconds, is {SETUP_END_WAIT_LIMIT:?}"
+    );
 }
 
 #[test]
