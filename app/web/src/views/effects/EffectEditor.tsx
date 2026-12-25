@@ -1304,7 +1304,7 @@ export function EffectEditor({
                 <div className="preset-chips" role="group" aria-label="Presets">
                   {target.presets.map((preset) => (
                     <Chip
-                      key={preset.name}
+                      key={`builtin:${preset.name}`}
                       pressed={presetPressed(preset)}
                       label={`Try ${preset.name} on the draft`}
                       onClick={() => tryPreset(preset)}
@@ -1318,8 +1318,8 @@ export function EffectEditor({
                     );
                     return (
                       <Chip
-                        key={preset.name}
-                        pressed={presetPressed(preset)}
+                        key={`user:${preset.name}`}
+                        pressed={!shadowed && presetPressed(preset)}
                         label={`Try ${preset.name} on the draft${shadowed ? " (shadowed)" : ""}`}
                         title={shadowed ? "A built-in preset now has this name; the built-in wins" : undefined}
                         onClick={() => tryPreset(preset)}
