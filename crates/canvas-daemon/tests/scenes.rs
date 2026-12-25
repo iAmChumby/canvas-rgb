@@ -1978,6 +1978,53 @@ async fn a_stack_with_an_html_layer_is_refused_when_another_scene_plays_it() {
     );
 }
 
+/// #917: a beat that joined a build which then failed leaves nothing on the lights, so the
+/// command line, which sends no epoch, is not turned away by it.
+#[tokio::test]
+async fn a_failed_build_that_a_beat_joined_does_not_lock_the_command_line_out() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let building = Arc::new(AtomicBool::new(false));
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = std::sync::Mutex::new(released);
+    let inner = fake_builder_with_panic(None);
+    let started = building.clone();
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id, source| {
+        if source.contains("broken") {
+            started.store(true, Ordering::SeqCst);
+            let _ = released.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
+            return Err("the effect does not load".into());
+        }
+        inner(id, source)
+    });
+    let rig = rig_unstarted_with(draft_scenes_file(), &[], builder).await;
+    canvas_daemon::scenes::restore_active(&rig.app).await;
+    let beat = |seq: u64| {
+        serde_json::json!({
+            "html": "<html><body>broken</body></html>", "props": {},
+            "epoch": "bbbbbbbbbbbbbbbb", "seq": seq,
+        })
+    };
+    let router = rig.router.clone();
+    let first_body = beat(1);
+    let first = tokio::spawn(async move {
+        send_on(&router, "PUT", routes::EFFECT_DRAFT, Some(first_body)).await
+    });
+    while !building.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let (status, joined) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(beat(2))).await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    release.send(()).unwrap();
+    let (status, failed) = first.await.unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{failed}");
+
+    let body = serde_json::json!({ "html": UNUSED, "props": {} });
+    let (status, answer) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["applied"], true, "{answer}");
+    assert_eq!(answer["active"], true, "{answer}");
+}
+
 /// #917: an HTML draft the scene's HTML limit refuses is turned away before its file is built:
 /// the builder runs no script for it, on the first beat or a later one.
 #[tokio::test]
