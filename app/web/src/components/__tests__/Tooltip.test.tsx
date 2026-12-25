@@ -90,6 +90,37 @@ describe("Tooltip (#271)", () => {
     expect(Number.parseFloat(bubble.style.top)).toBeCloseTo(-96, 3);
   });
 
+  it("places the bubble when its control already holds the focus as it binds", () => {
+    // A sheet's Close key takes the focus before this binds, so no focusin ever arrives (A-212).
+    cleanup();
+    viewport(1920, 1040);
+    const view = render(
+      <Tooltip label="Close">
+        <button type="button">Close</button>
+      </Tooltip>,
+    );
+    const button = view.getByRole("button", { name: "Close" });
+    button.focus();
+    view.rerender(
+      <Tooltip label="Close" holdOnPress>
+        <button type="button">Close</button>
+      </Tooltip>,
+    );
+    const tip = view.container.querySelector(".tip") as HTMLElement;
+    const bubble = view.container.querySelector(".tip-bubble") as HTMLElement;
+    vi.spyOn(tip, "getBoundingClientRect").mockReturnValue(rect(885, 10, 55, 30));
+    vi.spyOn(bubble, "getBoundingClientRect").mockReturnValue(rect(0, 0, 55, 30));
+    // Rebind once more with the focus still held: placement runs on bind, not at the CSS default.
+    view.rerender(
+      <Tooltip label="Close" holdOnPress={false}>
+        <button type="button">Close</button>
+      </Tooltip>,
+    );
+    expect(bubble.style.top).not.toBe("");
+    expect(bubble.style.transform).toBe("none");
+    vi.restoreAllMocks();
+  });
+
   it("moves again once per frame on scroll, and lets go of the window on leave and on unmount", () => {
     viewport(1920, 1040);
     // The earlier tests leave their bubbles shown and listening; this one counts only its own.

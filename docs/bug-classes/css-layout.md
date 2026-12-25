@@ -230,6 +230,32 @@ scroll, so the content was clipped and unreachable.
   when the title leaves the keys' line on a one-row desktop bar; and when opening the scene rename
   moves the title.
 
+- A ninth mechanism, same cause: a class or a fixed size is reused for two jobs, or a box that
+  must keep its size is allowed to shrink. [#933](https://github.com/iAmChumby/canvas-rgb/issues/933):
+  the chain header and its run strip shared one `.bar` class, so the header grew the strip's
+  border and flex; the color chip set a 12 px size on an inline span, which ignores it; the
+  group's 72 px preview strip shrank to 2 px inside the sheet's flex column; in an add-device
+  row the group name took the room the device name needed; a tooltip whose control already held
+  the focus when it bound was never placed; the LED 1 thumb sat on the LED it named, and dots
+  lay under the pattern editor's stepper keys; the settings placeholder used two columns where
+  the loaded page uses its own grid; and a scene key's bubble covered its rename field.
+- **Class fix, ninth mechanism:** done (#933). The header keeps `.bar`, the run strip is
+  `.runBar`; the chip is `display: block`; `.sheetRun` is `flex: none` in `.sheetScroll`;
+  `.addName` grows while `.addWhere` and the row end truncate first; `Tooltip` places on bind
+  when the control already holds the focus; the LED 1 thumb sits clear of its dot at
+  (`Marker.grip`): inside the ring toward its center on a ring (stopping at the center on a ring
+  too small for the clearance), and on a line or a grid on whichever side of its LED — above,
+  below, beside or diagonal — keeps the hit circle on the surface and covers the least of the
+  other LEDs, for every first LED and at every size; the pattern editor's stepper keys stay at
+  the right end of the stage's top band for every arrangement (`.orderStepper`), above the dots,
+  so the dots keep their size and no key meets the thumb; `SettingsShape` renders directly in the
+  `.rd-settings-grid` columns with a `.settings-shape` rule that holds outside
+  `.rd-settings`; and `SceneStrip` takes a `renaming` prop that holds its bubbles away.
+  Guarded by `app/web/src/test/layout933.test.ts` (the CSS contracts), a `Tooltip` bind case,
+  a `SettingsShape` shape case, a scene-strip renaming case, the LED 1 thumb case and a
+  `dotLayout` case for the dots' size on the shallow surface. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
+  long and short names.
+
 - Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
   header jumps hid section headings; `.site-code pre` wrapped the 64-character SHA-256 hash;
   `breakable()` / `breakAfterSeparators()` broke after capitals and hyphens and emitted `<wbr>`

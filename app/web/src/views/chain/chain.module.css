@@ -371,7 +371,7 @@
   background: var(--end);
 }
 
-.bar {
+.runBar {
   flex: 1 1 auto;
   border: 1px solid var(--line-2);
   border-radius: var(--r-2xs);
@@ -427,6 +427,7 @@
 }
 
 .chip {
+  display: block;
   width: 12px;
   height: 12px;
   border: 1px solid var(--line-2);

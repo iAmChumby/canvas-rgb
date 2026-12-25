@@ -5354,6 +5354,22 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   align-items: start;
 }
 
+/* The settings placeholder in the loaded grid's own columns, also where the loaded rule's
+   `.rd-settings` ancestor is absent (the shell's frame while the page loads). */
+.settings-shape {
+  columns: 340px auto;
+  column-gap: var(--s4);
+}
+
+.settings-shape > .panel {
+  break-inside: avoid;
+  margin: 0 0 var(--s4);
+}
+
+.settings-shape > .panel:last-child {
+  margin-bottom: 0;
+}
+
 /* What's new (#124): in two columns the grid fills the page and only the notes column
    scrolls, so the update card stays in view. In one column (960 px and under) the whole grid
    is the pane. */
