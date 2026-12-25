@@ -95,29 +95,7 @@ describe("the held key and the focused key", () => {
   });
 });
 
-describe("the plan's numbers on a phone", () => {
-  const css = read("src/styles/app.css").replace(/\/\*[\s\S]*?\*\//g, "");
-
-  /** The body of the narrow-width block, from its own brace to its own closing one. */
-  function narrowBlock(): string {
-    const at = css.indexOf("@media (max-width: 560px)");
-    expect(at).toBeGreaterThan(-1);
-    const end = css.indexOf("\n}", at);
-    expect(end).toBeGreaterThan(at);
-    return css.slice(at, end);
-  }
-
-  it("writes the drawing's text large enough that it is read at 14 px", () => {
-    const block = narrowBlock();
-    // The plan is scaled down to the room it has, so the text inside it is written larger.
-    expect(block).toMatch(/\.pad-travel-value \{\s*font-size: var\(--t18\);/);
-    expect(block).toMatch(/\.pad-travel-label \{\s*font-size: 17px;/);
-    expect(block).toMatch(/\.pad-print \{\s*font-size: var\(--t16\);/);
-    // Nothing that places a box or a coordinate moves, so no panel can shift.
-    const declared = [...block.matchAll(/^\s+([a-z-]+):/gm)].map((m) => m[1]);
-    expect(new Set(declared)).toEqual(new Set(["font-size"]));
-  });
-
+describe("the plan's numbers", () => {
   it("leaves the stick numbers as page text at the floor", () => {
     // The stick's numbers are not drawing units: they are page text, already at 14 px.
     const readout = ruleFor(".pad-readout");
@@ -129,8 +107,9 @@ describe("the plan's numbers on a phone", () => {
     // A second `.pad-print` rule further down the sheet took the size with it once: the
     // legend fell to 12 units and the plan's letters dropped under the floor.
     const prints = app.filter((rule) => rule.selectors.includes(".pad-print"));
-    // The base rule and the phone's: nothing else may set this size again.
-    expect(prints.length).toBe(2);
+    // The base rule only (the phone rule went with the phone layout, #934): nothing
+    // else may set this size again.
+    expect(prints.length).toBe(1);
     // A step of the type scale carries its pixels in its name; the plan's own units are written out.
     const sizes = prints.map((rule) => Number(/font-size: (?:(\d+)px|var\(--t(\d+)\))/.exec(rule.body)?.slice(1).find(Boolean) ?? "0"));
     expect(sizes.every((px) => px >= 14)).toBe(true);

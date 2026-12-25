@@ -398,6 +398,11 @@ or acts as if a step worked without checking that it did.
   the API fuzz pins the 422 for a 300-byte id (`crates/canvas-daemon/tests/api_fuzz.rs`).
   **The rule:** a route that stores a caller-chosen key in a saved file bounds the key and the
   map, applies the bound to new keys only, and removes a key whose value means "absent".
+- [#912](https://github.com/iAmChumby/canvas-rgb/issues/912): a save could still write a file over
+  the read cap (six long animated patterns do), and the next start then refused the whole file.
+  `write_atomic` and `write_set` (`crates/canvas-daemon/src/storage.rs`) now refuse to write one, so
+  the file that is there stays. Test:
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads`.
 - [#632](https://github.com/iAmChumby/canvas-rgb/issues/632): a save that writes several files
   wrote them one after another, so a write error or a full disk left a mixed set no version of
   the app ever made: a new `config.toml` beside an old `effects.json`. Fixed:
@@ -562,3 +567,13 @@ or acts as if a step worked without checking that it did.
   `update_install` (`app/src-tauri/src/update/mod.rs`) reads the feed first and installs what it offers.
   **Sibling search:** the tray menu's Update row and the editor's banner and Updates page all go through
   that command or open the page; no other caller installs a stored release.
+- [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
+  out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
+  layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask
+  broken by a live value was not reported. Fixed: each running instance keeps what its layers were
+  built from and is compared with the effect files after an import or a delete; only what changed
+  is replaced, at the next frame (`follow_effects` in `crates/canvas-daemon/src/stacks.rs`). The
+  strip read and the statuses are worked out again with the areas, and a skipped layer's mask is not
+  built. Tests: `crates/canvas-daemon/tests/stack_follow.rs`, all red on the old code. **Not
+  covered:** a file edited or removed in the effects folder by hand reaches a playing stack at its
+  next start, as it does for an effect a group plays directly.

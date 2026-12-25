@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { useState } from "react";
 import { CommandPalette, type Command } from "@/components/CommandPalette";
@@ -6,55 +6,30 @@ import { CommandPalette, type Command } from "@/components/CommandPalette";
 // The command palette's keyboard contract (#232), against the WAI-ARIA APG "combobox with a
 // listbox popup": the search field is the combobox, the list is a listbox, each row is an
 // option, and aria-activedescendant names the row Enter would run. Tab stays inside the palette
-// while it is open and focus goes back to the control that opened it on close. The `short` list
-// is the phone's list: a desktop window shows every command.
+// while it is open and focus goes back to the control that opened it on close.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** The phone query answers from one flag, and the palette is told when the window changes. */
-let phoneWidth = false;
-const phoneListeners = new Set<() => void>();
-function setPhoneWidth(on: boolean) {
-  phoneWidth = on;
-  for (const listener of phoneListeners) listener();
-}
-
-// The palette's beforeAll replaces these. The originals are put back afterwards, so this file
-// does not leak a half-working matchMedia or a no-op scrollIntoView into the rest of the suite.
-const originalMatchMedia = window.matchMedia;
+// The original scrollIntoView is put back afterwards, so this file does not leak a no-op
+// scrollIntoView into the rest of the suite.
 const originalScrollIntoView = Element.prototype.scrollIntoView;
 
 beforeAll(() => {
-  window.matchMedia = ((query: string) => ({
-    get matches() {
-      return query.includes("max-width: 720px") ? phoneWidth : false;
-    },
-    media: query,
-    addEventListener: (_event: string, listener: () => void) => {
-      if (query.includes("max-width: 720px")) phoneListeners.add(listener);
-    },
-    removeEventListener: (_event: string, listener: () => void) => {
-      if (query.includes("max-width: 720px")) phoneListeners.delete(listener);
-    },
-  })) as unknown as typeof window.matchMedia;
   // jsdom has no layout, so the palette's "keep the active row in view" call has no method.
   Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
 });
 
 afterAll(() => {
-  window.matchMedia = originalMatchMedia;
   Element.prototype.scrollIntoView = originalScrollIntoView;
 });
 
 let ran: string[] = [];
 beforeEach(() => {
   ran = [];
-  phoneWidth = false;
 });
 
 afterEach(() => {
   cleanup();
-  phoneWidth = false;
 });
 
 function commands(): Command[] {
@@ -67,14 +42,9 @@ function commands(): Command[] {
   ];
 }
 
-/** What the shell passes on a phone: the status lines, the pages and the lights. */
-function shortCommands(): Command[] {
-  return commands().filter((c) => c.group !== "Appearance");
-}
-
 describe("the command palette", () => {
   it("is a combobox over a listbox of options, and the arrows move the active descendant", async () => {
-    render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
+    render(<CommandPalette commands={commands()} onClose={() => {}} />);
     const field = screen.getByRole("combobox", { name: "Search commands" });
     const list = screen.getByRole("listbox");
 
@@ -105,11 +75,31 @@ describe("the command palette", () => {
     expect(ran).toEqual(["details"]);
   });
 
+  it("resets the highlight to the first row when the filtered list changes (a search), so Enter always has a row to run", async () => {
+    render(<CommandPalette commands={commands()} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+
+    // Highlight the last row: two ArrowDowns land on "Switch the theme".
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(field.getAttribute("aria-activedescendant")).toBe(within(screen.getByRole("listbox")).getAllByRole("option")[3]!.id),
+    );
+
+    // Searching narrows the list under the highlight. The highlight resets to the first
+    // actionable row, so Enter has a row to run.
+    fireEvent.change(field, { target: { value: "status" } });
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    await waitFor(() => expect(field.getAttribute("aria-activedescendant")).toBe(options[1]!.id));
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(ran).toEqual(["details"]);
+  });
+
   it("traps Tab and Shift+Tab inside the palette while it is open", async () => {
     render(
       <>
         <button type="button">A key behind the palette</button>
-        <CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />
+        <CommandPalette commands={commands()} onClose={() => {}} />
       </>,
     );
     const field = screen.getByRole("combobox", { name: "Search commands" });
@@ -146,7 +136,7 @@ describe("the command palette", () => {
           <button type="button" onClick={() => setOpen(true)}>
             Open the palette
           </button>
-          {open && <CommandPalette commands={commands()} short={shortCommands()} onClose={() => setOpen(false)} />}
+          {open && <CommandPalette commands={commands()} onClose={() => setOpen(false)} />}
         </>
       );
     }
@@ -159,44 +149,8 @@ describe("the command palette", () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
-  it("shows the short list below the phone breakpoint and the full list above it", async () => {
-    render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
-
-    // A desktop window: every command, including the Appearance rows the short list leaves out.
-    expect(screen.getByRole("option", { name: "Switch the theme" })).toBeTruthy();
-    expect(screen.getAllByRole("option")).toHaveLength(4);
-
-    // Narrowed to a phone: the short list, and only the short list.
-    act(() => setPhoneWidth(true));
-    await waitFor(() => expect(screen.queryByRole("option", { name: "Switch the theme" })).toBeNull());
-    expect(screen.getAllByRole("option")).toHaveLength(3);
-    expect(screen.getByRole("option", { name: /Go to Layout/ })).toBeTruthy();
-
-    // Widened again: the full list comes back.
-    act(() => setPhoneWidth(false));
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(4));
-  });
-
-  it("resets the highlight to the first row when the filtered list changes (a resize), so Enter always has a row to run", async () => {
-    render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
-    const field = screen.getByRole("combobox", { name: "Search commands" });
-
-    // Highlight the last row on a desktop window: two ArrowDowns land on "Switch the theme".
-    fireEvent.keyDown(document.body, { key: "ArrowDown" });
-    fireEvent.keyDown(document.body, { key: "ArrowDown" });
-    await waitFor(() => expect(field.getAttribute("aria-activedescendant")).toBe(within(screen.getByRole("listbox")).getAllByRole("option")[3]!.id));
-
-    // Narrowed to a phone, the filtered list shrinks under the highlight. The highlight resets to
-    // the first actionable row, so Enter has a row to run.
-    act(() => setPhoneWidth(true));
-    const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    await waitFor(() => expect(field.getAttribute("aria-activedescendant")).toBe(options[1]!.id));
-    fireEvent.keyDown(document.body, { key: "Enter" });
-    expect(ran).toEqual(["details"]);
-  });
-
   it("keeps the highlight when the shell rebuilds the same commands (the once-a-second status poll)", async () => {
-    const view = render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
+    const view = render(<CommandPalette commands={commands()} onClose={() => {}} />);
     const field = screen.getByRole("combobox", { name: "Search commands" });
     fireEvent.keyDown(document.body, { key: "ArrowDown" });
     fireEvent.keyDown(document.body, { key: "ArrowDown" });
@@ -204,22 +158,22 @@ describe("the command palette", () => {
     await waitFor(() => expect(field.getAttribute("aria-activedescendant")).toBe(last));
 
     // A new array with the same rows, as every status poll gives: the highlight stays.
-    view.rerender(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
-    view.rerender(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
+    view.rerender(<CommandPalette commands={commands()} onClose={() => {}} />);
+    view.rerender(<CommandPalette commands={commands()} onClose={() => {}} />);
     expect(field.getAttribute("aria-activedescendant")).toBe(last);
     fireEvent.keyDown(document.body, { key: "Enter" });
     expect(ran).toEqual(["theme"]);
   });
 
   it("keeps the options out of the tab order, so Tab never moves focus off the field onto a row", async () => {
-    render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
+    render(<CommandPalette commands={commands()} onClose={() => {}} />);
     for (const option of within(screen.getByRole("listbox")).getAllByRole("option")) {
       if (option.tagName === "BUTTON") expect(option.getAttribute("tabindex")).toBe("-1");
     }
   });
 
   it("renders the empty line outside the listbox and closes aria-expanded when nothing matches", async () => {
-    render(<CommandPalette commands={commands()} short={shortCommands()} onClose={() => {}} />);
+    render(<CommandPalette commands={commands()} onClose={() => {}} />);
     const field = screen.getByRole("combobox", { name: "Search commands" });
     const list = screen.getByRole("listbox");
 

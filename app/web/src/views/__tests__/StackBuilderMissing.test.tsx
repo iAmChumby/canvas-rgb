@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { NotifyHost } from "@/components/Notify";
@@ -6,7 +6,7 @@ import { refreshAll } from "@/lib/store";
 import { EffectsView } from "@/views/EffectsView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
-// A layer whose effect is gone (D95.5.8), on a phone: the row says Missing, and the layer sheet
+// A layer whose effect is gone (D95.5.8): the row says Missing, and the inspector beside it
 // says it is gone and offers Choose effect. The demo's ?state=stack-missing seeds the stack, so
 // this state has its own file: the demo is seeded once per module.
 
@@ -15,7 +15,7 @@ import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 beforeAll(() => {
   window.history.replaceState({}, "", "/effects/?stack=Sunset%20glow&state=stack-missing");
   window.matchMedia = ((query: string) => ({
-    matches: query.includes("max-width: 720px"),
+    matches: false,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -65,14 +65,14 @@ async function open() {
 }
 
 describe("a layer whose effect is gone", () => {
-  it("says Missing in its row, and the phone's sheet says it is gone and offers Choose effect", async () => {
+  it("says Missing in its row, and the inspector says it is gone and offers Choose effect", async () => {
     await open();
     expect(screen.getByText("Missing")).toBeTruthy();
-    const tune = screen.getByRole("button", { name: "Tune Sparkles" });
-    tune.focus();
-    fireEvent.click(tune);
-    const sheet = await screen.findByRole("dialog", { name: "Tune Sparkles" });
-    expect(within(sheet).getByText("This effect is gone. Choose another.")).toBeTruthy();
-    expect(within(sheet).getByRole("button", { name: "Choose effect for Sparkles" })).toBeTruthy();
+    const label = [...document.querySelectorAll(".layer-name")].find((el) => el.textContent === "Sparkles");
+    const row = label?.closest("li");
+    expect(row).not.toBeNull();
+    if (row) fireEvent.click(row);
+    expect(await screen.findByText("This effect is gone. Choose another.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose effect for Sparkles" })).toBeTruthy();
   });
 });

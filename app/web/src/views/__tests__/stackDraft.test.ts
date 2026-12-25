@@ -9,8 +9,12 @@ import {
   addLayer,
   addLayerRefusal,
   duplicateLayer,
+  htmlLayers,
+  knownEffectIds,
+  layerEffectRefusal,
   layerNameProblem,
   makeLayer,
+  maskRefusal,
   moveBounds,
   moveLayer,
   newEpoch,
@@ -267,5 +271,57 @@ describe("layersForServer (#118)", () => {
   it("turns a rect wholly off the canvas into an empty one", () => {
     const [out] = layersForServer([layer({ kind: "rect", x: 400, y: 10, width: 10, height: 10 })]);
     expect(out!.area).toEqual({ kind: "rect", x: 320, y: 10, width: 0, height: 10 });
+  });
+});
+
+describe("HTML slot counting matches the daemon's html_slots", () => {
+  const htmlLayer = (id: string, effect: string, maskEffect?: string): StackLayer => ({
+    ...layer(id, `Layer ${id}`),
+    effect,
+    ...(maskEffect
+      ? { mask: { effect: maskEffect, props: {}, source: "luma" as const, invert: false, amount: 100 } }
+      : {}),
+  });
+
+  const cases: Array<{ name: string; layers: StackLayer[]; slots: number }> = [
+    { name: "built-in layer only", layers: [htmlLayer("l1", "solid")], slots: 0 },
+    { name: "one HTML effect", layers: [htmlLayer("l1", "html:spark")], slots: 1 },
+    { name: "one HTML mask", layers: [htmlLayer("l1", "solid", "html:spark")], slots: 1 },
+    { name: "one HTML effect and one HTML mask on the same layer", layers: [htmlLayer("l1", "html:spark", "html:glow")], slots: 2 },
+    { name: "one HTML effect and one HTML mask on different layers", layers: [htmlLayer("l1", "html:spark"), htmlLayer("l2", "solid", "html:glow")], slots: 2 },
+    { name: "two HTML effects and one HTML mask", layers: [htmlLayer("l1", "html:spark"), htmlLayer("l2", "html:glow", "html:spark")], slots: 3 },
+  ];
+
+  it.each(cases)("$name counts $slots slot(s)", ({ layers, slots }) => {
+    expect(htmlLayers(layers)).toBe(slots);
+  });
+
+  it("refuses adding, masking, and duplicating past two HTML slots when one layer holds both", () => {
+    const both = [htmlLayer("l1", "html:spark", "html:glow"), htmlLayer("l2", "solid")];
+    expect(addLayerRefusal(both, "html:ink")).toBe("A stack holds 2 HTML layers");
+    expect(layerEffectRefusal(both, "l2", "html:ink")).toBe("A stack holds 2 HTML layers");
+    expect(layerEffectRefusal(both, "l1", "html:ink")).toBeNull();
+    expect(maskRefusal(both, "l2", "html:ink")).toBe("A stack holds 2 HTML layers");
+    expect(maskRefusal(both, "l1", "html:ink")).toBeNull();
+    expect(duplicateLayer(both, "l1").id).toBeNull();
+
+    const split = [htmlLayer("l1", "html:spark"), htmlLayer("l2", "solid", "html:glow")];
+    expect(duplicateLayer(split, "l2").id).toBeNull();
+  });
+
+  it("ignores a missing HTML mask when known effects are loaded, matching the daemon", () => {
+    const known = knownEffectIds([{ id: "solid" }, { id: "html:spark" }, { id: "html:glow" }]);
+    const withGone = [
+      htmlLayer("l1", "solid", "html:gone"),
+      htmlLayer("l2", "html:spark"),
+      htmlLayer("l3", "html:glow"),
+    ];
+    expect(htmlLayers(withGone, known)).toBe(2);
+    // Without known effects loaded yet, the HTML mask is counted conservatively.
+    expect(htmlLayers(withGone)).toBe(3);
+    // Case-insensitive match against loaded effect ids.
+    expect(htmlLayers([htmlLayer("l1", "solid", "html:Spark")], known)).toBe(1);
+    // Replacing a missing HTML mask with a real one when two real HTML layers exist is refused.
+    expect(maskRefusal(withGone, "l1", "html:spark", known)).toBe("A stack holds 2 HTML layers");
   });
 });

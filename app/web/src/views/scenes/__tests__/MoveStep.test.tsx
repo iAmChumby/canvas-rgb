@@ -156,6 +156,8 @@ function fakeUse(over: Partial<UseScene> = {}): UseScene {
     canUndo: false,
     canRedo: false,
     undoLabel: null,
+    ownsHistory: true,
+    undoStep: () => null,
     error: null,
     ...over,
   };

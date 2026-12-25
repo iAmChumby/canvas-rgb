@@ -1,0 +1,2 @@
+- A timed-out OpenRGB connection or rescan no longer disconnects the ROYUAN keyboard or delays its reconnect. (#922)
+- The Attack Shark X6 mouse still connects and reads settings when its optional status collection fails to open. (#922)

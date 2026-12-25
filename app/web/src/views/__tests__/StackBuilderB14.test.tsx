@@ -145,6 +145,34 @@ describe("the stack builder after the audit (B14)", () => {
     await waitFor(() => expect(layerRows()).toBe(before));
   });
 
+  it("puts a deleted layer back when a layer added since took its id (#912)", async () => {
+    await openBuilder();
+    const before = layerRows();
+    fireEvent.click(screen.getByText("Heat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Heat" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    fireEvent.click(screen.getByRole("button", { name: "Add Solid" }));
+    await waitFor(() => expect(layerRows()).toBe(before));
+    fireEvent.click(undo);
+    await waitFor(() => expect(layerRows()).toBe(before + 1));
+    expect(screen.getAllByText("Heat").length).toBeGreaterThan(0);
+  });
+
+  it("does not put a deleted layer back into a stack that filled up since (#912)", async () => {
+    await openBuilder();
+    fireEvent.click(screen.getByText("Heat"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Heat" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    while (layerRows() < 8) {
+      const rows = layerRows();
+      fireEvent.click(screen.getByRole("button", { name: "Add Solid" }));
+      await waitFor(() => expect(layerRows()).toBe(rows + 1));
+    }
+    fireEvent.click(undo);
+    expect(await screen.findByText("Layer Heat was not put back: A stack holds 8 layers. Remove one first.")).toBeTruthy();
+    expect(layerRows()).toBe(8);
+  });
+
   it("keeps one Save on the screen while a draft runs", async () => {
     await openBuilder();
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));

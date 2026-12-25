@@ -32,6 +32,7 @@ export function PatternTools({
   gradient,
   onTool,
   onColour,
+  onColourCommit,
   onFillAll,
   onUndo,
   onRedo,
@@ -51,6 +52,8 @@ export function PatternTools({
   gradient: GradientState | null;
   onTool: (tool: Tool) => void;
   onColour: (colour: string) => void;
+  /** The picker committed its colour: a gradient colour drag ends and becomes one Undo step (#916 A-190). */
+  onColourCommit: () => void;
   onFillAll: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -92,6 +95,7 @@ export function PatternTools({
           value={colour}
           label={live ? `Stop ${(gradient?.selected ?? 0) + 1} color` : "Color"}
           onChange={onColour}
+          onCommit={onColourCommit}
         />
       </div>
       {/* The Gradient tool's own keys keep their room when the tool is not in the hand (dimmed,

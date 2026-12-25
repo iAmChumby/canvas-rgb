@@ -19,7 +19,6 @@ import type { Stack } from "@/proto/Stack";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
-import s from "./StackStage.module.css";
 
 export function StackStage({
   draft,
@@ -41,6 +40,8 @@ export function StackStage({
   schema,
   onPropChange,
   onPropChangeEnd,
+  onHandleDragStart,
+  onHandleCancel,
   previewError,
   draftError,
   feedProblem,
@@ -77,6 +78,10 @@ export function StackStage({
   schema: PropertySchema | null;
   onPropChange: (id: string, key: string, value: PropValue, run: string, hold: boolean) => void;
   onPropChangeEnd: () => void;
+  /** A frame-handle drag/scrub began: the builder snapshots so a cancel can restore it (#916). */
+  onHandleDragStart?: () => void;
+  /** A frame-handle drag was abandoned: the builder restores the snapshot, leaving no undo step. */
+  onHandleCancel?: () => void;
   previewError: Failure | null;
   draftError: Failure | null;
   feedProblem: string | null;
@@ -136,6 +141,8 @@ export function StackStage({
         schema={pickedLayer ? schema : null}
         onPropChange={onPropChange}
         onPropChangeEnd={onPropChangeEnd}
+        onHandleDragStart={onHandleDragStart}
+        onHandleCancel={onHandleCancel}
         paused={paused}
       />
       {draftState === "off" ? (
@@ -183,7 +190,6 @@ export function StackStage({
               onClick={startDraft}
             >
               <span className="rd-btn-text">Try on the lights</span>
-              <span className={s.short}>Try</span>
             </Button>
           </span>
         </div>

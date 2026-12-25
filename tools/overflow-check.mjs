@@ -24,7 +24,7 @@
 //   - on a desktop window (721 px and over, where a view fits the window and the document never
 //     scrolls: R1), a view's own scroll pane (FIT_PANES) that scrolls vertically, and each panel
 //     it cuts off at the bottom (#294). A pane is where R1 sends what is taller than the window; a
-//     desktop size is meant to have nothing taller. A phone scrolls the document, not a pane.
+//     desktop size is meant to have nothing taller.
 // The slack is 1 px. Left out of every check: an element not drawn (display none, visibility hidden,
 // opacity 0: a tooltip before hover; a fixed sheet or toast that is parked that way counts too), an
 // element that is only there for a screen reader (1-2 px), and an element inside a scroller that
@@ -98,7 +98,7 @@ const flag = (name) => {
   return i === -1 ? null : args[i + 1];
 };
 const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
-// Playwright lives in tools/poison-compare/js (as for tools/nav-check.mjs). A worktree that has not
+// Playwright lives in tools/poison-compare/js (as for tools/rail-check.mjs). A worktree that has not
 // run `npm ci` there can point PLAYWRIGHT_DIR at another checkout's copy of that folder.
 const pwDir = [process.env.PLAYWRIGHT_DIR && path.resolve(process.env.PLAYWRIGHT_DIR), path.join(repo, "tools", "poison-compare", "js")]
   .filter(Boolean)
@@ -119,14 +119,14 @@ const modeArg = args[mutateAt + 1];
 const mutateModes = !mutate ? [] : modeArg && !modeArg.startsWith("--") ? modeArg.split(",") : MODES;
 for (const m of mutateModes) if (!MODES.includes(m)) throw new Error(`unknown --mutate-overflow mode "${m}" (${MODES.join(", ")})`);
 const hoverTips = args.includes("--hover-tips");
-const SIZES = (flag("--sizes") ?? "1920x1040,1440x900,1280x860,1024x768,960x1032,390x844")
+const SIZES = (flag("--sizes") ?? "1920x1040,1440x900,1280x860,1024x768,900x600")
   .split(",")
   .map((s) => s.split("x").map(Number));
 const SCHEMES = ["dark", "light"];
 /**
  * The scroll panes R1 gives a view for a window that is too short for it (see the "R1 on a desktop
- * window" block of app/web/src/styles/app.css). On a desktop size (a window over PHONE_MAX wide)
- * none of them is meant to scroll: the fit-window rule is that every panel fits, so a pane that has
+ * window" block of app/web/src/styles/app.css). At every size the editor can open at (900x600
+ * and up, #934) none of them is meant to scroll: the fit-window rule is that every panel fits, so a pane that has
  * something to scroll for is a view that does not fit (#294). Settings' `.rd-settings-scroll`, the
  * Peripherals detail, the Effects inspector and the Fans right panel. What's new's notes and its
  * one-column grid are left out: they scroll by design (#124), since release notes have no fixed
@@ -151,12 +151,21 @@ const TALL = [
     why: "one panel per thing the device can do" },
   { size: "1280x860", pane: ".peripheral-detail", views: ["peripherals-read"],
     why: "one panel per thing the device can do, two columns of the slider's least width (#725)" },
+  // At the smallest window the editor can open at (900x600, #934) the same four panes scroll;
+  // each is cut at its foot and takes a Tab stop, or the check fails.
+  { size: "900x600", pane: ".rd-eff-inspector", views: ["effects", "effects-playon", "effects-from-group"],
+    why: "the head, the presets and one row per setting of the picked effect" },
+  { size: "900x600", pane: ".rd-fans-right > .panel", views: ["fans", "fans-limit", "fans-idle-limit", "fans-curve", "fans-source"],
+    why: "the mode, the floor, the source, the curve and one row per point, one column wide" },
+  { size: "900x600", pane: ".rd-settings-scroll", views: ["settings", "settings-mic", "settings-listen", "settings-update", "settings-dev", "settings-failed"],
+    why: "six panels in two columns" },
+  { size: "900x600", pane: ".peripheral-detail", views: ["peripherals-read"],
+    why: "one panel per thing the device can do" },
 ];
 /** A cut counts as seen when this much of what is cut still shows above the pane's foot. */
 const CUE_PX = 8;
 const SLACK_PX = 1;
 const T = 20000;
-const PHONE_MAX = 720;
 
 const hasCards = (page) => page.locator(".fan-cards").count().then((n) => n > 0);
 
@@ -343,11 +352,11 @@ const VIEWS = [
   { name: "updates-available", url: "/updates/?update=available" },
 ];
 /**
- * The views known to draw no `.panel` (Devices is a list of rows; Effects on a phone is the
- * gallery). They are measured through their `boxes` instead, and the check fails if those are
+ * The views known to draw no `.panel` (Devices and Scenes are lists of rows). They are measured
+ * through their `boxes` instead, and the check fails if those are
  * missing too. Any other view without a panel is a failure, not a pass.
  */
-const NO_PANEL = (row, width) => row.startsWith("devices") || row.startsWith("scenes") || (row === "effects" && width <= PHONE_MAX);
+const NO_PANEL = (row) => row.startsWith("devices") || row.startsWith("scenes");
 
 for (const t of TALL) for (const name of t.views) if (!VIEWS.some((v) => v.name === name)) throw new Error(`TALL names no row "${name}"`);
 
@@ -588,7 +597,7 @@ const EXPECT = {
 const KNOWN_CLIPPED = "canvas.stage-canvas";
 
 /** Runs in the page: everything wrong with the edges. */
-const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, TALL_PANES, CUE_PX }) => {
+const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, TALL_PANES, CUE_PX }) => {
   const BOX = [".panel", ".rule", extraBoxes].filter(Boolean).join(", ");
   const vw = document.documentElement.clientWidth;
   // A box that is in the page but not drawn (a skeleton kept for its height, `visibility: hidden`)
@@ -792,11 +801,10 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, TALL_
     }
   }
 
-  // 5. The fit-window rule (#294): on a desktop window every view fits, and a scroll pane is only
-  // where R1 puts what is taller than a short window. A pane that scrolls (or clips) on a desktop
-  // size is a view that does not fit; each panel it cuts off at the bottom is named. A phone
-  // scrolls the document and has no pane.
-  if (vw > PHONE_MAX) {
+  // 5. The fit-window rule (#294): at every window size every view fits, and a scroll pane is only
+  // where R1 puts what is taller than a short window. A pane that scrolls (or clips) is a view
+  // that does not fit; each panel it cuts off at the bottom is named.
+  {
     for (const pane of document.querySelectorAll(FIT_PANES)) {
       if (!drawnBox(pane) || getComputedStyle(pane).overflowY === "visible") continue;
       const over = pane.scrollHeight - pane.clientHeight;
@@ -999,8 +1007,6 @@ const HOVER_MS = 2000;
 const COVERS = [
   // An open sheet, popover, menu or list, and the sheet's scrim.
   "[role=dialog], [role=listbox], [role=menu], [data-testid=sheet-scrim]",
-  // The phone's effect sheet: fixed over the whole gallery, with a back key (seen at 390x844).
-  ".effect-sheet",
 ];
 
 /** What lies over a control's middle (an open sheet, a picker), or null when the pointer can reach it. */
@@ -1132,8 +1138,6 @@ async function main() {
         const ctx = await browser.newContext({
           viewport: { width: w, height: h },
           colorScheme: scheme,
-          isMobile: w <= PHONE_MAX,
-          hasTouch: w <= PHONE_MAX,
         });
         await ctx.addInitScript((s) => {
           try {
@@ -1149,21 +1153,19 @@ async function main() {
         const page = await ctx.newPage();
         for (const v of rows) {
           const label = `${w}x${h} ${scheme} ${v.name}`;
-          const known = NO_PANEL(v.name, w);
+          const known = NO_PANEL(v.name);
           const extraBoxes = v.boxes ?? "";
           // A known no-panel view is anchored on its own rows; any other on a panel.
           const anchor = known ? extraBoxes : ".panel";
           const bad = [];
           const unknown = [];
-          // A phone scrolls the document, so no pane is planted on it (and none is expected).
-          const rowModes = mutateModes.filter((mode) => mode !== "pane" || w > PHONE_MAX);
+          const rowModes = mutateModes;
           let m = null;
           let detail = "-";
           let mutantNote = "";
           try {
             await goto(page, `${base}${v.url}`);
-            // `before`: what the page draws before the row's clicks (the Effects gallery on a phone
-            // has no panel until an effect is opened).
+            // `before`: what the page draws before the row's clicks.
             await settle(page, v.prep && v.before ? v.before : anchor);
             if (v.prep) {
               await v.prep(page);
@@ -1179,7 +1181,7 @@ async function main() {
               for (const c of h.covered) console.log(`     ${label}: ${c} (not measured)`);
               if (h.tips === 0) bad.push("nothing was measured: the view draws no tooltip");
             } else {
-              const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, PHONE_MAX, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
+              const run = await page.evaluate(RUN, { slack: SLACK_PX, extraBoxes, KNOWN_CLIPPED, FIT_PANES, modes: rowModes, TALL_PANES: [...new Set(TALL.map((t) => t.pane))], CUE_PX });
               m = run.base;
               detail = `${m.panels} panels, ${m.boxes - m.panels} other boxes, ${m.portals} portals`;
               for (const u of m.unknowns) unknown.push(`UNKNOWN: ${u.el} "${u.text}" was not measured against its opening control's box (${u.why}); its window edges were`);

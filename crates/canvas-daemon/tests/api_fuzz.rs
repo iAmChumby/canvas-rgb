@@ -428,7 +428,7 @@ const TABLE: &[Route] = &[
     r("FAULT_DISMISS", "DELETE", routes::FAULT_DISMISS, BodyKind::None, IdKind::Validation),
     r("ONBOARDING_COMPLETE", "POST", routes::ONBOARDING_COMPLETE, BodyKind::None, IdKind::None),
     r("CONFIG_EXPORT", "GET", routes::CONFIG_EXPORT, BodyKind::None, IdKind::None),
-    r("CONFIG_IMPORT", "POST", routes::CONFIG_IMPORT, BodyKind::JsonStrict, IdKind::None),
+    r("CONFIG_IMPORT", "POST", routes::CONFIG_IMPORT, BodyKind::RawStrict, IdKind::None),
     r("QUIT", "POST", routes::QUIT, BodyKind::None, IdKind::None),
     r("UPDATE_INSTALL", "POST", routes::UPDATE_INSTALL, BodyKind::JsonStrict, IdKind::None),
     r("DIAG_READBACK", "GET", routes::DIAG_READBACK, BodyKind::None, IdKind::None),

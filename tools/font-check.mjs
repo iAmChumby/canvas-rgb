@@ -107,7 +107,7 @@ const EXTRA = [
   { name: "patterns-full", url: "/patterns/?state=patterns", see: "text=Intake" },
 ];
 
-const SIZES = [{ w: 1440, h: 900 }, { w: 390, h: 844 }];
+const SIZES = [{ w: 1440, h: 900 }, { w: 900, h: 600 }];
 
 const MIME = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",

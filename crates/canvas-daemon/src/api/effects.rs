@@ -33,7 +33,9 @@ pub fn schemas(
     all.extend(user.schemas());
     let effects = all.clone();
     for stack in stacks.all() {
-        all.push(crate::stack::schema_for(&stack, &|id| find_among(&effects, id)));
+        // A layer is read by the exact id, as it is built: one that does not build asks for no
+        // capture.
+        all.push(crate::stack::schema_for(&stack, &|id| effects.iter().find(|s| s.id == id).cloned()));
     }
     for pattern in patterns.all() {
         all.push(crate::pattern_effect::schema(&pattern));
@@ -186,11 +188,9 @@ pub async fn activate(
             .get(&schema.id)
             .cloned()
             .unwrap_or_default();
-        let preset = schema
-            .presets
-            .iter()
-            .chain(user_presets.iter())
-            .find(|p| p.name.eq_ignore_ascii_case(preset_name))
+        let preset = preset_index(&schema.presets, preset_name)
+            .map(|i| &schema.presets[i])
+            .or_else(|| preset_index(&user_presets, preset_name).map(|i| &user_presets[i]))
             .ok_or_else(|| ApiFailure::not_found(format!("no preset named {preset_name}")))?;
         // A preset sits on the defaults and never on the saved values, so a key it does not
         // mention is the default, not whatever the last session left behind.
@@ -540,14 +540,27 @@ pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) ->
     fitted
 }
 
+/// Whether a preset is the one `name` asks for, ignoring ASCII case: the one comparison every
+/// preset route makes. Create refuses a second case-variant of a name and activate matches
+/// ignoring case, so lookup, clash, rename and delete match the same way (#946).
+fn preset_named(preset: &Preset, name: &str) -> bool {
+    preset.name.eq_ignore_ascii_case(name)
+}
+
+/// The place of the preset named `name`: the exact name first, then ignoring ASCII case. A saved
+/// list can already hold two names that differ only in case, and each must stay reachable.
+fn preset_index(presets: &[Preset], name: &str) -> Option<usize> {
+    presets
+        .iter()
+        .position(|p| p.name == name)
+        .or_else(|| presets.iter().position(|p| preset_named(p, name)))
+}
+
 /// Whether a name is taken by a built-in or user preset, ignoring ASCII case. `except` is the
-/// user preset being renamed, which may keep its own name in another case.
-fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<&str>) -> bool {
-    schema.presets.iter().any(|p| p.name.eq_ignore_ascii_case(name))
-        || user.iter().any(|p| {
-            p.name.eq_ignore_ascii_case(name)
-                && !except.is_some_and(|e| p.name.eq_ignore_ascii_case(e))
-        })
+/// place of the user preset being renamed, which may keep its own name in another case.
+fn clash(schema: &PropertySchema, user: &[Preset], name: &str, except: Option<usize>) -> bool {
+    schema.presets.iter().any(|p| preset_named(p, name))
+        || user.iter().enumerate().any(|(i, p)| preset_named(p, name) && except != Some(i))
 }
 
 /// Puts an effect's preset list back after a failed save, so the answer to the client and the
@@ -637,15 +650,13 @@ pub async fn replace_preset(
         |store| {
             let before = store.effects.presets.get(&id).cloned();
             let mut list = before.clone().unwrap_or_default();
-            let index = list
-                .iter()
-                .position(|p| p.name == name)
+            let index = preset_index(&list, &name)
                 .ok_or_else(|| ApiFailure::not_found(format!("no preset named {name}")))?;
             if list[index].props != request.expected {
                 return Err(ApiFailure::conflict(format!("{name} was changed in another window")));
             }
             if let Some(new_name) = &rename_to {
-                if clash(&schema, &list, new_name, Some(&name)) {
+                if *new_name != list[index].name && clash(&schema, &list, new_name, Some(index)) {
                     return Err(ApiFailure::conflict(format!(
                         "{new_name} is already a preset of this effect"
                     )));
@@ -681,9 +692,7 @@ pub async fn delete_preset(
         |store| {
             let before = store.effects.presets.get(&id).cloned();
             let mut list = before.clone().unwrap_or_default();
-            let index = list
-                .iter()
-                .position(|p| p.name == name)
+            let index = preset_index(&list, &name)
                 .ok_or_else(|| ApiFailure::not_found(format!("no preset named {name}")))?;
             list.remove(index);
             store.effects.presets.insert(id.clone(), list.clone());
@@ -1076,6 +1085,27 @@ pub async fn import_effect(
             .map_err(|e| ApiFailure::internal(format!("the rescan task stopped: {e}")))?;
     }
 
+    // A stack on the lights that uses this effect takes the new file.
+    {
+        let scene_lock = app.scene.lock().await;
+        let _gate = app.draft.gate().lock().await;
+        let followed = follow_stacks(&app).await?;
+        if !followed.is_empty() {
+            // It now reads the screen or the audio and did not (the engine is told that only when
+            // a scene goes on), or it added an HTML effect to a scene over its limit, which only
+            // an apply enforces.
+            let again = followed.iter().any(|stack| stack.caught.needs_grew)
+                || (followed.iter().any(|stack| stack.caught.added_html)
+                    && crate::scenes::over_html_limit(&app).await);
+            let scene = app.scene.is_on() && !app.scene.is_taken_over() && !crate::scenes::safe_mode(&app);
+            if again && scene {
+                crate::scenes::apply_with(&app, &scene_lock, false).await;
+            } else {
+                crate::scenes::refresh_needs(&app).await;
+            }
+        }
+    }
+
     let favorite = {
         let store = app.store.read().await;
         store.effects.favorites.iter().any(|f| f == &id)
@@ -1205,6 +1235,10 @@ pub async fn delete_effect(
             .map_err(|e| ApiFailure::internal(format!("the rescan task stopped: {e}")))?;
     }
     tracing::info!(effect = %id, "a user effect was deleted");
+    // A stack on the lights that used it is drawn again without it; its other layers run on.
+    if !follow_stacks(&app).await?.is_empty() {
+        crate::scenes::refresh_needs(&app).await;
+    }
 
     // Its starting values and its favourite go with it, and its presets unless the owner chose to
     // keep them: left behind they would come back, unseen, the day the same file is imported again.
@@ -1266,6 +1300,24 @@ pub async fn delete_effect(
     }
 
     Ok(Json(DeleteEffectResponse { ok: true, id, presets_removed, draft_ended }))
+}
+
+/// Has the running stacks take a changed effect file (#945), and says what they now are. The
+/// caller holds the draft gate, so a takeover does not start or end meanwhile.
+async fn follow_stacks(app: &Arc<App>) -> ApiResult<Vec<crate::stacks::Followed>> {
+    let takeover = match app.scene.is_taken_over() {
+        true => Some(crate::scenes::over_html_limit(app).await),
+        false => None,
+    };
+    let build = Arc::clone(app);
+    let followed = tokio::task::spawn_blocking(move || build.stacks.follow_effects(&build.user_effects, takeover))
+        .await
+        .map_err(|e| ApiFailure::internal(format!("the stack update task stopped: {e}")))?;
+    for stack in followed.iter().filter(|stack| !stack.caught.needs_grew && !stack.caught.held) {
+        app.stack_preview.followed(&stack.live, &stack.structure);
+        app.draft.followed(&stack.live, &stack.structure);
+    }
+    Ok(followed)
 }
 
 /// The largest request body the import route accepts, in bytes.

@@ -46,24 +46,22 @@ const decl = (body: string, prop: string) =>
 
 const appRules = rules(strip(read("src/styles/app.css")));
 const sceneRules = rules(strip(read("src/views/scenes/scenes.module.css")));
-const phone = (r: Rule) => /@media \(max-width: 720px\)/.test(r.at);
 // #586 R4: the mark's words now follow the strip's own content box, not the window's width. The
 // number moved with the measured thresholds (928 px, rank 3), so this reads the strip's
 // container rules rather than one number.
 const narrowStrip = (r: Rule) => /@container strip \(max-width: \d+px\)/.test(r.at);
 
-describe("the phone strip keeps room for the scene's name (#422)", () => {
+describe("the strip keeps room for the scene's name (#422)", () => {
   it("the strip's own narrow rule hides the state mark's words on every page", () => {
     const rule = appRules.find((r) => narrowStrip(r) && r.selectors.includes(".strip-mark-text"));
     expect(decl(rule?.body ?? "", "display")).toBe("none");
   });
 
-  it("the Scenes page does not put the mark's words back on a phone", () => {
-    // On origin/main a rule here made the mark's words "1 group dark" take the row at phone
-    // width, and "Evening" was cut to "Eveni...". The mark is its icon; its label and its
-    // details panel name the fault.
+  it("the Scenes page does not put the mark's words back", () => {
+    // In #422 a rule here made the mark's words "1 group dark" take the row at a narrow width,
+    // and "Evening" was cut to "Eveni...". The mark is its icon; its label and its details
+    // panel name the fault. No rule in this stylesheet may show the words.
     const offenders = sceneRules
-      .filter((r) => phone(r))
       .filter((r) => r.selectors.some((s) => s.includes(".strip-mark-text")))
       .filter((r) => {
         const shown = decl(r.body, "display");
@@ -74,8 +72,7 @@ describe("the phone strip keeps room for the scene's name (#422)", () => {
   });
 
   it("nothing caps the scene's name below the row's own room", () => {
-    // A phone's name is the strip's `.strip-effect-name`, which the page must not give a width
-    // or a cap.
+    // The strip's name is `.strip-effect-name`, which the page must not give a width or a cap.
     const caps = sceneRules
       .filter((r) => r.selectors.some((s) => s.includes(".strip-effect-name")))
       .filter((r) => decl(r.body, "max-width") !== undefined || decl(r.body, "width") !== undefined);

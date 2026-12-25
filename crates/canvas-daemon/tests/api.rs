@@ -2141,6 +2141,93 @@ async fn the_config_is_exported_and_imported() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn a_large_pattern_export_imports_back_and_other_routes_keep_the_default_limit() {
+    use canvas_proto::color::Rgb8;
+    use canvas_proto::pattern::{BuiltOn, Frame, Motion, Pattern};
+    use canvas_proto::scene::Arrangement;
+
+    let (router, app, _home) = build();
+    // Three animated patterns (300 LEDs, 256 frames each): the exported JSON is over 2 MiB.
+    for n in 1..=3u8 {
+        let colors: Vec<Rgb8> = (0..300u32)
+            .map(|i| Rgb8::new((i as u8).wrapping_add(n), (i as u8).wrapping_mul(2), (i as u8).wrapping_mul(3)))
+            .collect();
+        let frames: Vec<Frame> = (0..256)
+            .map(|_| Frame {
+                colors: colors.clone(),
+                hold: 100,
+                transition: None,
+                extra: serde_json::Map::new(),
+            })
+            .collect();
+        let pattern = Pattern {
+            rev: 0,
+            id: format!("pattern:Big{n}"),
+            built_on: BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None },
+            frames,
+            motion: Motion::none(),
+            playback: None,
+            extra: serde_json::Map::new(),
+        };
+        app.patterns.put_checked(pattern, None).expect("the pattern saves");
+    }
+
+    let export = router
+        .clone()
+        .oneshot(request("GET", routes::CONFIG_EXPORT))
+        .await
+        .expect("the export answers");
+    assert_eq!(export.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(export.into_body(), 16 * 1024 * 1024)
+        .await
+        .expect("the export reads");
+    // The bundle holds every file at once, so a backup can be larger than any one of them may be:
+    // spaces after the JSON stand in for the scenes and stacks of a full setup.
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8 json");
+    let text = format!("{text}{}", " ".repeat(canvas_daemon::paths::MAX_CONFIG_BYTES as usize));
+
+    let imported = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &text))
+        .await
+        .expect("the import answers");
+    assert_eq!(
+        imported.status(),
+        StatusCode::OK,
+        "an export of {} bytes must import again",
+        text.len()
+    );
+
+    // Over the import route's own limit, the daemon answers 413 with the API error shape.
+    let huge = format!(
+        "{{\"pad\":\"{}\"}}",
+        "x".repeat(canvas_daemon::paths::MAX_BUNDLE_BYTES as usize + 1024)
+    );
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &huge))
+        .await
+        .expect("the import answers");
+    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = json(refused).await;
+    assert_eq!(
+        body.get("error").and_then(|v| v.as_str()),
+        Some(canvas_proto::api::error_codes::VALIDATION),
+        "{body}"
+    );
+    let message = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    assert!(message.contains("over the limit"), "{message}");
+
+    // Another route keeps axum's 2 MiB default body limit.
+    let over_default = format!("{{\"pad\":\"{}\"}}", "x".repeat(2 * 1024 * 1024 + 1024));
+    let other = router
+        .oneshot(request_with_body("PUT", routes::SETTINGS, &over_default))
+        .await
+        .expect("the route answers");
+    assert_eq!(other.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
 /// The bundle this test app exports, as the request body an import takes.
 async fn exported_bundle(router: &axum::Router) -> String {
     let response = router
@@ -3532,6 +3619,46 @@ fn preset_names(body: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// Names a person might type, shared with the other #946 tests: a space, capitals, accents,
+/// Japanese, and the characters that change a URL path.
+const AWKWARD_NAMES: &[&str] = &[
+    "Night Storm",
+    "CAFÉ NOIR",
+    "夜の光",
+    "a#b",
+    "a%b",
+    "a?b",
+    "My Effect 2",
+];
+
+/// One path segment, as a client sends it: every byte but an unreserved one percent-encoded.
+fn segment(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The same name with its ASCII letters the other way round.
+fn other_case(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_ascii_uppercase() {
+                c.to_ascii_lowercase()
+            } else if c.is_ascii_lowercase() {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_preset_is_applied_on_the_defaults_not_on_the_saved_values() {
     // D9.1. Before the fix the saved values (here speed 77, set by a patch) were laid over the
@@ -3750,6 +3877,81 @@ async fn deleting_a_user_preset_removes_it_and_a_missing_one_is_a_404() {
     let (status, _) =
         send(&router, "DELETE", "/api/v1/effects/aurora/presets/Ember", serde_json::json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// #946 (A-087): create and activate ignore ASCII case, so rename and delete must too. A look
+/// saved as Night is renamed and deleted as night, through percent-encoded awkward names.
+#[tokio::test]
+async fn a_preset_can_be_renamed_and_deleted_under_a_different_case() {
+    let (router, _app, _home) = build();
+    for (i, name) in AWKWARD_NAMES.iter().enumerate() {
+        let (status, body) = send(
+            &router,
+            "POST",
+            "/api/v1/effects/aurora/presets",
+            serde_json::json!({ "name": name, "props": { "speed": num(1.0) } }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "create {name:?}: {body}");
+
+        let renamed = format!("Renamed {i}");
+        let path = format!("/api/v1/effects/aurora/presets/{}", segment(&other_case(name)));
+        let (status, body) = send(
+            &router,
+            "PUT",
+            &path,
+            serde_json::json!({
+                "props": { "speed": num(2.0) },
+                "expected": { "speed": num(1.0) },
+                "rename_to": renamed,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "rename {name:?} as {:?}: {body}", other_case(name));
+        assert_eq!(preset_names(&body), [renamed.as_str()]);
+
+        let path = format!("/api/v1/effects/aurora/presets/{}", segment(&other_case(&renamed)));
+        let (status, body) = send(&router, "DELETE", &path, serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK, "delete {renamed:?} in other case: {body}");
+        assert!(preset_names(&body).is_empty(), "delete {renamed:?}: {body}");
+    }
+}
+
+/// #946 (A-087): `effects edit` can save two presets whose names differ only in case. Each one
+/// stays reachable under its own name: a rename or delete of one leaves the other alone.
+#[tokio::test]
+async fn two_saved_presets_that_differ_only_in_case_stay_apart() {
+    let (router, app, _home) = build();
+    let preset = |name: &str, speed: f64| canvas_proto::props::Preset {
+        name: name.to_string(),
+        props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+    };
+    app.store
+        .write()
+        .await
+        .effects
+        .presets
+        .insert("aurora".to_string(), vec![preset("Night", 10.0), preset("night", 20.0)]);
+
+    let (status, body) = send(
+        &router,
+        "PUT",
+        "/api/v1/effects/aurora/presets/night",
+        serde_json::json!({
+            "props": { "speed": num(30.0) },
+            "expected": { "speed": num(20.0) },
+            "rename_to": "night",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["user_presets"][0]["props"]["speed"]["value"], 10.0, "Night is untouched");
+    assert_eq!(body["user_presets"][1]["props"]["speed"]["value"], 30.0);
+
+    let (status, body) =
+        send(&router, "DELETE", "/api/v1/effects/aurora/presets/night", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(preset_names(&body), ["Night"]);
 }
 
 #[tokio::test]
