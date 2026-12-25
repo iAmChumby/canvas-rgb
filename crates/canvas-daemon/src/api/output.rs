@@ -2,6 +2,7 @@
 
 use axum::extract::State;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{OutputState, PatchOutput, Power};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -144,7 +145,7 @@ impl Drop for Pending {
 #[axum::debug_handler]
 pub async fn patch_output(
     State(app): State<Arc<App>>,
-    Json(patch): Json<PatchOutput>,
+    ObjectJson(patch): ObjectJson<PatchOutput>,
 ) -> ApiResult<Json<OutputState>> {
     // Everything is validated before anything is applied: a refused PATCH changes nothing.
     if let Some(brightness) = patch.brightness {

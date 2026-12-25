@@ -3,6 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     ActivateEffect, DeleteEffectQuery, DeleteEffectResponse, DraftEnded, EffectDetail, EffectSummary,
     EffectsResponse, FailedEffect, ImportEffect, ImportEffectResponse, PresetCreate, PresetReplace,
@@ -162,7 +163,7 @@ fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Prop
 pub async fn activate(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<ActivateEffect>,
+    ObjectJson(request): ObjectJson<ActivateEffect>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -313,7 +314,7 @@ pub async fn activate(
 pub async fn patch_defaults(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(props): Json<Props>,
+    ObjectJson(props): ObjectJson<Props>,
 ) -> ApiResult<Json<serde_json::Value>> {
     check_preset_caps(&props)?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
@@ -327,15 +328,6 @@ pub async fn patch_defaults(
     if schema.id.starts_with(canvas_proto::stack::STACK_ID_PREFIX) {
         return Err(ApiFailure::conflict(format!(
             "{} is a stack; its values live in the stack builder, not in the starting values",
-            schema.id
-        )));
-    }
-    // A starting value for a property this effect does not have is refused by name
-    // (#913 A-256): on this route the caller is naming settings now, unlike a saved
-    // preset, whose outdated keys `fit_props_to_schema` still drops quietly.
-    if let Some(key) = props.keys().find(|key| !schema.properties.iter().any(|def| &def.key == *key)) {
-        return Err(ApiFailure::validation(format!(
-            "unknown property `{key}` for {}",
             schema.id
         )));
     }
@@ -363,7 +355,7 @@ pub async fn patch_defaults(
 pub async fn put_favorite(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<SetFavorite>,
+    ObjectJson(request): ObjectJson<SetFavorite>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -405,7 +397,7 @@ pub async fn put_effect(
         &["schema", "favorite", "user_presets", "props"],
     )?;
     let detail: EffectDetail = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the effect does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the effect does not parse: {e}")))?;
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
     let id = schema.id.clone();
@@ -601,7 +593,7 @@ fn restore_presets(store: &mut crate::storage::Store, id: &str, before: Option<V
 pub async fn create_preset(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<PresetCreate>,
+    ObjectJson(request): ObjectJson<PresetCreate>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -652,7 +644,7 @@ pub async fn create_preset(
 pub async fn replace_preset(
     State(app): State<Arc<App>>,
     Path((id, name)): Path<(String, String)>,
-    Json(request): Json<PresetReplace>,
+    ObjectJson(request): ObjectJson<PresetReplace>,
 ) -> ApiResult<Json<PresetsResponse>> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
@@ -983,7 +975,12 @@ pub async fn import_effect(
     // The body is read as bytes, so an oversized body is answered with the API's own
     // error shape and not with axum's plain text.
     let bytes = crate::api::limited_body(body, IMPORT_BODY_LIMIT)?;
-    let request: ImportEffect = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: ImportEffect = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not an import request: {e}")))?;
 
     // The file name's safety is checked below, once it is known whether the name is new:

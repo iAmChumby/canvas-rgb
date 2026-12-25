@@ -9,6 +9,7 @@
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     FlashRequest, GroupBrightnessPut, GroupMove, GroupMoved, NewGroup, SceneActivePut, SceneCreate,
     SceneDryRun, ScenePut, ScenesResponse, ScenesWrite,
@@ -300,7 +301,7 @@ fn asked_groups(scenes: &[Scene], asked: &[NewGroup]) -> Vec<Group> {
 /// was, byte for byte, except that a dry run saves nothing.
 pub async fn create_scene(
     State(app): State<Arc<App>>,
-    Json(request): Json<SceneCreate>,
+    ObjectJson(request): ObjectJson<SceneCreate>,
 ) -> ApiResult<SceneAnswer> {
     let SceneCreate { name, copy_of, groups: asked, dry_run } = request;
     let name = name.trim().to_string();
@@ -383,7 +384,7 @@ pub async fn create_scene(
 pub async fn put_scene(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(put): Json<ScenePut>,
+    ObjectJson(put): ObjectJson<ScenePut>,
 ) -> Result<SceneAnswer, SceneFailure> {
     let ScenePut { scene, expected_rev, dry_run } = put;
     let lock = app.scene.lock().await;
@@ -450,7 +451,7 @@ async fn tell_engine(app: &Arc<App>, lock: &SceneLock<'_>, old: &Scene, new: &Sc
 pub async fn move_group(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(request): Json<GroupMove>,
+    ObjectJson(request): ObjectJson<GroupMove>,
 ) -> Result<Json<GroupMoved>, SceneFailure> {
     let lock = app.scene.lock().await;
     let from = find_scene(&app, &id).await?;
@@ -520,7 +521,7 @@ pub async fn put_scenes(
     // all-default `ScenesWrite` can never read `[]` as an empty write.
     crate::api::strict_object_keys(&body, "scenes write", &["scenes", "order", "expected_order"])?;
     let write: ScenesWrite = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the scenes write does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the scenes write does not parse: {e}")))?;
     let lock = app.scene.lock().await;
     let (current, ids): (Vec<Scene>, Vec<String>) = {
         let store = app.store.read().await;
@@ -686,7 +687,7 @@ pub async fn delete_scene(
 /// may have is refused, before the lights change.
 pub async fn put_active(
     State(app): State<Arc<App>>,
-    Json(request): Json<SceneActivePut>,
+    ObjectJson(request): ObjectJson<SceneActivePut>,
 ) -> ApiResult<Json<ScenesResponse>> {
     let lock = app.scene.lock().await;
     {
@@ -736,7 +737,7 @@ fn group_index(scene: &Scene, group: &str) -> ApiResult<usize> {
 pub async fn patch_group_props(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(patch): Json<Props>,
+    ObjectJson(patch): ObjectJson<Props>,
 ) -> ApiResult<Json<Scene>> {
     crate::api::effects::check_props_caps(&patch)?;
     let lock = app.scene.lock().await;
@@ -752,16 +753,7 @@ pub async fn patch_group_props(
         )));
     }
     let patch = match crate::api::effects::find_schema(&app.user_effects, &app.stacks, &app.patterns, effect) {
-        Some(schema) => {
-            // A property this effect does not have is refused by name (#913 A-256),
-            // as on the defaults route; a missing effect keeps the raw patch.
-            if let Some(key) = patch.keys().find(|key| !schema.properties.iter().any(|def| &def.key == *key)) {
-                return Err(ApiFailure::validation(format!(
-                    "unknown property `{key}` for {effect}"
-                )));
-            }
-            crate::api::effects::fit_props_to_schema(&schema, patch, "the group")
-        }
+        Some(schema) => crate::api::effects::fit_props_to_schema(&schema, patch, "the group"),
         None => patch,
     };
     let mut merged = current.clone();
@@ -786,7 +778,7 @@ pub async fn patch_group_props(
 pub async fn put_group_brightness(
     State(app): State<Arc<App>>,
     Path((id, group)): Path<(String, String)>,
-    Json(request): Json<GroupBrightnessPut>,
+    ObjectJson(request): ObjectJson<GroupBrightnessPut>,
 ) -> ApiResult<Json<Scene>> {
     if request.brightness > GROUP_BRIGHTNESS_MAX {
         return Err(ApiFailure::validation(format!("brightness is 0 to {GROUP_BRIGHTNESS_MAX}")));
@@ -893,7 +885,7 @@ pub async fn commit_activation(
 /// LED black, under the same watchdog. `stop: true` ends it.
 pub async fn flash_lights(
     State(app): State<Arc<App>>,
-    Json(request): Json<FlashRequest>,
+    ObjectJson(request): ObjectJson<FlashRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     crate::transient::touch(&app);
     if request.stop {

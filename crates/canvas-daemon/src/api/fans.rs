@@ -6,6 +6,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{FanProfileName, PutFanHot};
 use canvas_proto::config::FansFile;
 use canvas_proto::fans::{
@@ -69,7 +70,7 @@ pub async fn patch_header(
     };
     crate::api::strict_object_keys(&body, "fan header mode", allowed)?;
     let mode: FanMode = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the fan header mode does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the fan header mode does not parse: {e}")))?;
     let floor = configured_floor(&app).await;
     validate_mode(&header, &mode, floor)
         .map_err(|e| ApiFailure::validation(e.to_string()))?;
@@ -206,7 +207,7 @@ pub async fn get_profile(State(app): State<Arc<App>>) -> ApiResult<Json<FanProfi
 /// Switches to another profile. This is what `agentmode on` and `off` use.
 pub async fn patch_profile(
     State(app): State<Arc<App>>,
-    Json(request): Json<FanProfileName>,
+    ObjectJson(request): ObjectJson<FanProfileName>,
 ) -> ApiResult<Json<FanProfileName>> {
     // Issue #295 review: the profile lives in the service's config, and this is the lock the
     // whole-config pushes hold across their read-modify-push. Held from before the send, so a
@@ -595,7 +596,7 @@ pub async fn put_profile(
     // files; the route refuses an unknown top-level field by name (#913 A-256).
     crate::api::strict_object_keys(&body, "fan profile", &["name", "rev", "headers"])?;
     let profile: FanProfile = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the fan profile does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the fan profile does not parse: {e}")))?;
     if profile.name != name {
         return Err(ApiFailure::validation(format!(
             "the profile name in the body ({}) does not match the path ({name})",
@@ -737,7 +738,7 @@ pub async fn put_fan_hot(
             }
         }
         serde_json::from_value(body)
-            .map_err(|_| ApiFailure::validation("the fan hot limits do not parse"))?
+            .map_err(|e| ApiFailure::validation(format!("the fan hot limits do not parse: {e}")))?
     };
     let status = app.fans.read().await.clone();
     let rated_of = |s: &FansStatus, kind: HotKind| {

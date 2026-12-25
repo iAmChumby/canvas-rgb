@@ -134,7 +134,7 @@ pub async fn put_stack(
         .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
     crate::api::strict_object_keys(&value, "stack", &["id", "rev", "layers"])?;
     let mut stack: Stack = serde_json::from_value(value)
-        .map_err(|_| ApiFailure::validation("the body is not a stack"))?;
+        .map_err(|e| ApiFailure::validation(format!("the body is not a stack: {e}")))?;
 
     // The id is the path: `stack:<name>`, or the bare name the builder uses. A save never
     // renames, so a body that names a different stack is refused.

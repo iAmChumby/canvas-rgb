@@ -76,7 +76,7 @@ pub async fn put_source(
     };
     crate::api::strict_object_keys(&body, "audio source", allowed)?;
     let source: AudioSource = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the audio source does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the audio source does not parse: {e}")))?;
     let persisted = source.clone();
     crate::store_io::store_save(
         &app,
@@ -112,7 +112,7 @@ pub async fn put_test(
     // struct-from-sequence `[]` would otherwise read as `listen: false`.
     crate::api::strict_object_keys(&body, "audio test", &["listen"])?;
     let request: AudioTestRequest = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the audio test body does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the audio test body does not parse: {e}")))?;
     let lease_id = app.inputs.take_lease(request.listen);
     Ok(Json(AudioTestLease { lease_id }))
 }

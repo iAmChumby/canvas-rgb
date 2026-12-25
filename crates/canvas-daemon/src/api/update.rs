@@ -4,6 +4,7 @@
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{error_codes, InstallUpdateRequest, InstallUpdateResponse};
 use canvas_proto::pipe::{PipeRequest, PipeResponse};
 use std::sync::Arc;
@@ -42,7 +43,7 @@ pub fn validate(request: &InstallUpdateRequest) -> Result<(), String> {
 ///   is a refusal, never a reason to fall back.
 pub async fn install(
     State(app): State<Arc<App>>,
-    Json(request): Json<InstallUpdateRequest>,
+    ObjectJson(request): ObjectJson<InstallUpdateRequest>,
 ) -> ApiResult<(StatusCode, Json<InstallUpdateResponse>)> {
     validate(&request).map_err(ApiFailure::validation)?;
 

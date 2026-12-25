@@ -4,6 +4,7 @@
 
 use axum::extract::{Path, RawQuery, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DevicesResponse, IdentifyRequest, PatchZone, WhiteBalances};
 use canvas_proto::color::WhiteBalance;
 use canvas_proto::device::DeviceId;
@@ -73,7 +74,7 @@ pub async fn list_devices(
 pub async fn patch_zone(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(patch): Json<PatchZone>,
+    ObjectJson(patch): ObjectJson<PatchZone>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = DeviceId(id.clone());
     let device = app
@@ -237,7 +238,7 @@ async fn resize_the_zone(
 pub async fn identify(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(request): Json<IdentifyRequest>,
+    ObjectJson(request): ObjectJson<IdentifyRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
     crate::transient::touch(&app);
     tracing::info!(
@@ -336,7 +337,7 @@ pub async fn put_white_balance(
     // files; the route refuses an unknown field by name (#913 A-256).
     crate::api::strict_object_keys(&body, "white balance", &["red", "green", "blue"])?;
     let balance: WhiteBalance = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the white balance does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the white balance does not parse: {e}")))?;
     if !balance.is_valid() {
         return Err(ApiFailure::validation(
             "every white-balance gain must be a number from 0 to 1",

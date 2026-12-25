@@ -15,6 +15,11 @@
 //! - `PATCH /peripherals/{id}`: the body is a map of device setting names, whose keys
 //!   only the device's adapter knows. The adapter refuses an unknown key, and the route
 //!   has no schema of its own to refuse against.
+//! - `PATCH /effects/{id}/defaults` and `PATCH /scenes/{id}/groups/{g}/props`: the body
+//!   is a map of effect property names, not request fields. A saved preset can hold a
+//!   key its effect no longer has, and the editor sends the preset's values as they are;
+//!   main drops that key quietly (`fit_props_to_schema`) and applies the rest, and that
+//!   stays. The object rule still applies: a non-object body is refused.
 //! - The no-body POSTs (`quit`, `diag/bundle`, the dismissals, chain setup start) take
 //!   no body, so there is nothing to refuse.
 
@@ -115,7 +120,6 @@ fn rows() -> Vec<Row> {
     let b = BOGUS;
     let stack = r#"{"id":"stack:x","rev":0,"layers":[]}"#;
     let scene = r#"{"id":"s1","name":"S","rev":1,"groups":[]}"#;
-    let prop = r#"{"type":"number","value":1.0}"#;
     vec![
         Row { name: "safe-start", method: "PUT", path: "/api/v1/safe-start", body: format!(r#"{{"mode":"normal","{b}":1}}"#) },
         Row { name: "output", method: "PATCH", path: "/api/v1/output", body: format!(r#"{{"brightness":80,"{b}":1}}"#) },
@@ -127,7 +131,6 @@ fn rows() -> Vec<Row> {
         Row { name: "preset create", method: "POST", path: "/api/v1/effects/aurora/presets", body: format!(r#"{{"name":"p","props":{{}},"{b}":1}}"#) },
         Row { name: "preset replace", method: "PUT", path: "/api/v1/effects/aurora/presets/p", body: format!(r#"{{"props":{{}},"expected":{{}},"{b}":1}}"#) },
         Row { name: "effect activate", method: "POST", path: "/api/v1/effects/aurora/activate", body: format!(r#"{{"props":{{}},"preset":null,"{b}":1}}"#) },
-        Row { name: "effect defaults", method: "PATCH", path: "/api/v1/effects/aurora/defaults", body: format!(r#"{{"{b}":{prop}}}"#) },
         Row { name: "effect favorite", method: "PUT", path: "/api/v1/effects/aurora/favorite", body: format!(r#"{{"favorite":true,"{b}":1}}"#) },
         Row { name: "effect preview", method: "POST", path: "/api/v1/effects/preview", body: format!(r#"{{"html":"<html></html>","props":{{}},"{b}":1}}"#) },
         Row { name: "effect draft", method: "PUT", path: "/api/v1/effects/draft", body: format!(r#"{{"html":"<html></html>","props":{{}},"{b}":1}}"#) },
@@ -135,7 +138,6 @@ fn rows() -> Vec<Row> {
         Row { name: "scenes write", method: "PUT", path: "/api/v1/scenes", body: format!(r#"{{"{b}":1}}"#) },
         Row { name: "scene put", method: "PUT", path: "/api/v1/scenes/s1", body: format!(r#"{{"scene":{scene},"expected_rev":1,"{b}":1}}"#) },
         Row { name: "scene active", method: "PUT", path: "/api/v1/scenes/active", body: format!(r#"{{"id":"s1","{b}":1}}"#) },
-        Row { name: "group props", method: "PATCH", path: "/api/v1/scenes/main/groups/left/props", body: format!(r#"{{"{b}":{prop}}}"#) },
         Row { name: "group brightness", method: "PUT", path: "/api/v1/scenes/main/groups/left/brightness", body: format!(r#"{{"brightness":50,"{b}":1}}"#) },
         Row { name: "group move", method: "POST", path: "/api/v1/scenes/main/groups/left/move", body: format!(r#"{{"to":"s2","copy":false,"expected_rev_from":1,"expected_rev_to":1,"{b}":1}}"#) },
         Row { name: "lights flash", method: "POST", path: "/api/v1/lights/flash", body: format!(r#"{{"lights":[],"{b}":1}}"#) },
@@ -278,4 +280,23 @@ async fn fan_hot_refuses_anything_but_the_full_object_and_keeps_all_null() {
         StatusCode::UNPROCESSABLE_ENTITY,
         "the all-null body back to automatic still works"
     );
+}
+
+/// A group takes a saved preset's values as they are: a key the effect no longer has
+/// is dropped quietly and the rest apply (the editor sends preset values verbatim).
+/// These keys are property names, not request fields, so no unknown-field refusal.
+#[tokio::test]
+async fn a_group_takes_a_presets_values_with_one_outdated_key() {
+    let (router, _home) = build_seeded(seed_a_scene);
+    let body = r#"{"speed":{"type":"number","value":1.5},"outdated913":{"type":"number","value":9.0}}"#;
+    let response = router
+        .oneshot(request_with_body("PATCH", "/api/v1/scenes/main/groups/left/props", body))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the outdated key is dropped, not refused");
+    let scene: serde_json::Value =
+        serde_json::from_str(&text(response).await).expect("the scene reads as JSON");
+    let props = &scene["groups"][0]["plays"]["props"];
+    assert_eq!(props["speed"], serde_json::json!({"type": "number", "value": 1.5}), "the known key applied");
+    assert!(props.get("outdated913").is_none(), "the outdated key was dropped: {props}");
 }

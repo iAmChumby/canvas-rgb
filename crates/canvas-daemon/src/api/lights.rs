@@ -99,7 +99,7 @@ pub async fn patch_light(
         &["name", "arrangement", "reversed", "kind", "first_led"],
     )?;
     let patch: LightPatch = serde_json::from_value(value)
-        .map_err(|_| ApiFailure::validation("the body is not a light patch"))?;
+        .map_err(|e| ApiFailure::validation(format!("the body is not a light patch: {e}")))?;
     // Taken apart field by field: a field added to the patch and used nowhere here is a compiler
     // warning, which clippy refuses (#845).
     let LightPatch { name, arrangement, reversed, kind, first_led } = patch;

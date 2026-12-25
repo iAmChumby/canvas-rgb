@@ -8,6 +8,7 @@
 
 use axum::extract::{Path, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{DisplayStatus, SetDisplayValue};
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplaySource};
@@ -89,7 +90,7 @@ pub async fn put_display(
         &["device", "source", "unit", "decimals", "blink_above"],
     )?;
     let config: DisplayConfig = serde_json::from_value(body)
-        .map_err(|_| ApiFailure::validation("the display config does not parse"))?;
+        .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
@@ -204,7 +205,7 @@ pub async fn delete_display(
 pub async fn put_display_value(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<SetDisplayValue>,
+    ObjectJson(body): ObjectJson<SetDisplayValue>,
 ) -> ApiResult<Json<SetDisplayValue>> {
     if body.value.is_some_and(|v| !v.is_finite()) {
         return Err(ApiFailure::validation("the value must be a finite number"));
