@@ -17,20 +17,7 @@ pub use crate::state_file::Loaded;
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged file is copied
 /// aside first, and writes are allowed again.
 pub fn load(path: &Path) -> Loaded<TrayPrefs> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str(&text) {
-            Ok(prefs) => Loaded::new(prefs),
-            Err(e) => crate::state_file::after_parse_error(path, &e.to_string(), "prefs"),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded::default(),
-        Err(e) => {
-            crate::log::append(&format!(
-                "prefs: {} could not be read ({e}); using the defaults and leaving it as it is",
-                path.display()
-            ));
-            Loaded { value: TrayPrefs::default(), blocked: true }
-        }
-    }
+    crate::state_file::load_json(path, "prefs")
 }
 
 /// Writes next to the file, then renames over it, so a crash never leaves half a file. Refused
