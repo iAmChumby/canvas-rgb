@@ -66,18 +66,44 @@ describe("a pattern tile", () => {
     expect(fillOf(drawn[299]!)).toBe("var(--led-off)");
   });
 
-  it("a small preview of a very large strip draws a capped sample, not one dot per LED", () => {
-    const { container } = render(<PatternTile pattern={strip(4096)} size="sm" />);
-    const drawn = dots(container);
-    // Ten such tiles in a chooser cost over 100 ms to first paint at one dot per LED (#943
-    // A-285, measured in headless Chromium); a small preview draws at most the canvas cap.
-    expect(drawn.length).toBeLessThanOrEqual(600);
-    expect(drawn.length).toBeGreaterThan(0);
-    // The sample starts at the first LED, in its own colour, and the label still counts all.
-    expect(fillOf(drawn[0]!)).toBe("#ff2d55");
+  it("a small preview of a very large strip draws every LED without an element for each", () => {
+    // Ten such tiles as circles took over 100 ms to first paint (#943 A-285).
+    const pattern = strip(4096);
+    pattern.frames[0]!.colors.fill(OFF);
+    pattern.frames[0]!.colors[1] = "#00d8ff";
+    const { container } = render(<PatternTile pattern={pattern} size="sm" />);
+    expect(dots(container)).toHaveLength(0);
+    const paths = Array.from(container.querySelectorAll("path"));
+    const drawn = paths.map((path) => [path.getAttribute("stroke"), path.getAttribute("d")!.split("M").length - 1]);
+    // The one lit LED is there, in its own color and over the unlit ones.
+    expect(drawn).toEqual([
+      ["var(--led-off)", 4095],
+      ["#00d8ff", 1],
+    ]);
     expect(container.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
-      "Underglow, strip of 4096, 3 of 4096 on",
+      "Underglow, strip of 4096, 1 of 4096 on",
     );
+  });
+
+  it("a rainbow over a very large strip stays a few hundred shapes", () => {
+    const pattern = strip(4096);
+    pattern.frames[0]!.colors = Array.from({ length: 4096 }, (_, i) => {
+      const step = Math.floor((i * 1530) / 4096);
+      const [rising, falling] = [step % 255, 255 - (step % 255)];
+      const rgb = [
+        [255, rising, 0],
+        [falling, 255, 0],
+        [0, 255, rising],
+        [0, falling, 255],
+        [rising, 0, 255],
+        [255, 0, falling],
+      ][Math.floor(step / 255)]!;
+      return `#${rgb.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+    });
+    const { container } = render(<PatternTile pattern={pattern} size="sm" />);
+    const paths = Array.from(container.querySelectorAll("path"));
+    expect(paths.length).toBeLessThan(300);
+    expect(paths.reduce((sum, path) => sum + path.getAttribute("d")!.split("M").length - 1, 0)).toBe(4096);
   });
 
   it("a pattern tile makes no thumbnail request", () => {
