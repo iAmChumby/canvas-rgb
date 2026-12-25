@@ -1687,6 +1687,12 @@
               "name": "failed",
               "type": "array of FailedEffect",
               "meaning": "User effect files in the effects folder that did not load, with the reason why."
+            },
+            {
+              "name": "failed_effects",
+              "type": "array of EffectFailure or null",
+              "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
+              "optional": true
             }
           ]
         }
@@ -5589,6 +5595,18 @@
               "meaning": "The ids of the effects the active scene's groups play, in group order, without repeats."
             },
             {
+              "name": "preview_effect",
+              "type": "string or null",
+              "meaning": "The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon.",
+              "optional": true
+            },
+            {
+              "name": "failed_effects",
+              "type": "array of EffectFailure or null",
+              "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
+              "optional": true
+            },
+            {
               "name": "openrgb",
               "type": "LinkState",
               "meaning": "The state of the OpenRGB connection."
@@ -6419,6 +6437,12 @@
           "type": "array of FailedEffect",
           "optional": false,
           "meaning": "User effect files in the effects folder that did not load, with the reason why."
+        },
+        {
+          "name": "failed_effects",
+          "type": "array of EffectFailure or null",
+          "optional": true,
+          "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails."
         }
       ]
     },
@@ -7794,6 +7818,18 @@
           "meaning": "The ids of the effects the active scene's groups play, in group order, without repeats."
         },
         {
+          "name": "preview_effect",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon."
+        },
+        {
+          "name": "failed_effects",
+          "type": "array of EffectFailure or null",
+          "optional": true,
+          "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails."
+        },
+        {
           "name": "openrgb",
           "type": "LinkState",
           "optional": false,
@@ -8734,6 +8770,22 @@
           "type": "string",
           "optional": false,
           "meaning": "Why the file did not load: the parser's own message, or a sentence saying the script ran out of time."
+        }
+      ]
+    },
+    "EffectFailure": {
+      "fields": [
+        {
+          "name": "effect",
+          "type": "string",
+          "optional": false,
+          "meaning": "The id of the effect that keeps failing."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "optional": false,
+          "meaning": "Why the effect keeps failing, in the runtime's own words."
         }
       ]
     },

@@ -145,6 +145,13 @@ pub trait Effect: Send {
         let _ = (light, out);
         false
     }
+    /// Why the effect's frames are failing right now, when it keeps failing. `None` for an effect
+    /// that is running, one that failed a single frame, and one whose frame was only dropped for
+    /// running long on a busy PC. The engine asks after each update; an effect that recovers
+    /// answers `None` again. The group is reported as failed with this text while it is set.
+    fn failure(&self) -> Option<String> {
+        None
+    }
 }
 
 /// One light of a group as the engine offers it to [`Effect::led_colours`] (#427).
@@ -188,7 +195,8 @@ pub struct EngineGroup {
 }
 
 /// How a group of the running scene is doing. `failed` carries the text of a panic in its
-/// effect, or why its effect could not be built; the group is dark while it is set.
+/// effect, why its effect could not be built, or why its script keeps failing; a group whose
+/// script keeps failing is still called so it can recover. A failed group is dark.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export)]
 pub struct GroupState {

@@ -219,7 +219,13 @@ past the limit is stopped:
 
 - at load, the effect is refused with a script error that says "out of memory";
 - in a frame, the frame stops where it is, what the canvas already holds stays on the
-  lights, and the effect is reported as failed.
+  lights, and when frames keep failing the effect is reported as failed.
+
+A script error in a frame is logged and the last good frame stays on the lights. One failed
+frame, or a frame dropped for running past its deadline, does not mark the effect failed.
+When frames keep failing in a row, the effect is reported as failed with the script's error:
+its group is dark, the scenes and status answers name it and why, and the editor shows the
+failure instead of Running. As soon as a frame finishes again, the effect is running again.
 
 A single string has its own cap of 1 GB: a script that builds a longer one is stopped
 with "string too long" before the memory limit is reached.

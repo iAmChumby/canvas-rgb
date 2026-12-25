@@ -3,7 +3,8 @@ import type { LightFit } from "./LightFit";
 
 /**
  * How a group of the running scene is doing. `failed` carries the text of a panic in its
- * effect, or why its effect could not be built; the group is dark while it is set.
+ * effect, why its effect could not be built, or why its script keeps failing; a group whose
+ * script keeps failing is still called so it can recover. A failed group is dark.
  */
 export type GroupState = { id: string, failed: string | null, 
 /**

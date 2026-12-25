@@ -682,6 +682,8 @@ No field list is published for this body.
 | `preview_subscribers` | `number` | How many preview clients are attached. |
 | `active_scene` | `SceneRef or null` | The active scene, when one is set. Optional. |
 | `active_effects` | `array of string` | The ids of the effects the active scene's groups play, in group order, without repeats. |
+| `preview_effect` | `string or null` | The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon. Optional. |
+| `failed_effects` | `array of EffectFailure or null` | The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails. Optional. |
 | `openrgb` | `LinkState` | The state of the OpenRGB connection. |
 | `service` | `LinkState` | The state of the link to the fan and update service. |
 | `service_down_ms` | `number or null` | How long the link to the fan and update service has been down, in milliseconds, when it is down. |
@@ -1467,6 +1469,7 @@ No field list is published for this body.
 | `effects` | `array of EffectSummary` | The effects in the library. |
 | `active` | `string or null` | The id of the active effect, or null when none is active. |
 | `failed` | `array of FailedEffect` | User effect files in the effects folder that did not load, with the reason why. |
+| `failed_effects` | `array of EffectFailure or null` | The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails. Optional. |
 
 ## Route index
 

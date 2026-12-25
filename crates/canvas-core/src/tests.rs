@@ -231,6 +231,32 @@ impl Effect for PanicUpdateEffect {
     }
 }
 
+/// An effect whose script keeps failing while `failing` is set, and paints green when it clears.
+struct FailingRuntimeEffect {
+    failing: Arc<AtomicBool>,
+    updates: Arc<AtomicU32>,
+    schema: PropertySchema,
+}
+
+impl Effect for FailingRuntimeEffect {
+    fn schema(&self) -> PropertySchema {
+        self.schema.clone()
+    }
+
+    fn init(&mut self, _props: &Props) {}
+
+    fn update(&mut self, _dt: f32, canvas: &mut Canvas, _inputs: &canvas_proto::traits::Inputs) {
+        self.updates.fetch_add(1, Ordering::AcqRel);
+        if !self.failing.load(Ordering::Acquire) {
+            canvas.fill([0.0, 1.0, 0.0]);
+        }
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.failing.load(Ordering::Acquire).then(|| "script: Error: boom".to_string())
+    }
+}
+
 /// A parked engine that a consumer reaches between its decision to park and its wait must not
 /// sleep through that change (#250).
 ///
@@ -761,6 +787,110 @@ mod scene {
         assert!(b.last().is_some_and(|f| all(&f, BLUE)));
         assert!(a.last().is_some_and(|f| all(&f, Rgb8::BLACK)));
         assert_eq!(updates.load(Ordering::Acquire), 1, "a failed group is not called again");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn a_runtime_failure_is_reported_and_cleared_when_the_effect_recovers() {
+        let engine = spawn(settings(60));
+        let devices = vec![strip_device("d1", 12)];
+        let sink = RecordingSink::new();
+        engine.add_sink(DeviceId("d1".into()), sink.clone());
+        let failing = Arc::new(AtomicBool::new(true));
+        let updates = Arc::new(AtomicU32::new(0));
+        let effect = FailingRuntimeEffect {
+            failing: failing.clone(),
+            updates: updates.clone(),
+            schema: PropertySchema {
+                id: "test_runtime_failing".into(),
+                name: "Test Runtime Failing".into(),
+                description: "Reports a script failure while set.".into(),
+                needs: InputNeeds::default(),
+                properties: vec![],
+                presets: vec![],
+                thumbnail: None,
+            },
+        };
+        engine.set_scene(
+            vec![light_of("d1")],
+            devices,
+            vec![group("a", &["d1#z0"], Some(Box::new(effect)))],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || {
+                engine
+                    .group_states()
+                    .iter()
+                    .any(|s| s.id == "a" && s.failed.as_deref() == Some("script: Error: boom"))
+            }),
+            "the persistent failure is reported: {:?}",
+            engine.group_states()
+        );
+        // The effect is still called while it fails, so it can recover on its own.
+        let seen = updates.load(Ordering::Acquire);
+        assert!(wait_until(FIRST_FRAME_WAIT, || updates.load(Ordering::Acquire) > seen + 2));
+        assert!(sink.last().is_some_and(|f| all(&f, Rgb8::BLACK)), "a failing group is dark");
+
+        failing.store(false, Ordering::Release);
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || {
+                engine.group_states().iter().all(|s| s.failed.is_none())
+            }),
+            "the recovered effect is running again: {:?}",
+            engine.group_states()
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || sink.last().is_some_and(|f| all(&f, Rgb8::new(0, 255, 0)))),
+            "the recovered effect paints again: {:?}",
+            sink.last()
+        );
+        engine.shutdown();
+    }
+
+    #[test]
+    fn the_main_preview_skips_a_group_whose_effect_keeps_failing() {
+        let engine = spawn(settings(60));
+        let preview = RecordingPreview::new();
+        engine.set_preview(Some(preview.clone()));
+        let failing = Arc::new(AtomicBool::new(true));
+        let updates = Arc::new(AtomicU32::new(0));
+        let effect = FailingRuntimeEffect {
+            failing,
+            updates,
+            schema: PropertySchema {
+                id: "test_runtime_failing_preview".into(),
+                name: "Test Runtime Failing Preview".into(),
+                description: "Reports a script failure while set.".into(),
+                needs: InputNeeds::default(),
+                properties: vec![],
+                presets: vec![],
+                thumbnail: None,
+            },
+        };
+        engine.set_scene(
+            lights_d1_d2(),
+            vec![strip_device("d1", 12), strip_device("d2", 12)],
+            vec![
+                group("a", &["d1#z0"], Some(Box::new(effect))),
+                group("b", &["d2#z0"], solid([0.0, 0.0, 1.0])),
+            ],
+            false,
+        );
+        assert!(
+            wait_until(FIRST_FRAME_WAIT, || {
+                preview.count() >= 2 && preview.first_pixel() == Some(BLUE)
+            }),
+            "the main preview got {} pictures, last {:?}",
+            preview.count(),
+            preview.first_pixel()
+        );
+        let frames = preview.frames.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(
+            frames.iter().all(|(_, _, rgb)| rgb[..3] == [0, 0, 255]),
+            "no picture of the failing group is shown: {:?}",
+            frames.iter().map(|(_, _, rgb)| rgb[..3].to_vec()).collect::<Vec<_>>()
+        );
         engine.shutdown();
     }
 

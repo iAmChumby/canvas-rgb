@@ -58,6 +58,7 @@ import { diffProps, fillDefaults, nextFreeName } from "@/lib/presetMatch";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
+import { previewingEffect } from "@/lib/status";
 import { useRovingList } from "@/lib/useRovingList";
 import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
@@ -191,6 +192,21 @@ export function EffectsView() {
     () => new Set(playedGroups.flatMap((g) => (g.plays.type === "effect" ? [g.plays.effect] : []))),
     [playedGroups],
   );
+  // Why an effect is failing right now, if it is: the group's own state from the scenes answer,
+  // and the status's list for any effect the scenes read has not caught up with yet (#919).
+  const failedByEffect = useMemo(() => {
+    const out = new Map<string, string>();
+    const states = new Map((scenesAnswer?.group_states ?? []).map((s) => [s.id, s.failed]));
+    for (const group of groups) {
+      if (group.plays.type !== "effect") continue;
+      const failed = states.get(group.id);
+      if (failed) out.set(group.plays.effect, failed);
+    }
+    for (const failure of status?.failed_effects ?? []) {
+      if (!out.has(failure.effect)) out.set(failure.effect, failure.reason);
+    }
+    return out;
+  }, [groups, scenesAnswer, status]);
   const firstPlaying = playedGroups[0]?.plays.type === "effect" ? playedGroups[0].plays.effect : null;
   const activeId = firstPlaying ?? activeEffects[0] ?? null;
   // A load that is in flight after a Try again: the frame shows its placeholder until it ends.
@@ -1115,9 +1131,14 @@ export function EffectsView() {
   // The lights are paused: an effect can still be assigned to a group, but no light is driven,
   // so the tiles and the detail say "paused" instead of "running" (#741).
   const outputPaused = status?.power === "paused";
-  // The preview's caption: its live feed follows the first active effect (the rule EffectPreview
-  // itself uses), and a paused output sends no frames at all (#741).
-  const previewLive = detail !== null && activeEffects[0] === detail.schema.id && !outputPaused;
+  const selectedFailure = selectedId !== null ? (failedByEffect.get(selectedId) ?? null) : null;
+  // The preview's caption: its live feed follows the effect the daemon's preview frames belong to
+  // (never the first scene effect when that one failed), and a paused output sends no frames (#741).
+  const previewLive =
+    detail !== null &&
+    previewingEffect(status) === detail.schema.id &&
+    !outputPaused &&
+    selectedFailure === null;
 
   // Which preset the values on screen mean, and whether they have moved off it. The rail and the
   // strip read it from the same place.
@@ -1458,9 +1479,11 @@ export function EffectsView() {
                     <span
                       className={`effect-card-badge ${styles.effectCardBadge}`}
                       data-paused={outputPaused ? "true" : "false"}
+                      data-failed={failedByEffect.has(e.id) ? "true" : undefined}
+                      data-tip={failedByEffect.get(e.id)}
                     >
                       <span className="effect-card-badge-dot" aria-hidden="true" />
-                      {outputPaused ? "paused" : "running"}
+                      {failedByEffect.has(e.id) ? "failed" : outputPaused ? "paused" : "running"}
                     </span>
                   )}
                 </span>
@@ -1549,8 +1572,8 @@ export function EffectsView() {
                   {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
                   {isStack && <Chip className="chip-stack">Stack</Chip>}
                   {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
-                  <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
-                    {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
+                  <StateDot tone={selectedFailure ? "down" : running && !outputPaused ? "ok" : "mute"}>
+                    {selectedFailure ? "Failed" : running ? (outputPaused ? "Paused" : "Running") : "Idle"}
                   </StateDot>
                 </div>
               </div>
@@ -1575,6 +1598,9 @@ export function EffectsView() {
                 <Star size={16} weight={detail.favorite ? "fill" : "regular"} aria-hidden="true" />
               </Chip>
             </div>
+            {selectedFailure && (
+              <ErrorState compact className={styles.effectFailure} message={`The effect is failing: ${selectedFailure}`} />
+            )}
             {/* The description is one line: the whole sentence is in its tooltip. */}
             <div className="rd-eff-foot">
               <p
@@ -1586,7 +1612,7 @@ export function EffectsView() {
                 {detail.schema.description}
               </p>
               <p className={`effect-live-note ${styles.liveNote}`}>
-                {isPattern ? "Dots" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
+                {isPattern ? "Dots" : selectedFailure ? "Failed" : needsInput ? "Live frame" : previewLive ? "Live" : "Not live"}
               </p>
             </div>
             {isPattern && (

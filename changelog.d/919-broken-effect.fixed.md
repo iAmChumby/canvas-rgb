@@ -1,0 +1,1 @@
+- An effect whose script keeps failing now shows Failed with the script error instead of Running, its group is dark, and the live preview no longer shows another effect's picture under its name. (#919)

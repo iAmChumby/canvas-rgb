@@ -217,6 +217,18 @@ export function effectNameOf(effects: EffectSummary[] | null, id: string): strin
   return effects === null ? readableEffectId(id) : MISSING_EFFECT;
 }
 
+/**
+ * The effect whose frames the main preview feed is showing. A daemon that reports `preview_effect`
+ * says exactly which effect its preview belongs to (the first playing group that is not failing);
+ * an older daemon only lists the scene's effects, so its first one stands in. `undefined` is an
+ * older daemon, `null` is no effect at all.
+ */
+export function previewingEffect(status: Status | null): string | null {
+  if (!status) return null;
+  if (status.preview_effect !== undefined) return status.preview_effect;
+  return status.active_effects?.[0] ?? null;
+}
+
 /** The effects list has arrived and does not hold `id`: the effect is no longer installed. */
 export function effectMissing(effects: EffectSummary[] | null, id: string): boolean {
   return effects !== null && !effects.some((e) => e.id === id);

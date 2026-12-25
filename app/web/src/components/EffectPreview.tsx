@@ -8,6 +8,7 @@ import { useThumbWaitWord } from "@/components/ThumbState";
 import { stillFrame, STILL_WORDS } from "@/lib/still";
 import { onFrame } from "@/lib/preview";
 import { useSnap } from "@/lib/store";
+import { previewingEffect } from "@/lib/status";
 import { loadThumb, blit, type Surface, type Thumb } from "@/lib/thumbs";
 import type { PropValue } from "@/proto/PropValue";
 
@@ -35,7 +36,9 @@ const THUMB_FPS = 12;
  */
 export function EffectPreview({ id, className, label = "Effect preview", note = false }: { id: string; className?: string; label?: string; note?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const activeId = useSnap((s) => s.status?.active_effects?.[0] ?? null);
+  // The daemon says which effect its preview frames belong to; never assume the first listed one
+  // when that effect failed and the preview moved on to another group's effect.
+  const activeId = useSnap((s) => previewingEffect(s.status));
   const live = activeId === id;
   const [thumb, setThumb] = useState<{ id: string; data: Thumb } | null>(null);
   // The id whose first live frame has been drawn, for a running effect whose thumbnail is late.

@@ -576,6 +576,17 @@ pub struct Status {
     /// The effect ids the active scene's groups play, in group order, without repeats.
     #[serde(default)]
     pub active_effects: Vec<String>,
+    /// The id of the effect whose picture the main preview feed shows: the first group of the
+    /// active scene that plays an effect which is not failing. `None` when none plays or every
+    /// playing group is failing. Absent from older daemons.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub preview_effect: Option<String>,
+    /// The effects the active scene's groups play that keep failing, with why, in group order.
+    /// Absent from an older daemon; empty when none fails.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failed_effects: Option<Vec<EffectFailure>>,
     pub openrgb: LinkState,
     pub service: LinkState,
     /// Milliseconds the service pipe has been down, if it is (G4 banner after 10 s).
@@ -740,6 +751,19 @@ pub struct EffectsResponse {
     /// User effect files in the effects folder that did not load (a parse error, or a script
     /// that ran out of time), so an author sees why.
     pub failed: Vec<FailedEffect>,
+    /// The active scene's effects that keep failing while they play, with why. Absent from an
+    /// older daemon; empty when none fails.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub failed_effects: Option<Vec<EffectFailure>>,
+}
+
+/// An effect of the active scene that keeps failing while it plays, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectFailure {
+    pub effect: String,
+    pub reason: String,
 }
 
 /// A user effect file that did not load: it did not parse, or its script ran out of time.

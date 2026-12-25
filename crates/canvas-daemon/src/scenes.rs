@@ -2101,13 +2101,54 @@ async fn group_states_of(
         .map(|g| GroupState {
             fits: group_fits(app, g, lights, &devices),
             id: g.id.clone(),
-            failed: built.get(&g.id).cloned().or_else(|| {
-                running
-                    .and_then(|states| states.iter().find(|s| s.id == g.id))
-                    .and_then(|s| s.failed.clone())
-            }),
+            failed: group_failure(&g.id, &built, running),
         })
         .collect()
+}
+
+/// Why one group of the running scene is failed: its build failure, else what the engine says.
+fn group_failure(
+    group: &str,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Option<String> {
+    built.get(group).cloned().or_else(|| {
+        running
+            .and_then(|states| states.iter().find(|s| s.id == group))
+            .and_then(|s| s.failed.clone())
+    })
+}
+
+/// The active scene's effects that keep failing, in group order, once per effect.
+pub fn failed_effects(
+    scene: &Scene,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Vec<canvas_proto::api::EffectFailure> {
+    let mut out = Vec::new();
+    for group in &scene.groups {
+        let Plays::Effect { effect, .. } = &group.plays else { continue };
+        if out.iter().any(|f: &canvas_proto::api::EffectFailure| f.effect == *effect) {
+            continue;
+        }
+        if let Some(reason) = group_failure(&group.id, built, running) {
+            out.push(canvas_proto::api::EffectFailure { effect: effect.clone(), reason });
+        }
+    }
+    out
+}
+
+/// The effect whose picture the main preview feed shows: the first group that plays an effect
+/// which is not failed, by the same rule the engine picks its preview group with.
+pub fn preview_effect(
+    scene: &Scene,
+    built: &BTreeMap<String, String>,
+    running: Option<&[GroupState]>,
+) -> Option<String> {
+    scene.groups.iter().find_map(|group| {
+        let Plays::Effect { effect, .. } = &group.plays else { return None };
+        group_failure(&group.id, built, running).is_none().then(|| effect.clone())
+    })
 }
 
 /// How many HTML runtimes `scene` starts, in scene order (#370): one for an `html:` group, and one
