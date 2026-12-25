@@ -3364,8 +3364,9 @@ power = "running"
             unit: DisplayUnit::Celsius,
             decimals,
             blink_above: None,
+            extra: Default::default(),
         };
-        let file = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: vec![config(1), config(2)] };
+        let file = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: vec![config(1), config(2)], extra: Default::default() };
         let bytes = serde_json::to_vec(&file).unwrap();
         std::fs::write(dir.join(DISPLAYS_FILE), &bytes).unwrap();
 
@@ -3393,10 +3394,11 @@ power = "running"
         let second = Preset {
             name: "Warm".into(),
             props: BTreeMap::from([("speed".to_string(), PropValue::Number(2.0))]),
+            extra: Default::default(),
         };
         effects.presets.insert(
             "solid".into(),
-            vec![Preset { name: "Warm".into(), props: Default::default() }, second],
+            vec![Preset { name: "Warm".into(), props: Default::default(), extra: Default::default() }, second],
         );
         effects.favorites = vec!["aurora".into(), "aurora".into()];
         let bytes = serde_json::to_vec(&effects).unwrap();
