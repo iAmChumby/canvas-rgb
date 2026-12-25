@@ -37,12 +37,26 @@ export function useDraftOnLights({
   const leaseMs = useRef(LEASE_FALLBACK_MS);
   const lastBeatAt = useRef(0);
   const restoreStarted = useRef(false);
+  /** The restore poll's next ask, and the run it belongs to: a beat that lands again, a Stop or
+   *  leaving ends the run, so a leftover ask cannot report a recovered draft as stuck (A-116). */
+  const restoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restoreGen = useRef(0);
+
+  /** Stops the restore poll and re-arms it: the next lease expiry may poll again (A-116). */
+  function cancelRestorePolling() {
+    restoreGen.current += 1;
+    restoreStarted.current = false;
+    if (restoreTimer.current) {
+      clearTimeout(restoreTimer.current);
+      restoreTimer.current = null;
+    }
+  }
 
   function applyStatus(answer: DraftStatus) {
     heartbeatMs.current = answer.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
     leaseMs.current = answer.lease_ms || LEASE_FALLBACK_MS;
     lastBeatAt.current = Date.now();
-    restoreStarted.current = false;
+    cancelRestorePolling();
   }
 
   async function beat() {
@@ -55,6 +69,7 @@ export function useDraftOnLights({
       current.observe(answer);
       if (!answer.active) {
         draftOn.current = false;
+        cancelRestorePolling();
         setDraftState("off");
         return;
       }
@@ -113,6 +128,7 @@ export function useDraftOnLights({
 
   const stopDraft = async () => {
     draftOn.current = false;
+    cancelRestorePolling();
     setDraftState("restoring");
     setDraftError(null);
     setDraftNote(null);
@@ -136,6 +152,7 @@ export function useDraftOnLights({
   /** A save ends the draft without restoring the old effect: the activation replaces it. */
   const endDraft = () => {
     draftOn.current = false;
+    cancelRestorePolling();
     setDraftState("off");
   };
 
@@ -144,6 +161,7 @@ export function useDraftOnLights({
   // draft alone.
   useEffect(
     () => () => {
+      cancelRestorePolling();
       if (draftOn.current) {
         draftOn.current = false;
         void api.deleteDraft(session.current?.epoch).catch(() => undefined);
@@ -162,20 +180,23 @@ export function useDraftOnLights({
       if (left > 0 || restoreStarted.current) return;
       restoreStarted.current = true;
       setDraftState("restoring");
+      const gen = restoreGen.current;
       let tries = 0;
       const ask = async () => {
         tries += 1;
         try {
           const answer = await api.draft();
-          if (!mounted.current) return;
+          if (!mounted.current || gen !== restoreGen.current || !draftOn.current) return;
           if (!answer.active) {
             draftOn.current = false;
+            restoreStarted.current = false;
             setDraftState("off");
             if (answer.note) setDraftNote(answer.note);
             return;
           }
         } catch {
           // A read that fails is not an ending: the next one may say it is gone.
+          if (!mounted.current || gen !== restoreGen.current || !draftOn.current) return;
         }
         if (tries >= 5) {
           setDraftState("restore-error");
@@ -183,7 +204,7 @@ export function useDraftOnLights({
           restoreStarted.current = false;
           return;
         }
-        setTimeout(() => void ask(), 1_000);
+        restoreTimer.current = setTimeout(() => void ask(), 1_000);
       };
       void ask();
     };
