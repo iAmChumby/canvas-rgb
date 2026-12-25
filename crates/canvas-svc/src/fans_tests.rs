@@ -3805,11 +3805,54 @@ fn issue922_a143_one_failed_startup_restore_skips_only_that_fan_and_retries() {
     assert!(!cpu.on_bios, "failed cpu_fan must stay marked not on BIOS: {cpu:?}");
     assert!(cpu.override_reason.is_some(), "failed cpu_fan must say why it is held: {cpu:?}");
 
-    // Once cpu_fan stops failing, the bounded retry returns it to BIOS (still not re-engaged).
+    // Once cpu_fan stops failing, the retry confirms BIOS and applies the active profile (F2).
     fail.store(false, std::sync::atomic::Ordering::SeqCst);
     for s in 1..=5 {
         fans.tick(t0 + Duration::from_secs(s));
     }
-    assert!(!chip.manual(CPU_FAN));
-    assert!(header(&fans.status(), "cpu_fan").on_bios);
+    assert!(chip.manual(CPU_FAN), "startup-deferred cpu_fan must follow the active profile once retry confirms BIOS");
+    assert!(!header(&fans.status(), "cpu_fan").on_bios);
+    assert!(header(&fans.status(), "cpu_fan").override_reason.is_none());
+}
+
+#[test]
+fn issue922_f1_startup_keeps_unconfirmed_entries_in_bios_state() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = paths::bios_state_path(dir.path());
+    // Killed with cpu_fan and sys_fan1 manual (and an extra board header not on this chip).
+    let mut previous = store::BiosState::default();
+    previous.headers.insert("cpu_fan".into(), store::SavedHeader { manual: true, duty_percent: Some(50) });
+    previous.headers.insert("sys_fan1".into(), store::SavedHeader { manual: true, duty_percent: Some(55) });
+    previous.headers.insert("extra_board_fan".into(), store::SavedHeader { manual: true, duty_percent: Some(40) });
+    store::save_bios_state(&state_path, &previous).unwrap();
+
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let fail = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let boxed: Box<dyn FanChip> = Box::new(FailOneRestore {
+        inner: Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap()),
+        fail_ch: CPU_FAN,
+        fail: fail.clone(),
+    });
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 55 });
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
+        BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config, confirmed());
+    fans.set_state_trusted(true);
+    fans.startup(t0);
+
+    // Engaging sys_fan1 must NOT erase cpu_fan or extra_board_fan from bios-state.json.
+    let after_startup = store::load_bios_state(&state_path).unwrap();
+    assert!(after_startup.headers.contains_key("sys_fan1"), "{after_startup:?}");
+    assert!(after_startup.headers.contains_key("cpu_fan"), "failed cpu_fan must stay in bios-state.json: {after_startup:?}");
+    assert!(after_startup.headers.contains_key("extra_board_fan"), "missing board header must stay in bios-state.json: {after_startup:?}");
+
+    // Setting sys_fan1 back to BIOS must NOT delete bios-state.json while cpu_fan and extra_board_fan remain.
+    fans.set_header_mode("sys_fan1", FanMode::Bios, t0 + Duration::from_secs(1)).unwrap();
+    assert!(state_path.exists(), "bios-state.json must survive sys_fan1 returning to BIOS");
+    let after_bios = store::load_bios_state(&state_path).unwrap();
+    assert!(!after_bios.headers.contains_key("sys_fan1"));
+    assert!(after_bios.headers.contains_key("cpu_fan"), "{after_bios:?}");
+    assert!(after_bios.headers.contains_key("extra_board_fan"), "{after_bios:?}");
 }
