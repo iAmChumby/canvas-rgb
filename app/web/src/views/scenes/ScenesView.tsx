@@ -111,6 +111,8 @@ export function ScenesView() {
   const [hello, setHello] = useState(() => shouldOpen(getSnap().status));
   const [making, setMaking] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  /** The scene the rename started on: a switch under the open field must not rename the new scene (#918 A-223). */
+  const [renameId, setRenameId] = useState<string | null>(null);
   const [sceneName, setSceneName] = useState("");
   const [sceneMenu, setSceneMenu] = useState(false);
   const [newSceneName, setNewSceneName] = useState(false);
@@ -224,31 +226,44 @@ export function ScenesView() {
     el.focus({ preventScroll: true });
   };
 
+  /** The scenes there were when New was pressed: only an id outside this set is the made scene. */
+  const beforeNew = useRef<Set<string> | null>(null);
+
   /** A new scene from the menu or the "+" key, empty or a copy; it plays at once. */
   const newScene = (empty: boolean) => {
     if (!scene) return;
+    beforeNew.current = new Set(use.scenes.map((s) => s.id));
     setNewSceneName(true);
     if (empty) use.create("New scene");
     // A scene's name is at most 40 characters; the copy keeps room for " copy".
     else use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
   };
 
-  // The new scene is the one that became active: its name goes into edit.
+  // The new scene is the one that became active: its name goes into edit. A switch to a scene
+  // that already existed when New was pressed is not it (#918 A-224: a refused make left the
+  // flag waiting for any later switch, and opened a rename box nobody asked for).
   const activeId = scene?.id ?? null;
   useEffect(() => {
     const before = lastActive.current;
     lastActive.current = activeId;
     if (!newSceneName || !activeId || activeId === before) return;
     setNewSceneName(false);
+    if (beforeNew.current?.has(activeId)) return;
     setSceneName(scene?.name ?? "");
+    setRenameId(activeId);
     setRenaming(true);
   }, [activeId, newSceneName, scene]);
 
   const commitSceneName = (name: string) => {
     const clean = name.trim();
     setRenaming(false);
-    if (!scene || !clean || clean === scene.name) return;
-    use.renameScene(scene.id, clean);
+    // The name goes to the scene the rename started on, even if another scene became active
+    // while the field was open (#918 A-223).
+    const targetId = renameId ?? scene?.id ?? null;
+    const target = use.scenes.find((s) => s.id === targetId) ?? (scene?.id === targetId ? scene : undefined);
+    setRenameId(null);
+    if (!target || !clean || clean === target.name) return;
+    use.renameScene(target.id, clean);
   };
 
   /**
@@ -496,7 +511,10 @@ export function ScenesView() {
                   placeholder="Scene name"
                   onChange={setSceneName}
                   onEnter={() => commitSceneName(sceneName)}
-                  onEscape={() => setRenaming(false)}
+                  onEscape={() => {
+                    setRenaming(false);
+                    setRenameId(null);
+                  }}
                 />
               </span>
             ) : (
@@ -527,7 +545,10 @@ export function ScenesView() {
               placeholder="Scene name"
               onChange={setSceneName}
               onEnter={() => commitSceneName(sceneName)}
-              onEscape={() => setRenaming(false)}
+              onEscape={() => {
+                setRenaming(false);
+                setRenameId(null);
+              }}
             />
           ) : (
             <SceneLine groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
@@ -609,6 +630,7 @@ export function ScenesView() {
               setSceneMenu(false);
               if (!scene) return;
               setSceneName(scene.name);
+              setRenameId(scene.id);
               setRenaming(true);
             }}
           >

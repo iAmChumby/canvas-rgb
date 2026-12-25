@@ -691,6 +691,71 @@ describe("the Scenes page", () => {
     await waitFor(() => expect(use.calls.renameScene).toEqual([[(use.scene as Scene).id, "Evening"]]));
   });
 
+  it("a rename commits to the scene it started on, even when the active scene changes under it", async () => {
+    const use = fake();
+    const original = use.scene as Scene;
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "More about this scene" })).toBeNull());
+    const fields = screen.getAllByRole("textbox", { name: "Scene name" });
+    await waitFor(() => expect(fields).toContain(document.activeElement));
+    const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
+    fireEvent.change(shown, { target: { value: "Evening" } });
+
+    // Another window switches the active scene while the field is still open.
+    const other = clone(DEMO_SCENES.scenes[1] as Scene);
+    scene.current = {
+      ...use,
+      scene: other,
+      states: other.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+
+    // Leaving the field names it for the scene the rename started on, never the new one.
+    fireEvent.blur(shown, { relatedTarget: document.body });
+    await waitFor(() => expect(use.calls.renameScene).toEqual([[original.id, "Evening"]]));
+  });
+
+  it("a failed New scene does not open a rename box on the next scene switch", async () => {
+    const use = fake();
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "New scene" }));
+    expect(use.calls.create).toEqual([["New scene"]]);
+
+    // The daemon refused it: no new scene appears. Switching to a scene that already existed
+    // is just a switch, and must not open a rename field nobody asked for.
+    const other = clone(DEMO_SCENES.scenes[1] as Scene);
+    scene.current = {
+      ...use,
+      scene: other,
+      states: other.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("textbox", { name: "Scene name" })).toBeNull();
+  });
+
+  it("a New scene that does appear still opens its rename field", async () => {
+    const use = fake();
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "New scene" }));
+    expect(use.calls.create).toEqual([["New scene"]]);
+
+    // The made scene becomes active under an id the page did not have when New was pressed.
+    const made = { ...clone(DEMO_SCENES.scenes[1] as Scene), id: "evening-1", name: "New scene" };
+    scene.current = {
+      ...use,
+      scene: made,
+      states: made.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+    };
+    view.rerender(tree());
+    await waitFor(() => expect(screen.getAllByRole("textbox", { name: "Scene name" }).length).toBeGreaterThan(0));
+  });
+
   it("Ctrl+Z calls undo and Ctrl+Shift+Z calls redo", () => {
     const use = fake();
     mount(use);
