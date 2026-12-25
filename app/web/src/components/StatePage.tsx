@@ -92,8 +92,10 @@ export function StatePage({
             Try again
           </Button>
           {/* One line of timing. The heading already says what is wrong, and the daemon's own
-              words are on their own line, so neither is repeated here. */}
-          <span className="state-page-detail" aria-live="polite">
+              words are on their own line, so neither is repeated here. It is not a live region:
+              the seconds change every tick, and announcing each change talks over a screen
+              reader for as long as the daemon stays down. The line can still be read on demand. */}
+          <span className="state-page-detail">
             {lastTryAt
               ? next === 0
                 ? `tried ${ago} s ago · Retrying now`

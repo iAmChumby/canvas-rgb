@@ -1,7 +1,7 @@
 "use client";
 
 import { cutFocus } from "@/components/AppTooltip";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ArrowClockwise,
   Copy,
@@ -111,6 +111,8 @@ export function ErrorState({
   const [copyFailed, setCopyFailed] = useState(false);
   const [logsRefused, setLogsRefused] = useState<unknown>(null);
   const [open, setOpen] = useState(false);
+  // The card the Details key opens carries this id, so the key can name what it expands.
+  const detailsId = useId();
   const logs = logsEnabled ?? !isDemo();
   const openLogs =
     onOpenLogs ??
@@ -160,7 +162,7 @@ export function ErrorState({
             </>
           )}
           {details && line !== null ? (
-            <button type="button" className={s.link} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button type="button" className={s.link} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)}>
               {open ? "Hide details" : "Details"}
             </button>
           ) : null}
@@ -191,6 +193,7 @@ export function ErrorState({
             onRetry={lineRetry ? undefined : onRetry}
             busy={busy}
             showRaw
+            id={detailsId}
             className={s.over}
           />
         ) : null}
