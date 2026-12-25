@@ -1,0 +1,2 @@
+- When the service refuses an update install before anything is sent, canvas-rgb now says so and offers the install prompt instead of saying the update may have started. (#926)
+- A service that fails to start now reports a failed exit to Windows, and Windows restarts it twice after five seconds instead of never. (#926)

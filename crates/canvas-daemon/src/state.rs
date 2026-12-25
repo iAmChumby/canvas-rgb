@@ -864,7 +864,7 @@ impl App {
             effects_dir: crate::paths::effects_dir(),
             effect_writes: tokio::sync::Mutex::new(()),
             openrgb_child: Mutex::new(None),
-            pipe: Arc::new(crate::pipe_client::ServicePipe),
+            pipe: Arc::new(crate::pipe_client::ServicePipe::default()),
             thumbnails,
         }
     }

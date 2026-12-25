@@ -23,7 +23,7 @@ Test-Case 'setup plan lists every stage, the UAC child and the SDDL' {
     foreach ($needle in 'cargo build --release -p canvas-daemon -p canvas-svc -p canvas-rgb-tray',
                         'npm --prefix app/web run build', 'ONE UAC prompt', 'setup-elevated.ps1',
                         'O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)',
-                        'start= auto', 'reset= 86400 actions= restart/5000/restart/5000/restart/5000',
+                        'start= auto', 'reset= 86400 actions= restart/5000/restart/5000/none/0', 'failureflag',
                         'canvas-rgbd', 'HKCU Run', 'api-token', 'only if missing', 'bin to the user PATH') {
         Assert-True $t.Contains($needle) "plan lacks [$needle]"
     }

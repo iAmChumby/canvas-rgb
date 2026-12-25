@@ -136,6 +136,55 @@ pub enum PipeError {
     /// The service did not answer within the bound, and the connection was closed.
     #[error("the service did not answer within {0:?}")]
     Timeout(Duration),
+    /// The pipe could not be opened, so nothing was sent (A-177).
+    #[error("connect: {0}")]
+    Connect(std::io::Error),
+    /// The service refused the greeting, so nothing after `Hello` was sent. Carries the
+    /// service's own code and reason (A-177).
+    #[error("the service refused ({code}): {message}")]
+    Refused { code: String, message: String },
+}
+
+/// Reads the answer to a `Hello`: only a greeting at [`PROTOCOL_VERSION`] lets the
+/// exchange continue (A-177).
+///
+/// An `Error` answer is the service refusing this client (admission, the client limit,
+/// a protocol mismatch), a greeting at another version is a version skew, and anything
+/// else is not an answer to `Hello` at all. Each is a [`PipeError::Refused`] carrying
+/// the service's reason, and the caller sends nothing more on that connection.
+pub fn check_hello(answer: &PipeResponse) -> Result<(), PipeError> {
+    use canvas_proto::api::error_codes;
+    match answer {
+        PipeResponse::Hello { protocol, .. } if *protocol == canvas_proto::pipe::PROTOCOL_VERSION => Ok(()),
+        PipeResponse::Hello { protocol, .. } => Err(PipeError::Refused {
+            code: error_codes::VALIDATION.into(),
+            message: format!(
+                "protocol {protocol} is not supported; the service speaks {}",
+                canvas_proto::pipe::PROTOCOL_VERSION
+            ),
+        }),
+        PipeResponse::Error { code, message } => Err(PipeError::Refused { code: code.clone(), message: message.clone() }),
+        other => Err(PipeError::Refused {
+            code: error_codes::VALIDATION.into(),
+            message: format!("the service answered Hello with {other:?}"),
+        }),
+    }
+}
+
+/// Greets the service with `Hello` and reads the answer (A-177): a refusal, and any
+/// failure of the greeting itself, means the request that follows was never sent, so
+/// the caller stops here instead of writing down a pipe the service has closed.
+async fn greet(client: &mut PipeClient) -> Result<PipeResponse, PipeError> {
+    let hello = PipeRequest::Hello {
+        protocol: canvas_proto::pipe::PROTOCOL_VERSION,
+        daemon_pid: std::process::id(),
+    };
+    let answer = client.request(&hello).await.map_err(|e| PipeError::Refused {
+        code: canvas_proto::api::error_codes::SERVICE_UNAVAILABLE.into(),
+        message: format!("the service did not answer Hello ({e}); nothing was sent"),
+    })?;
+    check_hello(&answer)?;
+    Ok(answer)
 }
 
 /// One request to the service and its answer. The daemon's [`App`] holds one of these, so
@@ -148,17 +197,32 @@ pub trait PipeLink: Send + Sync {
 }
 
 /// The real service pipe: a fresh connection per request, greeted with `Hello`.
-pub struct ServicePipe;
+///
+/// The name is the spine's pipe; `new` exists so a test can point it at its own fake
+/// service instead of the real `\\.\pipe\canvas-rgb-svc`.
+pub struct ServicePipe {
+    pipe_name: String,
+}
+
+impl Default for ServicePipe {
+    fn default() -> Self {
+        Self { pipe_name: PIPE_NAME.into() }
+    }
+}
+
+impl ServicePipe {
+    pub fn new(pipe_name: impl Into<String>) -> Self {
+        Self { pipe_name: pipe_name.into() }
+    }
+}
 
 #[async_trait::async_trait]
 impl PipeLink for ServicePipe {
     async fn exchange(&self, request: &PipeRequest) -> Result<PipeResponse, PipeError> {
-        let mut client = PipeClient::connect().await?;
-        let hello = PipeRequest::Hello {
-            protocol: canvas_proto::pipe::PROTOCOL_VERSION,
-            daemon_pid: std::process::id(),
-        };
-        client.request(&hello).await?;
+        // A failed open sent nothing; a refused greeting sent nothing after Hello. A
+        // failure from here on may mean the request landed (A-177).
+        let mut client = PipeClient::connect_named(&self.pipe_name).await.map_err(PipeError::Connect)?;
+        greet(&mut client).await?;
         client.request(request).await
     }
 }
@@ -178,7 +242,9 @@ pub async fn read_start_decision(
         daemon_pid: std::process::id(),
     };
     match tokio::time::timeout(FIRST_HELLO_LIMIT, app.pipe.exchange(&hello)).await {
-        Ok(Ok(PipeResponse::Hello { start_mode, last_exit, safe_start, .. })) => {
+        Ok(Ok(PipeResponse::Hello { protocol, start_mode, last_exit, safe_start, .. }))
+            if protocol == canvas_proto::pipe::PROTOCOL_VERSION =>
+        {
             apply_hello(app, start_mode, last_exit, safe_start).await;
         }
         Ok(other) => {
@@ -248,11 +314,7 @@ pub async fn send(
 /// service with `Hello`, then ask for `FanStatus`. Both frames are bounded by
 /// [`PipeClient::request`]; on an error the caller drops the client and connects again.
 pub async fn fan_poll(client: &mut PipeClient) -> Result<PipeResponse, PipeError> {
-    let hello = PipeRequest::Hello {
-        protocol: canvas_proto::pipe::PROTOCOL_VERSION,
-        daemon_pid: std::process::id(),
-    };
-    client.request(&hello).await?;
+    greet(client).await?;
     client.request(&PipeRequest::FanStatus).await
 }
 
@@ -274,6 +336,51 @@ mod tests {
     #[test]
     fn the_pipe_name_matches_the_spine() {
         assert_eq!(PIPE_NAME, r"\\.\pipe\canvas-rgb-svc");
+    }
+
+    fn hello_at(protocol: u32) -> PipeResponse {
+        PipeResponse::Hello {
+            protocol,
+            service_version: "fake".into(),
+            start_mode: canvas_proto::api::SafeStartMode::Normal,
+            last_exit: canvas_proto::api::LastExit::Unknown,
+            safe_start: None,
+        }
+    }
+
+    /// The answer to `Hello` decides (A-177): our version continues, every refusal and
+    /// everything else does not, and each carries the service's reason.
+    #[test]
+    fn the_hello_answer_decides_whether_anything_else_is_sent() {
+        assert!(check_hello(&hello_at(canvas_proto::pipe::PROTOCOL_VERSION)).is_ok());
+
+        for (answer, code) in [
+            (
+                PipeResponse::Error { code: "unauthorized".into(), message: "not the launched daemon".into() },
+                "unauthorized",
+            ),
+            (
+                PipeResponse::Error { code: "service_unavailable".into(), message: "client limit".into() },
+                "service_unavailable",
+            ),
+            (
+                PipeResponse::Error { code: "validation".into(), message: "protocol 99 is not supported".into() },
+                "validation",
+            ),
+            (hello_at(99), "validation"),
+            (PipeResponse::Ok, "validation"),
+        ] {
+            let error = check_hello(&answer).expect_err("not a greeting we continue on");
+            match &error {
+                PipeError::Refused { code: got, message } => {
+                    assert_eq!(got, code, "{answer:?}");
+                    assert!(!message.is_empty(), "{answer:?}");
+                }
+                other => panic!("expected a refusal for {answer:?}, got {other:?}"),
+            }
+        }
+        let wrong_version = check_hello(&hello_at(99)).unwrap_err();
+        assert!(wrong_version.to_string().contains("99"), "{wrong_version}");
     }
 
     #[test]
