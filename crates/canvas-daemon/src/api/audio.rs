@@ -66,8 +66,17 @@ pub async fn get_sources(State(app): State<Arc<App>>) -> ApiResult<Json<AudioSou
 /// `PUT /api/v1/audio/source`: the only writer of the pick.
 pub async fn put_source(
     State(app): State<Arc<App>>,
-    Json(source): Json<AudioSource>,
+    Json(body): Json<serde_json::Value>,
 ) -> ApiResult<Json<ResolvedAudioSource>> {
+    // `AudioSource` is also the shape saved in `config.toml`, so it stays lenient for
+    // files; the route refuses an unknown field by name, by `kind` (#913 A-256).
+    let allowed: &[&str] = match body.get("kind").and_then(|kind| kind.as_str()) {
+        Some("endpoint") => &["kind", "id", "flow", "name_hint"],
+        _ => &["kind"],
+    };
+    crate::api::strict_object_keys(&body, "audio source", allowed)?;
+    let source: AudioSource = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the audio source does not parse: {e}")))?;
     crate::unit::on_its_own("saving the audio source", async move {
         let persisted = source.clone();
         crate::store_io::store_save(
@@ -106,10 +115,15 @@ pub async fn put_source(
 /// `PUT /api/v1/audio/test`: takes a test lease.
 pub async fn put_test(
     State(app): State<Arc<App>>,
-    Json(request): Json<AudioTestRequest>,
-) -> Json<AudioTestLease> {
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult<Json<AudioTestLease>> {
+    // Read as a value so a non-object body is refused here too (#913 A-256): as a
+    // struct-from-sequence `[]` would otherwise read as `listen: false`.
+    crate::api::strict_object_keys(&body, "audio test", &["listen"])?;
+    let request: AudioTestRequest = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the audio test body does not parse: {e}")))?;
     let lease_id = app.inputs.take_lease(request.listen);
-    Json(AudioTestLease { lease_id })
+    Ok(Json(AudioTestLease { lease_id }))
 }
 
 /// Query of `GET /api/v1/audio/test?lease=<id>`.
@@ -153,6 +167,9 @@ pub const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1
 pub fn spawn_sweeper(app: Arc<App>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
+        // Lease expiry compares deadlines, so missed ticks after a sleep are
+        // skipped, not burst through back to back.
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
             if app.shutting_down.load(std::sync::atomic::Ordering::SeqCst) != 0 {

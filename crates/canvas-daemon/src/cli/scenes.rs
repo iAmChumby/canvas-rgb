@@ -653,7 +653,7 @@ pub fn scenes_edit(api: &dyn Api, args: &EditArgs, json: bool) -> Result<Output,
         dry_run: args.dry_run,
     })
     .map_err(|e| CliError::Other(e.to_string()))?;
-    let path = canvas_proto::api::routes::SCENE.replace("{id}", &id);
+    let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(&id));
     let answer = match api.call("PUT", &path, Some(&body)) {
         Ok(answer) => answer,
         Err(e) => {
@@ -792,7 +792,7 @@ pub fn scenes_delete(api: &dyn Api, args: &DeleteArgs, json: bool) -> Result<Out
         record
             .save()
             .map_err(|e| CliError::Other(format!("{e}; nothing was sent")))?;
-        let path = canvas_proto::api::routes::SCENE.replace("{id}", &id);
+        let path = canvas_proto::api::routes::SCENE.replace("{id}", &path_segment(&id));
         if let Err(e) = api.call("DELETE", &path, None) {
             settle_pending(&mut record, "delete", &id, &e);
             return Err(e);

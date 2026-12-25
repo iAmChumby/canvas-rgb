@@ -14,6 +14,7 @@ import { retryWait } from "@/lib/retryWait";
 import { routes } from "@/proto/routes";
 import { isDemo } from "@/lib/host";
 import { getSnap } from "@/lib/store";
+import { groupIsDark } from "@/lib/status";
 
 /** The colours of one light's LEDs as RGB triples, or null while the feed has none for it. */
 export type LightColours = (lightId: string) => Uint8Array | null;
@@ -135,7 +136,7 @@ export function demoLightColours(seconds: number): Map<string, Uint8Array> {
   const active = scenes?.scenes.find((s) => s.id === scenes.active);
   const counts = new Map((snap.lights ?? []).map((l) => [l.light.id, l.led_count]));
   for (const [gi, group] of (active?.groups ?? []).entries()) {
-    const failed = scenes?.group_states.some((s) => s.id === group.id && s.failed);
+    const failed = scenes?.group_states.some((s) => s.id === group.id && groupIsDark(s));
     const effect = group.plays.type === "effect" && !failed ? group.plays.effect : null;
     const total = group.members.reduce((n, id) => n + (counts.get(id) ?? 0), 0);
     const level = group.brightness / 100;

@@ -65,6 +65,14 @@ fn queued_callbacks(globals: &rquickjs::Object<'_>) -> rquickjs::Result<usize> {
 
 /// The most distinct error messages an instance keeps.
 const MAX_REPORTED: usize = 32;
+/// How many frames in a row a script error must fail before the instance reports itself failed
+/// (#919 A-016). About one second of effect frames at [`EFFECT_FPS`]: a short hiccup is not a
+/// broken effect; an effect that keeps failing on every frame is. Any frame that finishes
+/// clears the count, so an effect that recovers is running again. A frame dropped for running
+/// past its deadline does not count either way.
+const FAILED_AFTER_FRAMES: usize = EFFECT_FPS as usize;
+/// The time reading the lengths of the two queues may take, in milliseconds.
+const QUEUE_READ_MS: u64 = 5;
 /// How many times a callback stopped by the deadline is run again on a later frame
 /// (#921). One busy moment on the PC must not freeze a playing effect for good, so a
 /// timed-out animation-frame or timer callback is queued again behind the callbacks
@@ -141,6 +149,14 @@ pub struct HtmlEffect {
     time: f64,
     /// The messages already reported, so a repeating error is logged once.
     reported: Vec<String>,
+    /// How many script-error frames in a row have failed; reset by any frame that finishes.
+    failing_frames: usize,
+    /// Why the script keeps failing, once [`FAILED_AFTER_FRAMES`] failed frames in a row have
+    /// happened; cleared by the next frame that finishes.
+    failure: Option<String>,
+    /// The error that ended the script for good: nothing was left to run after it, so the empty
+    /// frames that follow finish without the script being well.
+    ended_by: Option<String>,
     /// The property values currently installed as globals.
     values: Props,
     /// Whether the script has run.
@@ -318,6 +334,9 @@ impl HtmlEffect {
             accumulator: 0.0,
             time: 0.0,
             reported: Vec::new(),
+            failing_frames: 0,
+            failure: None,
+            ended_by: None,
             warnings,
             values: Props::new(),
             loaded: false,
@@ -615,6 +634,30 @@ impl HtmlEffect {
             Ok(None) => Ok(()),
             Ok(Some(message)) | Err(message) => Err(HtmlError::Script(message)),
         }
+    }
+
+    /// One more frame in a row that the script did not get through.
+    fn count_failed_frame(&mut self, why: String) {
+        self.failing_frames += 1;
+        if self.failing_frames >= FAILED_AFTER_FRAMES {
+            self.failure = Some(why);
+        }
+    }
+
+    /// Whether the script has asked for no other frame and no timer.
+    fn nothing_left_to_run(&self) -> bool {
+        // The queues are globals the script can replace, so reading them has a deadline too: a short
+        // one, because the frame has already used its own.
+        self.runtime.deadline.start(QUEUE_READ_MS);
+        let queued = self.runtime.context.with(|ctx| {
+            let queued = queued_callbacks(&ctx.globals());
+            if queued.is_err() {
+                let _ = ctx.catch();
+            }
+            queued
+        });
+        self.runtime.deadline.clear();
+        matches!(queued, Ok(0))
     }
 
     /// Reports an error once per distinct message. At most `MAX_REPORTED` distinct messages
@@ -1041,12 +1084,30 @@ impl Effect for HtmlEffect {
         while self.accumulator >= 1.0 && frames < MAX_FRAMES_PER_UPDATE {
             self.accumulator -= 1.0;
             frames += 1;
-            if let Err(e) = self.run_frame() {
-                self.report(&e);
-                // Keep the last good frame; the accumulator is reset so a broken script
-                // does not spin.
-                self.accumulator = 0.0;
-                break;
+            match self.run_frame() {
+                Ok(()) => match self.ended_by.clone() {
+                    Some(why) => self.count_failed_frame(why),
+                    None => {
+                        self.failing_frames = 0;
+                        self.failure = None;
+                    }
+                },
+                Err(e) => {
+                    self.report(&e);
+                    // A frame stopped for running past its deadline says how busy the PC was,
+                    // not that the script is broken. A script error counts; the instance is
+                    // failed only once frames keep failing in a row, never for one bad frame.
+                    if !matches!(&e, HtmlError::Timeout(_)) {
+                        self.count_failed_frame(e.to_string());
+                    }
+                    if self.nothing_left_to_run() {
+                        self.ended_by = Some(e.to_string());
+                    }
+                    // Keep the last good frame; the accumulator is reset so a broken script
+                    // does not spin.
+                    self.accumulator = 0.0;
+                    break;
+                }
             }
         }
         if self.accumulator > EFFECT_FPS * MAX_FRAMES_PER_UPDATE as f32 {
@@ -1054,6 +1115,10 @@ impl Effect for HtmlEffect {
         }
 
         self.blit(canvas);
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.failure.clone()
     }
 }
 

@@ -5,7 +5,7 @@
 //! is not replaced under the user's pointer by a timer.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -17,6 +17,7 @@ use canvas_proto::api::{
     SafeStartMode, SafeStartPut, Status,
 };
 use canvas_proto::fans::{FansStatus, PIPE_LOST_WARN_MS};
+use canvas_proto::pipe::{PIPE_NAME, PROTOCOL_VERSION, PipeRequest, PipeResponse, decode_body, decode_len, encode};
 
 use crate::{api, close, commands, editor, log, onboard, update};
 
@@ -161,6 +162,45 @@ pub struct TrayState {
     auto: Mutex<AutoOpens>,
     /// The last tray menu action that failed, cleared when the next action succeeds (#927).
     action_error: Mutex<Option<String>>,
+    start_ask: Mutex<StartAsk>,
+    /// Wakes the poll before its next turn, for an open of the app.
+    wake_poll: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+}
+
+/// How long after an open the poll keeps asking the service to start the daemon (#949): a
+/// quick reopen can meet a daemon still exiting, which answers no status any more while the
+/// service still refuses the ask, so one refusal must not be the end of it.
+const ASK_WINDOW: Duration = Duration::from_secs(60);
+
+/// Whether the poll may ask the background service to start the daemon, and until when (#949).
+/// The ask belongs to an *open* of the app — this process starting, or a second launch reaching
+/// the running tray — never to a daemon that stops later: a Quit the person chose while the app
+/// was already open stays ended. A poll the daemon answers, or a service that accepts the ask,
+/// ends it; a refusal leaves it armed for the next poll until the window passes.
+#[derive(Default)]
+struct StartAsk {
+    until: Option<Instant>,
+}
+
+impl StartAsk {
+    /// The person opened the app: ask on the coming polls, for one window.
+    fn opened(&mut self, now: Instant) {
+        self.until = Some(now + ASK_WINDOW);
+    }
+
+    /// The daemon answered a poll: it is up, and this open needs no ask.
+    fn daemon_answered(&mut self) {
+        self.until = None;
+    }
+
+    /// The service accepted the ask and is starting the daemon.
+    fn accepted(&mut self) {
+        self.until = None;
+    }
+
+    fn should_ask(&self, now: Instant) -> bool {
+        self.until.is_some_and(|until| now < until)
+    }
 }
 
 /// Formats a failed tray action for the menu row and tooltip (no Tauri types, #927).
@@ -223,19 +263,119 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Starts the background poll. Call once, after `build`.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
+/// Starts the background poll. Call once, after `build`. This process starting is an open,
+/// unless the installer's `--after-update` relaunch (`may_ask_service` false — an update must
+/// not undo a Quit the person chose before updating): an open whose polls the daemon does not
+/// answer asks the background service to start it, and keeps asking within the open's window
+/// until the service accepts or the daemon answers (#949). A daemon that stops later — a Quit
+/// while the app was already open — is never restarted by the poll: only a new open arms the ask.
+pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
+    if may_ask_service {
+        person_opened(&app);
+    }
+    let (wake, woken) = std::sync::mpsc::channel();
+    *app.state::<TrayState>().wake_poll.lock().unwrap_or_else(|p| p.into_inner()) = Some(wake);
     std::thread::spawn(move || {
         let mut daemon_answered = false;
         loop {
-            daemon_answered |= refresh(&app);
+            let answered = refresh(&app);
+            let ask_now = {
+                let state = app.state::<TrayState>();
+                let mut ask = state.start_ask.lock().unwrap_or_else(|p| p.into_inner());
+                if answered {
+                    ask.daemon_answered();
+                    false
+                } else {
+                    ask.should_ask(Instant::now())
+                }
+            };
+            if ask_now && ask_service_to_start_daemon() {
+                let state = app.state::<TrayState>();
+                state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).accepted();
+            }
+            daemon_answered |= answered;
             // The automatic update check starts after the first successful poll, then runs when due.
             if daemon_answered {
                 update::controller(&app).tick(&app);
             }
-            std::thread::sleep(POLL_INTERVAL);
+            let _ = woken.recv_timeout(POLL_INTERVAL);
         }
     });
+}
+
+/// The person opened the app while this tray was already running — a second launch, reaching
+/// the running tray through the single-instance callback (#949). That open arms the same ask a
+/// fresh process start arms, so opening the app starts the daemon after a Quit. The poll looks at
+/// once: an ask left armed until the next one could undo a quit chosen in between.
+pub fn person_opened<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).opened(Instant::now());
+        if let Some(wake) = state.wake_poll.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            let _ = wake.send(());
+        }
+    }
+}
+
+/// Asks the background service, over its pipe, to start the daemon again (#949). The tray
+/// has no async runtime of its own, so the blocking pipe exchange runs on a worker thread
+/// and this waits for it with a bound: a service that never answers must not freeze the
+/// poll. What happened is written to the tray log; the next polls show the daemon coming
+/// up, or stay offline with the background service named in the tooltip. Returns whether
+/// the service accepted and is starting the daemon: anything else (a refusal while the old
+/// daemon is still exiting, no answer) leaves the ask armed for the next poll.
+fn ask_service_to_start_daemon() -> bool {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<PipeResponse, String>>();
+    std::thread::spawn(move || {
+        let _ = tx.send(ask_over_pipe());
+    });
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(PipeResponse::Ok)) => {
+            log::append("start after quit: the background service is starting the daemon");
+            true
+        }
+        Ok(Ok(other)) => {
+            log::append(&format!("start after quit: the background service did not start the daemon: {other:?}"));
+            false
+        }
+        Ok(Err(e)) => {
+            log::append(&format!("start after quit: could not ask the background service: {e}"));
+            false
+        }
+        Err(_) => {
+            log::append("start after quit: the background service did not answer in time");
+            false
+        }
+    }
+}
+
+/// One synchronous pipe conversation: `Hello` first, then the ask, as the service
+/// requires. The service pipe is byte-mode, so plain file IO speaks it.
+fn ask_over_pipe() -> Result<PipeResponse, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION.0 | SECURITY_SQOS_PRESENT.0)
+        .open(PIPE_NAME)
+        .map_err(|e| format!("the pipe is not there: {e}"))?;
+    let hello = PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: std::process::id() };
+    let _ = exchange(&mut pipe, &hello)?;
+    exchange(&mut pipe, &PipeRequest::StartDaemon)
+}
+
+/// Writes one framed request and reads its framed answer.
+fn exchange(pipe: &mut std::fs::File, request: &PipeRequest) -> Result<PipeResponse, String> {
+    use std::io::{Read, Write};
+    let frame = encode(request).map_err(|e| e.to_string())?;
+    pipe.write_all(&frame).map_err(|e| e.to_string())?;
+    pipe.flush().map_err(|e| e.to_string())?;
+    let mut prefix = [0u8; 4];
+    pipe.read_exact(&mut prefix).map_err(|e| e.to_string())?;
+    let len = decode_len(prefix).map_err(|e| e.to_string())? as usize;
+    let mut body = vec![0u8; len];
+    pipe.read_exact(&mut body).map_err(|e| e.to_string())?;
+    decode_body(&body).map_err(|e| e.to_string())
 }
 
 /// `--after-update`: no window opens in this run, not even the poll's onboarding open.
@@ -1037,6 +1177,51 @@ mod tests {
         let save = quit.find("editor::save_place_now(").expect("quit no longer saves the editor place");
         let exit = quit.find(".exit(0)").expect("quit no longer exits");
         assert!(save < exit, "the place is saved before the exit");
+    }
+
+    /// #949: opening the app again wakes the poll, so the ask is settled now and not up to
+    /// [`POLL_INTERVAL`] later, when it could undo a quit chosen in between.
+    #[test]
+    fn opening_the_app_wakes_the_poll() {
+        let app = tauri::test::mock_app();
+        app.manage(TrayState::default());
+        let (wake, woken) = std::sync::mpsc::channel();
+        *app.state::<TrayState>().wake_poll.lock().unwrap() = Some(wake);
+        person_opened(app.handle());
+        woken.try_recv().expect("the poll sleeps on");
+        assert!(app.state::<TrayState>().start_ask.lock().unwrap().should_ask(Instant::now()));
+    }
+
+    /// #949: the ask belongs to an open. A clock is passed in, so the window is arithmetic,
+    /// never a sleep.
+    #[test]
+    fn the_start_ask_belongs_to_an_open_and_stops_when_answered_or_accepted() {
+        let t0 = Instant::now();
+        let mut ask = StartAsk::default();
+        // No open (the `--after-update` relaunch never arms one): never asks.
+        assert!(!ask.should_ask(t0), "after-update: no open, no ask");
+        // Open with the daemon down: ask on the coming polls.
+        ask.opened(t0);
+        assert!(ask.should_ask(t0), "the open asks");
+        // A refusal changes nothing: the next poll asks again.
+        assert!(ask.should_ask(t0 + Duration::from_secs(5)), "refused: still asking");
+        // The window passes: stop.
+        assert!(!ask.should_ask(t0 + ASK_WINDOW), "the window has passed");
+        assert!(!ask.should_ask(t0 + ASK_WINDOW + Duration::from_secs(5)));
+        // Accepted: stop at once, inside the window.
+        ask.opened(t0);
+        ask.accepted();
+        assert!(!ask.should_ask(t0 + Duration::from_secs(5)), "accepted: stops");
+        // Daemon answered once and then goes away: never asks again for that open, so a Quit
+        // while the app is open stays ended.
+        ask.opened(t0);
+        ask.daemon_answered();
+        assert!(!ask.should_ask(t0 + Duration::from_secs(5)), "answered once: a later stop is not asked about");
+        // A second open arms it again.
+        ask.opened(t0 + Duration::from_secs(10));
+        assert!(ask.should_ask(t0 + Duration::from_secs(10)), "second open: asks again");
+        assert!(ask.should_ask(t0 + Duration::from_secs(10) + ASK_WINDOW - Duration::from_secs(1)));
+        assert!(!ask.should_ask(t0 + Duration::from_secs(10) + ASK_WINDOW));
     }
 
     #[test]

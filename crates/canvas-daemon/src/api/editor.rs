@@ -120,7 +120,12 @@ pub async fn preview_effect(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<EffectPreviewResponse>> {
     let bytes = crate::api::limited_body(body, crate::api::effects::IMPORT_BODY_LIMIT)?;
-    let request: EffectPreviewRequest = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: EffectPreviewRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
     if request.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
         return Err(ApiFailure::validation(format!(
@@ -233,7 +238,12 @@ pub async fn put_draft(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<DraftStatus>> {
     let bytes = crate::api::limited_body(body, crate::api::effects::IMPORT_BODY_LIMIT)?;
-    let request: DraftRequest = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: DraftRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
     let set = usize::from(!request.html.is_empty())
         + usize::from(request.stack.is_some())

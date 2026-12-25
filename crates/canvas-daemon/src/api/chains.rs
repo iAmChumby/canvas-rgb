@@ -14,6 +14,7 @@
 
 use axum::extract::{Path, State};
 use axum::Json;
+use crate::api::ObjectJson;
 use canvas_proto::api::{
     ChainSetupState, ChainView, ChainsResponse, LightView, SetupCommit, SetupCommitted, SetupEmpty,
     SetupLight, SetupStarted,
@@ -229,7 +230,7 @@ async fn start_the_setup(app: &Arc<App>, id: String, zone: u32) -> ApiResult<Set
 pub async fn light_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupLight>,
+    ObjectJson(request): ObjectJson<SetupLight>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let device_id = DeviceId(id.clone());
     let Some(device) = app.device(&device_id).await else {
@@ -269,7 +270,7 @@ pub async fn light_setup(
 pub async fn cancel_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupEmpty>,
+    ObjectJson(request): ObjectJson<SetupEmpty>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.
@@ -341,7 +342,7 @@ async fn cancel_the_setup(
 pub async fn commit_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupCommit>,
+    ObjectJson(request): ObjectJson<SetupCommit>,
 ) -> ApiResult<Json<SetupCommitted>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.
@@ -639,7 +640,7 @@ async fn commit_the_setup(
 pub async fn empty_setup(
     State(app): State<Arc<App>>,
     Path((id, zone)): Path<(String, u32)>,
-    Json(request): Json<SetupEmpty>,
+    ObjectJson(request): ObjectJson<SetupEmpty>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // The work runs on its own task: the client may go away while it runs, and the OpenRGB
     // request must not be cancelled with it.

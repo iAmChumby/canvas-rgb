@@ -24,4 +24,23 @@ describe("loadThumb", () => {
     await loadThumb("aurora");
     expect(effectThumbnail).toHaveBeenCalledTimes(2);
   });
+
+  it("asks again after a malformed picture, and keeps a picture once one arrives", async () => {
+    const { loadThumb } = await import("@/lib/thumbs");
+    const before = effectThumbnail.mock.calls.length;
+    // The header declares 2x2 in one frame but the body holds one byte: parseThumbnail rejects it.
+    effectThumbnail.mockResolvedValueOnce(new Uint8Array([2, 0, 2, 0, 1, 0, 255]).buffer);
+    expect(await loadThumb("garbled")).toBeNull();
+    expect(effectThumbnail.mock.calls.length).toBe(before + 1);
+
+    // The daemon answers a whole picture now; the next tile asks again instead of keeping the miss.
+    const buf = new Uint8Array([1, 0, 1, 0, 1, 0, 255, 128, 0]).buffer;
+    effectThumbnail.mockResolvedValueOnce(buf);
+    expect((await loadThumb("garbled"))?.w).toBe(1);
+    expect(effectThumbnail.mock.calls.length).toBe(before + 2);
+
+    // A picture that arrived is kept.
+    await loadThumb("garbled");
+    expect(effectThumbnail.mock.calls.length).toBe(before + 2);
+  });
 });

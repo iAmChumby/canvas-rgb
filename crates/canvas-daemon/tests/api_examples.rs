@@ -597,6 +597,11 @@ async fn every_published_example_reaches_its_handler() {
                     canvas_proto::peripheral::PeripheralAccess { reads: true, writes: true },
                 );
             }
+            // No main task ends this process: after the quit example the app is up again, so the
+            // examples after it are not answered as by a daemon that is stopping.
+            if template == "/api/v1/quit" {
+                app.shutting_down.store(0, std::sync::atomic::Ordering::SeqCst);
+            }
             if status.is_success() {
                 continue;
             }

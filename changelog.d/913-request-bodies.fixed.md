@@ -1,0 +1,1 @@
+- A misspelled or unknown field in an API request is now refused with 422 naming the field, instead of being silently ignored; `PUT /fans/hot` must name all three limits (all three nulls still puts every limit back to automatic). (#913)

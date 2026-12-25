@@ -22,7 +22,7 @@ use tauri::RunEvent;
 
 fn main() {
     // Done-line: the daemon and the tray never run elevated. Checked before anything else.
-    if elevation::is_elevated() {
+    if elevation::must_refuse() {
         elevation::refuse();
         return;
     }
@@ -38,6 +38,10 @@ fn main() {
             } else if onboard::has_onboard_arg(&args) {
                 tray::open_onboarding(app);
             } else {
+                // Opening the app again reaches the running tray here: the same open the
+                // process start is, so it arms the start-after-quit ask too (#949). The
+                // `--after-update` branch above never does.
+                tray::person_opened(app);
                 editor::open(app, None);
             }
         }))
@@ -77,7 +81,9 @@ fn main() {
                 // `--onboard` (the installer launch) opens the window now, not on a poll.
                 tray::open_onboarding(&handle);
             }
-            tray::start(handle);
+            // An ordinary open may ask the service to start the daemon after a quit (#949);
+            // the installer's relaunch may not undo one.
+            tray::start(handle, !update::has_after_update_arg(&args));
             Ok(())
         })
         .build(tauri::generate_context!())

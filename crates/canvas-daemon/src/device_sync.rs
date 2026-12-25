@@ -228,12 +228,27 @@ pub async fn supervise_app(app: Arc<App>, stop: watch::Receiver<bool>) {
             let app = Arc::clone(&for_devices);
             async move { apply_devices(&app, devices).await }
         },
-        // The link state follows every attempt. `Connected` is set with the devices.
+        // The link state follows every attempt. `Connected` is set with the devices. A failed
+        // link marks the devices OpenRGB serves as not connected; `Connecting` leaves them as
+        // they were, so a normal reconnect never flashes them off, and a failed one stays false
+        // through its retries until the next device list is applied.
         move |link| {
             let app = Arc::clone(&for_link);
             async move {
-                if link != LinkState::Connected {
-                    *app.openrgb.write().await = link;
+                match link {
+                    LinkState::Down => {
+                        {
+                            let mut devices = app.devices.write().await;
+                            for device in devices.iter_mut() {
+                                if crate::composite::CompositeAdapter::is_openrgb_device(&device.id) {
+                                    device.connected = false;
+                                }
+                            }
+                        }
+                        *app.openrgb.write().await = LinkState::Down;
+                    }
+                    LinkState::Connecting => *app.openrgb.write().await = LinkState::Connecting,
+                    LinkState::Connected => {}
                 }
             }
         },

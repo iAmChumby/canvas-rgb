@@ -271,7 +271,7 @@ function Ladder({
           compact
           context="Rescan failed:"
           error={failure}
-          next="The light engine did not answer. Restart canvas-rgb from the tray, then press Rescan."
+          next="The background service did not answer. Quit canvas-rgb from its tray icon, open it again, then press Rescan."
         />
       )}
       {asked && !busy && !volunteer && !failure && <p className={s.hint}>Still no lights.</p>}

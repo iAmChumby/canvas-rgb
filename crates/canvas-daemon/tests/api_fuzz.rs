@@ -85,15 +85,19 @@ enum BodyKind {
     None,
     /// `Json<T>` with a required field: a parse error is 400, a shape error 422.
     JsonStrict,
-    /// `Json<T>` with only optional fields: `{}` is a valid no-op, unknown fields are ignored.
+    /// `Json<T>` with only optional fields: `{}` is a valid no-op; an unknown field or a
+    /// non-object body is refused (#913).
     JsonOptional,
-    /// `Json<T>` where every field defaults: `{}` and `[]` are the empty write.
+    /// `Json<T>` where every field defaults: `{}` is the empty write; an unknown field or a
+    /// non-object body is refused (#913).
     JsonDefaults,
-    /// `Json<SceneCreate>`: a required `name` reads the separators case as a scene name.
+    /// `PUT /fans/hot`: all three limits must be named, so no odd shape is a valid write (#913).
+    JsonFanHot,
+    /// `Json<SceneCreate>`: a required `name`; every odd shape is refused (#913).
     JsonNamed,
-    /// `Json<FanProfileName>`: a required `name`; the service refuses a profile it lacks.
+    /// `Json<FanProfileName>`: a required `name`; every odd shape is refused (#913).
     JsonProfileName,
-    /// `Json<SceneActivePut>`: a required `id`; the separators case names a scene that is absent.
+    /// `Json<SceneActivePut>`: a required `id`; every odd shape is refused, duplicates aside (#913).
     JsonIdString,
     /// `Json<Props>` behind an id: `{}` is a valid props map, then the id is looked up.
     JsonPropsId,
@@ -101,11 +105,12 @@ enum BodyKind {
     JsonProps,
     /// `Json<serde_json::Value>`: the JSON parses, then the handler refuses every odd shape.
     JsonValue,
-    /// `Json<T>` with only optional fields, then the id is looked up.
+    /// `Json<T>` with only optional fields, then the id is looked up; unknown fields are refused.
     JsonOptionalId,
-    /// `Json<T>` with every field defaulted, then the id is looked up.
+    /// `Json<T>` with every field defaulted, then the id is looked up; unknown fields refused.
     JsonDefaultsId,
-    /// Bytes the handler parses itself as a typed document; a parse error is the API's 422.
+    /// Bytes the handler parses as a value, refuses a non-object or an unknown field, then
+    /// looks the id up: `{}` is the empty patch, then a 404 (#913).
     Raw,
     /// Bytes the handler parses itself; every odd body is a 422.
     RawStrict,
@@ -172,39 +177,35 @@ impl BodyKind {
             },
             Self::JsonIdString => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                // The body carries a scene id that is not in the seeded store: a 404, not a pass.
-                SeparatorsAndNul => 404,
+                // Duplicate `id` keys collapse when the body is read as a value (last one wins),
+                // then the id is looked up and absent: a 404, not a refusal (#913).
+                DuplicateFields => 404,
                 _ => 422,
             },
             Self::JsonOptional => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                // A body with every field optional: `{}` is a valid no-op, and an object whose
-                // unknown fields are ignored is the same no-op (the finding in the report).
-                EmptyObject | OneMegabyteString | HundredThousandArray | SeparatorsAndNul
-                | Deep | DuplicateFields | UnknownFields => 200,
+                // Every field is optional, so `{}` is a valid no-op. An unknown field is
+                // refused by name instead of ignored (#913).
+                EmptyObject => 200,
                 _ => 422,
             },
             Self::JsonDefaults => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                // Every field defaults, so `{}` and `[]` are the empty document, and unknown
-                // fields in an object are ignored. This is the same write the route does for an
-                // explicit empty document (the finding in the report).
-                EmptyObject | EmptyArray | OneMegabyteString | HundredThousandArray | Numbers
-                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 200,
+                // Every field defaults, so `{}` is the empty document. An unknown field or a
+                // non-object body is refused instead of read as the empty write (#913).
+                EmptyObject => 200,
+                _ => 422,
+            },
+            Self::JsonFanHot => match case {
+                Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
                 _ => 422,
             },
             Self::JsonNamed => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                // The separators case holds the required `name` ("CON"); the unknown `id` and
-                // `path` are ignored, so the scene is created (the finding in the report).
-                SeparatorsAndNul => 200,
                 _ => 422,
             },
             Self::JsonProfileName => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                // The separators case holds the required `name` ("CON"); the fake service is as
-                // strict as the real one and refuses a profile it does not have.
-                SeparatorsAndNul => 404,
                 _ => 422,
             },
             Self::JsonPropsId => match case {
@@ -223,21 +224,23 @@ impl BodyKind {
             },
             Self::JsonOptionalId => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                EmptyObject | OneMegabyteString | HundredThousandArray | Numbers
-                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+                // `{}` is a valid empty body, then the id is looked up and absent. An unknown
+                // field is refused instead of ignored (#913).
+                EmptyObject => 404,
                 _ => 422,
             },
             Self::JsonDefaultsId => match case {
                 Empty | Truncated | NonFinite | InvalidUtf8 | TruncatedUtf8 => 400,
-                EmptyObject | OneMegabyteString | HundredThousandArray | Numbers
-                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+                EmptyObject => 404,
                 _ => 422,
             },
             Self::Raw => match case {
                 Empty | Truncated | String | Number | Null | NonFinite | InvalidUtf8
                 | TruncatedUtf8 => 422,
-                EmptyObject | EmptyArray | OneMegabyteString | HundredThousandArray | Numbers
-                | SeparatorsAndNul | Deep | DuplicateFields | UnknownFields => 404,
+                // `{}` is a valid empty patch, then the id is looked up and absent. An unknown
+                // field or a non-object body is refused (#913).
+                EmptyObject => 404,
+                _ => 422,
             },
             Self::RawStrict => 422,
         }
@@ -408,7 +411,7 @@ const TABLE: &[Route] = &[
     rp("PERIPHERAL_ACCESS", "PUT", routes::PERIPHERAL_ACCESS, BodyKind::JsonStrict, IdKind::PeripheralAccess, b"{\"reads\":false,\"writes\":false}"),
     r("PERIPHERAL_READ", "GET", routes::PERIPHERAL_READ, BodyKind::None, IdKind::PeripheralRead),
     r("FANS", "GET", routes::FANS, BodyKind::None, IdKind::None),
-    r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::JsonDefaults, IdKind::None),
+    r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::JsonFanHot, IdKind::None),
     r("FAN_GPU_WITHOUT_BOARD", "PUT", routes::FAN_GPU_WITHOUT_BOARD, BodyKind::JsonValue, IdKind::None),
     r("FAN_HEADER", "PATCH", routes::FAN_HEADER, BodyKind::JsonStrict, IdKind::BodyRefused),
     r("FAN_HEADER_AVAILABILITY", "PUT", routes::FAN_HEADER_AVAILABILITY, BodyKind::JsonValue, IdKind::Validation),

@@ -279,6 +279,17 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     core
 }
 
+/// The service's 1 Hz ticker. Missed ticks are delayed, never burst: `Instant`
+/// counts suspended time on Windows (`QueryPerformanceCounter` includes sleep),
+/// so after a long sleep the default burst would run every missed 1 s tick back
+/// to back through the fan, heartbeat and supervisor logic in one pass. `Delay`
+/// runs the one late tick and schedules the next a second after it.
+pub fn main_ticker() -> tokio::time::Interval {
+    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker
+}
+
 /// Step 3: claims the pipe, then runs until `stop` completes, then restores BIOS. `power`
 /// carries the SCM's suspend and resume notifications.
 pub async fn run(
@@ -325,7 +336,7 @@ pub async fn run_core(
     });
     let updates = core.lock().await.updates.clone();
     start_update_resume(updates);
-    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    let mut ticker = main_ticker();
     tokio::pin!(stop);
     loop {
         tokio::select! {

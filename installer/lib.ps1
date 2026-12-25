@@ -327,10 +327,18 @@ function Get-ServiceCreateArgs {
              'DisplayName=', $c.ServiceDisplayName)
 }
 
-# Restart after 5 s on the first, second and later failures; failure count resets after a day.
+# Restart after 5 s on the first two failures and after a minute on later ones, so a service that
+# keeps failing to start does not loop every few seconds; the failure count resets after a day (#926).
 function Get-ServiceRecoveryArgs {
     return @('failure', $script:CanvasConst.ServiceName, 'reset=', '86400',
-             'actions=', 'restart/5000/restart/5000/restart/5000')
+             'actions=', 'restart/5000/restart/5000/restart/60000')
+}
+
+# Run the recovery actions also when the service stops with a non-zero exit code (A-155):
+# a failed start reports Stopped with exit 1, and without the flag the SCM ignores the
+# configured actions for a clean-looking stop.
+function Get-ServiceFailureFlagArgs {
+    return @('failureflag', $script:CanvasConst.ServiceName, '1')
 }
 
 function Get-ShimContent {
@@ -469,7 +477,7 @@ function Get-SetupPlan {
     } else {
         $L.Add('  9. PawnIO: no -PawnIoInstaller given: skipped with a clear message (fans stay unavailable until PawnIO is installed)')
     }
-    $L.Add("  10. sc.exe create $($c.ServiceName) start= auto; sc.exe failure reset= 86400 actions= restart/5000/restart/5000/restart/5000; start the service")
+    $L.Add("  10. sc.exe create $($c.ServiceName) start= auto; sc.exe failure reset= 86400 actions= restart/5000/restart/5000/restart/60000; sc.exe failureflag $($c.ServiceName) 1; start the service")
     if ($E.SignalRgb -eq 'Y') {
         $L.Add("  11. set $sn StartType Disabled; record the previous StartType in $($E.ProgramDataDir)\$($c.RestoreFile)")
     } else {

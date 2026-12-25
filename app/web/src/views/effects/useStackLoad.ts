@@ -6,7 +6,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LoadState } from "@/components/Loading";
 import { api } from "@/lib/endpoints";
-import { caught, type Failure } from "@/lib/errors";
+import { caught, isEffectMissing, type Failure } from "@/lib/errors";
+import { useServiceReturn } from "@/lib/store";
 import type { Preset } from "@/proto/Preset";
 import type { PropertySchema } from "@/proto/PropertySchema";
 import type { Stack } from "@/proto/Stack";
@@ -36,6 +37,9 @@ export function useStackLoad({
   const [otherStacks, setOtherStacks] = useState<{ id: string; name: string }[]>([]);
   const schemasRef = useRef<Record<string, PropertySchema | null>>({});
   const fetching = useRef(new Set<string>());
+  // The stack as loaded, for the service-return retry below: the draft the editor holds may
+  // have moved on, but a schema that failed transiently is unknown either way.
+  const loadedRef = useRef<Stack | null>(null);
 
   const loadPresets = useCallback((id: string) => {
     api
@@ -67,9 +71,14 @@ export function useStackLoad({
             if (!mountedRef.current) return;
             setSchemas((current) => ({ ...current, [id]: detail.schema }));
           })
-          .catch(() => {
+          .catch((e: unknown) => {
             if (!mountedRef.current) return;
-            setSchemas((current) => ({ ...current, [id]: null }));
+            // Only a 404 brands the effect missing (#921, A-127). Any other failure leaves the
+            // schema unknown, so the next loadDetails (or the service answering again, below)
+            // asks again instead of showing "missing" for the rest of the session.
+            if (isEffectMissing(e)) {
+              setSchemas((current) => ({ ...current, [id]: null }));
+            }
           })
           .finally(() => fetching.current.delete(id));
       }
@@ -93,6 +102,7 @@ export function useStackLoad({
       .then((detail) => {
         if (!mountedRef.current) return;
         const stack: Stack = { id: detail.stack.id, rev: detail.stack.rev, layers: detail.stack.layers };
+        loadedRef.current = stack;
         setBase(stack);
         resetDraft(stack);
         setStatuses(Object.fromEntries(detail.layers.map((layer) => [layer.id, layer])));
@@ -107,6 +117,12 @@ export function useStackLoad({
         setPhase("error");
       });
   }, [initialName, isNew, loadDetails, loadPresets, mountedRef, areaDraggingRef, pick, resetDraft]);
+  // The service answering again after being away retries every schema that is still unknown
+  // (#921, A-127): loadDetails itself skips the ones already read and the ones gone for good.
+  useServiceReturn(() => {
+    if (mountedRef.current && loadedRef.current) loadDetails(loadedRef.current);
+  });
+
   useEffect(() => {
     mountedRef.current = true;
     // One tick after the first paint: the builder's own placeholder is on screen before the

@@ -1693,6 +1693,12 @@
               "name": "failed",
               "type": "array of FailedEffect",
               "meaning": "User effect files in the effects folder that did not load, with the reason why."
+            },
+            {
+              "name": "failed_effects",
+              "type": "array of EffectFailure or null",
+              "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
+              "optional": true
             }
           ]
         }
@@ -3124,7 +3130,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "PUT": "Sets the temperatures at which fans are driven at full duty."
+        "PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"cpu_c\":75,\"gpu_c\":null,\"board_c\":null}' \"http://127.0.0.1:9430/api/v1/fans/hot\""
@@ -3142,20 +3148,17 @@
             {
               "name": "cpu_c",
               "type": "number or null",
-              "meaning": "The CPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The CPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "gpu_c",
               "type": "number or null",
-              "meaning": "The GPU temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The GPU temperature for the hot limit, in degrees Celsius."
             },
             {
               "name": "board_c",
               "type": "number or null",
-              "meaning": "The board temperature for the hot limit, in degrees Celsius.",
-              "optional": true
+              "meaning": "The board temperature for the hot limit, in degrees Celsius."
             }
           ]
         }
@@ -5716,6 +5719,18 @@
               "meaning": "The ids of the effects the active scene's groups play, in group order, without repeats."
             },
             {
+              "name": "preview_effect",
+              "type": "string or null",
+              "meaning": "The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon.",
+              "optional": true
+            },
+            {
+              "name": "failed_effects",
+              "type": "array of EffectFailure or null",
+              "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails.",
+              "optional": true
+            },
+            {
               "name": "openrgb",
               "type": "LinkState",
               "meaning": "The state of the OpenRGB connection."
@@ -6558,6 +6573,12 @@
           "type": "array of FailedEffect",
           "optional": false,
           "meaning": "User effect files in the effects folder that did not load, with the reason why."
+        },
+        {
+          "name": "failed_effects",
+          "type": "array of EffectFailure or null",
+          "optional": true,
+          "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails."
         }
       ]
     },
@@ -7949,6 +7970,18 @@
           "meaning": "The ids of the effects the active scene's groups play, in group order, without repeats."
         },
         {
+          "name": "preview_effect",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The id of the effect whose picture the main preview feed shows, or null when none plays or every playing group is failing. Absent from an older daemon."
+        },
+        {
+          "name": "failed_effects",
+          "type": "array of EffectFailure or null",
+          "optional": true,
+          "meaning": "The active scene's effects that keep failing while they play, with why. Absent from an older daemon; empty when none fails."
+        },
+        {
           "name": "openrgb",
           "type": "LinkState",
           "optional": false,
@@ -8892,6 +8925,22 @@
         }
       ]
     },
+    "EffectFailure": {
+      "fields": [
+        {
+          "name": "effect",
+          "type": "string",
+          "optional": false,
+          "meaning": "The id of the effect that keeps failing."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "optional": false,
+          "meaning": "Why the effect keeps failing, in the runtime's own words."
+        }
+      ]
+    },
     "PropertySchema": {
       "fields": [
         {
@@ -9572,7 +9621,13 @@
           "name": "failed",
           "type": "string or null",
           "optional": false,
-          "meaning": "The text of the error in the effect, or why it could not be built; the group stays dark while it is set."
+          "meaning": "The text of an error in the effect, why it could not be built, or why its script keeps failing. A group whose effect could not be built or panicked is dark; one whose script keeps failing still draws."
+        },
+        {
+          "name": "still_drawing",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True while the group draws its effect, including while `failed` reports that its script keeps failing; false when the group is dark because its effect could not be built or panicked. Absent from older daemons."
         },
         {
           "name": "fits",

@@ -35,7 +35,12 @@ pub async fn put_stack_preview(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<canvas_proto::api::StackPreviewResponse>> {
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
-    let request: StackPreviewRequest = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: StackPreviewRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a preview request: {e}")))?;
     if !crate::epoch::valid_epoch(&request.epoch) {
         return Err(ApiFailure::validation(format!(

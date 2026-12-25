@@ -105,9 +105,12 @@ async fn a_quit_that_cannot_reach_the_main_task_is_reported_not_claimed() {
 async fn a_quit_that_reaches_the_main_task_still_says_quitting() {
     let (router, _app, _home, rx) = build("quit-ok", true);
     let mut rx = rx.unwrap();
-    let response = router.oneshot(request("POST", routes::QUIT, None)).await.unwrap();
+    let response = router.clone().oneshot(request("POST", routes::QUIT, None)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(rx.try_recv().is_ok(), "the main task was asked to stop");
+    // The app opened again now must not take this daemon for one that is up (#949).
+    let response = router.oneshot(request("GET", routes::STATUS, None)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 /// A scene whose group plays an effect that does not exist keeps the failure in the state the

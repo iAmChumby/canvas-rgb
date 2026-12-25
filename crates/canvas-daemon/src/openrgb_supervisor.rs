@@ -650,9 +650,16 @@ struct Shrinks {
 }
 
 impl Shrinks {
-    /// A new connection counts its own 101 and detection 102 from zero: what was seen on the last one means nothing.
-    fn reset(&mut self) {
-        self.seen = None;
+    /// A new connection counts its own 101 and detection 102 from zero. A shrink already being
+    /// timed keeps its start across the reconnect while the list is unchanged and this connection
+    /// has heard no signal yet; a signal heard on the new connection restarts the quiet wait when
+    /// the list is judged.
+    fn reconnected(&mut self, list: ListView) {
+        match self.seen.as_mut() {
+            Some(seen) if list.signals == 0 => seen.signals = 0,
+            Some(_) => self.seen = None,
+            None => {}
+        }
     }
 
     /// `by_rescan`: `read` is what the owner's rescan returned after OpenRGB said its detection was over.
@@ -1057,9 +1064,10 @@ pub async fn supervise_with_lane<D, L>(
                 // A connection hears nothing of a detection already running, so its first read may be empty or
                 // a part of the detection's (`Shrinks`): a list that adds devices applies, one that drops a held
                 // device waits for a 103, the owner's rescan or the quiet period. With no list held, the read is
-                // what there is.
-                shrinks.reset();
-                let devices = match shrinks.judge(&held, &devices, list_view(lane.as_ref()), false, tokio::time::Instant::now()) {
+                // what there is. A quiet wait already running carries over a reconnect that has heard no signal.
+                let view = list_view(lane.as_ref());
+                shrinks.reconnected(view);
+                let devices = match shrinks.judge(&held, &devices, view, false, tokio::time::Instant::now()) {
                     Verdict::Keep => {
                         tracing::info!(
                             read = devices.len(),
