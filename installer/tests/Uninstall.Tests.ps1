@@ -653,6 +653,29 @@ function Start-Process { Write-Host 'STUB Start-Process'; [pscustomobject]@{ Exi
         Assert-True $cmd.EndsWith('-InstallDir "D:\my apps\canvas-rgb"') $cmd
     }
 
+    # A-173: a trailing backslash inside a quoted command line escapes the closing quote under
+    # Windows argv rules and swallows the next switch. One shared trim in lib.ps1, used by
+    # setup.ps1, uninstall.ps1 and Get-UninstallCommand.
+    Test-Case 'A-173: trailing backslashes are stripped before the install folder is quoted' {
+        Assert-Equal (Trim-InstallDir 'D:\canvas-rgb\') 'D:\canvas-rgb' 'one trailing backslash'
+        Assert-Equal (Trim-InstallDir 'D:\canvas-rgb\\') 'D:\canvas-rgb' 'two trailing backslashes'
+        Assert-Equal (Trim-InstallDir 'D:\my apps\canvas-rgb\') 'D:\my apps\canvas-rgb' 'a folder with a space'
+        Assert-Equal (Trim-InstallDir 'D:\canvas-rgb') 'D:\canvas-rgb' 'no trailing backslash is unchanged'
+        Assert-Equal (Trim-InstallDir 'D:\canvas-rgb"') 'D:\canvas-rgb' 'the quote a typed trailing backslash leaves'
+        Assert-Throws { Trim-InstallDir 'D:\canvas-rgb" -SignalRgb Y' } 'STOP:.*quote'
+        $cmd = Get-UninstallCommand -InstallDir 'D:\canvas-rgb\' -UninstallerDir 'D:\canvas-rgb\uninstall'
+        Assert-True $cmd.EndsWith('-InstallDir "D:\canvas-rgb"') $cmd
+        $setupText = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\setup.ps1'))
+        $uninstallText = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\uninstall.ps1'))
+        Assert-True ($setupText -match [regex]::Escape('$InstallDir = Trim-InstallDir $InstallDir')) 'setup.ps1 trims $InstallDir in the one shared place'
+        Assert-True ($uninstallText -match [regex]::Escape('$InstallDir = Trim-InstallDir $InstallDir')) 'uninstall.ps1 trims $InstallDir in the one shared place'
+    }
+
+    Test-Case 'A-173: a drive root is still refused after the trim' {
+        Assert-Throws { Assert-InstallDirSafe -Path 'D:\' } 'STOP:.*drive'
+        Assert-Throws { Assert-InstallDirSafe -Path (Trim-InstallDir 'D:\') } 'STOP:.*(absolute|drive)'
+    }
+
     Test-Case 'the Installed apps command, run from a custom folder, plans against that folder (-WhatIf)' {
         $install = Join-Path $dir 'custom install\canvas-rgb'
         $unDir = Join-Path $install 'uninstall'
