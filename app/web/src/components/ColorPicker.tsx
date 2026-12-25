@@ -79,6 +79,9 @@ export function ColorPicker({
     // The picker did not make this change: it is a preset applied, a reset, or a value read
     // back. The picker cannot tell one of them from a run of them, so it shows at once (#369).
     note("external");
+    // The color changed another way: a refused code no longer stands against it.
+    setDraft(null);
+    setHexRejected(false);
     setHsv(next);
   }, [value]);
 
@@ -105,6 +108,9 @@ export function ColorPicker({
 
   const now = (next: Hsv) => {
     liveRef.current = next;
+    // A drag or a held key sets the color: a refused code no longer stands against it.
+    setDraft(null);
+    setHexRejected(false);
     setHsv(next);
     const hex = hsvToHex(next);
     sentRef.current = hex;
@@ -400,6 +406,9 @@ export function ColorPicker({
                 onClick={() => {
                   const next = hexToHsv(swHex, liveRef.current.h);
                   liveRef.current = next;
+                  // The swatch set the color: a refused code no longer stands against it.
+                  setDraft(null);
+                  setHexRejected(false);
                   setHsv(next);
                   sentRef.current = swHex;
                   // A swatch clicked is one choice, made once: it reveals.

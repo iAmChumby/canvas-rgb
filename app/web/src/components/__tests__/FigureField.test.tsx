@@ -135,6 +135,18 @@ describe("FigureField", () => {
     expect(screen.getByTestId("typed-pending").textContent).toBe("clear");
   });
 
+  it("an untouched draft steps from the current value, not the number the field opened with (#992 review)", () => {
+    const onCommit = vi.fn();
+    const view = render(<FigureField label="Intensity" min={0} max={100} value={72} onCommit={onCommit} />);
+    const field = open();
+    // Another window moves the value while the field stands open and untouched.
+    view.rerender(<FigureField label="Intensity" min={0} max={100} value={50} onCommit={onCommit} />);
+
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+
+    expect(onCommit).toHaveBeenCalledWith(51);
+  });
+
   it("steps with the arrow keys and keeps the field open, one commit per press, as NumberField does", () => {
     let value = 72;
     const onCommit = vi.fn((next: number) => {

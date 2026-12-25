@@ -149,6 +149,53 @@ describe("ColorPicker short hex (#931)", () => {
     expect(screen.getByText(/Enter 3 or 6 hex digits/)).toBeTruthy();
   });
 
+  it("a refused code goes away when a swatch sets the color (#992 review)", () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ColorPicker label="Colour" value="#ff0000" swatches={[{ hex: "#00ff00", label: "Ink" }]} onChange={onChange} />,
+    );
+    const field = screen.getByLabelText("Colour hex value") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "#FF" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.click(container.querySelector(".picker-swatch") as HTMLElement);
+
+    expect(field.value).toBe("#00ff00");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+    expect(screen.queryByText(/Enter 3 or 6 hex digits/)).toBeNull();
+  });
+
+  it("a refused code goes away when the square is dragged (#992 review)", () => {
+    const onChange = vi.fn();
+    const { container } = render(<ColorPicker label="Colour" value="#ff0000" onChange={onChange} />);
+    const field = screen.getByLabelText("Colour hex value") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "#FF" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    const sv = container.querySelector(".picker-sv") as HTMLElement;
+    measure(sv);
+    fireEvent.pointerDown(sv, { clientX: 10, clientY: 90, pointerId: 1 });
+
+    expect(field.value).not.toBe("#FF");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("a refused code goes away when a new value arrives from outside (#992 review)", () => {
+    const onChange = vi.fn();
+    const view = render(<ColorPicker label="Colour" value="#ff0000" onChange={onChange} />);
+    const field = screen.getByLabelText("Colour hex value") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "#FF" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    view.rerender(<ColorPicker label="Colour" value="#0000ff" onChange={onChange} />);
+
+    expect(field.value).toBe("#0000ff");
+    expect(field.getAttribute("aria-invalid")).toBe("false");
+  });
+
   it("a short code is refused out loud on blur, and typing again clears the mark", () => {
     const { onChange, field } = setup();
     fireEvent.change(field, { target: { value: "F" } });

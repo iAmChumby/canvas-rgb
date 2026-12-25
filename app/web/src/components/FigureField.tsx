@@ -107,9 +107,10 @@ export function FigureField({
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       const direction = event.key === "ArrowUp" ? 1 : -1;
-      // A valid typed number is the step's base, so the arrow moves on from what is in the
-      // field; an invalid or blank draft steps from the value, as before.
-      const base = parsed !== null && !invalid ? parsed : value;
+      // A number the person typed is the step's base, so the arrow moves on from what is in
+      // the field. An untouched draft (or an invalid or blank one) steps from the current
+      // value: another window may have moved it since the field opened.
+      const base = typed && parsed !== null && !invalid ? parsed : value;
       const next = Number(clamp(Number((base + direction * step).toFixed(decimals)), min, max).toFixed(decimals));
       setDraft(next.toFixed(decimals));
       // The step is saved at once, so the typed text is no longer unsaved work.
