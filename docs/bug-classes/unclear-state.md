@@ -38,8 +38,9 @@ toast at the bottom right.
 
 - [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): copy buttons and Finish setup.
   `Copy details` on the fan warning copied `Windows: unknown` unless Report issue had already
-  fetched the report (`app/web/src/shell/GlobalBanners.tsx`); it now asks `api.aboutReport()` first
-  and keeps `unknown` only when that fetch fails. Copy buttons kept saying `Copied` after a later
+  fetched the report (`app/web/src/shell/GlobalBanners.tsx`); it now asks `api.aboutReport()` once
+  when the banner's keys appear and writes in the press itself, with the Windows version once it
+  has arrived and with `unknown` only when that fetch failed or has not answered. Copy buttons kept saying `Copied` after a later
   refusal (RecoveryKeys, ErrorState, HelpView, ReportIssue, DiagnosticsPanel); one shared hook
   (`app/web/src/lib/clipboard.ts`, `useClipboardCopy` with `COPY_REFUSED`) now clears `Copied` and
   shows the refusal beside the button. The site's Copy button and docs PageActions

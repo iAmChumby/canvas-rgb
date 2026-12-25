@@ -317,21 +317,17 @@ function ServiceBannerKeys() {
   const clipboard = useClipboardCopy();
   const refusal = refused ?? (clipboard.refused ? COPY_REFUSED : null);
 
-  // Fetch the details first so the pasted line carries the Windows version; when they cannot be
-  // fetched, copy what is known and keep "unknown" only then (#926).
-  const copy = async () => {
+  // Ask once for the report as the keys appear, so Copy details can write in the press itself
+  // with the Windows version. A failed fetch stays silent; the report key keeps its own fetch
+  // and refusal, and Copy details writes what is there with "unknown" until the answer (#926).
+  useEffect(() => {
+    void api.aboutReport().then(setReport).catch(() => {});
+  }, []);
+
+  const copy = () => {
     setRefused(null);
-    let current = report;
-    if (!current) {
-      try {
-        current = await api.aboutReport();
-        setReport(current);
-      } catch {
-        // Copy what is known below; the report key says why its own fetch failed.
-      }
-    }
-    const text = `Fan control has been unavailable for a while. Windows: ${current?.windows ?? "unknown"}`;
-    await clipboard.copy(text);
+    const text = `Fan control has been unavailable for a while. Windows: ${report?.windows ?? "unknown"}`;
+    void clipboard.copy(text);
   };
 
   const reportKey = () => {
@@ -343,7 +339,7 @@ function ServiceBannerKeys() {
 
   return (
     <div className="upd-banner-acts">
-      <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
+      <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={copy}>
         {clipboard.copied ? "Copied details" : "Copy details"}
       </Button>
       <Button size="sm" variant="ghost" onClick={reportKey}>
