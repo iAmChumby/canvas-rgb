@@ -283,10 +283,14 @@ export function useStripReorder(
 
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !press.current) return;
-      // The drag is called off: nothing is written.
+      // The drag is called off: nothing is written. A lifted drag also marks the click that
+      // follows the release as canceled (#916 A-230), so Escape then letting go cannot switch
+      // scenes; the next press clears the mark again.
+      const wasLifted = lifted.current;
       releaseCapture(press.current);
       press.current = null;
       lifted.current = false;
+      ended.current = wasLifted;
       gap.current = null;
       setDrag(null);
       setMarker(null);
@@ -305,9 +309,11 @@ export function useStripReorder(
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
+    // clearEnded is registered before the Escape key handler: listeners run in registration
+    // order, so an Escape that cancels a lifted drag marks the next click after the clear.
+    window.addEventListener("keydown", clearEnded);
     window.addEventListener("keydown", key);
     window.addEventListener("blur", blur);
-    window.addEventListener("keydown", clearEnded);
     window.addEventListener("pointerdown", clearEnded);
     return () => {
       window.removeEventListener("pointermove", move);
