@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { getSnap, refreshAll } from "@/lib/store";
@@ -189,6 +189,46 @@ describe("the draft on the lights", () => {
     expect(getSnap().status?.active_effects?.[0]).toBe(before);
   });
 
+  it("ignores a preset answer that arrives after Stop (A-124)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    await screen.findByText("Trying it on the lights.");
+
+    // The preset's PUT is held back: the person stops the draft before it answers.
+    let release!: (v: Awaited<ReturnType<typeof api.putDraft>>) => void;
+    const held = new Promise<Awaited<ReturnType<typeof api.putDraft>>>((resolve) => {
+      release = resolve;
+    });
+    const original = api.putDraft;
+    let presetPut = false;
+    const spy = vi.spyOn(api, "putDraft").mockImplementation((...args: Parameters<typeof original>) => {
+      if (!presetPut) {
+        presetPut = true;
+        return held;
+      }
+      return original.apply(api, args);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Try Calm on the draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(document.querySelector(".eff-draft")).toBeNull(), { timeout: 3000 });
+
+    // The held preset PUT answers now, after Stop ended the draft.
+    await act(async () => {
+      release({
+        active: true,
+        props: {},
+        lease_remaining_ms: 15_000,
+        heartbeat_ms: 300,
+        lease_ms: 15_000,
+      } as Awaited<ReturnType<typeof api.putDraft>>);
+      await Promise.resolve();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    // The banner stays off: nothing is beating for a draft nobody is trying any more.
+    expect(document.querySelector(".eff-draft")).toBeNull();
+    spy.mockRestore();
+  });
+
   it("shows the banner a reload opens with", async () => {
     setState("html,draft-running,fast-draft");
     await openEditor();
@@ -325,4 +365,5 @@ describe("the draft on the lights", () => {
       expect(status.active).toBe(false);
     });
   });
+
 });

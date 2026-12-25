@@ -875,6 +875,88 @@ describe("useScene", () => {
     expect(result.current.scene?.name).toBe("Gaming (other window)");
   });
 
+  it("a move dry run waiting on a scene does not hang when a live conflict drops its pending write (A-227)", async () => {
+    fakeDaemon();
+    const otherScene = DEMO_SCENES.scenes.find((s) => s.id !== DEMO_SCENES.active);
+    if (!otherScene) throw new Error("the demo has no second scene");
+    const otherGroupId = otherScene.groups[0]?.id ?? "";
+    api.scenes.moveGroup.mockResolvedValue({ dry_run: true } as unknown as GroupMoved);
+
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const gamingGroupId = result.current.scene?.groups[0]?.id ?? "";
+
+    // On the other scene: a live write goes out and stays out, then a rename waits behind it.
+    act(() => {
+      result.current.setActive(otherScene.id);
+    });
+    await waitFor(() => expect(result.current.scene?.id).toBe(otherScene.id));
+
+    let release!: () => void;
+    api.scenes.putGroupBrightness.mockImplementationOnce(
+      () =>
+        new Promise<Scene>((resolve) => {
+          release = () => {
+            // Another window saved this scene in between: the answer skips a rev.
+            const answered = clone(otherScene);
+            answered.rev = otherScene.rev + 2;
+            const group = answered.groups.find((g) => g.id === otherGroupId);
+            if (group) group.brightness = 42;
+            resolve(answered);
+          };
+        }),
+    );
+
+    vi.useFakeTimers();
+    act(() => {
+      result.current.setBrightness(otherGroupId, 42);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(api.scenes.putGroupBrightness).toHaveBeenCalledTimes(1);
+    act(() => {
+      result.current.edit((draft) => {
+        draft.name = "Mine";
+      }, "Rename scene");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(api.scenes.put).not.toHaveBeenCalled();
+
+    // Back on Gaming, which has no write of its own waiting: the dry run's wait on Gaming is
+    // already satisfied, so it registers its wait on the other scene while that scene's
+    // pending write is still there and its live write is still out.
+    act(() => {
+      result.current.setActive(DEMO_SCENES.active);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(result.current.scene?.id).toBe(DEMO_SCENES.active);
+
+    // The Move step asks its dry run: it waits for both scenes to be quiet.
+    let settled: string | null = null;
+    void result.current.dryRunMove(gamingGroupId, otherScene.id, false).then((check) => {
+      settled = check.state;
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(settled).toBeNull();
+
+    // The held live write answers with the skipped rev: a conflict on the other scene drops
+    // its pending write, and the flush loop moves on to Gaming's.
+    await act(async () => {
+      release();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    // The dry run must come back settled, not hang on loading rows for ever.
+    expect(settled).not.toBeNull();
+  });
+
   it("a live write whose answer was lost is not taken for another window's save", async () => {
     const { result } = renderHook(() => useScene());
     await waitFor(() => expect(result.current.scene).not.toBeNull());

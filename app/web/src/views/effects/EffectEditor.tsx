@@ -250,6 +250,10 @@ export function EffectEditor({
   const requestSeq = useRef(0);
   const firstPreview = useRef(true);
   const restoreStarted = useRef(false);
+  /** The restore poll's next ask, and the run it belongs to: a beat that lands again, a Stop or
+   *  leaving ends the run, so a leftover ask cannot report a recovered draft as stuck (A-116). */
+  const restoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restoreGen = useRef(0);
   const revealedLine = useRef<number | null>(null);
   // The browser's Back/Forward and a held in-app page change are two different asks: the first
   // is answered by going back past the guard entry, the second by running the held navigation.
@@ -520,6 +524,14 @@ export function EffectEditor({
     beatTimer.current = setTimeout(() => void beatRef.current(), ms);
   }, []);
 
+  const cancelRestorePolling = useCallback(() => {
+    restoreGen.current += 1;
+    if (restoreTimer.current) {
+      clearTimeout(restoreTimer.current);
+      restoreTimer.current = null;
+    }
+  }, []);
+
   const applyStatus = useCallback(
     (status: DraftStatus) => {
       draftSession.current.observe(status);
@@ -527,8 +539,9 @@ export function EffectEditor({
       heartbeatMs.current = status.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
       leaseMs.current = status.lease_ms || LEASE_FALLBACK_MS;
       lastBeatAt.current = Date.now();
+      cancelRestorePolling();
     },
-    [],
+    [cancelRestorePolling],
   );
 
   const beatBody = useCallback(
@@ -549,12 +562,13 @@ export function EffectEditor({
   /** A PUT the daemon dropped (`applied: false`): another window owns the lights now, and this window's say ends. */
   const superseded = useCallback(() => {
     draftOn.current = false;
+    cancelRestorePolling();
     if (beatTimer.current) clearTimeout(beatTimer.current);
     beatTimer.current = null;
     setDraft(null);
     setDraftState("off");
     setDraftNote("Another window has the lights now; this window's edit was not put on the lights.");
-  }, []);
+  }, [cancelRestorePolling]);
 
   const beat = useCallback(async () => {
     if (!draftOn.current) return;
@@ -617,6 +631,7 @@ export function EffectEditor({
     // A Stop before the opening read lands ends the adopting of whatever that read finds.
     adoptCancelled.current = true;
     draftOn.current = false;
+    cancelRestorePolling();
     if (beatTimer.current) clearTimeout(beatTimer.current);
     beatTimer.current = null;
     setDraftState("restoring");
@@ -681,13 +696,14 @@ export function EffectEditor({
   // Leaving the editor stops the draft, whether or not Save was pressed.
   useEffect(
     () => () => {
+      cancelRestorePolling();
       if (draftOn.current) {
         draftOn.current = false;
         if (beatTimer.current) clearTimeout(beatTimer.current);
         void api.deleteDraft(stopEpoch()).catch(() => undefined);
       }
     },
-    [stopEpoch],
+    [stopEpoch, cancelRestorePolling],
   );
 
   // While the draft runs (or while its lease runs out), the banner counts the seconds left.
@@ -701,14 +717,16 @@ export function EffectEditor({
       if (left > 0 || restoreStarted.current) return;
       restoreStarted.current = true;
       setDraftState("restoring");
+      const gen = restoreGen.current;
       let tries = 0;
       const ask = async () => {
         tries += 1;
         try {
           const status = await api.draft();
-          if (!mounted.current) return;
+          if (!mounted.current || gen !== restoreGen.current || !draftOn.current) return;
           if (!status.active) {
             draftOn.current = false;
+            restoreStarted.current = false;
             setDraft(null);
             setDraftState("off");
             if (status.note) setDraftNote(status.note);
@@ -716,6 +734,7 @@ export function EffectEditor({
           }
         } catch {
           // A read that fails is not an ending: the next one may say it is gone.
+          if (!mounted.current || gen !== restoreGen.current || !draftOn.current) return;
         }
         if (tries >= 5) {
           setDraftState("restore-error");
@@ -723,7 +742,7 @@ export function EffectEditor({
           restoreStarted.current = false;
           return;
         }
-        setTimeout(() => void ask(), 1_000);
+        restoreTimer.current = setTimeout(() => void ask(), 1_000);
       };
       void ask();
     };
@@ -741,7 +760,9 @@ export function EffectEditor({
       void api
         .putDraft(beatBody(next))
         .then((status) => {
-          if (!mounted.current) return;
+          // A Stop pressed while this PUT was out ended the draft: its late answer must not
+          // put the banner back on a draft nothing is beating for (A-124).
+          if (!mounted.current || !draftOn.current) return;
           applyStatus(status);
           if (status.applied === false) {
             superseded();
@@ -751,7 +772,7 @@ export function EffectEditor({
           setDraftError(null);
         })
         .catch((e: unknown) => {
-          if (!mounted.current) return;
+          if (!mounted.current || !draftOn.current) return;
           setDraftError(caught(e));
           setDraftState("expiring");
         });

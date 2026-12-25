@@ -670,6 +670,25 @@ describe("the Scenes page", () => {
     expect(notified).toHaveBeenCalledWith("Gaming was not saved: Changed in another window", "down");
   });
 
+  it("an error is announced once, under the scene it happened on, and a second identical conflict announces again (A-225)", () => {
+    notified.mockClear();
+    const use = fake({ error: "Changed in another window", errorSeq: 1, errorScene: "Gaming" });
+    const view = mount(use);
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(notified).toHaveBeenCalledWith("Gaming was not saved: Changed in another window", "down");
+
+    // The tray switches scenes: the old error must not announce again under the new scene.
+    use.scene = { ...use.scene!, name: "Evening" };
+    view.rerender(tree());
+    expect(notified).toHaveBeenCalledTimes(1);
+
+    // A second, identical conflict is a new failure: it announces again, still naming Gaming.
+    use.errorSeq = 2;
+    view.rerender(tree());
+    expect(notified).toHaveBeenCalledTimes(2);
+    expect(notified).toHaveBeenLastCalledWith("Gaming was not saved: Changed in another window", "down");
+  });
+
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
     const use = fake();
     mount(use);

@@ -153,6 +153,7 @@ export function Stage({
   dragging: libraryDrag,
   feedFailed = false,
   paused = false,
+  repaintTick,
 }: {
   stack: Stack;
   canvas: GroupCanvas | null;
@@ -195,6 +196,13 @@ export function Stage({
   feedFailed?: boolean;
   /** The picture is stopped by hand: no new frames paint until it plays again. */
   paused?: boolean;
+  /**
+   * How many preview answers the builder has applied. When given, a stopped picture earns its
+   * one repaint from this changing, not from the stack changing: the feed streams the old
+   * picture through the preview's debounce, and a repaint spent on those frames leaves the
+   * rendered one dropped (A-115). Without it, a stack change arms the repaint as before.
+   */
+  repaintTick?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ledsRef = useRef<HTMLCanvasElement>(null);
@@ -221,9 +229,14 @@ export function Stage({
     motionOffRef.current = motionOff;
   }, [paused, motionOff]);
   // A change to the stack, or to the group it is drawn for, earns one repaint from the feed.
+  // With a repaint signal the preview's own answer earns it instead (A-115): arming on the
+  // stack change lets the old frames still streaming through the debounce spend it.
+  useEffect(() => {
+    if (repaintTick === undefined) repaintOnce.current = true;
+  }, [stack, canvas, repaintTick]);
   useEffect(() => {
     repaintOnce.current = true;
-  }, [stack, canvas]);
+  }, [repaintTick]);
   const empty = stack.layers.length === 0;
   // The wait before the first frame: the canvas stays dark, but it says it is waiting and, after
   // the delay, wears the skeleton tone like every other canvas in the editor.
