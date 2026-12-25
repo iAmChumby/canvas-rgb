@@ -701,8 +701,6 @@ begin
     ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-// After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
-// user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
 // While this is held, the report below is not final and the tray does not settle it as failed
 // (#950). No sharing, so a second open fails; Windows drops the handle however Setup ends. Setup
 // goes on without it: the tray then reads the report as it stands.
@@ -715,6 +713,8 @@ begin
   end;
 end;
 
+// After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
+// user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
