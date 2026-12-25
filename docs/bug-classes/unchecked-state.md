@@ -655,6 +655,35 @@ or acts as if a step worked without checking that it did.
   snapshot requires only what the action will write, a missing or unrecoverable backup folder changes nothing
   permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
   over restored files.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), export and light settings: the config
+  export filled in defaults for a blocked settings file (config, zones, effects, displays, stacks,
+  patterns, fans.last) and only filtered lights and scenes; it now refuses (503, "nothing was
+  exported") whenever a file it would export could not be read at start, and `last_fans` refuses
+  instead of defaulting. An import whose bundle has no lights, no scenes and no layouts (an export
+  made when both files were unreadable) now leaves this machine's `lights.json` and `scenes.json`
+  alone instead of writing an empty lights file and a default scene; the import snapshot and
+  unreadable-file guard likewise only require the files it will write. `Store::build_scenes` keeps
+  held lights and only adds missing ones, so a damaged or deleted `scenes.json` no longer resets a
+  light's name, arrangement or `reversed`, and an old `layouts.json` cannot override a light the
+  owner named or changed (an untouched placeholder still takes the layout's label). Tests:
+  `an_export_refuses_when_a_saved_file_was_locked_at_start` (`tests/saved_files.rs`),
+  `an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone` (`storage.rs`),
+  `a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction` and
+  `an_old_layouts_file_does_not_replace_a_held_lights_settings` (`scene_migration.rs`); red on the
+  old code, green after. Round 2: the placeholder check is shared (`is_untouched_with`) with the
+  leftover cleanup, compares every field the light edit route's `LightPatch` can change (`name`,
+  `arrangement`, `reversed`, `kind`, `first_led`) plus the app-set `leds`/`copies` through an
+  exhaustive `Light` destructuring, and compares `arrangement` with the zone's default from
+  `scenes::default_arrangement` (the stick ring's `first_led` already marks it changed). Test:
+  `an_old_layouts_file_does_not_reset_a_shape_only_change` (`scene_migration.rs`); plus the
+  existing `a_light_the_owner_touched_is_kept_and_no_file_is_rewritten` covers every owner field.
+  **Sibling search:** only the HTTP export builds a bundle for a person
+  (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
+  scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
+  carries defaults for a file that was not read, and a missing section means leave that part alone.
+  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
+  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
+  cannot carry it without that spine change.
 - [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
   out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
   layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask
@@ -665,3 +694,23 @@ or acts as if a step worked without checking that it did.
   built. Tests: `crates/canvas-daemon/tests/stack_follow.rs`, all red on the old code. **Not
   covered:** a file edited or removed in the effects folder by hand reaches a playing stack at its
   next start, as it does for an effect a group plays directly.
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): a failed service update started the
+  service without asking how far setup got, so a copy that broke half way ran old and new programs
+  together. Every unfinished install now asks one function, `Get-InstallRestartDecision`
+  (`installer/lib.ps1`), and a mix of files is also kept from starting with Windows. In the service,
+  `check_tree` (`crates/canvas-svc/src/secure.rs`) read "listed" as "still there": a setup temp file
+  deleted under the walk distrusted the whole home. An entry that is gone is now skipped; every
+  other failure still refuses, and a resume with a pending update tries a refused folder again.
+  **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
+  in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
+  uninstall paths, which start nothing from a half-copied folder).
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): ending a hung setup ended the recorded
+  process and took that for the whole setup. A child outlives its parent on Windows, so the setup
+  doing the work ran on beside the next one, and the result of the end was logged and ignored. The
+  probe now ends the whole tree (children created after their parent only), and what will not end
+  is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
+  every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
+  their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).

@@ -1949,7 +1949,7 @@ export function useScene(): UseScene {
         false,
       );
       // The toast: what happened, and the Undo while the move is the top step of the history.
-      const emptied = moveEmptiedMessage(answer.emptied);
+      const emptied = moveEmptiedMessage(answer.emptied, sceneName);
       const first = `${copy ? "Copied" : "Moved"} ${groupName} to ${sceneName}.`;
       const text = emptied ? `${first} ${emptied}` : first;
       const tone = emptied ? "warn" : "ok";

@@ -109,6 +109,39 @@ describe("PresetStrip", () => {
     expect(screen.getByRole("button", { name: /Reset/ })).toBeTruthy();
   });
 
+  it("never lights a user preset shadowed by a built-in of the same name, and offers no Update for it (#936 A-120)", () => {
+    const shadowed: Preset[] = [
+      { name: "Ember", props: { speed: { type: "number", value: 60 }, bands: { type: "number", value: 3 } } },
+    ];
+    mount({
+      user: shadowed,
+      running: { name: "Ember", modified: true },
+      live: { speed: { type: "number", value: 75 } },
+    });
+    expect(screen.getByRole("button", { name: "Apply preset Ember (modified)" }).getAttribute("aria-pressed")).toBe("true");
+    const mine = screen.getByRole("button", { name: "Apply preset Ember (shadowed)" });
+    expect(mine.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: /Update/ })).toBeNull();
+  });
+
+  it("a user preset shadowed in a different case: the built-in is lit and named, the shadow is not (#936 A-120)", () => {
+    const shadowed: Preset[] = [
+      { name: "ember", props: { speed: { type: "number", value: 60 }, bands: { type: "number", value: 3 } } },
+    ];
+    // runningOf names the built-in (its own spelling) once the daemon has run it; see
+    // runningPreset.test.ts. The strip lights that chip and says that name.
+    mount({
+      user: shadowed,
+      running: { name: "Ember", modified: true },
+      live: { speed: { type: "number", value: 75 } },
+    });
+    expect(screen.getByRole("button", { name: "Apply preset Ember (modified)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Apply preset ember (shadowed)" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/Changed from/).textContent).toBe("Changed from Ember");
+    expect(screen.getByRole("button", { name: "Reset to Ember" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Update/ })).toBeNull();
+  });
+
   it("offers no Update when the preset that moved is a built-in one", () => {
     mount({
       running: { name: "Ember", modified: true },

@@ -1081,25 +1081,119 @@ function Start-CanvasRgbService {
     return $out
 }
 
-# Whether the service may be started again after an install that did not finish (#65).
+# Whether the service may be started again after an install that did not finish (#65, #950).
 #   StoppedRunningService: this run stopped a running service (the first step did).
 #   ElevatedStepRan: the machine-wide step ran; it starts the service itself when it fails, so
 #     starting it again here would be a second start.
-#   CopyStarted: Inno's copy of the files started, so the install folder holds a mix of the old and
-#     the new files: the service must not be started from that.
+#   CopyStarted: Inno's copy of the files started. Until the machine-wide step has run, the install
+#     folder may hold a mix of the old and the new files: the service must not be started from that.
+#   ServiceUpdate: the service ran this setup, so it was running. Its start is what finishes the
+#     update (the tray, the message), so it is asked for whenever the files allow it, even after
+#     the machine-wide step: a service that already runs is not started twice.
 # Returns:
 #   'restart'         - start the service again
 #   'not-stopped'     - this run stopped no running service: there is nothing to start
 #   'already-handled' - the machine-wide step starts the service itself
-#   'leave-stopped'   - the copy started: the service stays stopped (the fans are then on the
-#                        motherboard's own curve, which is safe)
-# Pure: it looks at nothing but these three facts.
+#   'leave-stopped'   - a mix of files: the service stays stopped, also after a restart of the PC
+#                        (the fans are then on the motherboard's own curve, which is safe)
+# Pure: it looks at nothing but these four facts.
 function Get-InstallRestartDecision {
-    param([bool]$StoppedRunningService = $false, [bool]$ElevatedStepRan = $false, [bool]$CopyStarted = $false)
+    param([bool]$StoppedRunningService = $false, [bool]$ElevatedStepRan = $false, [bool]$CopyStarted = $false, [bool]$ServiceUpdate = $false)
+    if ($CopyStarted -and -not $ElevatedStepRan) { return 'leave-stopped' }
+    if ($ServiceUpdate) { return 'restart' }
     if (-not $StoppedRunningService) { return 'not-stopped' }
     if ($ElevatedStepRan) { return 'already-handled' }
-    if ($CopyStarted) { return 'leave-stopped' }
     return 'restart'
+}
+
+# The record that canvas-rgb's setup, not the person, set the service to Manual. In the machine
+# home, beside the other records setup keeps.
+function Get-ServiceHoldMarkerPath {
+    $c = Get-CanvasConst
+    return (Join-Path (Join-Path $env:ProgramData $c.AppName) 'service-hold.marker')
+}
+
+function Clear-ServiceHoldMarker {
+    $path = Get-ServiceHoldMarkerPath
+    try { if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force } } catch { }
+}
+
+# The second way to set Manual, when Set-Service refuses. Split out so a test can stand in for it.
+# The absolute path: a bare name resolves through PATH, which a user may control.
+function Invoke-ServiceDemandStart {
+    param([string]$Name)
+    & (Join-Path $env:SystemRoot 'System32\sc.exe') config $Name start= demand | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+# Keeps a service whose files are, or are about to be, a mix from starting with Windows (Manual),
+# or gives that back (Automatic) once the folder holds a whole set again (#950). A hold is recorded,
+# and only a recorded one is released: a Manual the person set themselves stays. No service, or one
+# the user disabled: nothing to do. -Result.Failed: the service still starts with Windows.
+function Set-CanvasRgbServiceHold {
+    param([bool]$Hold, [hashtable]$Result = @{})
+    $c = $script:CanvasConst
+    $Result.Failed = $false
+    $svc = Get-Service -Name $c.ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) { return }
+    $marker = Get-ServiceHoldMarkerPath
+    if (-not $Hold) {
+        if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return }
+        if ([string]$svc.StartType -eq 'Manual') {
+            try { Set-Service -Name $c.ServiceName -StartupType Automatic }
+            catch { "  could not set $($c.ServiceName) to Automatic start ($($_.Exception.Message))"; return }
+            "  $($c.ServiceName) start type is now Automatic"
+        }
+        Clear-ServiceHoldMarker
+        return
+    }
+    if ([string]$svc.StartType -ne 'Automatic') { return }
+    # Recorded first: a setup killed between the two leaves a record with nothing to release.
+    try {
+        Assert-MachineHomeSafe -Path (Split-Path -Parent $marker)
+        [System.IO.File]::WriteAllText($marker, "held`r`n")
+    } catch { "  could not record that setup holds $($c.ServiceName) ($($_.Exception.Message))" }
+    try {
+        Set-Service -Name $c.ServiceName -StartupType Manual
+    } catch {
+        "  could not set $($c.ServiceName) to Manual start ($($_.Exception.Message)); trying sc.exe"
+        if (-not (Invoke-ServiceDemandStart -Name $c.ServiceName)) {
+            $Result.Failed = $true
+            "  sc.exe could not either: Windows may still start it at the next restart"
+            return
+        }
+    }
+    "  $($c.ServiceName) start type is now Manual"
+}
+
+# The words that refuse a setup run by hand while an earlier update's setup still runs, or ''. The
+# service's marker names that setup (PID and creation time) and what of it could not be ended (#950).
+# Two setups would write the install folder at once. A marker that is missing or cannot be read
+# blocks nothing; a process whose creation time cannot be told counts as the recorded one.
+function Get-RunningUpdateRefusal {
+    param([string]$Path = '')
+    if (-not $Path) {
+        $c = Get-CanvasConst
+        $Path = Join-Path (Join-Path $env:ProgramData $c.AppName) 'updates\update-pending.json'
+    }
+    $recorded = New-Object System.Collections.ArrayList
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+        $m = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        [void]$recorded.Add(@([int]$m.setup_pid, [int64]$m.setup_created))
+        foreach ($s in @($m.survivors)) { if ($s) { [void]$recorded.Add(@([int]$s[0], [int64]$s[1])) } }
+    } catch { return '' }
+    foreach ($r in $recorded) {
+        if (-not $r[0]) { continue }
+        $p = Get-Process -Id $r[0] -ErrorAction SilentlyContinue
+        if (-not $p) { continue }
+        $born = 0
+        try { $born = $p.StartTime.ToFileTimeUtc() } catch { }
+        if (-not $r[1] -or -not $born -or $born -eq $r[1]) {
+            return 'An earlier update is still running. Wait for it to finish, or restart your PC, then run setup again.'
+        }
+    }
+    return ''
 }
 
 # Runs the service exe to hand every fan header back to BIOS. Split out so a test can stand in for

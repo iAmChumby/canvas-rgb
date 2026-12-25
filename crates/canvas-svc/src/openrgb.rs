@@ -78,7 +78,14 @@ pub struct OpenRgbSupervisor {
     boot_job: Option<PaintJob>,
     /// Black after the daemon's restart limit. It runs the same wait-and-watch as the boot color.
     black_job: Option<PaintJob>,
+    /// Black was chosen at the restart limit and no daemon has connected since: each new server
+    /// is painted black (#947).
+    black_chosen: bool,
     starts: u32,
+}
+
+fn black_job(started: Option<Instant>) -> PaintJob {
+    PaintJob::new("black after the daemon restart limit", Rgb8::BLACK, started)
 }
 
 /// One color painted onto every device OpenRGB reports, once detection has settled, and then onto
@@ -270,6 +277,7 @@ impl OpenRgbSupervisor {
             boot_written: false,
             boot_job: None,
             black_job: None,
+            black_chosen: false,
             starts: 0,
         }
     }
@@ -314,6 +322,10 @@ impl OpenRgbSupervisor {
                 self.session = None;
                 self.boot_written = false;
                 self.boot_job = None;
+                if self.black_chosen {
+                    // A new server has its own lighting: the whole job again.
+                    self.black_job = Some(black_job(None));
+                }
                 self.state = OpenRgbServerState::Starting;
                 self.starts += 1;
                 tracing::info!(reason, port = self.port, "OpenRGB server started");
@@ -359,6 +371,10 @@ impl OpenRgbSupervisor {
     pub async fn tick(&mut self, now: Instant, daemon_connected: bool, boot: Option<Rgb8>) {
         if self.disabled.is_some() {
             return;
+        }
+        if daemon_connected {
+            self.black_chosen = false;
+            self.black_job = None;
         }
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
@@ -417,12 +433,13 @@ impl OpenRgbSupervisor {
     /// The daemon hit its restart limit: paint every device black once OpenRGB has found them, and
     /// keep watching for late ones. The boot color is over, and black replaces it.
     pub fn request_black(&mut self, now: Instant) {
+        self.black_chosen = true;
         if self.black_job.is_some() {
             return;
         }
         self.boot_written = true;
         self.boot_job = None;
-        self.black_job = Some(PaintJob::new("black after the daemon restart limit", Rgb8::BLACK, Some(now)));
+        self.black_job = Some(black_job(Some(now)));
     }
 
     /// Whether a restart-limit black is still being painted or watched.

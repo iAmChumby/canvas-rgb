@@ -913,6 +913,59 @@ async fn saves_through_the_api_refuse_stores_that_were_locked_at_start() {
     );
 }
 
+/// #909 A-199: an export refuses instead of filling in defaults for any saved file that could
+/// not be read at start (config, zones, effects, displays, stacks, patterns, lights, scenes,
+/// fans.last).
+#[cfg(windows)]
+#[tokio::test]
+async fn an_export_refuses_when_a_saved_file_was_locked_at_start() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use canvas_proto::api::routes;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    for kind in [
+        Kind::Config,
+        Kind::Zones,
+        Kind::Effects,
+        Kind::Displays,
+        Kind::FansLast,
+        Kind::Lights,
+        Kind::Scenes,
+        Kind::Stacks,
+        Kind::Patterns,
+    ] {
+        let home = TempHome::new(&format!("export-blocked-{kind:?}"));
+        seed(kind, home.path());
+        let path = home.path().join(kind.file());
+        let held = hold_exclusively(&path);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = Arc::new(App::new(
+            Store::load_from(home.path()),
+            Arc::new(crate::common::FakeEngine::default()),
+            Box::new(crate::common::FakeAdapter::default()),
+            token.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+        ));
+        let router = canvas_daemon::api::router(app);
+        drop(held);
+        let request = Request::builder()
+            .method("GET")
+            .uri(routes::CONFIG_EXPORT)
+            .header("host", "127.0.0.1:9430")
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{kind:?} blocked the export");
+        let text = String::from_utf8_lossy(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).into_owned();
+        assert!(text.contains("nothing was exported"), "{kind:?}: {text}");
+    }
+}
+
 /// Files in the released 0.24.0 format (the base commit's writers) still load, save and delete.
 #[test]
 fn files_written_by_the_released_version_still_load_save_and_delete() {

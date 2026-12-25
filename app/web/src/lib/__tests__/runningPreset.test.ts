@@ -36,6 +36,32 @@ describe("runningOf", () => {
     expect(runningOf(detail({ speed: num(60) }, "c"))).toEqual({ name: "Storm", modified: false });
   });
 
+  // #936 A-120 (review fix): applying the shadowed user preset `ember` runs the built-in
+  // `Ember` (the daemon looks built-ins up first), so the running preset is Ember in its own
+  // spelling, moved or not.
+  it("names the built-in when the name applied last shadows it in a different case", () => {
+    const shadowed = (props: EffectDetail["props"], id: string): EffectDetail => ({
+      ...detail(props, id),
+      user_presets: [{ name: "ember", props: { speed: num(50) } }],
+    });
+    setApplied("e", "ember");
+    expect(runningOf(shadowed({ speed: num(50) }, "e"))).toEqual({ name: "Ember", modified: false });
+    expect(runningOf(shadowed({ speed: num(60) }, "e"))).toEqual({ name: "Ember", modified: true });
+  });
+
+  it("keeps two saved presets that differ only in case apart (#990)", () => {
+    const twins = (props: EffectDetail["props"], id: string): EffectDetail => ({
+      ...detail(props, id),
+      user_presets: [
+        { name: "Glow", props: { speed: num(60) } },
+        { name: "glow", props: { speed: num(70) } },
+      ],
+    });
+    setApplied("f", "glow");
+    expect(runningOf(twins({ speed: num(70) }, "f"))).toEqual({ name: "glow", modified: false });
+    expect(runningOf(twins({ speed: num(75) }, "f"))).toEqual({ name: "glow", modified: true });
+  });
+
   it("forgets an applied preset that was deleted", () => {
     setApplied("d", "Gone");
     expect(runningOf(detail({ speed: num(75) }, "d"))).toBeNull();

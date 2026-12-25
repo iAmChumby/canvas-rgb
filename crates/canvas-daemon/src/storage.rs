@@ -1076,8 +1076,8 @@ pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
 /// named. A file the import does not write that cannot be read is skipped, logged once, and
 /// recorded in [`SNAPSHOT_SKIPS_FILE`], so the import is not refused by a file it was never going
 /// to touch (#635's left-alone state, or a file another program holds).
-pub fn snapshot_for_import(home: &Path) -> std::io::Result<PathBuf> {
-    snapshot_at(home, "pre-import", &timestamp(), &IMPORT_FILES)
+pub fn snapshot_for_import(home: &Path, required: &[&str]) -> std::io::Result<PathBuf> {
+    snapshot_at(home, "pre-import", &timestamp(), required)
 }
 
 /// [`snapshot`] with the moment and the required files passed in, so a test drives both.
@@ -1216,19 +1216,39 @@ fn is_own_leftover(light: &Light) -> bool {
 
 /// True when the owner has not changed the light: every owner field is at its default.
 ///
-/// The fields the owner can change are the ones the patch route takes (`api/lights.rs`:
-/// `name`, `arrangement`, `reversed` and `first_led`) and the `kind` its patch type carries. The app
-/// sets `leds` on a light of its own (a chain part, a placed slice) and never sets
-/// `copies` at all, so a light that carries either was not left as the app made it.
-fn is_untouched(light: &Light) -> bool {
-    light.name.is_none()
-        && light.leds.is_none()
-        && light.kind.is_none()
-        && !light.reversed
+/// The fields the owner can change are every field in the light edit route's patch
+/// (`canvas_proto::api::LightPatch`: `name`, `arrangement`, `reversed`, `kind` and `first_led`).
+/// `leds` and `copies` are app-set: the app gives `leds` to a light of its own (a chain part, a
+/// placed slice) and never sets `copies` on a whole-zone light, so a light carrying either was
+/// not left as the app made it. The destructuring of [`Light`] has no `..`, so a new field fails
+/// to compile here until it is treated as an owner change or listed as app-set.
+fn is_untouched_with(light: &Light, default_arrangement: Arrangement) -> bool {
+    let Light {
+        id: _,
+        device_id: _,
+        zone_index: _,
+        leds,
+        name,
+        arrangement,
+        reversed,
+        kind,
+        copies,
+        first_led,
+    } = light;
+    name.is_none()
+        && *arrangement == default_arrangement
+        && !*reversed
+        && kind.is_none()
         // An owner-chosen first LED is a change; a stored 0 is LED 0, the way every light began.
-        && matches!(light.first_led, None | Some(0))
-        && light.copies.is_none()
-        && light.arrangement == LEFTOVER_ARRANGEMENT
+        && matches!(*first_led, None | Some(0))
+        && leds.is_none()
+        && copies.is_none()
+}
+
+/// [`is_untouched_with`] for a leftover whose device is never discovered, so its zone kind is
+/// unknown and the app's linear-zone arrangement is the one an untouched leftover has.
+fn is_untouched(light: &Light) -> bool {
+    is_untouched_with(light, LEFTOVER_ARRANGEMENT)
 }
 
 /// Everything the daemon keeps, loaded once and written back individually.
@@ -1616,11 +1636,11 @@ impl Store {
     /// The lights and scenes a migration makes: the lights already held, plus the ones the
     /// layouts (or, on a first run, the devices) bring.
     ///
-    /// A migrated light replaces a held one of the same id (in the held one's place). While the
-    /// migration is pending a held light is a placeholder: `lights.json` as `sync_lights` left it,
-    /// with a default arrangement and no label, so the layout's label, arrangement and `reversed`
-    /// win. No edit can exist before the files are written: the scene routes refuse while the
-    /// migration is pending, and so do `save_lights` and `save_scenes`.
+    /// A held light keeps its own settings (#909 A-030): with no layouts file it is always kept
+    /// and only missing lights are added, so a damaged `scenes.json` never resets a light's name,
+    /// shape or direction. With an old layouts file a migrated light replaces a held one of the
+    /// same id only when the held light is an untouched placeholder (`sync_lights` left it with
+    /// no label and no owner change); a light the owner named or changed stays.
     ///
     /// An import with lights and no scenes also comes through here (bundle → migration): the
     /// bundle's lights are what it holds, so a split light's label, slice and `reversed` flag are
@@ -1632,9 +1652,27 @@ impl Store {
     ) -> (LightsFile, ScenesFile) {
         let (migrated, scenes) = crate::scene_migration::migrate(layouts, devices);
         let mut lights = held.clone();
+        let default_arrangement = |light: &Light| {
+            devices
+                .iter()
+                .find(|device| device.id == light.device_id)
+                .and_then(|device| {
+                    device
+                        .zones
+                        .iter()
+                        .find(|zone| zone.index == light.zone_index)
+                        .map(|zone| crate::scenes::default_arrangement(device, zone))
+                })
+                .unwrap_or(LEFTOVER_ARRANGEMENT)
+        };
+        let placeholder = |light: &Light| is_untouched_with(light, default_arrangement(light));
         for light in migrated.lights {
             match lights.lights.iter_mut().find(|l| l.id == light.id) {
-                Some(held) => *held = light,
+                Some(held) => {
+                    if layouts.is_some() && placeholder(held) {
+                        *held = light;
+                    }
+                }
                 None => lights.lights.push(light),
             }
         }
@@ -2286,15 +2324,15 @@ fn unreadable_for_import(name: &str, error: std::io::Error) -> ImportError {
 /// `scenes_blocked`, `blocked`): the store promises never to write over such a file, and the
 /// import writes them all. The check reads nothing and moves nothing; it only asks whether each
 /// file can be read.
-fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
-    for name in IMPORT_FILES {
-        match paths::read_checked(&home.join(name)) {
+fn refuse_unreadable_files(home: &Path, names: &[&str]) -> Result<(), ImportError> {
+    for name in names {
+        match paths::read_checked(&home.join(*name)) {
             Err(e) => return Err(unreadable_for_import(name, e)),
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either. One whose copy is already beside it as `*.corrupt` was handled by
             // the load (defaults in use, damaged bytes kept), so the import may replace it.
-            Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
+            Ok(Some(text)) if *name == LIGHTS_FILE || *name == SCENES_FILE => {
                 let body = without_bom(&text);
                 // An empty file (or one holding only a byte-order mark or whitespace) is not
                 // damaged: the load starts from defaults without moving anything aside, so the
@@ -2302,12 +2340,12 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
                 if is_blank(body) {
                     continue;
                 }
-                let parses = if name == LIGHTS_FILE {
+                let parses = if *name == LIGHTS_FILE {
                     serde_json::from_slice::<LightsFile>(body).is_ok()
                 } else {
                     serde_json::from_slice::<ScenesFile>(body).is_ok()
                 };
-                if !parses && !has_copy_aside(&home.join(name), &text) {
+                if !parses && !has_copy_aside(&home.join(*name), &text) {
                     return Err(ImportError::Blocked(format!("{name} is there but could not be read as a {name}")));
                 }
             }
@@ -2372,15 +2410,23 @@ pub fn import_bundle_with_saved(
     stacks: &[canvas_proto::stack::Stack],
     patterns: &[canvas_proto::pattern::Pattern],
 ) -> Result<(), ImportError> {
-    // The store never writes over a scenes file it could not read at load (`lights_blocked`,
-    // `scenes_blocked`); an import must not either. It refuses here, before the snapshot and
-    // before the first write, so a machine with a locked or unreadable file is left as it was
-    // instead of half imported (§ review 323 B1).
-    refuse_unreadable_files(home)?;
+    // A bundle carries no hardware map or scenes when both of its files could not be read on the
+    // exporting machine: this machine's lights and scenes are then left alone (#909 A-199). A
+    // 0.13 bundle with layouts, or one with lights or scenes, writes them as before.
+    let leaves_hardware_alone =
+        bundle.lights.is_none() && bundle.scenes.is_none() && bundle.layouts.layouts.is_empty();
+    let required: Vec<&str> = IMPORT_FILES
+        .iter()
+        .copied()
+        .filter(|name| {
+            !leaves_hardware_alone || (*name != LIGHTS_FILE && *name != SCENES_FILE)
+        })
+        .collect();
+    refuse_unreadable_files(home, &required)?;
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // The snapshot is required: without a complete copy of what is there now, an import that goes
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
-    snapshot_for_import(home).map_err(|e| {
+    snapshot_for_import(home, &required).map_err(|e| {
         tracing::warn!(error = %e, "the pre-import snapshot could not be written");
         // The answer names the file, and leaves its path and the OS error to the log (#801).
         let text = e.to_string();
@@ -2464,10 +2510,17 @@ pub fn import_bundle_with_saved(
     let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone() };
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
-    // or a reported error leaves every one of them as it was.
-    write_set(&import_files(
+    // or a reported error leaves every one of them as it was. With no lights or scenes in the
+    // bundle, this machine's lights and scenes files are left as they are (#909 A-199).
+    let mut files = import_files(
         home, &config, &zones, &effects, &displays, &lights, &scenes, stacks, patterns, &fans,
-    )?)?;
+    )?;
+    if leaves_hardware_alone {
+        files.retain(|(path, _)| {
+            path != &home.join(LIGHTS_FILE) && path != &home.join(SCENES_FILE)
+        });
+    }
+    write_set(&files)?;
     Ok(())
 }
 
@@ -3519,6 +3572,43 @@ power = "running"
 
     /// Verify round (review 323): a scenes file that is there but does not parse is one the load
     /// could not move aside; the store holds it as blocked, so the import refuses it too.
+    /// #909 A-199: a bundle with neither lights nor scenes (an export from a machine where both
+    /// files could not be read) leaves this machine's lights and scenes alone instead of writing
+    /// an empty lights file and a default scene over them.
+    #[test]
+    fn an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone() {
+        let dir = temp_home("import-no-hardware");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let mut scenes = crate::scenes::default_scenes(&lights);
+        scenes.scenes[0].name = "Mine".into();
+        write_json(&dir.join(LIGHTS_FILE), &lights).unwrap();
+        write_json(&dir.join(SCENES_FILE), &scenes).unwrap();
+        let lights_before = std::fs::read(dir.join(LIGHTS_FILE)).unwrap();
+        let scenes_before = std::fs::read(dir.join(SCENES_FILE)).unwrap();
+
+        let bundle = ExportBundle {
+            schema_version: EXPORT_SCHEMA,
+            exported_at: "2026-11-05T00:00:00Z".into(),
+            app_version: "0.24.0".into(),
+            settings: Settings { brightness: 7, ..Settings::default() },
+            layouts: LayoutsFile { schema_version: LAYOUTS_SCHEMA, active: String::new(), layouts: Vec::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
+            fans: canvas_proto::config::FansFile::default(),
+            displays: Vec::new(),
+            stacks: Vec::new(),
+            patterns: Vec::new(),
+            lights: None,
+            scenes: None,
+        };
+        import_bundle(&dir, &bundle, &[bundle_board()]).unwrap();
+        assert_eq!(std::fs::read(dir.join(LIGHTS_FILE)).unwrap(), lights_before, "lights.json is left alone");
+        assert_eq!(std::fs::read(dir.join(SCENES_FILE)).unwrap(), scenes_before, "scenes.json is left alone");
+        assert_eq!(Store::load_from(&dir).config.settings.brightness, 7, "the rest imported");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_import_refuses_a_scenes_file_that_does_not_parse() {
         for name in [SCENES_FILE, LIGHTS_FILE] {
