@@ -13,7 +13,7 @@ import { api } from "@/lib/endpoints";
 import { deviceRows } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
-import { links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
+import { groupIsDark, links, playing, problems, type SceneFaults, type Tone } from "@/lib/status";
 import { patchSnap, refreshAfterOutput, refreshStatus, useSnap } from "@/lib/store";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { RunningPresetName, useTrackRunningPreset } from "@/shell/RunningPresetName";
@@ -158,7 +158,7 @@ export function StatusStrip({
   // every width, so the row never claims "All connected" over a dark group.
   const faults = useMemo<SceneFaults>(
     () => ({
-      dark: (scenesAnswer?.group_states ?? []).filter((g) => g.failed !== null).length,
+      dark: (scenesAnswer?.group_states ?? []).filter(groupIsDark).length,
       unread: scenesAnswer === null && scenesError !== null,
     }),
     [scenesAnswer, scenesError],

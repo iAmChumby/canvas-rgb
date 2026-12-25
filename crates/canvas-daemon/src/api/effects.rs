@@ -101,8 +101,13 @@ fn failed_effects(user: &UserEffects, scrubber: &crate::scrub::Scrubber) -> Vec<
 /// (0.16.0): the picker's fit marks and the library's dot tile read that, and the page offers
 /// one list rather than a second library.
 pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> {
-    let store = app.store.read().await;
-    let favorites = store.effects.favorites.clone();
+    let (favorites, scene) = {
+        let store = app.store.read().await;
+        (
+            store.effects.favorites.clone(),
+            crate::scenes::active_scene(&store.scenes).clone(),
+        )
+    };
     let patterns = app.patterns.all();
     let effects: Vec<EffectSummary> = schemas(&app.user_effects, &app.stacks, &app.patterns)
         .into_iter()
@@ -124,10 +129,12 @@ pub async fn list_effects(State(app): State<Arc<App>>) -> Json<EffectsResponse> 
         .collect();
     // The first effect the active scene plays, in the scene's order: what the library marks as
     // running. Every group plays its own, so this is a summary and not one engine effect.
-    let scene = crate::scenes::active_scene(&store.scenes);
-    let active = crate::scenes::running_effect(scene).map(|(id, _)| id);
+    let active = crate::scenes::running_effect(&scene).map(|(id, _)| id);
     let failed = failed_effects(&app.user_effects, &app.scrubber.lock().unwrap_or_else(|e| e.into_inner()));
-    Json(EffectsResponse { effects, active, failed })
+    let built = app.scene.failures();
+    let running = app.engine_group_states().await;
+    let failed_effects = crate::scenes::failed_effects(&scene, &built, running.as_deref());
+    Json(EffectsResponse { effects, active, failed, failed_effects: Some(failed_effects) })
 }
 
 /// `GET /api/v1/effects/{id}`.

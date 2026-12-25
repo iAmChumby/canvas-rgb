@@ -988,6 +988,15 @@
   line-height: 1.25;
 }
 
+/* A script failure reported while the group keeps drawing: the picture stays live above it. */
+.stageReport {
+  margin: 0;
+  color: var(--down);
+  font-size: var(--t14);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
 /* The group's own controls, beside the picture. */
 .stageSide {
   display: flex;
