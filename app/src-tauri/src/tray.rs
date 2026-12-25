@@ -17,13 +17,14 @@ use canvas_proto::api::{
     SafeStartMode, SafeStartPut, Status,
 };
 use canvas_proto::fans::{FansStatus, PIPE_LOST_WARN_MS};
+use canvas_proto::pipe::{PIPE_NAME, PROTOCOL_VERSION, PipeRequest, PipeResponse, decode_body, decode_len, encode};
 
 use crate::{api, close, commands, editor, log, onboard, update};
 
 pub const TRAY_ID: &str = "main";
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
-const TOOLTIP_OFFLINE: &str = "Lighting stopped: canvas-rgb's background service isn't running";
+const TOOLTIP_OFFLINE: &str = "Lighting stopped: canvas-rgb's light engine isn't running";
 const TOOLTIP_FAN_SERVICE_DOWN: &str = "Fan control is unavailable: fans are on BIOS";
 const TOOLTIP_SIGNALRGB: &str = "SignalRGB is running";
 
@@ -183,12 +184,22 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Starts the background poll. Call once, after `build`.
-pub fn start<R: Runtime>(app: AppHandle<R>) {
+/// Starts the background poll. Call once, after `build`. With `may_ask_service`, a first
+/// poll the daemon does not answer asks the background service to start it (#949): the
+/// person opened the app, so they want it running — a Quit stays ended until this ask.
+/// The installer's `--after-update` relaunch passes `false`: an update must not undo a
+/// Quit the person chose before updating.
+pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
     std::thread::spawn(move || {
         let mut daemon_answered = false;
+        let mut asked = false;
         loop {
-            daemon_answered |= refresh(&app);
+            let answered = refresh(&app);
+            if !answered && may_ask_service && !asked {
+                asked = true;
+                ask_service_to_start_daemon();
+            }
+            daemon_answered |= answered;
             // The automatic update check starts after the first successful poll, then runs when due.
             if daemon_answered {
                 update::controller(&app).tick(&app);
@@ -196,6 +207,60 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             std::thread::sleep(POLL_INTERVAL);
         }
     });
+}
+
+/// Asks the background service, over its pipe, to start the daemon again (#949). The tray
+/// has no async runtime of its own, so the blocking pipe exchange runs on a worker thread
+/// and this waits for it with a bound: a service that never answers must not freeze the
+/// poll. What happened is written to the tray log; the next polls show the daemon coming
+/// up, or stay offline with the light engine named in the tooltip.
+fn ask_service_to_start_daemon() {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<PipeResponse, String>>();
+    std::thread::spawn(move || {
+        let _ = tx.send(ask_over_pipe());
+    });
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(PipeResponse::Ok)) => {
+            log::append("start after quit: the background service is starting the light engine");
+        }
+        Ok(Ok(other)) => {
+            log::append(&format!("start after quit: the background service did not start the light engine: {other:?}"));
+        }
+        Ok(Err(e)) => {
+            log::append(&format!("start after quit: could not ask the background service: {e}"));
+        }
+        Err(_) => {
+            log::append("start after quit: the background service did not answer in time");
+        }
+    }
+}
+
+/// One synchronous pipe conversation: `Hello` first, then the ask, as the service
+/// requires. The service pipe is byte-mode, so plain file IO speaks it.
+fn ask_over_pipe() -> Result<PipeResponse, String> {
+    use std::io::{Read, Write};
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(PIPE_NAME)
+        .map_err(|e| format!("the pipe is not there: {e}"))?;
+    let hello = PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: std::process::id() };
+    let _ = exchange(&mut pipe, &hello)?;
+    exchange(&mut pipe, &PipeRequest::StartDaemon)
+}
+
+/// Writes one framed request and reads its framed answer.
+fn exchange(pipe: &mut std::fs::File, request: &PipeRequest) -> Result<PipeResponse, String> {
+    use std::io::{Read, Write};
+    let frame = encode(request).map_err(|e| e.to_string())?;
+    pipe.write_all(&frame).map_err(|e| e.to_string())?;
+    pipe.flush().map_err(|e| e.to_string())?;
+    let mut prefix = [0u8; 4];
+    pipe.read_exact(&mut prefix).map_err(|e| e.to_string())?;
+    let len = decode_len(prefix).map_err(|e| e.to_string())? as usize;
+    let mut body = vec![0u8; len];
+    pipe.read_exact(&mut body).map_err(|e| e.to_string())?;
+    decode_body(&body).map_err(|e| e.to_string())
 }
 
 /// `--after-update`: no window opens in this run, not even the poll's onboarding open.
@@ -508,7 +573,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
     // The row keeps its verb only while it can act. With the background service gone it says
     // why it is disabled, in the row itself.
     let (power_id, power_text) = if !snap.daemon {
-        ("power:paused", "Lighting not available — background service isn't running")
+        ("power:paused", "Lighting not available — light engine isn't running")
     } else if snap.running {
         ("power:paused", "Pause lights")
     } else {
@@ -564,7 +629,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
 fn effects_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<Submenu<R>> {
     // A disabled submenu cannot be opened, so its reason has to be in its own title, never in a
     // child the person cannot reach.
-    let title = if snap.daemon { "Effects" } else { "Effects (background service isn't running)" };
+    let title = if snap.daemon { "Effects" } else { "Effects (light engine isn't running)" };
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
     if snap.daemon {
         match &snap.favorites {
@@ -600,7 +665,7 @@ fn fans_submenu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Resul
     // Same rule as the Effects submenu: the reason belongs in the title of a submenu that cannot
     // be opened. "Fan control" is the name the editor uses for the fan service.
     let title = if !snap.daemon {
-        "Fan profile (background service isn't running)"
+        "Fan profile (light engine isn't running)"
     } else if snap.fans.is_none() {
         "Fan profile (fan control is unavailable)"
     } else {
@@ -961,6 +1026,20 @@ mod tests {
         assert!(save < exit, "the place is saved before the exit");
     }
 
+    /// #949: the poll asks once, only when the daemon did not answer and the run may ask
+    /// (never after an update), so a Quit stays ended through wakes and restarts.
+    #[test]
+    fn the_poll_asks_once_when_the_daemon_is_down_and_the_run_may_ask() {
+        let source = include_str!("tray.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let start_at = production.find("pub fn start<").expect("start");
+        let start_fn = &production[start_at..production.find("pub fn stay_quiet").expect("stay_quiet")];
+        let refresh = start_fn.find("let answered = refresh(&app);").expect("the poll refreshes first");
+        let ask = start_fn.find("ask_service_to_start_daemon();").expect("the poll asks");
+        assert!(refresh < ask, "the ask comes after a poll the daemon did not answer");
+        assert!(start_fn.contains("!answered && may_ask_service && !asked"), "the ask is gated: unanswered, allowed, once");
+    }
+
     #[test]
     fn every_tray_icon_is_a_different_picture_that_loads() {
         let kinds = [TrayIcon::Normal, TrayIcon::Paused, TrayIcon::Offline, TrayIcon::Warning];
@@ -973,21 +1052,21 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_background_service_says_so_in_each_row_it_disables() {
+    fn a_stopped_light_engine_says_so_in_each_row_it_disables() {
         let offline = Snapshot { daemon: false, ..Snapshot::offline() };
         assert_eq!(tooltip(&offline), TOOLTIP_OFFLINE);
         assert_eq!(
             menu_item_text(&offline, "power:paused").as_deref(),
-            Some("Lighting not available — background service isn't running")
+            Some("Lighting not available — light engine isn't running")
         );
 
         let app = tauri::test::mock_app();
         let effects = effects_submenu(app.handle(), &offline).unwrap();
-        assert_eq!(effects.text().unwrap(), "Effects (background service isn't running)");
+        assert_eq!(effects.text().unwrap(), "Effects (light engine isn't running)");
         assert!(effects.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
 
         let fans = fans_submenu(app.handle(), &offline).unwrap();
-        assert_eq!(fans.text().unwrap(), "Fan profile (background service isn't running)");
+        assert_eq!(fans.text().unwrap(), "Fan profile (light engine isn't running)");
         assert!(fans.items().unwrap().is_empty(), "no reason hidden in an unreachable child");
     }
 

@@ -155,6 +155,12 @@ impl Core {
                 self.daemon.on_quitting();
                 PipeResponse::Ok
             }
+            // #949: the tray asks after the person quit and opened the app again. The pipe
+            // server has already checked the console session; this ends the quit only.
+            PipeRequest::StartDaemon => match self.daemon.start_daemon_again(now) {
+                Ok(()) => PipeResponse::Ok,
+                Err(why) => error(error_codes::SERVICE_UNAVAILABLE, why),
+            },
             // #577: the pipe server has already checked that this came from the launched
             // daemon. The mode is persisted, the fan hold is set or cleared, and the daemon is
             // killed on purpose and relaunched in the new mode. It never sends DaemonQuitting.

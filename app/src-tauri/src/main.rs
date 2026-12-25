@@ -77,7 +77,9 @@ fn main() {
                 // `--onboard` (the installer launch) opens the window now, not on a poll.
                 tray::open_onboarding(&handle);
             }
-            tray::start(handle);
+            // An ordinary open may ask the service to start the daemon after a quit (#949);
+            // the installer's relaunch may not undo one.
+            tray::start(handle, !update::has_after_update_arg(&args));
             Ok(())
         })
         .build(tauri::generate_context!())
