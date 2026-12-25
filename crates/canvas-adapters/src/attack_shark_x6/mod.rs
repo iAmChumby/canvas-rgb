@@ -1308,7 +1308,7 @@ impl AttackSharkX6 {
 
     /// The active stage the mouse's own DPI button last reported, seen in a status event
     /// (#937): display only. It is never written into a frame; a write still re-reads the
-    /// DPI report first. `None` until a DPI event arrives.
+    /// DPI report first. `None` until a DPI event arrives, and again once the DPI report is read.
     pub fn dpi_stage_from_event(&self) -> Option<u8> {
         self.cache.dpi_stage_from_event
     }
@@ -1459,6 +1459,9 @@ impl AttackSharkX6 {
         match kind {
             Kind::Dpi => {
                 self.cache.dpi_stale = false;
+                // The report is newer than the last press, which may have been followed by one
+                // nobody heard.
+                self.cache.dpi_stage_from_event = None;
                 self.cache.dpi = Some(codec::write_frame_from_reply(kind, frame));
             }
             Kind::Light => self.cache.light = Some(codec::write_frame_from_reply(kind, frame)),
@@ -2824,6 +2827,21 @@ mod tests {
         let sent = s.lock().unwrap().sent[before..].to_vec();
         assert_eq!(sent[0], codec::read_request(Kind::Dpi), "the DPI report is asked for first");
         assert_eq!(sent.len(), 3, "the DPI read request, the apply header and the DPI frame");
+    }
+
+    #[tokio::test]
+    async fn a_read_is_not_undone_by_an_older_button_press() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().events.push_back(vec![0x03, 0x10, 0x10, 0x04, 0x00]);
+        a.connect().await.unwrap();
+        a.battery(10).await;
+        assert_eq!(a.dpi_stage_from_event(), Some(4));
+        // Pressed again while nobody listened: only the DPI report has the new stage.
+        s.lock().unwrap().replies.insert(0x04, dpi_reply_with_active_stage(2));
+        let read = a.read_settings(&a.device_id()).await.unwrap();
+        assert_eq!(read.get("dpi-active-stage"), Some(&PropValue::Choice("2".into())));
+        a.battery(10).await;
+        assert_eq!(a.dpi_stage_from_event(), None, "the next list would show the old press again");
     }
 
     /// A reply for report 04 with the active stage the device holds now, checksum fixed.
