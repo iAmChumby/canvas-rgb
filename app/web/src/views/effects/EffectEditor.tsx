@@ -37,7 +37,7 @@ import { notify } from "@/components/Notify";
 import { removeLocal, storeLocal } from "@/lib/storage";
 import { matchingPreset } from "@/lib/presetMatch";
 import { sourceLineOf } from "@/lib/effectSource";
-import { refreshAll, useSnap } from "@/lib/store";
+import { refreshAll, useServiceReturn, useSnap } from "@/lib/store";
 import styles from "./EffectEditor.module.css";
 import { thumbFromBase64, type Thumb } from "@/lib/thumbs";
 import type { DraftStatus } from "@/proto/DraftStatus";
@@ -312,9 +312,11 @@ export function EffectEditor({
     if (!dirty) {
       setNavigationGuard(null);
       // A guard entry that was never used is taken back, so one Back still leaves the page.
+      // A leave that came from the browser's Back already holds that step: goAfterLeave goes
+      // back past the guard entry, so taking it back here too lands one page too far (#928).
       if (sentinelPushed.current) {
         sentinelPushed.current = false;
-        window.history.back();
+        if (!backAsked.current) window.history.back();
       }
       return;
     }
@@ -526,6 +528,7 @@ export function EffectEditor({
       });
       if (!mounted.current || !draftOn.current) return;
       applyStatus(status);
+      restoreStarted.current = false;
       setDraftState("running");
       setDraftError(null);
       scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
@@ -541,6 +544,13 @@ export function EffectEditor({
   useEffect(() => {
     beatRef.current = beat;
   }, [beat]);
+
+  // The service answering again resends what it missed while it was away (#928): a preview that
+  // stopped with its error, and a draft beat whose lease ran out in the outage.
+  useServiceReturn(() => {
+    if ((previewState === "error" && previewError) || previewState === "busy") void runPreview();
+    if (draftOn.current) void beat();
+  });
 
   const startDraft = async () => {
     setDraftState("starting");
@@ -1165,7 +1175,7 @@ export function EffectEditor({
                       if (next !== source) setSource(next);
                     }}
                     onEnter={() => void save()}
-                    onEscape={() => setLeaving(true)}
+                    onEscape={askLeave}
                   />
                 </label>
                 <span
@@ -1304,7 +1314,7 @@ export function EffectEditor({
                 <div className="preset-chips" role="group" aria-label="Presets">
                   {target.presets.map((preset) => (
                     <Chip
-                      key={preset.name}
+                      key={`builtin:${preset.name}`}
                       pressed={presetPressed(preset)}
                       label={`Try ${preset.name} on the draft`}
                       onClick={() => tryPreset(preset)}
@@ -1318,8 +1328,8 @@ export function EffectEditor({
                     );
                     return (
                       <Chip
-                        key={preset.name}
-                        pressed={presetPressed(preset)}
+                        key={`user:${preset.name}`}
+                        pressed={!shadowed && presetPressed(preset)}
                         label={`Try ${preset.name} on the draft${shadowed ? " (shadowed)" : ""}`}
                         title={shadowed ? "A built-in preset now has this name; the built-in wins" : undefined}
                         onClick={() => tryPreset(preset)}

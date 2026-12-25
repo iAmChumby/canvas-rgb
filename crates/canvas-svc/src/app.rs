@@ -358,8 +358,9 @@ pub fn confirm_channel_map(boot: &Boot, name: &str) -> Result<(), String> {
     if !boot.secured() {
         return Err(format!("refusing to write chip.toml: {}", boot.secure_error().unwrap_or("unsecured")));
     }
-    let chip = hardware::open_chip()?;
-    check_confirmation(chip.map_name(), name)?;
+    let (chip, nct_error) = hardware::open_chip_with_nct_error();
+    let chip = chip?;
+    check_confirmation_with_nct_error(chip.map_name(), name, nct_error.as_deref())?;
     let path = paths::chip_path(boot.home());
     let existing = load_chip_before_confirm(&path)?;
     let state = confirmed_state(existing, name);
@@ -397,8 +398,23 @@ pub fn confirmed_state(existing: Option<ChipState>, name: &str) -> ChipState {
 
 /// The confirmation must name exactly the map that is detected.
 pub fn check_confirmation(detected: &str, requested: &str) -> Result<(), String> {
+    check_confirmation_with_nct_error(detected, requested, None)
+}
+
+/// Like [`check_confirmation`], surfacing the motherboard chip error instead of hiding it behind
+/// `nvml-only` when only the GPU half opened (#923).
+pub fn check_confirmation_with_nct_error(
+    detected: &str,
+    requested: &str,
+    nct_error: Option<&str>,
+) -> Result<(), String> {
     if detected == requested {
         Ok(())
+    } else if detected == crate::gpu_fans::NVML_ONLY_MAP {
+        if let Some(err) = nct_error {
+            return Err(format!("motherboard fan chip unavailable ({err}); nothing saved"));
+        }
+        Err(format!("detected channel map is {detected}, not {requested}; nothing saved"))
     } else {
         Err(format!("detected channel map is {detected}, not {requested}; nothing saved"))
     }

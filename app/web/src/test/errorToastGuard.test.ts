@@ -20,6 +20,7 @@ const CARRIES_ERROR =
 
 /** File, a piece of the call that names it, how many calls it names, and why it stays a toast. */
 const ALLOWED: [string, string, number, string][] = [
+  ["components/ColorField.tsx", "is not a full color code", 1, "a click outside: the picker that held the field is closing"],
   ["views/DevicesView.tsx", "Undo skipped", 4, "undo: the step is gone from the page"],
   ["views/DevicesView.tsx", 'toastText(e), "warn"', 1, "undo: the step is gone from the page"],
   ["views/EffectsView.tsx", 'message, "warn"', 1, "another window removed the preset: its chip is gone"],

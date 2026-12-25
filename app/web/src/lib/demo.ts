@@ -58,7 +58,7 @@ import {
   type DemoEffect,
   type Props,
 } from "@/lib/fixtures";
-import { demoHtmlEffects, demoSource, parseUserEffect } from "@/lib/demoEffects";
+import { demoHtmlEffects, demoSource, isStockEffectId, loadStockEffects, parseUserEffect } from "@/lib/demoEffects";
 import { htmlLimitSentence, SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import { scriptBody } from "@/lib/effectSource";
 import { PERIPHERALS, type DemoPeripheral } from "@/lib/peripheralFixtures";
@@ -92,6 +92,7 @@ import type { HotLimits } from "@/proto/HotLimits";
 import type { TempReading } from "@/proto/TempReading";
 import type { Settings } from "@/proto/Settings";
 import type { ExportBundle } from "@/proto/ExportBundle";
+import type { ConfigImported } from "@/proto/ConfigImported";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { PropValue } from "@/proto/PropValue";
 import type { Preset } from "@/proto/Preset";
@@ -374,8 +375,8 @@ function initialState(): DemoState {
   for (const e of EFFECTS) effects[e.schema.id] = e;
   for (const e of ONBOARD_EFFECTS) effects[e.schema.id] = e;
   if (s.has("html")) for (const e of demoHtmlEffects()) effects[e.schema.id] = e;
-  // `?state=stock`: the two stock HTML effects a fresh install ships (the copy flow's second
-  // source). The fixture sample stays out unless `html` is asked for too.
+  // `?state=stock`: the three stock HTML effects a fresh install ships (the copy flow's
+  // sources). The fixture sample stays out unless `html` is asked for too.
   if (s.has("stock")) {
     for (const e of demoHtmlEffects()) {
       if (e.schema.id !== "html:fixture-sample") effects[e.schema.id] = e;
@@ -1956,6 +1957,12 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   const pathname = decodeURIComponent(url.pathname);
   if (!pathname.startsWith(BASE)) fail(404, "not_found", `no route ${method} ${pathname}`);
   const seg = pathname.slice(BASE.length).split("/").filter(Boolean);
+  // The shipped stock effects ride in their own chunk (#929): load them only when this page's
+  // scenario seeds them or the request names one, and before the state is first built, so
+  // `initialState` seeds the real three. A normal page load never fetches them.
+  if (scenario().has("html") || scenario().has("stock") || seg.some((part) => isStockEffectId(part))) {
+    await loadStockEffects();
+  }
   const s = st();
   const bad = (): never => fail(404, "not_found", `no route ${method} ${pathname}`);
 
@@ -2927,7 +2934,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         fail(422, "validation", `unsupported config version ${bundle.schema_version}; this build reads version ${SCHEMA_VERSION}`);
       }
       s.settings = { ...bundle.settings, rev: (s.settings.rev ?? 0) + 1 };
-      return { ok: true };
+      // The real daemon answers ConfigImported (#929): the editor reads `fans.restored`, and
+      // the demo's fans are simply there, restored like its settings.
+      const answer: ConfigImported = { ok: true, fans: { restored: true } };
+      return answer;
     }
     return bad();
   }

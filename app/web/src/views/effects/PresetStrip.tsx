@@ -44,7 +44,7 @@ export function PresetStrip({
         <div className="preset-chips" role="group" aria-label="Presets">
         {builtIn.map((preset) => (
           <Chip
-            key={preset.name}
+            key={`builtin:${preset.name}`}
             pressed={appliedPreset === preset.name}
             label={`Apply preset ${preset.name}`}
             onClick={() => onApply(preset)}
@@ -54,8 +54,12 @@ export function PresetStrip({
         ))}
         {user.map((preset) => (
           <Chip
-            key={preset.name}
-            pressed={appliedPreset === preset.name}
+            key={`user:${preset.name}`}
+            // A user preset shadowed by a built-in of the same name never lights (#936 A-120).
+            pressed={
+              appliedPreset === preset.name &&
+              !builtIn.some((b) => b.name.toLowerCase() === preset.name.toLowerCase())
+            }
             label={`Apply preset ${preset.name}`}
             onClick={() => onApply(preset)}
           >

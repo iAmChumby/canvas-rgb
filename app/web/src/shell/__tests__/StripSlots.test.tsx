@@ -2,6 +2,12 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageActions, PageTitle, StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+import { routePageName } from "@/shell/pagePaths";
+import PageError from "@/app/error";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/devices/",
+}));
 
 // The strip's two slots (R2): a page draws its title and its own actions into the status strip.
 // The page's title and actions leave with the page, never stand twice, and the buttons in the
@@ -87,5 +93,50 @@ describe("the strip's slots", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Alpha" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Act on alpha" })).toHaveLength(1);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  // #936 A-263 (review fix): the strip slot holds nothing of its own. A page that threw is
+  // unmounted, so the error page itself writes the route's name as the one title; an ordinary
+  // page keeps exactly one title at every step, with no second heading standing in for it.
+  it("a crashed page leaves one h1 with the route's name in the strip (#936 A-263)", async () => {
+    render(
+      <StripSlotsProvider>
+        <header data-testid="strip">
+          <StripSlot kind="title" />
+          <StripSlot kind="actions" />
+        </header>
+        <PageError error={new Error("boom")} />
+      </StripSlotsProvider>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Devices" })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByTestId("strip").contains(screen.getByRole("heading", { level: 1, name: "Devices" }))).toBe(true);
+  });
+
+  it("an ordinary page change has one title at every step, and the empty slot holds none (#936 A-263)", async () => {
+    render(
+      <StripSlotsProvider>
+        <header data-testid="strip">
+          <StripSlot kind="title" />
+        </header>
+        <div data-testid="no-title-yet" />
+      </StripSlotsProvider>,
+    );
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  });
+
+  it("names every route for the error page and the window title, with or without the trailing slash (#936 A-263)", () => {
+    expect(routePageName("/")).toBe("Scenes");
+    expect(routePageName("/effects/")).toBe("Effects");
+    expect(routePageName("/devices")).toBe("Devices");
+    expect(routePageName("/displays/")).toBe("Displays");
+    expect(routePageName("/peripherals/")).toBe("Peripherals");
+    expect(routePageName("/fans/")).toBe("Fans");
+    expect(routePageName("/settings/")).toBe("Settings");
+    expect(routePageName("/help/")).toBe("Help and About");
+    expect(routePageName("/updates/")).toBe("Updates");
+    expect(routePageName("/credits/")).toBe("Credits");
+    expect(routePageName("/patterns/")).toBe("Patterns");
+    expect(routePageName("/nowhere/")).toBeNull();
   });
 });

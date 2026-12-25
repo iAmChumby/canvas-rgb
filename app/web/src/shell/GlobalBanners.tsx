@@ -4,7 +4,7 @@ import { ErrorLine } from "@/components/ErrorState";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowCircleUp, Copy, FolderOpen, WarningCircle, FilmSlate, Lightning, Warning, WarningOctagon } from "@phosphor-icons/react";
+import { ArrowCircleUp, CloudSlash, Copy, FolderOpen, Pulse, WarningCircle, FilmSlate, Lightning, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { Banner } from "@/components/Banner";
 import { ReportIssue } from "@/components/ReportIssue";
 import { Button, ButtonLink } from "@/components/Button";
@@ -15,7 +15,7 @@ import { installFailedSentence, isInstalling, isSkipped } from "@/lib/updateWord
 import { messageOf } from "@/lib/errors";
 import { fmtSeconds } from "@/lib/format";
 import { requestNavigation } from "@/lib/navigationGuard";
-import { patchSnap, refreshStatus, useSnap } from "@/lib/store";
+import { patchSnap, refreshStatus, statusRetry, useSnap } from "@/lib/store";
 import { UpdatedToast } from "@/shell/UpdatedToast";
 import { requestChainSetup } from "@/views/chain/request";
 import type { SafeStart } from "@/proto/SafeStart";
@@ -138,6 +138,62 @@ export function StandingNotices() {
         </Banner>
       )}
     </div>
+  );
+}
+
+/**
+ * The standing notice while a page with unsaved work stays up through an outage (#928): the
+ * service (or its render engine) is not answering, the work is still here, and saving waits for
+ * the service to answer. One compact banner where the standing notices show, with the down
+ * page's own Try again and its tried/next timing line.
+ */
+export function ServiceDownNotice({ engine }: { engine: boolean }) {
+  const statusError = useSnap((s) => s.statusError);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, []);
+  const retry = async () => {
+    setBusy(true);
+    try {
+      await refreshStatus();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const { lastTryAt, nextTryInMs } = statusRetry();
+  const ago = lastTryAt ? Math.max(0, Math.round((now - lastTryAt) / 1000)) : 0;
+  const next = lastTryAt && nextTryInMs ? Math.max(0, Math.ceil((lastTryAt + nextTryInMs - now) / 1000)) : 0;
+  return (
+    <Banner
+      tone="down"
+      icon={engine ? <Pulse size={20} weight="fill" /> : <CloudSlash size={20} weight="fill" />}
+      title={engine ? "canvas-rgb is up, but rendering is stopped" : "canvas-rgb is not answering"}
+      actions={
+        <>
+          <Button variant="primary" size="sm" busy={busy} onClick={() => void retry()}>
+            Try again
+          </Button>
+          <span className="state-page-detail">
+            {lastTryAt
+              ? next === 0
+                ? `tried ${ago} s ago · Retrying now`
+                : `tried ${ago} s ago · next in ${next} s`
+              : "not tried yet"}
+          </span>
+        </>
+      }
+    >
+      Your unsaved work is still here. You can save it when the{" "}
+      {engine ? "render engine" : "service"} is back.
+      {engine && statusError ? (
+        <>
+          {" "}{"The render engine's own words: "}{statusError}
+        </>
+      ) : null}
+    </Banner>
   );
 }
 

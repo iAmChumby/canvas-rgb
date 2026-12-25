@@ -44,6 +44,11 @@ pub trait GpuFanApi: Send {
     fn slowdown_threshold_c(&mut self) -> io::Result<Option<f32>> {
         Ok(None)
     }
+    /// The card's `(min, max)` manual fan speed in percent from `nvmlDeviceGetMinMaxFanSpeed`
+    /// (#923). `None` when the driver does not report it.
+    fn min_max_fan_speed(&mut self) -> io::Result<Option<(u32, u32)>> {
+        Ok(None)
+    }
 }
 
 type NvmlInit = unsafe extern "C" fn() -> c_int;
@@ -59,6 +64,8 @@ type NvmlFanSet = unsafe extern "C" fn(*mut c_void, u32, u32) -> c_int;
 type NvmlFanDefault = unsafe extern "C" fn(*mut c_void, u32) -> c_int;
 /// `(device, threshold, *out)` calls: `nvmlDeviceGetTemperatureThreshold`.
 type NvmlThreshold = unsafe extern "C" fn(*mut c_void, c_int, *mut u32) -> c_int;
+/// `(device, *min, *max)` calls: `nvmlDeviceGetMinMaxFanSpeed`.
+type NvmlMinMaxFanSpeed = unsafe extern "C" fn(*mut c_void, *mut u32, *mut u32) -> c_int;
 
 /// The NVML fan entry points of GPU 0. `nvml.dll` is loaded at runtime.
 pub struct NvmlFans {
@@ -73,6 +80,8 @@ pub struct NvmlFans {
     /// Optional: an older driver without the symbol still drives fans; only the hot
     /// limit falls back. `None` means the threshold reads as unknown.
     get_threshold: Option<NvmlThreshold>,
+    /// Optional: an older driver without the symbol falls back to `NVML_MIN_FAN_PERCENT` (#923).
+    get_min_max: Option<NvmlMinMaxFanSpeed>,
     shutdown: NvmlShutdown,
 }
 
@@ -97,7 +106,7 @@ impl NvmlFans {
         let library: libloading::Library = crate::nvml_load::load_nvml().map_err(|e| unavailable("load", e))?;
         // SAFETY: each symbol is looked up under its documented name and the signature from
         // nvml.h; the copied function pointers are used only while `library` is alive.
-        let (init, handle, num_fans, get_speed, get_target, get_policy, set_speed, set_default, get_threshold, shutdown) = unsafe {
+        let (init, handle, num_fans, get_speed, get_target, get_policy, set_speed, set_default, get_threshold, get_min_max, shutdown) = unsafe {
             let init: libloading::Symbol<NvmlInit> =
                 library.get(b"nvmlInit_v2\0").map_err(|e| unavailable("symbol nvmlInit_v2", e))?;
             let handle: libloading::Symbol<NvmlHandleByIndex> = library
@@ -127,7 +136,9 @@ impl NvmlFans {
             // only the hot limit falls back (issue #130).
             let get_threshold: Option<NvmlThreshold> =
                 library.get(b"nvmlDeviceGetTemperatureThreshold\0").ok().map(|s| *s);
-            (*init, *handle, *num_fans, *get_speed, *get_target, *get_policy, *set_speed, *set_default, get_threshold, *shutdown)
+            let get_min_max: Option<NvmlMinMaxFanSpeed> =
+                library.get(b"nvmlDeviceGetMinMaxFanSpeed\0").ok().map(|s| *s);
+            (*init, *handle, *num_fans, *get_speed, *get_target, *get_policy, *set_speed, *set_default, get_threshold, get_min_max, *shutdown)
         };
         // SAFETY: `init` is the NVML entry point above; no arguments.
         if unsafe { init() } != NVML_SUCCESS {
@@ -149,7 +160,7 @@ impl NvmlFans {
             unsafe { shutdown() };
             return Err(unavailable("fans", format!("GPU 0 reports no controllable fans (status {status}, count {fans})")));
         }
-        Ok(Self { _library: library, device, num_fans, get_speed, get_target, get_policy, set_speed, set_default, get_threshold, shutdown })
+        Ok(Self { _library: library, device, num_fans, get_speed, get_target, get_policy, set_speed, set_default, get_threshold, get_min_max, shutdown })
     }
 
     fn read(&self, name: &str, call: NvmlFanOut, fan: u32) -> io::Result<u32> {
@@ -229,6 +240,18 @@ impl GpuFanApi for NvmlFans {
         }
         Ok(sane_slowdown_threshold_c(value as f32))
     }
+
+    fn min_max_fan_speed(&mut self) -> io::Result<Option<(u32, u32)>> {
+        let Some(call) = self.get_min_max else { return Ok(None) };
+        let mut min_speed = 0u32;
+        let mut max_speed = 0u32;
+        // SAFETY: `device` came from nvmlDeviceGetHandleByIndex_v2 and both out pointers are valid.
+        let status = unsafe { call(self.device, &mut min_speed, &mut max_speed) };
+        if status != NVML_SUCCESS {
+            return Err(call_failed("nvmlDeviceGetMinMaxFanSpeed", status));
+        }
+        Ok(Some((min_speed, max_speed)))
+    }
 }
 
 impl Drop for NvmlFans {
@@ -270,6 +293,7 @@ pub struct CompositeChip {
     gpu: Option<Box<dyn GpuFanApi>>,
     nct_len: usize,
     gpu_len: usize,
+    gpu_min_percent: u8,
     channels: &'static [Channel],
 }
 
@@ -286,11 +310,25 @@ impl CompositeChip {
             }
             None => 0,
         };
+        let gpu_min_percent = match gpu.as_mut().map(|g| g.min_max_fan_speed()) {
+            Some(Ok(Some((min, max)))) if min <= 100 && max <= 100 && min <= max => {
+                (min as u8).max(NVML_MIN_FAN_PERCENT)
+            }
+            Some(Ok(Some((min, max)))) => {
+                tracing::warn!(min, max, fallback = NVML_MIN_FAN_PERCENT, "GPU min/max fan speed is invalid; using default minimum");
+                NVML_MIN_FAN_PERCENT
+            }
+            Some(Err(e)) => {
+                tracing::warn!(error = %e, fallback = NVML_MIN_FAN_PERCENT, "cannot read GPU minimum fan speed; using default minimum");
+                NVML_MIN_FAN_PERCENT
+            }
+            _ => NVML_MIN_FAN_PERCENT,
+        };
         let mut table: Vec<Channel> = nct.as_ref().map_or_else(Vec::new, |c| c.channels().to_vec());
         let nct_len = table.len();
         table.extend_from_slice(&GPU_CHANNELS[..gpu_len]);
         let channels: &'static [Channel] = Box::leak(table.into_boxed_slice());
-        Self { nct, gpu, nct_len, gpu_len, channels }
+        Self { nct, gpu, nct_len, gpu_len, gpu_min_percent, channels }
     }
 
     fn route(&self, channel: usize) -> io::Result<Route> {
@@ -388,13 +426,22 @@ impl FanChip for CompositeChip {
         }
     }
 
-    /// A GPU fan never goes below NVML's 30% minimum, whatever the caller asks for.
+    /// A GPU fan never goes below the card's reported minimum (or `NVML_MIN_FAN_PERCENT` when
+    /// unreadable), whatever the caller asks for (#923).
     fn write_duty_percent(&mut self, channel: usize, percent: u8) -> io::Result<()> {
         match self.route(channel)? {
             Route::Nct => self.nct()?.write_duty_percent(channel, percent),
             Route::Gpu(fan) => {
-                self.gpu()?.set_speed(fan, u32::from(percent.clamp(NVML_MIN_FAN_PERCENT, 100)))
+                let min = self.gpu_min_percent;
+                self.gpu()?.set_speed(fan, u32::from(percent.clamp(min, 100)))
             }
+        }
+    }
+
+    fn min_duty_percent(&self, channel: usize) -> u8 {
+        match self.route(channel) {
+            Ok(Route::Gpu(_)) => self.gpu_min_percent,
+            _ => 0,
         }
     }
 

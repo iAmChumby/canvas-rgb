@@ -64,7 +64,7 @@ describe("a press reads in greyscale (#749)", () => {
     for (const selector of [
       ".btn:active:not(:disabled):not(.btn-primary)",
       ".ibtn:active:not(:disabled)",
-      "button.chip:active:not(:disabled)",
+      'button.chip:active:not(:disabled):not([aria-disabled="true"])',
     ]) {
       const rule = ruleFor(selector);
       expect(rule, `no press rule for ${selector}`).toBeDefined();

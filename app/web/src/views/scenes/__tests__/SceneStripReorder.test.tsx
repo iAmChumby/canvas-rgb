@@ -230,7 +230,7 @@ describe("the scene strip's order", () => {
     expect(onSet).toHaveBeenCalledWith("b");
     // The press is echoed at once: the key says it is working.
     expect(keys[1]!.getAttribute("aria-busy")).toBe("true");
-    expect(keys[1]!.disabled).toBe(true);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBe("true");
     // A second press while the first is on its way is held, not re-sent.
     fireEvent.click(keys[1]!);
     expect(onSet).toHaveBeenCalledTimes(1);
@@ -239,14 +239,14 @@ describe("the scene strip's order", () => {
       <SceneStrip scenes={SCENES} active="b" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
     );
     expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
-    expect(keys[1]!.disabled).toBe(false);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBeNull();
     // The press is over. Another scene becoming active later (a new scene, another window)
     // must not bring it back.
     view.rerender(
       <SceneStrip scenes={SCENES} active="c" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
     );
     expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
-    expect(keys[1]!.disabled).toBe(false);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("a refused switch lets the key go when the page shows the reason (#739)", () => {
@@ -255,7 +255,7 @@ describe("the scene strip's order", () => {
     );
     const key = view.container.querySelectorAll<HTMLButtonElement>("button[data-scene]")[1]!;
     fireEvent.click(key);
-    expect(key.disabled).toBe(true);
+    expect(key.getAttribute("aria-disabled")).toBe("true");
     view.rerender(
       <SceneStrip
         scenes={SCENES}
@@ -265,7 +265,7 @@ describe("the scene strip's order", () => {
         failure={new Error("the scene could not be changed")}
       />,
     );
-    expect(key.disabled).toBe(false);
+    expect(key.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("every key keeps the shared tab-key class", () => {
