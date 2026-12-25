@@ -661,6 +661,8 @@ function Start-Process { Write-Host 'STUB Start-Process'; [pscustomobject]@{ Exi
         Assert-Equal (Trim-InstallDir 'D:\canvas-rgb\\') 'D:\canvas-rgb' 'two trailing backslashes'
         Assert-Equal (Trim-InstallDir 'D:\my apps\canvas-rgb\') 'D:\my apps\canvas-rgb' 'a folder with a space'
         Assert-Equal (Trim-InstallDir 'D:\canvas-rgb') 'D:\canvas-rgb' 'no trailing backslash is unchanged'
+        Assert-Equal (Trim-InstallDir 'D:\canvas-rgb"') 'D:\canvas-rgb' 'the quote a typed trailing backslash leaves'
+        Assert-Throws { Trim-InstallDir 'D:\canvas-rgb" -SignalRgb Y' } 'STOP:.*quote'
         $cmd = Get-UninstallCommand -InstallDir 'D:\canvas-rgb\' -UninstallerDir 'D:\canvas-rgb\uninstall'
         Assert-True $cmd.EndsWith('-InstallDir "D:\canvas-rgb"') $cmd
         $setupText = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\setup.ps1'))

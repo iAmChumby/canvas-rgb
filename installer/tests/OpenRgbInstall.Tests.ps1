@@ -1405,20 +1405,22 @@ function Set-Service { param($Name, $StartupType) Write-Host "CALL Set-Service $
     # A-023: the zip path crosses from fetch-openrgb.ps1 to the Inno installer as UTF-8 without a
     # BOM. Folder names here are built from code points so this file stays pure ASCII.
     Test-Case 'the zip path file survives accented and Japanese folder names (A-023)' {
-        $fetch = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\fetch-openrgb.ps1'))
-        Assert-True ($fetch -match 'UTF8Encoding') 'fetch-openrgb.ps1 writes zip-path.txt as UTF-8'
-        Assert-True ($fetch -notmatch 'ASCIIEncoding') 'an ASCII write replaces every non-ASCII letter with ?'
-        $names = @('plain', ('Jos' + [char]0x00E9), ([string][char]0x65E5 + [char]0x672C + [char]0x8A9E))
-        foreach ($n in $names) {
+        $box = Join-Path $dir 'fetch-box'
+        New-Item -ItemType Directory -Path $box -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\fetch-openrgb.ps1') -Destination $box
+        [System.IO.File]::WriteAllText((Join-Path $box 'lib.ps1'), @'
+function Get-CanvasConst { return @{} }
+function Test-OpenRgbLock { param([string]$Path) return @{ Ok = $true; Message = ''; Url = ''; File = 'openrgb.zip'; Sha256 = '' } }
+function Get-VerifiedOpenRgbZip { param($Lock, [string]$OutDir) return (Join-Path $OutDir 'openrgb.zip') }
+function Get-FileSha256Hex { param([string]$Path) return 'fake' }
+'@)
+        foreach ($n in @('plain', ('Jos' + [char]0x00E9), ([string][char]0x65E5 + [char]0x672C + [char]0x8A9E))) {
             $sub = Join-Path $dir $n
             New-Item -ItemType Directory -Path $sub -Force | Out-Null
-            $p = Join-Path $sub 'openrgb.zip'
-            $f = Join-Path $sub 'zip-path.txt'
-            [System.IO.File]::WriteAllText($f, $p, (New-Object System.Text.UTF8Encoding($false)))
-            $back = [System.IO.File]::ReadAllText($f, (New-Object System.Text.UTF8Encoding($false)))
-            Assert-Equal $back $p "the path under $n survives the write and read"
-            $bytes = [System.IO.File]::ReadAllBytes($f)
-            Assert-True (-not ($bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) 'no BOM at the start'
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $box 'fetch-openrgb.ps1') -OutDir $sub 2>&1 | Out-String
+            Assert-True ($LASTEXITCODE -eq 0) "fetch-openrgb.ps1 ran: $out"
+            $bytes = [System.IO.File]::ReadAllBytes((Join-Path $sub 'zip-path.txt'))
+            Assert-Equal ([System.Text.Encoding]::UTF8.GetString($bytes)) (Join-Path $sub 'openrgb.zip') "the path under $n, with no BOM before it"
         }
     }
     Test-Case 'the Inno installer reads the zip path back as UTF-8 (A-023)' {

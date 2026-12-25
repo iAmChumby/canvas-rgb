@@ -526,9 +526,15 @@ function Get-SetupTrayDecision {
 # A trailing backslash inside a quoted command line escapes the closing quote under Windows
 # argv rules and swallows the next switch, so the folder is quoted without one. One shared
 # trim, used wherever $InstallDir is handed on: setup.ps1, uninstall.ps1 and the command below.
+# Typed as "D:\canvas-rgb\" to setup.cmd the folder arrives here with that quote at its end, and
+# with a switch after it the switch is inside the folder too: that one is refused.
 function Trim-InstallDir {
     param([string]$Path)
-    return $Path.TrimEnd('\')
+    $trimmed = $Path.TrimEnd('\', '"')
+    if ($trimmed.Contains('"')) {
+        throw "STOP: -InstallDir '$trimmed' has a quote inside. Type the folder without a backslash at its end, such as `"$env:ProgramFiles\canvas-rgb`". Nothing was changed."
+    }
+    return $trimmed
 }
 
 # Uninstall deletes with -Recurse -Force, elevated, on a path the caller can choose. Like

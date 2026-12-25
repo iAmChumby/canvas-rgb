@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $dry = [bool]$WhatIfPreference
 . (Join-Path $PSScriptRoot 'lib.ps1')
-$InstallDir = Trim-InstallDir $InstallDir
+try { $InstallDir = Trim-InstallDir $InstallDir } catch { Write-Host $_.Exception.Message; exit 1 }
 if ([System.IO.Path]::GetFullPath("$InstallDir\") -match '^[A-Za-z]:\\$') {
     Write-Host "-InstallDir '$InstallDir\' is a whole drive. Choose a folder, such as $env:ProgramFiles\canvas-rgb. Nothing was changed."
     exit 1
