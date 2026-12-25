@@ -6309,6 +6309,14 @@ async fn effects_edit_refuses_case_clashes_and_too_many_presets() {
     assert_eq!(status, StatusCode::CONFLICT, "{dup}");
     assert_eq!(dup["message"], "Storm is already a preset of this effect");
 
+    // A new case variant listed before an edit of the stored name.
+    let mut body = detail_body(&router, path).await;
+    body["user_presets"] =
+        serde_json::json!([make("STORM"), preset_doc("Storm", serde_json::json!({ "speed": num(11.0) }))]);
+    let (status, variant) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{variant}");
+    assert_eq!(variant["message"], "STORM is already a preset of this effect");
+
     // Fill the list to the cap through the preset route: Storm plus P0..P98 is 100 presets.
     for i in 0..99 {
         let (status, _) = send(&router, "POST", &format!("{path}/presets"), make(&format!("P{i}"))).await;
@@ -6476,7 +6484,7 @@ async fn effects_edit_keeps_saved_rule_breaking_presets_editable() {
 
     // What this request adds is still checked: a third case variant and a 104th preset are refused.
     let mut extra_case = body.clone();
-    extra_case["user_presets"].as_array_mut().unwrap().push(preset_doc("NIGHT", serde_json::json!({})));
+    extra_case["user_presets"][0] = preset_doc("NIGHT", serde_json::json!({}));
     let (status, answer) = send(&router, "PUT", path, extra_case).await;
     assert_eq!(status, StatusCode::CONFLICT, "a new case variant: {answer}");
     assert_eq!(answer["message"], "NIGHT is already a preset of this effect");

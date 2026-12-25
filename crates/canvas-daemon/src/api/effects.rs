@@ -9,7 +9,7 @@ use canvas_proto::api::{
     PresetsResponse, SetFavorite,
 };
 use canvas_proto::props::{Preset, Props, PropertySchema};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
@@ -646,49 +646,6 @@ fn check_effect_presets(
         touched.push(true);
     }
 
-    // Only what this request adds or changes takes the clash check. Fold each name to
-    // lowercase and compare counts per exact name within the fold: a request is refused
-    // only when it holds more of an exact name than the file does (a new variant, a merge
-    // into a surviving name, a duplicate), blamed on the last changed entry in the fold,
-    // or when a new name matches a built-in preset. Deleting members of a stored group
-    // and editing the rest holds no exact name more often than the file did, so it passes.
-    fn count_by(presets: &[Preset]) -> (HashMap<String, usize>, HashMap<String, usize>) {
-        let mut exact: HashMap<String, usize> = HashMap::new();
-        let mut folded: HashMap<String, usize> = HashMap::new();
-        for preset in presets {
-            *exact.entry(preset.name.clone()).or_default() += 1;
-            *folded.entry(preset.name.to_ascii_lowercase()).or_default() += 1;
-        }
-        (exact, folded)
-    }
-    let (stored_exact, _) = count_by(stored);
-    let (requested_exact, group_sizes) = count_by(&out);
-    let mut last_changed_in_group: HashMap<String, usize> = HashMap::new();
-    for (i, preset) in out.iter().enumerate() {
-        if touched[i] {
-            last_changed_in_group.insert(preset.name.to_ascii_lowercase(), i);
-        }
-    }
-    for (i, preset) in out.iter().enumerate() {
-        if !touched[i] {
-            continue;
-        }
-        let taken_by_built_in = !stored.iter().any(|p| p.name == preset.name)
-            && schema.presets.iter().any(|p| preset_named(p, &preset.name));
-        let folded = preset.name.to_ascii_lowercase();
-        let more_than_stored = requested_exact.get(preset.name.as_str()).copied().unwrap_or(0)
-            > stored_exact.get(preset.name.as_str()).copied().unwrap_or(0);
-        let collides = group_sizes.get(&folded).copied().unwrap_or(0) > 1
-            && more_than_stored
-            && last_changed_in_group.get(&folded) == Some(&i);
-        if taken_by_built_in || collides {
-            return Err(ApiFailure::conflict(format!(
-                "{} is already a preset of this effect",
-                preset.name
-            )));
-        }
-    }
-
     // The per-effect count applies when this request grows the list; a saved list already over
     // the cap can still be edited without growing.
     if out.len() > PRESETS_PER_EFFECT_MAX && out.len() > stored.len() {
@@ -696,6 +653,23 @@ fn check_effect_presets(
             "an effect has at most {PRESETS_PER_EFFECT_MAX} presets"
         )));
     }
+
+    // Only what this request adds or changes takes the clash check: a name it holds more often than
+    // the file does may match no built-in preset and no other entry. Deleting and editing entries of
+    // an old file's clashing group adds no name, so it passes. Backwards, so a refusal names the later
+    // of two entries, as creating them one by one would.
+    let times = |list: &[Preset], name: &str| list.iter().filter(|p| p.name == name).count();
+    for (preset, touched) in out.iter().zip(&touched).rev() {
+        let name = &preset.name;
+        if *touched
+            && times(&out, name) > times(stored, name)
+            && (schema.presets.iter().any(|p| preset_named(p, name))
+                || out.iter().filter(|p| preset_named(p, name)).count() > 1)
+        {
+            return Err(ApiFailure::conflict(format!("{name} is already a preset of this effect")));
+        }
+    }
+
     Ok(out)
 }
 
