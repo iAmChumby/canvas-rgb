@@ -10,8 +10,8 @@
 //! Per connection, in order:
 //! 1. The client must be in the active console session, and if the service launched a daemon,
 //!    the client must be that daemon's process ID. Otherwise it gets `unauthorized` and the
-//!    connection closes. See [`admit`]. The same check runs again for every request, under
-//!    the core lock that acts on it (except `Hello` and `Heartbeat`), so a client that was
+//!    connection closes. See [`admit`]. The same check runs again for every request
+//!    (the launched daemon's own `Hello` and `Heartbeat` are always taken), so a client that was
 //!    admitted at connect time is not served after the console session moves, after the
 //!    service launches a daemon that is not it, or after the daemon it was is replaced.
 //! 2. The first message must be `Hello`. Anything else gets a validation error and the
@@ -183,12 +183,14 @@ pub const REFUSAL_SUMMARY_INTERVAL: Duration = Duration::from_secs(600);
 /// How many different refusals are told apart at once. Every further one is counted under one
 /// shared entry, so a program that comes back with a new pid each time cannot fill the log.
 const REFUSAL_KIND_CAP: usize = 16;
-/// The text of that shared entry.
+/// The text of that shared entry. Its lines also name the latest refusal counted there.
 const REFUSAL_OTHERS: &str = "rejected more pipe clients than are listed one by one";
 
 /// One refusal, told apart by its whole text: pid, session and reason.
 struct Refusal {
     text: String,
+    /// What the shared entry last counted; `None` for an entry of its own.
+    latest: Option<String>,
     /// How often it came back since its last line.
     repeats: u64,
     line_at: Instant,
@@ -197,9 +199,9 @@ struct Refusal {
 /// Rate-limits the log lines about refused clients. A refusal is logged the first time;
 /// repeats are counted and written as one line per [`REFUSAL_SUMMARY_INTERVAL`], for each
 /// refusal on its own, so two clients that take turns are counted like one that keeps coming.
-/// One that stayed away for an interval is forgotten. That bounds the log to
-/// [`REFUSAL_KIND_CAP`] lines and one per interval, whatever connects. The clock is passed in,
-/// so tests use their own.
+/// One that stayed away for an interval is forgotten. That bounds the log to one line per
+/// interval for each of the [`REFUSAL_KIND_CAP`] entries and the shared one, whatever
+/// connects. The clock is passed in, so tests use their own.
 #[derive(Default)]
 pub struct RefusalLog {
     seen: std::sync::Mutex<Vec<Refusal>>,
@@ -209,30 +211,33 @@ impl RefusalLog {
     /// Notes one refusal and returns the lines to log for it.
     fn note(&self, now: Instant, pid: Option<u32>, session: Option<u32>, reason: &str) -> Vec<String> {
         let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let due = |r: &Refusal| now.saturating_duration_since(r.line_at) >= REFUSAL_SUMMARY_INTERVAL;
+        seen.retain(|r| r.repeats > 0 || !due(r));
         let mut lines = Vec::new();
         let mut text = format!("rejected a pipe client (pid={pid:?}, session={session:?}): {reason}");
+        let mut latest = None;
         if seen.len() >= REFUSAL_KIND_CAP && !seen.iter().any(|r| r.text == text) {
-            text = REFUSAL_OTHERS.to_string();
+            latest = Some(std::mem::replace(&mut text, REFUSAL_OTHERS.to_string()));
         }
         match seen.iter_mut().find(|r| r.text == text) {
-            Some(known) => known.repeats += 1,
+            Some(known) => {
+                known.repeats += 1;
+                known.latest = latest;
+            }
             None => {
-                lines.push(text.clone());
-                seen.push(Refusal { text, repeats: 0, line_at: now });
+                lines.push(match &latest {
+                    Some(latest) => format!("{text}; the latest: {latest}"),
+                    None => text.clone(),
+                });
+                seen.push(Refusal { text, latest, repeats: 0, line_at: now });
             }
         }
-        seen.retain_mut(|r| {
-            if now.saturating_duration_since(r.line_at) < REFUSAL_SUMMARY_INTERVAL {
-                return true;
-            }
-            if r.repeats == 0 {
-                return false;
-            }
-            lines.push(format!("{}; repeated {} more time(s) since the last line", r.text, r.repeats));
+        for r in seen.iter_mut().filter(|r| due(r)) {
+            let latest = r.latest.as_ref().map(|l| format!("; the latest: {l}")).unwrap_or_default();
+            lines.push(format!("{}; repeated {} more time(s) since the last line{latest}", r.text, r.repeats));
             r.repeats = 0;
             r.line_at = now;
-            true
-        });
+        }
         lines
     }
 
@@ -456,8 +461,8 @@ fn log_frame_read(refusals: &RefusalLog, who: &Admitted, e: &io::Error) {
 /// carries its pid and session like every other rejection. `refusals` rate-limits the log
 /// lines of every rejection, shared by every connection of this server.
 ///
-/// Admission is checked again for every request, under the same core lock that acts on it
-/// (except `Hello` and `Heartbeat`): a client admitted at connect time — in the console
+/// Admission is checked again for every frame, and for every request that acts on something once
+/// more under the core lock that acts on it: a client admitted at connect time — in the console
 /// session, and, while the service has launched a daemon, being that daemon — must still
 /// pass when it asks. A refused request gets `unauthorized` and the connection closes.
 pub async fn handle_client(
@@ -484,9 +489,12 @@ pub async fn handle_client(
         }
     };
     // The cap is checked after admission so the refusal names the client, and the permit is
-    // held for the whole connection: the OS instance count stays at most MAX_CLIENTS (#629).
+    // held for the whole connection (#629).
+    // The daemon this service launched is served beyond the cap: other clients that hold every
+    // slot must not keep its heartbeats out, or it would be ended as hung.
     let _permit = match permits.try_acquire() {
-        Ok(permit) => permit,
+        Ok(permit) => Some(permit),
+        Err(_) if launched == Some(who.pid) => None,
         Err(_) => {
             let reason = format!("the pipe server is at its client limit ({MAX_CLIENTS})");
             refusals.warn(Some(who.pid), Some(who.session), &reason);
@@ -528,7 +536,7 @@ pub async fn handle_client(
         let len = match decode_len(prefix) {
             Ok(len) => len as usize,
             Err(e) => {
-                refusals.warn(Some(who.pid), Some(who.session), &format!("bad frame, closing: {e}"));
+                refusals.warn(Some(who.pid), Some(who.session), "bad frame; closing");
                 let _ = write_response(&mut pipe, &error(error_codes::VALIDATION, e.to_string())).await;
                 return;
             }
@@ -541,6 +549,19 @@ pub async fn handle_client(
             }
         }
         let request = decode_body::<PipeRequest>(&body);
+        // A client admitted at connect time must still pass whenever it sends something, also
+        // with a request nothing acts on, or it could hold its slot for good. The daemon this
+        // service launched keeps its heartbeat connection while another user has the console.
+        // The launched pid comes from the heartbeat clock, so this never waits for the core
+        // lock (#129). `StartDaemon` has its own rule below (#949).
+        let launched = heartbeats.lock().unwrap_or_else(|p| p.into_inner()).daemon_pid();
+        if launched != Some(who.pid) && !matches!(request, Ok(PipeRequest::StartDaemon)) {
+            if let Err(rejected) = admit(peer.as_ref(), launched) {
+                refusals.warn(rejected.pid, rejected.session, &format!("no longer admitted; closing: {}", rejected.reason));
+                let _ = write_response(&mut pipe, &error(error_codes::UNAUTHORIZED, rejected.reason)).await;
+                return;
+            }
+        }
         if !greeted {
             if !matches!(request, Ok(PipeRequest::Hello { .. })) {
                 refusals.warn(Some(who.pid), Some(who.session), "the first message was not Hello; closing");
@@ -553,7 +574,9 @@ pub async fn handle_client(
         // fresh start (#949). That stays so for this connection once the daemon runs again.
         let asks_for_a_start = matches!(request, Ok(PipeRequest::Hello { .. } | PipeRequest::StartDaemon) | Err(_));
         if after_a_quit && !asks_for_a_start {
-            let refusal = error(error_codes::UNAUTHORIZED, "the daemon was quit; only a start is taken");
+            let reason = "the daemon was quit; only a start is taken";
+            refusals.warn(Some(who.pid), Some(who.session), reason);
+            let refusal = error(error_codes::UNAUTHORIZED, reason);
             if write_response(&mut pipe, &refusal).await.is_err() {
                 return;
             }
@@ -650,8 +673,8 @@ pub async fn handle_client(
                     }
                 }
             }
-            // `Hello` is exempt from the recheck (connect-time admission already ran); every
-            // other ordinary request is checked again under the lock that acts on it.
+            // `Hello` changes nothing; every other ordinary request is checked again under the
+            // lock that acts on it.
             Ok(request @ PipeRequest::Hello { .. }) => (core.lock().await.handle(request, Instant::now()), false),
             Ok(request) => {
                 let mut guard = core.lock().await;
@@ -1432,15 +1455,16 @@ pub(crate) mod tests {
         assert_eq!(response, PipeResponse::Ok, "{response:?}");
         assert_eq!(processes.spawns().len(), 2, "the ask did not start a daemon");
         assert!(core.lock().await.daemon.daemon_pid().is_some(), "no daemon is running after the ask");
+        let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
+        assert_eq!(response, PipeResponse::Ok, "{response:?}");
+        assert_eq!(processes.spawns().len(), 2, "asking while running started a second daemon");
         // The start opens nothing else to this connection.
         let response = round_trip(&mut client, &PipeRequest::FanStatus).await;
         assert!(
             matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
             "{response:?}"
         );
-        let response = round_trip(&mut client, &PipeRequest::StartDaemon).await;
-        assert_eq!(response, PipeResponse::Ok, "{response:?}");
-        assert_eq!(processes.spawns().len(), 2, "asking while running started a second daemon");
+        assert!(closed(&mut client).await, "a daemon runs, and this client is not it");
     }
 
     /// A client outside the console session never gets admitted, so it cannot ask (#949):
@@ -1810,8 +1834,9 @@ pub(crate) mod tests {
         assert_ne!(pid1, pid2);
         let at_after_restart = clock_at(&core).await;
 
-        // The stale connection keeps beating: answered, but the clock does not move.
-        assert_eq!(round_trip(&mut stale, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+        // The stale connection keeps beating: refused, and the clock does not move.
+        let response = round_trip(&mut stale, &PipeRequest::Heartbeat).await;
+        assert!(matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED), "{response:?}");
         assert_eq!(clock_at(&core).await, at_after_restart, "a beat from the old pid after the restart was counted");
 
         // The new daemon's own beat does count.
@@ -1918,22 +1943,74 @@ pub(crate) mod tests {
         assert!(closed(&mut client).await, "the pipe closes after a per-request refusal");
     }
 
-    /// G1 item 3, the exemptions: `Hello` and `Heartbeat` are still answered after the console
-    /// session moves (heartbeats stay off the core lock; a foreign one is not counted).
+    /// The daemon this service launched keeps its heartbeat connection while another user has the
+    /// console; any other client that connected earlier loses its connection, also when it only
+    /// sends heartbeats, greetings or frames nothing can read.
     #[tokio::test(flavor = "multi_thread")]
-    async fn hello_and_heartbeat_stay_answered_after_the_console_session_moves() {
+    async fn only_the_launched_daemon_stays_connected_after_the_console_session_moves() {
         let dir = tempfile::tempdir().unwrap();
-        let name = unique_name("hello-beat-exempt");
-        let first = create_test_instance(&name, true).unwrap();
-        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
-        let peer = MutablePeer::new(CONSOLE, 77, CONSOLE);
+        let mut core = test_core(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        let daemon = core.daemon.daemon_pid().expect("the launched daemon has a pid");
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("daemon-stays");
+        let peer = MutablePeer::new(CONSOLE, daemon, CONSOLE);
         let console = Arc::clone(&peer.console);
-        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers_mutable(peer)));
+        tokio::spawn(serve_test(core, name.clone(), create_test_instance(&name, true).unwrap(), peers_mutable(peer)));
         let mut client = connect(&name).await;
         greet(&mut client).await;
         console.store(CONSOLE + 1, std::sync::atomic::Ordering::SeqCst);
-        let hello = round_trip(&mut client, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 77 }).await;
+        let hello = round_trip(&mut client, &PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: daemon }).await;
         assert!(matches!(hello, PipeResponse::Hello { .. }), "{hello:?}");
+        assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+
+        let hello = canvas_proto::pipe::encode(&PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: 77 }).unwrap();
+        let beat = canvas_proto::pipe::encode(&PipeRequest::Heartbeat).unwrap();
+        for (tag, frame) in [("hello", hello), ("beat", beat), ("junk", b"\x01\0\0\0{".to_vec())] {
+            let name = unique_name(&format!("other-{tag}"));
+            let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+            let peer = MutablePeer::new(CONSOLE, 77, CONSOLE);
+            let console = Arc::clone(&peer.console);
+            tokio::spawn(serve_test(core, name.clone(), create_test_instance(&name, true).unwrap(), peers_mutable(peer)));
+            let mut client = connect(&name).await;
+            greet(&mut client).await;
+            assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
+            console.store(CONSOLE + 1, std::sync::atomic::Ordering::SeqCst);
+            client.write_all(&frame).await.unwrap();
+            let response = read_response(&mut client).await;
+            assert!(matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED), "{tag}: {response:?}");
+            assert!(closed(&mut client).await, "{tag}: the connection stayed open");
+        }
+    }
+
+    /// Clients that connected before the daemon was launched and hold every slot do not keep it out.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_launched_daemon_is_served_although_every_slot_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = unique_name("daemon-over-cap");
+        let core = Arc::new(Mutex::new(test_core(dir.path().to_path_buf())));
+        let pid = Arc::new(std::sync::atomic::AtomicU32::new(77));
+        let peers: PeerFactory = {
+            let pid = Arc::clone(&pid);
+            Arc::new(move |_: &NamedPipeServer| -> Box<dyn PeerProbe> {
+                Box::new(peer(CONSOLE, pid.load(std::sync::atomic::Ordering::SeqCst)))
+            })
+        };
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), create_test_instance(&name, true).unwrap(), peers));
+        let mut holders = Vec::new();
+        for _ in 0..MAX_CLIENTS {
+            let mut client = connect(&name).await;
+            greet(&mut client).await;
+            holders.push(client);
+        }
+        let daemon = {
+            let mut guard = core.lock().await;
+            guard.daemon.start(Instant::now());
+            guard.daemon.daemon_pid().expect("the launched daemon has a pid")
+        };
+        pid.store(daemon, std::sync::atomic::Ordering::SeqCst);
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
         assert_eq!(round_trip(&mut client, &PipeRequest::Heartbeat).await, PipeResponse::Ok);
     }
 
@@ -2159,6 +2236,11 @@ pub(crate) mod tests {
             lines += log.note(now, Some(second), Some(2), &format!("reason {second}")).len();
         }
         assert!(lines <= 7 * (REFUSAL_KIND_CAP + 1), "{lines} lines in an hour");
+        // What does not fit is still named, and a quiet interval frees the entries.
+        let last = log.note(t0 + Duration::from_secs(4200), Some(9999), Some(3), "the last one");
+        assert!(last.iter().any(|l| l.contains("pid=Some(9999), session=Some(3)")), "{last:?}");
+        let later = log.note(t0 + Duration::from_secs(9000), Some(1), Some(3), "later");
+        assert!(later.contains(&"rejected a pipe client (pid=Some(1), session=Some(3)): later".to_string()), "{later:?}");
     }
 
     /// Real Win32, no fake: a client in this process must show this process's PID and session.

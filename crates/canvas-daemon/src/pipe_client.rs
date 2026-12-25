@@ -188,12 +188,18 @@ impl PipeClient {
     /// Opens the pipe with `name`. `connect` uses the spine's name; the tests give a private
     /// name to their in-process fake service.
     pub async fn connect_named(name: &str) -> std::io::Result<Self> {
+        Self::connect_as(name, name).await
+    }
+
+    /// [`Self::connect_named`], with the owner a pipe named `rule` must have: a test asks for the
+    /// real pipe's rule on a private name.
+    async fn connect_as(name: &str, rule: &str) -> std::io::Result<Self> {
         let pipe = ClientOptions::new().security_qos_flags(PIPE_QOS).open(name)?;
         // Before a byte is sent, the pipe's owner must be one a service's pipe can have:
         // another signed-in user could otherwise create the pipe first (or a second
         // instance) and be talked to instead of the service. On a failure the pipe is
         // closed here and the caller sees the service as away.
-        check_pipe_owner(&pipe, name)?;
+        check_pipe_owner(&pipe, rule)?;
         Ok(Self { pipe: Some(pipe) })
     }
 
@@ -522,6 +528,25 @@ mod tests {
         assert!(!owner_accepted(PIPE_NAME, "S-1-5-21-1-2-3-1001", &me), "another user does not serve");
         assert!(owner_accepted(r"\\.\pipe\canvas-rgb-test-private", &me, &me), "a private test pipe serves");
         assert!(!owner_accepted(r"\\.\pipe\canvas-rgb-test-private", "S-1-5-21-1-2-3-1001", &me));
+    }
+
+    /// A pipe served by an ordinary user is refused before a byte is sent.
+    #[tokio::test]
+    async fn a_pipe_another_user_serves_gets_nothing() {
+        use tokio::io::AsyncReadExt;
+        let name = format!(r"\\.\pipe\canvas-rgb-test-{}-owner", std::process::id());
+        let mut server = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
+        // This process may own what it creates as Administrators when it runs elevated (CI does).
+        if owner_accepted(PIPE_NAME, &pipe_owner_sid(&server).unwrap(), "") {
+            eprintln!("skipped: an elevated run owns its pipes as Administrators");
+            return;
+        }
+        let refused = PipeClient::connect_as(&name, PIPE_NAME).await.err().expect("the owner is not the service");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+        let _ = server.connect().await;
+        let mut sent = Vec::new();
+        let _ = server.read_to_end(&mut sent).await;
+        assert!(sent.is_empty(), "the client sent {} bytes", sent.len());
     }
 
     #[test]

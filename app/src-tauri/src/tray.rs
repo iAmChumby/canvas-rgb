@@ -351,15 +351,16 @@ fn ask_service_to_start_daemon() -> bool {
 /// One synchronous pipe conversation: `Hello` first, then the ask, as the service
 /// requires. The service pipe is byte-mode, so plain file IO speaks it.
 fn ask_over_pipe() -> Result<PipeResponse, String> {
-    ask_over_pipe_named(PIPE_NAME)
+    ask_over_pipe_named(PIPE_NAME, PIPE_NAME)
 }
 
 /// [`ask_over_pipe`] on a named pipe. Right after opening, and before a byte is sent, the
 /// pipe's owner must be one a service's pipe can have (SYSTEM, or the Administrators
 /// group: a SYSTEM service's objects are owned by Administrators by default) — another
 /// signed-in user could otherwise serve the pipe and be asked instead of the service. A
-/// refusal is logged once and reads exactly like the service being away.
-fn ask_over_pipe_named(name: &str) -> Result<PipeResponse, String> {
+/// refusal is logged once and reads exactly like the service being away. The owner must be one a
+/// pipe named `rule` can have: a test asks for the real pipe's rule on a private name.
+fn ask_over_pipe_named(name: &str, rule: &str) -> Result<PipeResponse, String> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
     let mut pipe = std::fs::OpenOptions::new()
@@ -368,7 +369,7 @@ fn ask_over_pipe_named(name: &str) -> Result<PipeResponse, String> {
         .security_qos_flags(SECURITY_IDENTIFICATION.0 | SECURITY_SQOS_PRESENT.0)
         .open(name)
         .map_err(|e| format!("the pipe is not there: {e}"))?;
-    check_pipe_owner(&pipe, name)?;
+    check_pipe_owner(&pipe, rule)?;
     let hello = PipeRequest::Hello { protocol: PROTOCOL_VERSION, daemon_pid: std::process::id() };
     let _ = exchange(&mut pipe, &hello)?;
     exchange(&mut pipe, &PipeRequest::StartDaemon)
@@ -1094,6 +1095,34 @@ mod tests {
         assert!(!pipe_owner_accepted(PIPE_NAME, me, me), "the current user does not serve the real name");
         assert!(pipe_owner_accepted(r"\\.\pipe\canvas-rgb-test-private", me, me), "a private test pipe serves");
         assert!(!pipe_owner_accepted(r"\\.\pipe\canvas-rgb-test-private", "S-1-5-21-9-9-9-1002", me));
+    }
+
+    /// A pipe served by an ordinary user is refused before a byte is sent.
+    #[test]
+    fn a_pipe_another_user_serves_gets_nothing() {
+        use std::io::Read;
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+        use windows::core::HSTRING;
+        let name = format!(r"\\.\pipe\canvas-rgb-tray-test-{}-owner", std::process::id());
+        // SAFETY: a private name; the handle is owned by the File below.
+        let handle = unsafe { CreateNamedPipeW(&HSTRING::from(&name), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, None) };
+        assert!(!handle.is_invalid());
+        // SAFETY: `handle` was created above and nothing else closes it.
+        let mut server = unsafe { std::fs::File::from_raw_handle(handle.0) };
+        let refused = match ask_over_pipe_named(&name, PIPE_NAME) {
+            Err(refused) => refused,
+            Ok(answer) => panic!("a pipe nobody answers on gave {answer:?}"),
+        };
+        let mut sent = Vec::new();
+        let _ = server.read_to_end(&mut sent);
+        // An elevated run (CI) owns its pipes as Administrators, which the rule accepts.
+        if !refused.contains("refusing to talk to it") {
+            eprintln!("skipped: {refused}");
+            return;
+        }
+        assert!(sent.is_empty(), "the tray sent {} bytes", sent.len());
     }
 
     /// #946 (A-167): a favorite whose id has a space (or `#`, `%`, `?`, accents, Japanese)
