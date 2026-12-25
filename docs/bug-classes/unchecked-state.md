@@ -754,3 +754,14 @@ or acts as if a step worked without checking that it did.
   The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
   no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
   reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
+- [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): the OpenRGB server the daemon started
+  was started once and trusted from then on. If it exited, the supervisor retried connecting to a
+  dead port for ever, and the restart budget that was meant to bound a relaunch had no caller.
+  Fixed: a watchdog asks the child it owns whether it still runs and, when it has exited, starts
+  it again within that budget (`ChildRestart` in `crates/canvas-daemon/src/openrgb_supervisor.rs`,
+  ticked from `spawn_openrgb_supervisor` in `crates/canvas-daemon/src/main.rs`) — never a server
+  the service or the person started, never while quitting or in safe start, never twice at once
+  (the slot holds the new process before the tick ends). A budget spent by repeated crashes is
+  logged once and ends the matter. The clock is passed in (`RestartBudget::record_at`), so the
+  tests on fake processes settle exit → restarted, crash loop → budget, and not-ours → never.
+  **The rule:** a child the daemon owns is checked, not trusted.

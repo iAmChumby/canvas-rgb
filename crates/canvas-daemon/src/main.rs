@@ -565,14 +565,73 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
         } else {
             None
         };
-        if let Some(server) = launched
-        {
+        let owned = launched.is_some();
+        if let Some(server) = launched {
             *app_for_supervisor
                 .openrgb_child
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(server);
         }
-        let _restarts = canvas_daemon::openrgb_supervisor::RestartBudget::default();
+        // #921 (A-183): when the OpenRGB server the daemon itself started exits, start it
+        // again within the restart budget. A server the daemon did not start (the service
+        // owns it, or one already answered the port) is never started here, and nothing
+        // starts while quitting or in safe start.
+        let watch = app_for_supervisor.clone();
+        let owned_server = owned;
+        tokio::spawn(async move {
+            let mut restart = canvas_daemon::openrgb_supervisor::ChildRestart::new(owned_server);
+            let exe = canvas_daemon::openrgb_supervisor::openrgb_exe_path();
+            let args = canvas_daemon::openrgb_supervisor::openrgb_args(port);
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if watch.shutting_down.load(Ordering::SeqCst) != 0 {
+                    return;
+                }
+                // Only an exited or missing owned server needs the checks for another
+                // server already answering: while ours runs, the port answering is ours.
+                let needs_restart = {
+                    let mut slot = watch
+                        .openrgb_child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    match &mut *slot {
+                        Some(server) => !server.is_running(),
+                        None => true,
+                    }
+                };
+                let other_running = if owned_server && needs_restart {
+                    canvas_daemon::openrgb_supervisor::service_owns_openrgb().await
+                        == Some(canvas_proto::pipe::OpenRgbServerState::Running)
+                        || canvas_daemon::openrgb_supervisor::port_is_open(
+                            canvas_proto::consts::OPENRGB_HOST,
+                            port,
+                        )
+                        .await
+                } else {
+                    false
+                };
+                let blocked = watch.shutting_down.load(Ordering::SeqCst) != 0
+                    || watch.safe_start_status().is_some();
+                let outcome = {
+                    let mut slot = watch
+                        .openrgb_child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    restart.tick(
+                        &mut slot,
+                        std::time::Instant::now(),
+                        blocked,
+                        other_running,
+                        || canvas_daemon::openrgb_supervisor::start_server(&exe, &args).ok(),
+                    )
+                };
+                match outcome {
+                    canvas_daemon::openrgb_supervisor::RestartOutcome::NotOurs
+                    | canvas_daemon::openrgb_supervisor::RestartOutcome::Spent => return,
+                    _ => {}
+                }
+            }
+        });
 
         // Every device list, the refresh and the owner's rescan alike, goes through the same
         // function (`device_sync::apply_devices`).
