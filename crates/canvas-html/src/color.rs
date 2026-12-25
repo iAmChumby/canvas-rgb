@@ -16,6 +16,8 @@ pub struct CssColor {
 
 impl CssColor {
     pub const BLACK: CssColor = CssColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    /// The CSS `transparent` keyword: see-through black (#940).
+    pub const TRANSPARENT: CssColor = CssColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
     /// `rgba(255, 0, 0, 0.5)`-style from bytes and a 0..1 alpha.
     pub fn from_rgba8(r: u8, g: u8, b: u8, a: f32) -> Self {
@@ -92,8 +94,12 @@ pub fn parse(input: &str) -> Option<CssColor> {
             _ => None,
         };
     }
-    // A named color.
-    named(&s.to_ascii_lowercase())
+    // A named color. `transparent` is a keyword, not a name in the table below.
+    let lower = s.to_ascii_lowercase();
+    if lower == "transparent" {
+        return Some(CssColor::TRANSPARENT);
+    }
+    named(&lower)
 }
 
 /// `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`.
@@ -148,14 +154,16 @@ fn split_args(args: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A channel value: either a 0..255 number or a percentage.
+/// A channel value: either a 0..255 number or a percentage. A non-finite number
+/// (`NaN`, `inf`, a value that overflows to infinity) is not a colour (#940): the
+/// parse fails, so the previous style stays, as in a browser.
 fn channel(token: &str) -> Option<f32> {
     if let Some(pct) = token.strip_suffix('%') {
         let v: f32 = pct.trim().parse().ok()?;
-        Some((v / 100.0).clamp(0.0, 1.0))
+        v.is_finite().then_some((v / 100.0).clamp(0.0, 1.0))
     } else {
         let v: f32 = token.parse().ok()?;
-        Some((v / 255.0).clamp(0.0, 1.0))
+        v.is_finite().then_some((v / 255.0).clamp(0.0, 1.0))
     }
 }
 
@@ -163,10 +171,10 @@ fn channel(token: &str) -> Option<f32> {
 fn alpha(token: &str) -> Option<f32> {
     if let Some(pct) = token.strip_suffix('%') {
         let v: f32 = pct.trim().parse().ok()?;
-        Some((v / 100.0).clamp(0.0, 1.0))
+        v.is_finite().then_some((v / 100.0).clamp(0.0, 1.0))
     } else {
         let v: f32 = token.parse().ok()?;
-        Some(v.clamp(0.0, 1.0))
+        v.is_finite().then_some(v.clamp(0.0, 1.0))
     }
 }
 
@@ -193,6 +201,9 @@ fn parse_hsl(args: &str) -> Option<CssColor> {
     let h: f32 = parts[0].parse().ok()?;
     let s: f32 = parts[1].strip_suffix('%')?.trim().parse().ok()?;
     let l: f32 = parts[2].strip_suffix('%')?.trim().parse().ok()?;
+    if !h.is_finite() || !s.is_finite() || !l.is_finite() {
+        return None;
+    }
     let a = match parts.get(3) {
         Some(t) => alpha(t)?,
         None => 1.0,
@@ -269,6 +280,34 @@ mod tests {
         assert!(parse("black").unwrap() == CssColor::BLACK);
         assert!(parse("red").unwrap() == CssColor::from_rgba8(255, 0, 0, 1.0));
         assert!(parse("notacolor").is_none());
+    }
+
+    #[test]
+    fn transparent_is_fully_see_through() {
+        // A-101 / #940: Chromium reads fillStyle 'transparent' as rgba(0, 0, 0, 0).
+        let c = parse("transparent").expect("transparent parses");
+        assert_eq!(c, CssColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
+        assert_eq!(parse("TRANSPARENT"), Some(c));
+    }
+
+    #[test]
+    fn non_finite_colour_numbers_are_rejected() {
+        // A-274 / #940: Chromium ignores an assignment whose colour is not finite, so
+        // the parse fails and the previous style stays.
+        for bad in [
+            "rgb(NaN, 0, 0)",
+            "rgb(inf, 0, 0)",
+            "rgb(-inf, 0, 0)",
+            "rgba(255, 0, 0, NaN)",
+            "rgba(255, 0, 0, inf)",
+            "rgb(NaN%, 0%, 0%)",
+            "hsl(NaN, 50%, 50%)",
+            "hsl(inf, 50%, 50%)",
+            "hsl(0, NaN%, 50%)",
+            "hsla(0, 50%, 50%, -inf)",
+        ] {
+            assert!(parse(bad).is_none(), "{bad} must not parse");
+        }
     }
 
     #[test]
