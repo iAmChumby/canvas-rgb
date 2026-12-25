@@ -13,6 +13,7 @@ use canvas_daemon::pipe_client::{fan_poll, PipeClient, PipeError, PipeLink, Serv
 use canvas_proto::pipe::{decode_body, decode_len, encode, PipeRequest, PipeResponse, PROTOCOL_VERSION};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::task::JoinHandle;
 
 fn unique_pipe(test: &str) -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -53,31 +54,30 @@ fn hello_ok() -> PipeResponse {
 }
 
 /// One fake-service run: read the greeting, answer it as told, then keep reading until
-/// the client goes away, recording every frame. Returns the frames it saw.
-async fn refusing_service(name: &str, answer: PipeResponse) -> Arc<Mutex<Vec<PipeRequest>>> {
-    let seen = Arc::new(Mutex::new(Vec::new()));
+/// the client goes away. The task ends with every frame it saw.
+fn refusing_service(name: &str, answer: PipeResponse) -> JoinHandle<Vec<PipeRequest>> {
     let server = ServerOptions::new()
         .first_pipe_instance(true)
         .create(name)
         .expect("the fake service pipe is created");
-    let recorded = Arc::clone(&seen);
     tokio::spawn(async move {
+        let mut seen = Vec::new();
         let mut server = server;
         server.connect().await.expect("the daemon connects");
         if let Some(request) = read_request(&mut server).await {
-            recorded.lock().unwrap().push(request);
+            seen.push(request);
         }
         write_response(&mut server, &answer).await;
         while let Ok(Some(request)) = tokio::time::timeout(Duration::from_secs(2), read_request(&mut server)).await {
-            recorded.lock().unwrap().push(request);
+            seen.push(request);
         }
-    });
-    seen
+        seen
+    })
 }
 
-async fn fan_poll_against(answer: PipeResponse) -> (String, Arc<Mutex<Vec<PipeRequest>>>) {
+async fn fan_poll_against(answer: PipeResponse) -> (String, Vec<PipeRequest>) {
     let name = unique_pipe("hello-refusal");
-    let seen = refusing_service(&name, answer).await;
+    let service = refusing_service(&name, answer);
     let mut client = PipeClient::connect_named(&name).await.expect("the test pipe opens");
     let result = fan_poll(&mut client).await;
     drop(client);
@@ -85,9 +85,7 @@ async fn fan_poll_against(answer: PipeResponse) -> (String, Arc<Mutex<Vec<PipeRe
         Ok(response) => format!("answered {response:?}"),
         Err(error) => error.to_string(),
     };
-    // Give the fake service its moment to record (or not record) a second frame.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    (text, seen)
+    (text, service.await.expect("the fake service finishes"))
 }
 
 #[tokio::test]
@@ -98,7 +96,6 @@ async fn an_admission_refusal_sends_nothing_and_carries_its_reason() {
     })
     .await;
     assert!(text.contains("not the one this service launched"), "the refusal reason rides along: {text}");
-    let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1, "only the greeting was sent: {seen:?}");
     assert!(matches!(seen[0], PipeRequest::Hello { .. }));
 }
@@ -111,7 +108,7 @@ async fn a_client_limit_refusal_sends_nothing_and_carries_its_reason() {
     })
     .await;
     assert!(text.contains("client limit"), "the refusal reason rides along: {text}");
-    assert_eq!(seen.lock().unwrap().len(), 1, "only the greeting was sent");
+    assert_eq!(seen.len(), 1, "only the greeting was sent");
 }
 
 #[tokio::test]
@@ -122,7 +119,7 @@ async fn a_protocol_refusal_sends_nothing_and_carries_its_reason() {
     })
     .await;
     assert!(text.contains("not supported"), "the refusal reason rides along: {text}");
-    assert_eq!(seen.lock().unwrap().len(), 1, "only the greeting was sent");
+    assert_eq!(seen.len(), 1, "only the greeting was sent");
 }
 
 #[tokio::test]
@@ -133,7 +130,7 @@ async fn a_wrong_version_hello_sends_nothing() {
     }
     let (text, seen) = fan_poll_against(answer).await;
     assert!(text.contains("99"), "the wrong version is named: {text}");
-    assert_eq!(seen.lock().unwrap().len(), 1, "only the greeting was sent");
+    assert_eq!(seen.len(), 1, "only the greeting was sent");
 }
 
 #[tokio::test]
@@ -141,7 +138,6 @@ async fn an_accepted_hello_still_sends_the_request() {
     let (text, seen) = fan_poll_against(hello_ok()).await;
     // The fake service never answers FanStatus, so this ends in a timeout; what matters
     // is that the request frame was sent after the greeting.
-    let seen = seen.lock().unwrap();
     assert!(
         seen.iter().any(|r| matches!(r, PipeRequest::FanStatus)),
         "FanStatus followed the accepted greeting: {seen:?} ({text})"
@@ -154,14 +150,13 @@ async fn an_accepted_hello_still_sends_the_request() {
 #[tokio::test]
 async fn a_refused_greeting_never_sends_the_install_request() {
     let name = unique_pipe("hello-service-pipe");
-    let seen = refusing_service(
+    let service = refusing_service(
         &name,
         PipeResponse::Error {
             code: "unauthorized".into(),
             message: "the daemon is not the one this service launched".into(),
         },
-    )
-    .await;
+    );
     let pipe = ServicePipe::new(name);
     let result = pipe
         .exchange(&PipeRequest::InstallUpdate {
@@ -176,8 +171,7 @@ async fn a_refused_greeting_never_sends_the_install_request() {
         }
         other => panic!("a refused greeting is a refusal, got {other:?}"),
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let seen = seen.lock().unwrap();
+    let seen = service.await.expect("the fake service finishes");
     assert_eq!(seen.len(), 1, "only the greeting was sent: {seen:?}");
     assert!(matches!(seen[0], PipeRequest::Hello { .. }));
 }
