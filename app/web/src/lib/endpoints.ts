@@ -377,6 +377,8 @@ export const api = {
   fanProfile: () => request<FanProfileName>("GET", routes.fanProfile),
   switchFanProfile: (name: string) =>
     request<FanProfileName>("PATCH", routes.fanProfile, { name }),
+  /** One saved profile, with the entries of headers the chip does not report now (#910). */
+  savedFanProfile: (name: string) => request<FanProfile>("GET", routes.fanProfiles(name)),
   putFanProfile: (name: string, profile: FanProfile, expectedRev?: number) =>
     request<FanProfile>("PUT", writeQuery(routes.fanProfiles(name), expectedRev), profile),
   deleteFanProfile: (name: string) => request<unknown>("DELETE", routes.fanProfiles(name)),

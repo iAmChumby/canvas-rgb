@@ -4155,6 +4155,28 @@ fn a_write_the_daemon_may_have_seen_keeps_its_pending_entry_and_a_certain_refusa
 }
 
 #[test]
+fn config_export_refuses_an_existing_file_and_writes_a_new_one() {
+    let home = TempHome::new("config-export");
+    let export = serde_json::json!({ "schema_version": 1, "settings": { "fps": 30 } });
+    let api = FxApi::new(run_scenes()).route("GET", canvas_proto::api::routes::CONFIG_EXPORT, export.clone());
+    let existing = home.write("export.json", "keep me");
+    let refused = config_export(&api, &existing, false).unwrap_err();
+    assert_eq!(refused.to_string(), format!("{existing} already exists; pick another file name"));
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "keep me", "an existing export is not overwritten");
+
+    let fresh = home.path().join("fresh.json").to_string_lossy().into_owned();
+    assert_eq!(text_of(config_export(&api, &fresh, false).unwrap()), format!("wrote {fresh}\n"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&fresh).unwrap()).unwrap(),
+        export
+    );
+    let again = home.path().join("again.json").to_string_lossy().into_owned();
+    let document = json_of(config_export(&api, &again, true).unwrap());
+    assert_eq!(document["file"].as_str(), Some(again.as_str()));
+    assert_eq!(document["bytes"].as_u64(), Some(serde_json::to_string_pretty(&export).unwrap().len() as u64));
+}
+
+#[test]
 fn effects_source_prints_the_source_or_writes_it_to_a_new_file_only() {
     let home = TempHome::new("fx-source");
     let answer = serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" });
@@ -4400,6 +4422,7 @@ fn config_export_prints_json_when_asked() {
         config::config_export(&api, &name, true).unwrap(),
         Output::Json(serde_json::json!({ "file": name, "bytes": expected_bytes }))
     );
+    std::fs::remove_file(&file).unwrap();
     assert_eq!(
         config::config_export(&api, &name, false).unwrap(),
         Output::Text(format!("wrote {name}\n"))

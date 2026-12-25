@@ -1,7 +1,8 @@
 # `cause:css-layout`: a pane's scroll rule and the phone fallback key on different widths
 
 On a desktop window `.content` is `overflow: hidden` (R1), so a column taller than the window needs its
-own scrolling pane. On a phone (viewport 720 px and under) the document scrolls instead. The pane's
+own scrolling pane. On a phone (viewport 720 px and under) the document scrolled instead; that
+fallback is gone with the phone layout (#934, below). The pane's
 scroll rule was keyed on the page container (`@container page (min-width: 641px)`), but the phone
 fallback is keyed on the viewport, and the icon rail (64 px) plus the content padding make the page
 narrower than the window. Windows 721 to about 752 px wide had neither a pane scroll nor the document
@@ -17,6 +18,12 @@ scroll, so the content was clipped and unreachable.
   Chromium script at 390, 720, 721, 736, 752, 760, 900, 961 and 1440 px (`.build/updates-scroll.mjs`
   in the main checkout). Left: Displays, Devices and Fans may clip long real content with no pane of
   their own (UNKNOWN, not measured).
+- **Phone fallback removed (#934):** the editor window's minimum size is 900x600, so the
+  `@media (max-width: 720px)` document-scroll fallback (and every other sub-900 viewport rule) is
+  unreachable code and is deleted. Panes keep their default scrolling; `minimumSize.test.ts` fails
+  on any editor `@media` rule that targets a viewport below the minimum again. Container queries
+  stay: a pane container is narrower than the window (788 px in a 900 px window) and can be small
+  at any window size.
 
 - A second mechanism, same cause: a control whose width comes from its content (a select that lays
   out every option, a row of `nowrap` words beside a key) meets a column whose width comes from the

@@ -788,12 +788,9 @@ fn a_pattern_that_would_take_patterns_json_over_the_read_cap_is_refused() {
     };
     let text = error.to_string();
     assert!(
-        text.contains("over the"),
-        "the refusal names the cap: {text}"
-    );
-    assert!(
-        text.contains(&canvas_daemon::paths::MAX_CONFIG_BYTES.to_string()),
-        "{text}"
+        text.contains("There is no room for this pattern")
+            && text.contains("the saved patterns together would be over 8 MB"),
+        "the refusal uses the plain-word message: {text}"
     );
     assert_eq!(
         std::fs::read(&path).unwrap(),

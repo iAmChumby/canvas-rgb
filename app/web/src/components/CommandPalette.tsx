@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import { useMediaQuery } from "@/components/MediaQuery";
-import { PHONE_QUERY } from "@/lib/MediaQuery";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { Button } from "@/components/Button";
 
@@ -34,15 +32,9 @@ export interface Command {
  */
 export function CommandPalette({
   commands,
-  short,
   onClose,
 }: {
   commands: Command[];
-  /**
-   * The phone's list: what the palette shows before anything is typed, below the phone
-   * breakpoint. A desktop window shows every command.
-   */
-  short?: Command[];
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -50,7 +42,6 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const phone = useMediaQuery(PHONE_QUERY);
   // One id per row, so the field can name the active row with `aria-activedescendant`. The row's
   // index, not the command id, keeps the id unique: two commands can sanitise to the same tail.
   const listId = useId();
@@ -58,14 +49,12 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // With nothing typed the palette shows the phone's short list, and the whole list on a
-    // desktop; typing searches everything at every width.
-    if (!q) return phone ? short ?? commands : commands;
+    if (!q) return commands;
     return commands.filter((c) => `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q));
-  }, [commands, short, phone, query]);
+  }, [commands, query]);
 
-  // The filtered list can shrink out from under the highlight (a resize across the phone
-  // breakpoint, a search). Reset to the first row when its rows change: adjusted during render
+  // The filtered list can shrink out from under the highlight (a search). Reset to the first
+  // row when its rows change: adjusted during render
   // (the pattern Popover uses for its exit), so a row is always active and Enter always has one
   // to run. Compared by the rows' ids, not the array: the shell rebuilds the command list on
   // every status poll (once a second), and that must not move the highlight (#232 review).

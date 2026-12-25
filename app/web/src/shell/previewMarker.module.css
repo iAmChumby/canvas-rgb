@@ -26,9 +26,4 @@
   flex: 0 0 auto;
 }
 
-@media (max-width: 720px) {
-  :global(html[data-preview="on"]) .marker {
-    gap: var(--s2);
-    padding: 0 var(--s3);
-  }
-}
+

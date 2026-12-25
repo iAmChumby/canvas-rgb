@@ -13,8 +13,9 @@ pub struct AudioSpectrum {
     high: Rgb,
     sensitivity: f32,
     decay: f32,
-    /// How long the peak marker lingers, 0..1.
-    peak_hold: f32,
+    /// How fast the peak marker falls, 0..1, as `decay` is for the bar. The key saved in files is
+    /// `peak_hold`, from the label this had while it already worked this way (#944).
+    peak_decay: f32,
     /// The smoothed magnitude of each band.
     levels: Vec<f32>,
     /// The highest level each band has reached, and how fast it falls.
@@ -33,7 +34,7 @@ impl AudioSpectrum {
         .color("color_high", "High Color", "#00ff9c")
         .number("sensitivity", "Sensitivity", 0.0, 500.0, 1.0, 100.0)
         .number("decay", "Decay", 0.0, 100.0, 1.0, 40.0)
-        .number("peak_hold", "Peak Hold", 0.0, 100.0, 1.0, 30.0)
+        .number("peak_hold", "Peak Decay", 0.0, 100.0, 1.0, 30.0)
         .preset(
             "Neon",
             vec![
@@ -66,7 +67,7 @@ impl AudioSpectrum {
             high: [0.0; 3],
             sensitivity: 1.0,
             decay: 0.4,
-            peak_hold: 0.3,
+            peak_decay: 0.3,
             levels: Vec::new(),
             peaks: Vec::new(),
         };
@@ -96,7 +97,7 @@ impl Effect for AudioSpectrum {
         self.high = to_linear(p::color(&self.schema, props, "color_high"));
         self.sensitivity = p::number(&self.schema, props, "sensitivity") as f32 / 100.0;
         self.decay = p::number(&self.schema, props, "decay") as f32 / 100.0;
-        self.peak_hold = p::number(&self.schema, props, "peak_hold") as f32 / 100.0;
+        self.peak_decay = p::number(&self.schema, props, "peak_hold") as f32 / 100.0;
     }
 
     fn update(&mut self, dt: f32, canvas: &mut Canvas, inputs: &Inputs) {
@@ -117,8 +118,8 @@ impl Effect for AudioSpectrum {
 
         // Smooth the magnitudes: a fast attack, a slow decay.
         let fall = (1.0 - self.decay.clamp(0.0, 0.99)).powf(dt.max(0.0) * 60.0);
-        // The peak marker falls back at a rate set by the peak hold.
-        let peak_fall = (1.0 - self.peak_hold.clamp(0.0, 0.99)).powf(dt.max(0.0) * 60.0);
+        // The peak marker falls back at its own rate.
+        let peak_fall = (1.0 - self.peak_decay.clamp(0.0, 0.99)).powf(dt.max(0.0) * 60.0);
         for i in 0..bands {
             let raw = (spectrum.magnitudes[i] * self.sensitivity).clamp(0.0, 1.0);
             let level = &mut self.levels[i];
@@ -139,11 +140,11 @@ impl Effect for AudioSpectrum {
         // the last frame left it, so a bar that fell would otherwise stay painted.
         canvas.pixels.fill([0.0, 0.0, 0.0]);
         let n = canvas.width as usize;
-        let bar_w = (n / bands).max(1);
         for b in 0..bands {
             let level = self.levels[b];
-            let x0 = b * bar_w;
-            let x1 = ((b + 1) * bar_w).min(n);
+            // The bars share the whole width; with more bands than columns, neighbours share one.
+            let x0 = b * n / bands;
+            let x1 = ((b + 1) * n / bands).max(x0 + 1).min(n);
             let color = mix(self.low, self.high, b as f32 / (bands.max(1) - 1).max(1) as f32);
             let h = (level * canvas.height as f32).round() as u32;
             for x in x0..x1 {
@@ -266,6 +267,45 @@ mod tests {
             band, band_at_1khz() as u32,
             "the tallest bar is in band {band}, not the 1 kHz band"
         );
+    }
+
+    /// The columns lit when only `band` of 32 is loud.
+    fn lit_columns(width: u32, band: usize) -> Vec<u32> {
+        let mut magnitudes = vec![0.0; 32];
+        magnitudes[band] = 1.0;
+        let spectrum = Spectrum { centers_hz: vec![1000.0; 32], magnitudes };
+        let mut canvas = Canvas::new(width, 20);
+        AudioSpectrum::new().update(1.0 / 30.0, &mut canvas, &Inputs { audio: Some(Arc::new(spectrum)), ..Inputs::default() });
+        (0..width).filter(|x| canvas.get(*x, 19).iter().any(|v| *v > 0.01)).collect()
+    }
+
+    #[test]
+    fn the_bars_share_the_whole_width() {
+        for width in [32, 33, 63, 80, 100, 160] {
+            let all: Vec<u32> = (0..32).flat_map(|band| lit_columns(width, band)).collect();
+            assert_eq!(all, (0..width).collect::<Vec<_>>(), "width {width}: every column belongs to one band, in order");
+        }
+    }
+
+    #[test]
+    fn a_higher_peak_decay_drops_the_peak_sooner() {
+        let height_after = |value: f64| {
+            let mut e = AudioSpectrum::new();
+            let mut props = e.schema().defaults();
+            props.insert("peak_hold".into(), canvas_proto::PropValue::Number(value));
+            e.init(&props);
+            let mut canvas = Canvas::new(32, 100);
+            for level in [1.0, 0.0, 0.0] {
+                let spectrum = Spectrum { centers_hz: vec![1000.0; 32], magnitudes: vec![level; 32] };
+                e.update(1.0 / 30.0, &mut canvas, &Inputs { audio: Some(Arc::new(spectrum)), ..Inputs::default() });
+            }
+            (0..100).find(|y| canvas.get(0, *y) == WHITE).map_or(0, |y| 100 - y)
+        };
+        let heights = [0.0, 10.0, 30.0, 100.0].map(height_after);
+        assert_eq!(heights[0], 100, "at 0 the peak stays");
+        assert!(heights.windows(2).all(|w| w[0] > w[1]), "{heights:?}");
+        let label = AudioSpectrum::schema().properties.into_iter().find(|p| p.key == "peak_hold").unwrap().label;
+        assert_eq!(label, "Peak Decay", "the label says which way the slider works, as Decay does");
     }
 
     #[test]

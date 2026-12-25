@@ -342,7 +342,7 @@ Shows one saved fan profile: every header it sets, with a curve's points written
 
 `canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`
 
-Creates or replaces a fan profile. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev` (a file with a `rev` for a name that does not exist is refused and names removing `rev`). With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev` (and, for a profile deleted and made again, that `rev` has passed the one the run saved); either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
+Creates or replaces a fan profile. A header that the save leaves out and the chip does not report right now (no chip, no graphics card, or a header it does not have) keeps the saved profile's entry; a reported header is changed or removed as the save says. `--from` reads a JSON file with `name`, `headers` and `rev`, as `fans profile-show --json` prints it; a `rev` older than the saved one is a conflict and nothing is written. To save it under a new name, change `name` and remove `rev` (a file with a `rev` for a name that does not exist is refused and names removing `rev`). With no `--from`, the profile is a copy of the current one. With `--run`, saving over a profile that run did not make is refused, and saving over a profile the run made but that has changed since the run saved it is refused unless the `--from` document carries the profile's current `rev` (and, for a profile deleted and made again, that `rev` has passed the one the run saved); either refusal changes nothing, and a run-made profile is copied into the run's folder before a save over it. A successful `--run` save records the profile the run saved, with a fingerprint of its content taken from the daemon's answer, so that run can delete it later.
 
 `canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`
 
@@ -456,7 +456,7 @@ Makes a temperature source look failed, as a safety test. The source is `cpu`, `
 
 `canvas-rgb config export <file>`
 
-Exports the configuration as one JSON file.
+Exports the configuration as one JSON file. The file must not exist yet; an existing file is refused with an "already exists" error.
 
 `canvas-rgb config import <file>`
 

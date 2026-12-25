@@ -3076,6 +3076,206 @@ fn the_status_carries_each_profiles_rev_473() {
     assert_eq!(after.profile_revs[&after.active_profile], before + 1);
 }
 
+#[test]
+fn issue910_saving_a_profile_keeps_the_stored_curves_of_headers_the_chip_does_not_report() {
+    // Issue #910: pressing Save on Fans with no chip found sent the headers the page reports
+    // (none) and replaced the profile with them, deleting its saved board curves.
+    let t0 = Instant::now();
+    let curve = FanMode::Curve { source: TempSource::Cpu, points: vec![point(30.0, 30), point(70.0, 100)] };
+    let mut config = FansFile::default();
+    config.profiles.iter_mut().find(|p| p.name == "Quiet").unwrap().headers.insert("sys_fan1".into(), curve.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), config, None);
+    fans.startup(t0);
+    assert!(fans.status().headers.is_empty(), "no chip reports no headers");
+
+    // The page's Save sends the headers it reports: none.
+    fans.put_profile(FanProfile { name: "Quiet".into(), rev: 0, headers: BTreeMap::new() }, t0).unwrap();
+    let saved = fans.config().profiles.iter().find(|p| p.name == "Quiet").unwrap();
+    assert_eq!(saved.headers.get("sys_fan1"), Some(&curve), "the stored curve stays");
+    assert_eq!(saved.rev, 1, "the save still bumps the profile's rev");
+}
+
+#[test]
+fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
+    // Chip absent but the graphics card reports its fans: the page saves gpu_fan1 and leaves the
+    // stored board curve alone.
+    let t0 = Instant::now();
+    let curve = FanMode::Curve { source: TempSource::Cpu, points: vec![point(30.0, 30), point(70.0, 100)] };
+    let mut config = FansFile::default();
+    let default = config.profiles.iter_mut().find(|p| p.name == "Default").unwrap();
+    default.headers.insert("sys_fan1".into(), curve.clone());
+    default.headers.insert("gpu_fan1".into(), FanMode::Fixed { percent: 40 });
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let chip = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(chip)),
+        None,
+        BTreeMap::new(),
+        config,
+        Some(crate::gpu_fans::NVML_ONLY_MAP.to_string()),
+    );
+    fans.startup(t0);
+    let status = fans.status();
+    assert_eq!(status.headers.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["gpu_fan1"]);
+
+    fans.put_profile(
+        FanProfile {
+            name: "Default".into(),
+            rev: 0,
+            headers: BTreeMap::from([("gpu_fan1".into(), FanMode::Fixed { percent: 60 })]),
+        },
+        t0,
+    )
+    .unwrap();
+    let saved = fans.config().profiles.iter().find(|p| p.name == "Default").unwrap();
+    assert_eq!(saved.headers.get("gpu_fan1"), Some(&FanMode::Fixed { percent: 60 }), "the reported header changed");
+    assert_eq!(saved.headers.get("sys_fan1"), Some(&curve), "the stored board curve stays");
+    assert_eq!(gpu.target_of(0), Some(60), "the changed graphics header applied");
+
+    // The board headers are known names while the board chip is absent; a misspelt one, and a fan
+    // the card in the PC does not have, are not.
+    // Neither is a mode on a header that only reads a speed.
+    for (id, known) in [("sys_fan2", true), ("cpu_fna", false), ("gpu_fan3", false), ("gpu_fan01", false), ("pump_fan2", false)] {
+        let headers = BTreeMap::from([(id.to_string(), FanMode::Fixed { percent: 60 })]);
+        let answer = fans.put_profile(FanProfile { name: "Default".into(), rev: 0, headers }, t0);
+        assert_eq!(answer.is_ok(), known, "{id}: {answer:?}");
+    }
+}
+
+#[test]
+fn issue910_with_the_graphics_card_absent_a_save_changes_and_removes_reported_headers_only() {
+    // Graphics card absent but the board chip reports: a reported header can be changed or left
+    // out (removed); an unreported header left out keeps its stored curve, and one the save names
+    // takes what was sent.
+    let t0 = Instant::now();
+    let gpu_curve = FanMode::Curve { source: TempSource::Gpu, points: vec![point(30.0, 30), point(70.0, 80)] };
+    let mut config = FansFile::default();
+    let quiet = config.profiles.iter_mut().find(|p| p.name == "Quiet").unwrap();
+    quiet.headers.insert("gpu_fan1".into(), gpu_curve.clone());
+    quiet.headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 40 });
+    quiet.headers.insert("cpu_fan".into(), FanMode::Fixed { percent: 45 });
+    let mut r = rig(config, t0);
+    assert!(!r.fans.status().headers.iter().any(|h| h.id == "gpu_fan1"), "the graphics card is absent");
+
+    r.fans
+        .put_profile(
+            FanProfile {
+                name: "Quiet".into(),
+                rev: 0,
+                headers: BTreeMap::from([
+                    ("sys_fan1".into(), FanMode::Fixed { percent: 60 }),
+                ]),
+            },
+            t0,
+        )
+        .unwrap();
+    let saved = r.fans.config().profiles.iter().find(|p| p.name == "Quiet").unwrap();
+    assert_eq!(saved.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 60 }), "a reported header changed");
+    assert_eq!(saved.headers.get("cpu_fan"), None, "a reported header left out of the save was removed");
+    assert_eq!(saved.headers.get("gpu_fan1"), Some(&gpu_curve), "the unreported header keeps its stored curve");
+
+    for mode in [FanMode::Fixed { percent: 70 }, FanMode::Bios] {
+        let headers = BTreeMap::from([("gpu_fan1".to_string(), mode.clone())]);
+        r.fans.put_profile(FanProfile { name: "Quiet".into(), rev: 0, headers }, t0).unwrap();
+        let saved = r.fans.config().profiles.iter().find(|p| p.name == "Quiet").unwrap();
+        assert_eq!(saved.headers.get("gpu_fan1"), Some(&mode), "an edit of an unreported header is kept");
+    }
+}
+
+#[test]
+fn issue910_a_save_still_refuses_a_header_name_nothing_knows() {
+    // With the board chip answering, a misspelt header in a file is refused. A copy under a new
+    // name carries the entries another saved profile holds for hardware that is absent now.
+    let t0 = Instant::now();
+    let gpu = FanMode::Fixed { percent: 55 };
+    let old_board = FanMode::Fixed { percent: 40 };
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("gpu_fan1".into(), gpu.clone());
+    config.profiles[0].headers.insert("old_board_fan".into(), old_board.clone());
+    let mut r = rig(config, t0);
+    let copy = |headers| FanProfile { name: "Copy".into(), rev: 0, headers };
+    let err = r
+        .fans
+        .put_profile(copy(BTreeMap::from([("sys_fan_9".into(), FanMode::Fixed { percent: 50 })])), t0)
+        .expect_err("a header nothing knows is refused");
+    assert!(err.to_string().contains("unknown header sys_fan_9"), "{err}");
+    assert!(r.fans.config().profiles.iter().all(|p| p.name != "Copy"), "the refused save wrote nothing");
+
+    let headers = BTreeMap::from([("gpu_fan1".to_string(), gpu), ("old_board_fan".to_string(), old_board)]);
+    r.fans.put_profile(copy(headers.clone()), t0).unwrap();
+    assert_eq!(r.fans.config().profiles.iter().find(|p| p.name == "Copy").unwrap().headers, headers);
+}
+
+#[test]
+fn issue910_a_whole_config_push_accepts_stored_absent_headers_and_still_refuses_unknown_ones() {
+    // A hot-limit change, a boot-color sync or an imported config sends the whole config back.
+    // A stored entry for a header that is absent now must not make that push fail; a header from
+    // another board that is neither stored nor reported is still refused.
+    let t0 = Instant::now();
+    let gpu_curve = FanMode::Curve { source: TempSource::Gpu, points: vec![point(30.0, 30), point(70.0, 80)] };
+    let mut config = FansFile::default();
+    config.profiles[0].headers.insert("gpu_fan1".into(), gpu_curve.clone());
+    let mut r = rig(config.clone(), t0);
+    let mut pushed = config.clone();
+    pushed.hot_limits.cpu_c = Some(70.0);
+    r.fans.put_config(pushed, t0).unwrap();
+    assert_eq!(r.fans.config().profiles[0].headers.get("gpu_fan1"), Some(&gpu_curve), "the stored curve stays");
+    assert_eq!(r.fans.config().hot_limits.cpu_c, Some(70.0), "the new limit landed");
+
+    let mut other_board = r.fans.config().clone();
+    other_board.profiles[0].headers.insert("sys_fan_9".into(), FanMode::Fixed { percent: 50 });
+    let err = r.fans.put_config(other_board, t0).expect_err("an unknown header is still refused");
+    assert!(matches!(err, FanError::Validation(_)), "{err}");
+    assert_eq!(r.fans.config().profiles[0].headers.get("sys_fan_9"), None, "the refused config saved nothing");
+
+    // A config from a backup with a graphics header while the graphics card is absent is known
+    // hardware, not another board: it is kept for when the card returns.
+    let mut from_backup = r.fans.config().clone();
+    from_backup.profiles[0].headers.insert("gpu_fan2".into(), FanMode::Fixed { percent: 45 });
+    r.fans.put_config(from_backup, t0).unwrap();
+    assert_eq!(r.fans.config().profiles[0].headers.get("gpu_fan2"), Some(&FanMode::Fixed { percent: 45 }));
+}
+
+#[test]
+fn issue910_a_new_unreported_header_is_saved_as_sent_and_imported_configs_keep_their_headers() {
+    // A command-line save from a file while the chip is absent still writes a new profile's
+    // headers; and an imported config keeps the headers it carries.
+    let t0 = Instant::now();
+    let curve = FanMode::Curve { source: TempSource::Cpu, points: vec![point(30.0, 30), point(70.0, 100)] };
+    let dir = tempfile::tempdir().unwrap();
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default(), None);
+    fans.startup(t0);
+    fans.put_profile(
+        FanProfile {
+            name: "Night".into(),
+            rev: 0,
+            headers: BTreeMap::from([("sys_fan1".into(), curve.clone())]),
+        },
+        t0,
+    )
+    .unwrap();
+    assert_eq!(
+        fans.config().profiles.iter().find(|p| p.name == "Night").unwrap().headers.get("sys_fan1"),
+        Some(&curve),
+        "a new profile keeps the headers a save from a file sends"
+    );
+    for id in ["cpu_fna", "pump_fan2"] {
+        let headers = BTreeMap::from([(id.to_string(), FanMode::Fixed { percent: 60 })]);
+        let answer = fans.put_profile(FanProfile { name: "Night".into(), rev: 0, headers }, t0);
+        assert!(matches!(answer, Err(FanError::Validation(_))), "{id} with no chip: {answer:?}");
+    }
+    let mut imported = fans.config().clone();
+    let night = imported.profiles.iter_mut().find(|p| p.name == "Night").unwrap();
+    night.headers.insert("cpu_fan".into(), FanMode::Fixed { percent: 50 });
+    fans.put_config(imported, t0).unwrap();
+    let saved = fans.config().profiles.iter().find(|p| p.name == "Night").unwrap();
+    assert_eq!(saved.headers.get("sys_fan1"), Some(&curve), "the imported config keeps its headers");
+    assert_eq!(saved.headers.get("cpu_fan"), Some(&FanMode::Fixed { percent: 50 }));
+}
+
 /// #473: a `fans.toml` that cannot be written leaves the running config, and so the fans, as the
 /// file has them. Every command that saves is tried.
 #[test]

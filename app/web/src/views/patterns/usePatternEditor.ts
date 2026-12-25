@@ -159,6 +159,9 @@ export interface PatternEditorState {
   colour: string;
   tool: Tool;
   setColour(colour: string): void;
+  /** The colour picker's drag committed: the ticks since it opened become one history entry
+   *  (#916 A-190). A picker closed by Escape never commits, so it leaves no entry. */
+  endColourDrag(): void;
   setTool(tool: Tool): void;
   /** Applies the current tool to those dots, as one part of a stroke. */
   stroke(indices: number[]): void;
@@ -189,10 +192,11 @@ export function usePatternEditor(
   opts: {
     onDraft(pattern: Pattern): void;
     /**
-     * Writes a light's fields, for a shape or LED-order change's undo or redo (#481, #740). One
+     * Writes a light's fields, for a shape or LED-order change's undo or redo (#481, #740), and
+     * answers with the light the daemon returned — what the write left there (#916 round 2). One
      * that fails leaves the history where it was; the owner names the reason in its own row.
      */
-    onLightWrite?(lightId: string, fields: LightFields): Promise<void>;
+    onLightWrite?(lightId: string, fields: LightFields): Promise<LightFields | void>;
     /**
      * The light's fields now, when the owner can read them. An undo or redo writes only while the
      * light still holds what the change left: a change made in Devices is not overwritten (#491).
@@ -245,6 +249,21 @@ export function usePatternEditor(
   const gradientRef = useRef<GradientState | null>(null);
   /** True between a stop's first move and its release: one history entry. */
   const inStopDrag = useRef(false);
+  /**
+   * A gradient colour drag in flight (#916 A-190): the snapshot from before its first tick, held
+   * until the picker commits, so a whole drag is one entry however many ticks it made. Escape
+   * backs the colour out and commits nothing, so the snapshot is dropped instead of pushed.
+   */
+  const colourDrag = useRef<{
+    doc: FrameDoc;
+    selected: number;
+    builtOn: BuiltOn;
+    motion: Motion;
+    gradientWrap: boolean | null;
+    gradientStops: GradientStop[] | null;
+    colours: Rgb8[];
+    stopColour: string;
+  } | null>(null);
   /** True between a motion slider's press and its release: many changes make one entry (#491). */
   const inMotionDrag = useRef(false);
   /** True once the first change of the open gesture has pushed its entry (#491). */
@@ -295,12 +314,20 @@ export function usePatternEditor(
     if (next) draft.current(next);
   }, []);
 
+  /** Puts one entry on the history and drops the redo future (#481). */
+  const pushEntry = useCallback((entry: Snapshot) => {
+    const next = [...undoRef.current, entry];
+    undoRef.current = next.length > HISTORY_DEPTH ? next.slice(next.length - HISTORY_DEPTH) : next;
+    setUndoStack(undoRef.current);
+    redoRef.current = [];
+    setRedoStack(redoRef.current);
+  }, []);
+
   /** Puts the document as it stands on the history, before a change to it (#481). `label` names
    *  the change, so Undo can say what it takes back (#737). */
-  const pushUndo = useCallback((label: string, lightStep: LightStep | null = null) => {
-    const next = [
-      ...undoRef.current,
-      {
+  const pushUndo = useCallback(
+    (label: string, lightStep: LightStep | null = null) => {
+      pushEntry({
         doc: docRef.current,
         selected: selectedRef.current,
         builtOn: builtOnRef.current,
@@ -309,13 +336,11 @@ export function usePatternEditor(
         lightStep,
         // The Gradient tool's wrap is part of the shape: undo puts it back with the shape (#491).
         gradientWrap: gradientRef.current?.wrap ?? null,
-      },
-    ];
-    undoRef.current = next.length > HISTORY_DEPTH ? next.slice(next.length - HISTORY_DEPTH) : next;
-    setUndoStack(undoRef.current);
-    redoRef.current = [];
-    setRedoStack(redoRef.current);
-  }, []);
+        gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
+      });
+    },
+    [pushEntry],
+  );
 
   /** The document as it stands: the loaded pattern with these frames, and the shape and motion in hand. */
   const compose = useCallback(
@@ -459,12 +484,51 @@ export function usePatternEditor(
       setColourState(next);
       const g = gradientRef.current;
       if (toolRef.current === "gradient" && g) {
+        // A colour drag's ticks apply silently; the entry lands at the commit (#916 A-190). The
+        // snapshot is taken before the first tick, and retaken when the frame is already back at
+        // the held snapshot's colours (a backed-out drag, then a new one), so the step always
+        // undoes to the colours the drag started from.
+        const held = colourDrag.current;
+        if (!held || sameColours(coloursRef.current, held.colours)) {
+          colourDrag.current = {
+            doc: docRef.current,
+            selected: selectedRef.current,
+            builtOn: builtOnRef.current,
+            motion: motionRef.current,
+            gradientWrap: g.wrap,
+            gradientStops: g.stops.map((s) => ({ ...s })),
+            colours: [...coloursRef.current],
+            stopColour: g.stops[g.selected]?.colour ?? next,
+          };
+        }
         const stops = g.stops.map((stop, i) => (i === g.selected ? { ...stop, colour: next } : stop));
-        applyGradient({ ...g, stops }, "new");
+        applyGradient({ ...g, stops }, "silent");
+        // Escape puts the opening colour back through this same path: the drag netted nothing,
+        // so its snapshot goes and the next drag starts clean (#916 A-190).
+        if (next.toLowerCase() === (colourDrag.current?.stopColour ?? "").toLowerCase()) {
+          colourDrag.current = null;
+        }
       }
     },
     [applyGradient],
   );
+
+  /** The picker closed with its colour committed: the drag from its first tick is one entry. */
+  const endColourDrag = useCallback(() => {
+    const held = colourDrag.current;
+    colourDrag.current = null;
+    if (!held || sameColours(coloursRef.current, held.colours)) return;
+    pushEntry({
+      doc: held.doc,
+      selected: held.selected,
+      builtOn: held.builtOn,
+      motion: held.motion,
+      label: "gradient",
+      lightStep: null,
+      gradientWrap: held.gradientWrap,
+      gradientStops: held.gradientStops,
+    });
+  }, [pushEntry]);
 
   const setTool = useCallback(
     (next: Tool) => {
@@ -643,7 +707,18 @@ export function usePatternEditor(
       // or the next stop edit writes a wrapped blend into a line (#491). The frames already carry
       // the right colours, so restore only the editor's wrap, without applying the gradient again.
       const g = gradientRef.current;
-      if (g && snapshot.gradientWrap !== null && g.wrap !== snapshot.gradientWrap) {
+      if (g && snapshot.gradientStops) {
+        // The stops go back with the wrap (#916 review): a colour drag's undo restores the stops
+        // it started from, or the next stop edit would blend the undone colour back in. The
+        // selected stop is clamped to the restored stops (#916 round 2), or it points past them.
+        const stops = snapshot.gradientStops.map((s) => ({ ...s }));
+        setGradient({
+          ...g,
+          stops,
+          selected: Math.max(0, Math.min(g.selected, stops.length - 1)),
+          wrap: snapshot.gradientWrap ?? g.wrap,
+        });
+      } else if (g && snapshot.gradientWrap !== null && g.wrap !== snapshot.gradientWrap) {
         setGradient({ ...g, wrap: snapshot.gradientWrap });
       }
       applyDoc(snapshot.doc, snapshot.selected);
@@ -656,22 +731,38 @@ export function usePatternEditor(
    * still hold for the write to be ours to make. A light the owner changed in Devices is left
    * alone and named in the note row (#491). "ok" is the only result that lets a history step move:
    * a failed or skipped write leaves the light and the step where they were, so they never come
-   * apart.
+   * apart. A landed write answers with the fields the daemon returned (the ones `target` wrote)
+   * and the light as it was rendered just before the write.
+   *
+   * A put-back passes `putBack`: `landed` is the answer the write before it returned (#916 round
+   * 2), and the light now must still hold that — the newest known light decides. The one
+   * exception is a rendered copy that has not moved since before that write (`before`): it is
+   * still showing the old end a render later, so it cannot veto the put-back (#916 review).
    */
   const writeLightEnd = useCallback(
-    async (step: LightStep, target: LightFields, expected: LightFields): Promise<"ok" | "failed" | "skipped"> => {
+    async (
+      step: LightStep,
+      target: LightFields,
+      expected: LightFields,
+      putBack?: { landed: LightFields; before?: LightFields },
+    ): Promise<{ status: "ok" | "failed" | "skipped"; answered?: LightFields; before?: LightFields }> => {
       const current = currentLight.current?.(step.light);
-      if (current !== undefined && !fieldsMatch(current, expected)) {
-        skippedLight.current?.(expected, current);
-        return "skipped";
+      const ours = putBack
+        ? current === undefined ||
+          fieldsMatch(current, putBack.landed) ||
+          (putBack.before !== undefined && fieldsMatch(current, putBack.before))
+        : current === undefined || fieldsMatch(current, expected);
+      if (!ours) {
+        skippedLight.current?.(putBack ? putBack.landed : expected, current!);
+        return { status: "skipped" };
       }
       const write = lightWriter.current;
-      if (!write) return "ok";
+      if (!write) return { status: "ok", before: current };
       try {
-        await write(step.light, target);
-        return "ok";
+        const answer = await write(step.light, target);
+        return { status: "ok", answered: answer ? pickedFields(answer, target) : undefined, before: current };
       } catch {
-        return "failed";
+        return { status: "failed" };
       }
     },
     [],
@@ -745,6 +836,7 @@ export function usePatternEditor(
           // The redo puts the light back to the values this step wrote.
           lightStep: previous.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
+          gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
         },
       ];
       setRedoStack(redoRef.current);
@@ -769,6 +861,7 @@ export function usePatternEditor(
           label: next.label,
           lightStep: next.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
+          gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
         },
       ];
       setUndoStack(undoRef.current);
@@ -791,20 +884,26 @@ export function usePatternEditor(
         done();
         return;
       }
-      void writeLight(step, "from").then((ok) => {
+      void writeLight(step, "from").then((landed) => {
         // A closed editor has no state to move: no history pop, no setter, no draft (#491).
-        if (ok !== "ok" || !mounted.current) {
+        if (landed.status !== "ok" || !mounted.current) {
           done();
           return;
         }
         if (undoRef.current[undoRef.current.length - 1] !== previous) {
-          // An edit landed during the write. The step is abandoned, so the pattern keeps its shape;
-          // put the light back to that shape too, or it is a ring under a strip (#491).
-          if (step.from.arrangement === undefined) {
-            done();
-            return;
-          }
-          void writeLightEnd(step, { arrangement: builtOnRef.current.arrangement }, step.from).then(() => done());
+          // An edit landed during the write. The step is abandoned, so the pattern keeps its shape
+          // (#491); put the light back to the step's starting end too — its shape fields follow the
+          // shape the pattern now shows — or the light stays at the undone end, and a later Undo of
+          // this step is refused as changed elsewhere forever (#916 A-189). The write is still ours
+          // only while the light holds what that write left: the fields the daemon answered
+          // (`step.from` for a writer that answers nothing), unless the rendered copy has not
+          // moved since before it (#916 round 2).
+          const back: LightFields = { ...step.to };
+          if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
+          void writeLightEnd(step, back, step.from, {
+            landed: landed.answered ?? step.from,
+            before: landed.before,
+          }).then(() => done());
           return;
         }
         finishUndo(previous);
@@ -826,18 +925,23 @@ export function usePatternEditor(
         done();
         return;
       }
-      void writeLight(step, "to").then((ok) => {
-        if (ok !== "ok" || !mounted.current) {
+      void writeLight(step, "to").then((landed) => {
+        if (landed.status !== "ok" || !mounted.current) {
           done();
           return;
         }
         if (redoRef.current[redoRef.current.length - 1] !== next) {
-          // Mirror of undo: the light was written to `to`, but the pattern kept the shape it shows.
-          if (step.to.arrangement === undefined) {
-            done();
-            return;
-          }
-          void writeLightEnd(step, { arrangement: builtOnRef.current.arrangement }, step.to).then(() => done());
+          // Mirror of undo (#916 A-189): the light was written to `to`, but the pattern kept the
+          // shape it shows, so put the light back to the step's starting end (its shape fields
+          // follow the pattern's shape) while it still holds what that write left: the fields
+          // the daemon answered (`step.to` for a writer that answers nothing), unless the
+          // rendered copy has not moved since before it (#916 round 2).
+          const back: LightFields = { ...step.from };
+          if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
+          void writeLightEnd(step, back, step.to, {
+            landed: landed.answered ?? step.to,
+            before: landed.before,
+          }).then(() => done());
           return;
         }
         finishRedo(next);
@@ -997,6 +1101,7 @@ export function usePatternEditor(
     colour: shownColour,
     tool,
     setColour,
+    endColourDrag,
     setTool,
     stroke,
     beginStroke,
@@ -1028,11 +1133,22 @@ interface Snapshot {
   lightStep: LightStep | null;
   /** The Gradient tool's wrap at the time of the change, restored with the shape (#491). */
   gradientWrap: boolean | null;
+  /** The Gradient tool's stops at the time of the change (#916 review): undo puts them back too. */
+  gradientStops: GradientStop[] | null;
 }
 
 /** True when `current` holds every field `expected` names: the light has not been changed elsewhere. */
 function fieldsMatch(current: LightFields, expected: LightFields): boolean {
   return (Object.keys(expected) as (keyof LightFields)[]).every((key) => current[key] === expected[key]);
+}
+
+/** The fields `target` wrote, as the daemon answered them: what a write left on the light. */
+function pickedFields(answer: LightFields, target: LightFields): LightFields {
+  const picked: LightFields = {};
+  (Object.keys(target) as (keyof LightFields)[]).forEach((key) => {
+    if (answer[key] !== undefined) picked[key] = answer[key] as never;
+  });
+  return picked;
 }
 
 /** Motion is a small JSON value; equality by value keeps a re-pick off the history. */

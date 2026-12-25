@@ -17,7 +17,7 @@ uses.
   renders each effect at the two ends of every numeric, angle and choice control with the same
   seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
   frames are identical. The capture effects get the crate's own input, and the screen changes
-  color and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  color and the spectrum falls partway through so Smoothing, Decay and Peak Decay have something
   to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
   pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
   and the test fails on an entry that names no control. A color control has no two ends and no
@@ -100,6 +100,16 @@ anywhere.
   check, green after) and `the_owner_check_verifies_the_base_the_client_talks_to`
   (`crates/canvas-client/src/token.rs`; the default base and a test-port base). **The rule:** a
   check that gates a second value takes that value from its one producer, never a constant beside it.
+- [#952](https://github.com/iAmChumby/canvas-rgb/issues/952): the daemon bound its API and its
+  OpenRGB client to the ports named in `config.toml`, while every client, the Host guard and the
+  service used the fixed ports, so changing the file cut the app off from itself. Fixed: the port
+  keys of `ConfigFile` are never read; the daemon uses `consts::api_port()` and
+  `consts::OPENRGB_PORT` (a debug test takes its ports from `CANVAS_RGB_TEST_API_PORT` and
+  `CANVAS_RGB_FAKE_OPENRGB_PORT`), a file with other ports loads with one log line, and a save
+  writes the fixed ones, which an older version needs in the file. Tests:
+  `a_config_with_other_ports_loads_logs_once_and_saves_the_fixed_ones` in
+  `crates/canvas-daemon/src/storage.rs`. **The rule:** a value every other part reads from a
+  constant is not a setting; do not store a second copy of it where a hand edit can change it.
 
 **A fifth mechanism, same cause: a document filled from a source that does not hold the values.**
 
