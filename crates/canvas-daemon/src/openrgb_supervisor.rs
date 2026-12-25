@@ -226,35 +226,33 @@ pub async fn service_openrgb_state() -> Option<(OpenRgbServerState, u16)> {
 /// Who looks after the OpenRGB server, from what the service answered (#948).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenRgbOwner {
-    /// The service runs OpenRGB (or is starting or restarting it): the daemon never starts
-    /// a second server; its reconnect loop waits for the service's.
+    /// The service runs OpenRGB or is starting it: the daemon never starts a second server;
+    /// its reconnect loop waits for the service's.
     Service,
     /// The daemon starts OpenRGB itself: no service answered, or the service has given up
     /// running it for good.
     StartOwn,
-    /// The service answered that it has not started OpenRGB yet: ask again shortly, because
-    /// its first supervision tick is what starts the server.
+    /// The service's server is not up: it has not been started yet, or it exited. The
+    /// service's next tick starts it, so ask again shortly.
     WaitForService,
 }
 
 /// Decides who looks after OpenRGB from the service's answer (#948). The answer's port does
 /// not change the decision: a service that is starting, running or restarting its server
-/// owns it on its own port, whatever port this daemon would use. `Crashed` is the service
-/// between restarts: its next tick starts the server again, so it still owns it. Only an
-/// absent service, or a service that has disabled its server for good, leaves the daemon
-/// to start its own.
+/// owns it on its own port, whatever port this daemon would use. `NotStarted` and `Crashed`
+/// end with the service's next tick, unless it cannot start the server at all (its file is
+/// missing, say). An absent service, or one that has disabled its server for good, leaves the
+/// daemon to start its own.
 pub fn openrgb_owner(answer: Option<(OpenRgbServerState, u16)>) -> OpenRgbOwner {
     match answer {
-        Some((OpenRgbServerState::Running | OpenRgbServerState::Starting | OpenRgbServerState::Crashed, _)) => {
-            OpenRgbOwner::Service
-        }
-        Some((OpenRgbServerState::NotStarted, _)) => OpenRgbOwner::WaitForService,
+        Some((OpenRgbServerState::Running | OpenRgbServerState::Starting, _)) => OpenRgbOwner::Service,
+        Some((OpenRgbServerState::NotStarted | OpenRgbServerState::Crashed, _)) => OpenRgbOwner::WaitForService,
         Some((OpenRgbServerState::Disabled, _)) | None => OpenRgbOwner::StartOwn,
     }
 }
 
-/// How long [`ensure_openrgb_running`] waits out a `NotStarted` answer before starting its
-/// own server: the service starts OpenRGB on its first tick (1 s), so a few ticks settle it.
+/// How long [`ensure_openrgb_running`] waits for the service's server before starting its own:
+/// the service starts OpenRGB on its next tick (1 s), so a few ticks settle it.
 pub const SERVICE_START_WAIT: Duration = Duration::from_secs(3);
 
 /// Starts the OpenRGB server, unless the service owns it or something already answers.
@@ -1152,14 +1150,8 @@ mod tests {
 
     #[test]
     fn a_service_that_owns_openrgb_stops_the_daemon_starting_a_second_server() {
-        // The service starts its server on its first tick and restarts it when it exits:
-        // every answer but "given up" means the daemon must not start its own, on the
-        // service's port and on any other.
-        for state in [
-            OpenRgbServerState::Running,
-            OpenRgbServerState::Starting,
-            OpenRgbServerState::Crashed,
-        ] {
+        // The daemon must not start its own, on the service's port and on any other.
+        for state in [OpenRgbServerState::Running, OpenRgbServerState::Starting] {
             for port in [6742, 6799] {
                 assert_eq!(
                     openrgb_owner(Some((state, port))),
@@ -1168,12 +1160,11 @@ mod tests {
                 );
             }
         }
-        // Not started yet: the service's first tick starts it, so the daemon waits and asks
-        // again instead of racing it.
-        assert_eq!(
-            openrgb_owner(Some((OpenRgbServerState::NotStarted, 6742))),
-            OpenRgbOwner::WaitForService
-        );
+        // Not up: the service's next tick starts it, so the daemon waits and asks again
+        // instead of racing it, and does not wait for ever on one that cannot be started.
+        for state in [OpenRgbServerState::NotStarted, OpenRgbServerState::Crashed] {
+            assert_eq!(openrgb_owner(Some((state, 6742))), OpenRgbOwner::WaitForService, "{state:?}");
+        }
     }
 
     #[test]
