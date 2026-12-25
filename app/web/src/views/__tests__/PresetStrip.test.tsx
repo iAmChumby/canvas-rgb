@@ -124,16 +124,21 @@ describe("PresetStrip", () => {
     expect(screen.queryByRole("button", { name: /Update/ })).toBeNull();
   });
 
-  it("a user preset shadowed in a different case is not lit either (#936 A-120)", () => {
+  it("a user preset shadowed in a different case: the built-in is lit and named, the shadow is not (#936 A-120)", () => {
     const shadowed: Preset[] = [
       { name: "ember", props: { speed: { type: "number", value: 60 }, bands: { type: "number", value: 3 } } },
     ];
+    // runningOf names the built-in (its own spelling) once the daemon has run it; see
+    // runningPreset.test.ts. The strip lights that chip and says that name.
     mount({
       user: shadowed,
-      running: { name: "ember", modified: true },
+      running: { name: "Ember", modified: true },
       live: { speed: { type: "number", value: 75 } },
     });
+    expect(screen.getByRole("button", { name: "Apply preset Ember (modified)" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Apply preset ember (shadowed)" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/Changed from/).textContent).toBe("Changed from Ember");
+    expect(screen.getByRole("button", { name: "Reset to Ember" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Update/ })).toBeNull();
   });
 
