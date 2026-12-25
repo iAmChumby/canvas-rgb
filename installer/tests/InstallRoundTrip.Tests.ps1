@@ -242,7 +242,7 @@ try {
         Assert-Equal $r1.Code 0 $r1.Out
         Assert-True (Test-Path -LiteralPath $cmdPath) 'SignalRgb.cmd must stay in Startup'
         Assert-True (Test-Path -LiteralPath $urlPath) 'SignalRgb.url must stay in Startup'
-        foreach ($p in $cmdPath, $urlPath) { Assert-True ($r1.Out -match [regex]::Escape("left $p in place")) "must say it left ${p}:`n$($r1.Out)" }
+        foreach ($n in 'SignalRgb.cmd', 'SignalRgb.url') { Assert-True ($r1.Out -match "Startup: left .*\\$([regex]::Escape($n)) in place") "must say it left ${n}:`n$($r1.Out)" }
         Assert-True (-not (Test-Path -LiteralPath $lnkPath)) 'SignalRgb.lnk must be moved aside'
 
         $r2 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
