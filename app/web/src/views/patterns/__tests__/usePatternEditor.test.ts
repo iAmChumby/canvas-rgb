@@ -244,4 +244,29 @@ describe("the pattern editor's state", () => {
     expect(colours(result.current.pattern)).toEqual(restored);
     expect(result.current.canUndo).toBe(false);
   });
+
+  it("undoing a colour drag puts the gradient stops back, so a later stop move cannot resurrect it (#916 review)", () => {
+    const painted = ring({ 0: RED, 2: GREEN, 4: "#0000ff", 6: "#ffffff", 8: RED, 10: GREEN });
+    const { result } = editor(painted);
+    const before = [...colours(result.current.pattern)];
+    act(() => result.current.setTool("gradient"));
+    const stopBefore = result.current.gradient!.stops[result.current.gradient!.selected]!.colour;
+
+    act(() => result.current.setColour("#112233"));
+    act(() => result.current.endColourDrag());
+    const dragged = [...colours(result.current.pattern)];
+    expect(result.current.gradient!.stops[result.current.gradient!.selected]!.colour).toBe("#112233");
+
+    // Undo restores the frames and the stops the drag started from.
+    act(() => result.current.undo());
+    expect(colours(result.current.pattern)).toEqual(before);
+    expect(result.current.gradient!.stops[result.current.gradient!.selected]!.colour).toBe(stopBefore);
+
+    // A later stop move blends from the restored stops, not the undone drag's colour.
+    const selected = result.current.gradient!.selected;
+    const at = result.current.gradient!.stops[selected]!.at;
+    act(() => result.current.moveStop(selected, at === 0.5 ? 0.25 : at + (at < 0.5 ? 0.25 : -0.25)));
+    expect(colours(result.current.pattern)).not.toEqual(dragged);
+    expect(result.current.gradient!.stops[selected]!.colour).toBe(stopBefore);
+  });
 });

@@ -329,6 +329,64 @@ describe("the pattern editor's undo window (#491)", () => {
     expect(result.current.canUndo).toBe(false);
   });
 
+  it("A-189 review: the put-back compares with the write's answer, not the last rendered light", async () => {
+    // The daemon's light (`current`) takes the write at once; the copy the editor renders
+    // (`rendered`, what getLight reads on the page) only catches up a render later.
+    const current = { first_led: 1 };
+    const rendered = { first_led: 1 };
+    const landers: Array<() => void> = [];
+    let hold = true;
+    const write = vi.fn((_id: string, fields: { first_led?: number }) => {
+      Object.assign(current, fields);
+      if (!hold) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        landers.push(resolve);
+      });
+    });
+    const skipped = vi.fn();
+    const { result } = renderHook(() =>
+      usePatternEditor(ring({ 0: RED }), {
+        onDraft: () => {},
+        onLightWrite: write,
+        getLight: () => ({ ...rendered }),
+        onLightSkipped: skipped,
+      }),
+    );
+    act(() => result.current.recordLight({ light: "L", from: { first_led: 0 }, to: { first_led: 1 } }, "first LED"));
+
+    // Undo writes the light back to 0; a stroke lands while that write is in flight. When the
+    // write lands, the rendered copy still says 1: the put-back must not take that for a
+    // change made elsewhere.
+    act(() => {
+      result.current.undo();
+    });
+    act(() => {
+      result.current.stroke([1]);
+    });
+    hold = false;
+    await act(async () => {
+      landers.forEach((l) => l());
+      await drain();
+    });
+    expect(rendered.first_led).toBe(1);
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 1 });
+    expect(current.first_led).toBe(1);
+    expect(skipped).not.toHaveBeenCalled();
+
+    // The later render catches up, and the retry undoes the stroke, then the LED-order step.
+    rendered.first_led = current.first_led;
+    await act(async () => {
+      result.current.undo();
+      await drain();
+      result.current.undo();
+      await drain();
+    });
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 0 });
+    expect(current.first_led).toBe(0);
+    expect(skipped).not.toHaveBeenCalled();
+    expect(result.current.canUndo).toBe(false);
+  });
+
   it("A-189: an edit during an LED-order redo's write puts the light back to the pattern's end", async () => {
     const current = { first_led: 1 };
     const landers: Array<() => void> = [];

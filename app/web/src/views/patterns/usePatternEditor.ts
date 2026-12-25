@@ -259,6 +259,7 @@ export function usePatternEditor(
     builtOn: BuiltOn;
     motion: Motion;
     gradientWrap: boolean | null;
+    gradientStops: GradientStop[] | null;
     colours: Rgb8[];
     stopColour: string;
   } | null>(null);
@@ -334,6 +335,7 @@ export function usePatternEditor(
         lightStep,
         // The Gradient tool's wrap is part of the shape: undo puts it back with the shape (#491).
         gradientWrap: gradientRef.current?.wrap ?? null,
+        gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
       });
     },
     [pushEntry],
@@ -493,6 +495,7 @@ export function usePatternEditor(
             builtOn: builtOnRef.current,
             motion: motionRef.current,
             gradientWrap: g.wrap,
+            gradientStops: g.stops.map((s) => ({ ...s })),
             colours: [...coloursRef.current],
             stopColour: g.stops[g.selected]?.colour ?? next,
           };
@@ -522,6 +525,7 @@ export function usePatternEditor(
       label: "gradient",
       lightStep: null,
       gradientWrap: held.gradientWrap,
+      gradientStops: held.gradientStops,
     });
   }, [pushEntry]);
 
@@ -702,7 +706,15 @@ export function usePatternEditor(
       // or the next stop edit writes a wrapped blend into a line (#491). The frames already carry
       // the right colours, so restore only the editor's wrap, without applying the gradient again.
       const g = gradientRef.current;
-      if (g && snapshot.gradientWrap !== null && g.wrap !== snapshot.gradientWrap) {
+      if (g && snapshot.gradientStops) {
+        // The stops go back with the wrap (#916 review): a colour drag's undo restores the stops
+        // it started from, or the next stop edit would blend the undone colour back in.
+        setGradient({
+          ...g,
+          stops: snapshot.gradientStops.map((s) => ({ ...s })),
+          wrap: snapshot.gradientWrap ?? g.wrap,
+        });
+      } else if (g && snapshot.gradientWrap !== null && g.wrap !== snapshot.gradientWrap) {
         setGradient({ ...g, wrap: snapshot.gradientWrap });
       }
       applyDoc(snapshot.doc, snapshot.selected);
@@ -718,10 +730,22 @@ export function usePatternEditor(
    * apart.
    */
   const writeLightEnd = useCallback(
-    async (step: LightStep, target: LightFields, expected: LightFields): Promise<"ok" | "failed" | "skipped"> => {
+    async (
+      step: LightStep,
+      target: LightFields,
+      expected: LightFields,
+      landed?: LightFields,
+    ): Promise<"ok" | "failed" | "skipped"> => {
       const current = currentLight.current?.(step.light);
-      if (current !== undefined && !fieldsMatch(current, expected)) {
-        skippedLight.current?.(expected, current);
+      // `landed` is what the write just before this one answered (#916 review): the rendered
+      // copy can still show the old end a render later, so it cannot veto a put-back whose
+      // expected end is the one that write landed.
+      const ours =
+        current === undefined ||
+        fieldsMatch(current, expected) ||
+        (landed !== undefined && fieldsMatch(landed, expected));
+      if (!ours) {
+        skippedLight.current?.(expected, current!);
         return "skipped";
       }
       const write = lightWriter.current;
@@ -804,6 +828,7 @@ export function usePatternEditor(
           // The redo puts the light back to the values this step wrote.
           lightStep: previous.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
+          gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
         },
       ];
       setRedoStack(redoRef.current);
@@ -828,6 +853,7 @@ export function usePatternEditor(
           label: next.label,
           lightStep: next.lightStep,
           gradientWrap: gradientRef.current?.wrap ?? null,
+          gradientStops: gradientRef.current?.stops.map((s) => ({ ...s })) ?? null,
         },
       ];
       setUndoStack(undoRef.current);
@@ -864,7 +890,7 @@ export function usePatternEditor(
           // only while the light holds the end this undo just wrote (`step.from`).
           const back: LightFields = { ...step.to };
           if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
-          void writeLightEnd(step, back, step.from).then(() => done());
+          void writeLightEnd(step, back, step.from, step.from).then(() => done());
           return;
         }
         finishUndo(previous);
@@ -897,7 +923,7 @@ export function usePatternEditor(
           // follow the pattern's shape) while it still holds the end this redo just wrote.
           const back: LightFields = { ...step.from };
           if (back.arrangement !== undefined) back.arrangement = builtOnRef.current.arrangement;
-          void writeLightEnd(step, back, step.to).then(() => done());
+          void writeLightEnd(step, back, step.to, step.to).then(() => done());
           return;
         }
         finishRedo(next);
@@ -1089,6 +1115,8 @@ interface Snapshot {
   lightStep: LightStep | null;
   /** The Gradient tool's wrap at the time of the change, restored with the shape (#491). */
   gradientWrap: boolean | null;
+  /** The Gradient tool's stops at the time of the change (#916 review): undo puts them back too. */
+  gradientStops: GradientStop[] | null;
 }
 
 /** True when `current` holds every field `expected` names: the light has not been changed elsewhere. */
