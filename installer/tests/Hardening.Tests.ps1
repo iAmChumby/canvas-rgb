@@ -99,6 +99,31 @@ try {
         Assert-Throws { Remove-UserTreeNoFollow -Root $t -BeforeEntry $hook } 'junction or symbolic link'
         Assert-Equal ([System.IO.File]::ReadAllText($canary)) 'precious'
     }
+    Test-Case 'purge: the folder above the tree swapped for a junction just before it starts is refused' {
+        $above = Join-Path $tmp 'purge-above'; $t = Join-Path $above 'canvas-rgb'
+        New-Item -ItemType Directory -Path $above -Force | Out-Null; New-Tree $t
+        $other = Join-Path $tmp 'purge-other'; $theirs = Join-Path $other 'canvas-rgb'
+        New-Item -ItemType Directory -Path $other -Force | Out-Null; New-Tree $theirs
+        $before = @(Get-ChildItem -LiteralPath $theirs -Recurse -Force).Count
+        $script:SwapDone6 = $false
+        $hook = {
+            param($p)
+            if (-not $script:SwapDone6) {
+                $script:SwapDone6 = $true
+                Rename-Item -LiteralPath $above -NewName 'purge-above-moved'
+                New-Junction $above $other
+            }
+        }
+        Assert-Throws { Remove-UserTreeNoFollow -Root $t -BeforeEntry $hook } 'junction or symbolic link'
+        Assert-True $script:SwapDone6 'the hook swapped the folder above'
+        Assert-Equal @(Get-ChildItem -LiteralPath $theirs -Recurse -Force).Count $before
+    }
+    Test-Case 'purge: a short (8.3) name of the folder still deletes it' {
+        $t = Join-Path $tmp 'purge short name'; New-Tree $t
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($t).ShortPath
+        Remove-UserTreeNoFollow -Root $short
+        Assert-True (-not (Test-Path -LiteralPath $t)) "still there (short name: $short)"
+    }
     Test-Case 'purge: a tree deeper than a plain path (over 260 characters) is deleted completely' {
         $t = Join-Path $tmp 'purge-long'
         $seg = 'a' * 40

@@ -1706,10 +1706,10 @@ function Find-ReparseEntries {
 # FILE_FLAG_OPEN_REPARSE_POINT and held WITHOUT delete sharing while its entries are handled, so the folder
 # cannot be renamed or deleted from under the open handle. Each entry is then opened the same way, its
 # attributes are read from the opened handle (a junction swapped in after the scan reads as a reparse point
-# there and stops the delete), and it is deleted through that handle. The folder being emptied is re-identified
-# by its file id before each entry, so a parent swapped for a junction stops it too. The optional BeforeEntry
-# hook runs just before an entry is opened; nothing in production passes one, the tests use it to swap a folder
-# at the worst moment.
+# there and stops the delete), and it is deleted through that handle. Where the opened entry really is comes from
+# its handle too: when a folder anywhere above it was swapped for a junction, that is another path, and nothing is
+# deleted there. The optional BeforeEntry hook runs just before an entry is opened; nothing in production passes
+# one, the tests use it to swap a folder at the worst moment.
 function Initialize-NativeTreeDelete {
     if ('CanvasRgb.NativeTreeDelete' -as [type]) { return }
     Add-Type -Namespace CanvasRgb -Name NativeTreeDelete -MemberDefinition @'
@@ -1723,6 +1723,10 @@ struct FILE_DISPOSITION_INFO { public byte DeleteFile; }
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
 static extern System.IntPtr CreateFileW(string p, uint access, uint share, System.IntPtr sec, uint disp, uint flags, System.IntPtr tmpl);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern uint GetFinalPathNameByHandleW(System.IntPtr h, System.Text.StringBuilder path, uint len, uint flags);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern uint GetLongPathNameW(string path, System.Text.StringBuilder longPath, uint len);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(System.IntPtr h, byte[] info);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
 static extern bool SetBasicInfo(System.IntPtr h, int cls, ref FILE_BASIC_INFO info, uint len);
@@ -1738,11 +1742,16 @@ public static string GetAttrs(System.IntPtr h) {
     if (!GetFileInformationByHandle(h, b)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
     return System.BitConverter.ToUInt32(b, 0).ToString();   // text, not a number: the Windows PowerShell 5.1 binder dies on numeric returns from Add-Type
 }
-public static string GetId(System.IntPtr h) {
-    // Everything from byte 28 (the volume serial) on: the same object answers the same bytes on every open.
-    byte[] b = new byte[52];
-    if (!GetFileInformationByHandle(h, b)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
-    return System.BitConverter.ToString(b, 28, 24);
+public static string GetRealPath(System.IntPtr h) {
+    System.Text.StringBuilder b = new System.Text.StringBuilder(32768);
+    uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 0);
+    if (n == 0 || n >= b.Capacity) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    return b.ToString();
+}
+public static string GetLongName(string p) {
+    System.Text.StringBuilder b = new System.Text.StringBuilder(32768);
+    uint n = GetLongPathNameW(p, b, (uint)b.Capacity);
+    return (n == 0 || n >= b.Capacity) ? p : b.ToString();
 }
 public static void Close(System.IntPtr h) { CloseHandle(h); }
 public static void ClearReadOnly(System.IntPtr h, uint attrs) {
@@ -1778,15 +1787,6 @@ function Open-TreeDeleteHandle {
     try { return [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x10181) }
     catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
 }
-function Assert-TreeFolderUnchanged {
-    param([string]$Path, [string]$Id)
-    # Read-only here: the folder is held open without delete sharing, so a second open asking for
-    # DELETE would be refused by our own handle.
-    try { $h = [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x80) }
-    catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
-    try { $now = [CanvasRgb.NativeTreeDelete]::GetId($h) } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
-    if ($now -ne $Id) { throw "STOP: '$(ConvertFrom-LongPath $Path)' changed while deleting. Stopped." }
-}
 
 function Remove-UserTreeNoFollow {
     param([string]$Root, [scriptblock]$BeforeEntry)
@@ -1797,24 +1797,28 @@ function Remove-UserTreeNoFollow {
     if ($inside.Count -gt 0) { throw "STOP: '$($inside[0])' inside '$Root' is a junction or symbolic link, so nothing was deleted. Check it yourself and remove or fix it." }
     Initialize-NativeTreeDelete
     $del = {
-        param($p, $self)
+        param($p, $real, $self)
+        if ($BeforeEntry) { & $BeforeEntry (ConvertFrom-LongPath $p) }
         $h = Open-TreeDeleteHandle -Path $p
         try {
             $attrs = [uint32][CanvasRgb.NativeTreeDelete]::GetAttrs($h)
             if ($attrs -band 0x400) { throw "STOP: '$(ConvertFrom-LongPath $p)' became a junction or symbolic link while deleting. Stopped." }
+            # A share on another computer has names of its own (a mapped drive, DFS); nothing there is this PC's.
+            $is = [CanvasRgb.NativeTreeDelete]::GetRealPath($h)
+            if (-not $is.StartsWith('\\?\UNC\') -and $is -ine $real) {
+                throw "STOP: '$(ConvertFrom-LongPath $p)' leads to '$(ConvertFrom-LongPath $is)' through a junction or symbolic link above it. Stopped."
+            }
             if ($attrs -band 0x10) {
-                $id = [CanvasRgb.NativeTreeDelete]::GetId($h)
                 foreach ($e in @([System.IO.Directory]::EnumerateFileSystemEntries($p))) {
-                    if ($BeforeEntry) { & $BeforeEntry (ConvertFrom-LongPath $e) }
-                    Assert-TreeFolderUnchanged -Path $p -Id $id
-                    & $self $e $self
+                    & $self $e ($real + '\' + [System.IO.Path]::GetFileName($e)) $self
                 }
             }
             if ($attrs -band 0x1) { [CanvasRgb.NativeTreeDelete]::ClearReadOnly($h, [uint32]$attrs) }
             [CanvasRgb.NativeTreeDelete]::MarkDelete($h)
         } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
     }
-    & $del (ConvertTo-LongPath $Root) $del
+    $long = (ConvertTo-LongPath $Root).TrimEnd('\')
+    & $del $long ([CanvasRgb.NativeTreeDelete]::GetLongName($long)) $del
 }
 
 # May this recorded Startup shortcut be moved back? Both ends must be exactly where setup put them: the shortcut
