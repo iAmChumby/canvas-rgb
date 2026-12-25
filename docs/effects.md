@@ -300,6 +300,8 @@ Methods:
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 
+A shape that reaches more than a million pixels from the canvas is not drawn, except a rectangle, which is cut to size.
+
 ### Colors
 
 A color may be:

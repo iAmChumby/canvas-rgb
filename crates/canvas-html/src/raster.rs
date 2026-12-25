@@ -138,9 +138,15 @@ pub const MAX_SAVED_STATES: usize = 256;
 /// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
 const MAX_PATH_SEGMENTS: usize = 1_000_000;
 
-/// The farthest from the canvas, in device pixels, a path may reach and still be painted. Past
-/// it the rasterizer's arithmetic breaks down, and it can panic.
-const MAX_REACH: f32 = 1e9;
+/// The farthest from the canvas, in device pixels, a shape may reach and still be painted. The
+/// rasterizer walks every row from a shape's top, so a farther one takes seconds, and its
+/// arithmetic breaks down past about a billion.
+const MAX_REACH: f32 = 1e6;
+
+/// The most work one `fill` or `stroke` may be: the rows its segments cross, added up. A paint
+/// cannot be stopped once it runs; this many rows take a few seconds, and a shape an effect can
+/// draw at any useful frame rate has a small part of it.
+const MAX_PAINT_ROWS: f32 = 1e7;
 
 /// The rasterizer: a pixmap plus the state stack and the current path.
 pub struct Context {
@@ -602,6 +608,9 @@ impl Context {
                 }
             }
         }
+        let Some(rect) = self.trimmed(rect) else {
+            return;
+        };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
         let Some(path) = pb.finish() else {
@@ -660,6 +669,9 @@ impl Context {
         let Some(rect) = normalized_rect(x, y, w, h) else {
             return;
         };
+        let Some(rect) = self.trimmed(rect) else {
+            return;
+        };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
         if let Some(path) = pb.finish() {
@@ -674,25 +686,73 @@ impl Context {
         }
     }
 
-    /// Whether `path`, on the canvas, stays within [`MAX_REACH`].
-    fn within_reach(&self, path: &tiny_skia::Path) -> bool {
-        path.bounds().transform(self.device_transform()).is_some_and(|b| {
-            [b.left(), b.top(), b.right(), b.bottom()].iter().all(|edge| edge.abs() <= MAX_REACH)
-        })
+    /// Whether painting `path`, with a line `width` wide around it, stays within [`MAX_REACH`] and
+    /// [`MAX_PAINT_ROWS`].
+    fn can_paint(&self, path: &tiny_skia::Path, width: f32) -> bool {
+        use tiny_skia::PathSegment as S;
+        let t = self.device_transform();
+        // A miter join reaches at most four half widths out.
+        let grow = 2.0 * width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        let near = path.bounds().transform(t).is_some_and(|b| {
+            [b.left(), b.top(), b.right(), b.bottom()].iter().all(|edge| edge.abs() + grow <= MAX_REACH)
+        });
+        if !near {
+            return false;
+        }
+        let row = |p: Point| t.ky * p.x + t.sy * p.y;
+        let (mut rows, mut last) = (0.0f32, 0.0f32);
+        for segment in path.segments() {
+            let (points, end): (&[Point], Point) = match &segment {
+                S::MoveTo(p) => {
+                    last = row(*p);
+                    continue;
+                }
+                S::LineTo(p) => (&[], *p),
+                S::QuadTo(a, p) => (std::slice::from_ref(a), *p),
+                S::CubicTo(a, b, p) => (&[*a, *b], *p),
+                S::Close => continue,
+            };
+            let end = row(end);
+            let (mut top, mut bottom) = (last.min(end), last.max(end));
+            for y in points.iter().map(|p| row(*p)) {
+                (top, bottom) = (top.min(y), bottom.max(y));
+            }
+            // A line has two sides.
+            rows += bottom - top + 1.0 + if width > 0.0 { bottom - top + grow } else { 0.0 };
+            last = end;
+        }
+        rows <= MAX_PAINT_ROWS
     }
 
     fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {
-        if self.within_reach(path) {
+        if self.can_paint(path, 0.0) {
             let t = self.device_transform();
             self.pixmap.fill_path(path, paint, FillRule::Winding, t, None);
         }
     }
 
     fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
-        if self.within_reach(path) {
+        if self.can_paint(path, stroke.width) {
             let t = self.device_transform();
             self.pixmap.stroke_path(path, paint, stroke, t, None);
         }
+    }
+
+    /// The part of a rectangle within [`MAX_REACH`], so that a rectangle made huge to cover the
+    /// whole canvas still does. One that is turned or skewed is left as it is.
+    fn trimmed(&self, rect: tiny_skia::Rect) -> Option<tiny_skia::Rect> {
+        let t = self.device_transform();
+        if t.kx != 0.0 || t.ky != 0.0 || t.sx == 0.0 || t.sy == 0.0 {
+            return Some(rect);
+        }
+        let reach = MAX_REACH / 2.0;
+        let side = |lo: f32, hi: f32, scale: f32, move_by: f32| {
+            let (a, b) = ((-reach - move_by) / scale, (reach - move_by) / scale);
+            (lo.max(a.min(b)), hi.min(a.max(b)))
+        };
+        let (left, right) = side(rect.left(), rect.right(), t.sx, t.tx);
+        let (top, bottom) = side(rect.top(), rect.bottom(), t.sy, t.ty);
+        tiny_skia::Rect::from_ltrb(left, top, right, bottom)
     }
 
     /// Fills the current path.

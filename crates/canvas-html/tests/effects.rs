@@ -1457,12 +1457,34 @@ fn an_effect_that_saves_every_frame_and_never_restores_keeps_running() {
 #[test]
 fn a_shape_far_outside_any_canvas_paints_nothing_and_does_not_panic() {
     let script = "ctx.beginPath(); ctx.ellipse(0, 0, 1e30, 1e30, 0, 0, -1e30); ctx.fill(); ctx.lineWidth = 1e30; ctx.stroke(); \
-         ctx.putImageData(ctx.createImageData(2, 2), 2147483647, 2147483647); ctx.getImageData(0, 0, 0, Infinity);";
+         ctx.beginPath(); ctx.moveTo(1, 1); ctx.lineTo(7, 7); ctx.stroke(); \
+         ctx.beginPath(); ctx.moveTo(0, -6e8); ctx.lineTo(8, 8); ctx.lineTo(0, 8); ctx.fill(); \
+         ctx.putImageData(ctx.createImageData(2, 2), 2147483647, 2147483647); ctx.getImageData(0, 0, 0, Infinity); \
+         if (ctx.getImageData(0, 0, 8, 8).data.some(function (v) { return v !== 0; })) { throw new Error('painted'); }";
     load_or_give_up("far shapes", script).expect("loads");
-    // A shape that is only much larger than the canvas still covers it.
-    let script = "ctx.fillStyle = '#ff0000'; ctx.beginPath(); ctx.arc(0, 0, 1e6, 0, 7); ctx.fill(); \
-         var d = ctx.getImageData(4, 4, 1, 1).data; if (d[0] !== 255) { throw new Error('red ' + d[0]); }";
-    load_or_give_up("a large circle", script).expect("loads");
+    // Shapes that are only much larger than the canvas still cover it.
+    for (name, shape) in [
+        ("a circle", "ctx.beginPath(); ctx.arc(0, 0, 5e5, 0, 7); ctx.fill();"),
+        ("a rectangle", "ctx.fillRect(-1e9, -1e9, 2e9, 2e9);"),
+        ("a blended rectangle", "ctx.scale(-3, 2); ctx.globalCompositeOperation = 'lighter'; ctx.fillRect(-1e9, -1e9, 2e9, 2e9); ctx.resetTransform();"),
+    ] {
+        let script = format!(
+            "ctx.fillStyle = '#ff0000'; {shape} var d = ctx.getImageData(4, 4, 1, 1).data; if (d[0] !== 255) {{ throw new Error('red ' + d[0]); }} \
+             ctx.clearRect(-1e9, -1e9, 2e9, 2e9); if (ctx.getImageData(4, 4, 1, 1).data[3] !== 0) {{ throw new Error('not cleared'); }}"
+        );
+        load_or_give_up(name, &script).expect(name);
+    }
+}
+
+/// One paint cannot be stopped midway, so one that would take minutes is not started.
+#[test]
+fn one_paint_of_a_huge_path_is_left_out() {
+    let script = "function path(n) { ctx.beginPath(); for (var i = 0; i < n; i++) { ctx.lineTo(i % 8, (i * 5) % 8); } } \
+         ctx.setTransform(1, 0, 0, 1000, 0, -3000); path(20000); ctx.lineWidth = 50; ctx.fill(); ctx.stroke(); \
+         if (ctx.getImageData(0, 0, 8, 8).data.some(function (v) { return v !== 0; })) { throw new Error('painted'); } \
+         ctx.resetTransform(); path(20000); ctx.lineWidth = 1; ctx.stroke(); \
+         if (ctx.getImageData(4, 4, 1, 1).data[3] === 0) { throw new Error('a long path of short lines is painted'); }";
+    load_or_give_up("a huge path", script).expect("loads");
 }
 
 #[test]
