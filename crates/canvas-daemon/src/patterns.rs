@@ -84,6 +84,12 @@ impl Patterns {
         self.home.join(PATTERNS_FILE)
     }
 
+    /// True when `patterns.json` exists but could not be read at load (#626, #909 A-199): an
+    /// export refuses rather than carry the empty default as the real patterns.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable.load(Ordering::SeqCst)
+    }
+
     /// Reads `patterns.json`. A missing file is no patterns; a file that does not parse is
     /// quarantined and the store starts empty; a pattern that breaks a rule is dropped with the
     /// reason logged, and the rest load.

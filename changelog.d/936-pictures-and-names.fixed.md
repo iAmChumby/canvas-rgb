@@ -1,0 +1,5 @@
+- Saved patterns in the stack builder now draw their own dots instead of "Could not load". (#936)
+- When a page fails to load, the top bar now shows the page's name instead of leaving it blank. (#936)
+- An exported backup is now named with the local date, not the universal one. (#936)
+- A pattern frame thumbnail now shows the last LED on large devices. (#936)
+- A keyboard laid out as a ring now shows the keyboard icon, not a fan. (#936)

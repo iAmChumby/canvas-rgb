@@ -618,6 +618,72 @@ or acts as if a step worked without checking that it did.
   (`a_start_over_a_permission_denied_chain_record_says_how_to_allow_it` in `tests/chains.rs`).
   **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
   aside before it is replaced, and a save that would exceed the read cap is refused.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), chain recovery and snapshots: a chain
+  recovery with no snapshot folder treated every missing source as a removal and deleted the lights,
+  scenes and header sizes; it now checks the folder first and changes nothing. A commit whose files
+  were put back but whose header resize failed replayed the snapshot at every start over newer edits;
+  `IntentRecord.files_restored` (additive, default false for records already on disk) is written
+  after the files are back, and a later start only retries the resize. `storage::snapshot_required`
+  takes the files the action writes (light delete: lights and scenes; chain commit: lights, scenes
+  and zones), and the startup `storage::snapshot` is best effort, skipping and recording unreadable
+  files in `snapshot-skips.json`. Tests:
+  `a_restore_with_no_snapshot_folder_changes_nothing` (`chain_records.rs`),
+  `a_snapshot_needs_only_the_files_the_action_writes_and_startup_is_best_effort` (`storage.rs`),
+  `a_locked_layouts_file_does_not_stop_removing_a_light` (`tests/lights.rs`) and
+  `a_recovery_that_already_put_the_files_back_only_retries_the_resize` (`tests/chains.rs`); red on
+  the old code, green after. **Sibling search:** every `storage::snapshot` caller was given the files
+  its action writes (`api/lights.rs`, `api/chains.rs`, the leftover-light cleanup and the
+  before-scenes snapshot in `storage.rs`); the startup call stays best effort. Review r969-980: a
+  snapshot folder that is gone can never come back, so the live files stay, the header goes to the
+  live `zones.json` size (or is left when `zones.json` holds none), and both records are removed so
+  the next setup starts
+  (`a_leftover_intent_with_a_missing_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_missing_snapshot_and_no_saved_zone_size_leaves_the_header`); when a
+  rollback marked `files_restored` but the store reload fails, `Store::recovery_stale` refuses
+  saves until a later reload works and retries the reload on the next recovery attempt
+  (`a_failed_reload_after_restoring_files_refuses_saves_until_a_reload_works`). Round 2: the same
+  give-up path runs when the snapshot folder holds none of `lights.json`, `scenes.json` and
+  `zones.json` and no skip record names one, or when `snapshot-skips.json` cannot be read.
+  `chain_records::snapshot_state` tells that from a snapshot that legitimately lacks a file,
+  including a 0.24.0 snapshot with no skip record: it holds at least one of the three files, or its
+  valid skip record accounts for one. Tests:
+  `a_leftover_intent_with_an_empty_snapshot_folder_keeps_the_live_files_and_lets_a_setup_start`,
+  `a_leftover_intent_with_a_damaged_skip_record_keeps_the_live_files_and_lets_a_setup_start` and
+  `a_snapshot_with_a_file_or_a_valid_skip_is_recoverable_and_an_empty_or_damaged_one_is_not`; when
+  marking `files_restored` fails after the files were put back, `recovery_stale` is set too
+  (`a_failed_mark_after_restoring_files_refuses_saves_until_a_later_recovery_works`). **The rule:** a
+  snapshot requires only what the action will write, a missing or unrecoverable backup folder changes nothing
+  permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
+  over restored files.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), export and light settings: the config
+  export filled in defaults for a blocked settings file (config, zones, effects, displays, stacks,
+  patterns, fans.last) and only filtered lights and scenes; it now refuses (503, "nothing was
+  exported") whenever a file it would export could not be read at start, and `last_fans` refuses
+  instead of defaulting. An import whose bundle has no lights, no scenes and no layouts (an export
+  made when both files were unreadable) now leaves this machine's `lights.json` and `scenes.json`
+  alone instead of writing an empty lights file and a default scene; the import snapshot and
+  unreadable-file guard likewise only require the files it will write. `Store::build_scenes` keeps
+  held lights and only adds missing ones, so a damaged or deleted `scenes.json` no longer resets a
+  light's name, arrangement or `reversed`, and an old `layouts.json` cannot override a light the
+  owner named or changed (an untouched placeholder still takes the layout's label). Tests:
+  `an_export_refuses_when_a_saved_file_was_locked_at_start` (`tests/saved_files.rs`),
+  `an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone` (`storage.rs`),
+  `a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction` and
+  `an_old_layouts_file_does_not_replace_a_held_lights_settings` (`scene_migration.rs`); red on the
+  old code, green after. Round 2: the placeholder check is shared (`is_untouched_with`) with the
+  leftover cleanup, compares every field the light edit route's `LightPatch` can change (`name`,
+  `arrangement`, `reversed`, `kind`, `first_led`) plus the app-set `leds`/`copies` through an
+  exhaustive `Light` destructuring, and compares `arrangement` with the zone's default from
+  `scenes::default_arrangement` (the stick ring's `first_led` already marks it changed). Test:
+  `an_old_layouts_file_does_not_reset_a_shape_only_change` (`scene_migration.rs`); plus the
+  existing `a_light_the_owner_touched_is_kept_and_no_file_is_rewritten` covers every owner field.
+  **Sibling search:** only the HTTP export builds a bundle for a person
+  (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
+  scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
+  carries defaults for a file that was not read, and a missing section means leave that part alone.
+  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
+  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
+  cannot carry it without that spine change.
 - [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
   out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
   layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask
@@ -628,3 +694,23 @@ or acts as if a step worked without checking that it did.
   built. Tests: `crates/canvas-daemon/tests/stack_follow.rs`, all red on the old code. **Not
   covered:** a file edited or removed in the effects folder by hand reaches a playing stack at its
   next start, as it does for an effect a group plays directly.
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): a failed service update started the
+  service without asking how far setup got, so a copy that broke half way ran old and new programs
+  together. Every unfinished install now asks one function, `Get-InstallRestartDecision`
+  (`installer/lib.ps1`), and a mix of files is also kept from starting with Windows. In the service,
+  `check_tree` (`crates/canvas-svc/src/secure.rs`) read "listed" as "still there": a setup temp file
+  deleted under the walk distrusted the whole home. An entry that is gone is now skipped; every
+  other failure still refuses, and a resume with a pending update tries a refused folder again.
+  **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
+  in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
+  uninstall paths, which start nothing from a half-copied folder).
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): ending a hung setup ended the recorded
+  process and took that for the whole setup. A child outlives its parent on Windows, so the setup
+  doing the work ran on beside the next one, and the result of the end was logged and ignored. The
+  probe now ends the whole tree (children created after their parent only), and what will not end
+  is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
+  every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
+  their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).

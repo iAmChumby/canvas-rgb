@@ -584,4 +584,91 @@ describe("the effect picker", () => {
     fireEvent.click(intake);
     await waitFor(() => expect(lastPlays("g-fans")).toEqual({ type: "effect", effect: "pattern:Intake" }));
   });
+
+  it("picking the effect already playing keeps its tuned settings and adds no undo step (#931 A-220)", async () => {
+    const tuned = { speed: { type: "number" as const, value: 9 } };
+    const saved = answer();
+    saved.scenes[0]!.groups[0]!.plays = { type: "effect", effect: "aurora", props: clone(tuned) };
+    patchSnap({ scenes: saved });
+    api.scenes.list.mockResolvedValue(clone(saved));
+    api.effect.mockImplementation(async (id: string) => ({
+      ...clone(DETAIL),
+      schema: { ...clone(DETAIL.schema), id, name: id },
+      props: { speed: { type: "number", value: 1 } },
+    }));
+    render(<Harness />);
+    const aurora = await screen.findByRole("button", { name: /Aurora/ });
+    expect(aurora.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(aurora);
+    await act(async () => Promise.resolve());
+    // Nothing changed: the tuned settings are still the group's plays, no write carried the
+    // detail's starting values over them, and there is no undo step for a non-change.
+    expect(latest?.scene?.groups[0]?.plays).toEqual({ type: "effect", effect: "aurora", props: tuned });
+    for (const call of api.scenes.put.mock.calls) {
+      const body = call[1] as { scene: Scene };
+      expect(body.scene.groups[0]!.plays).not.toEqual({
+        type: "effect",
+        effect: "aurora",
+        props: { speed: { type: "number", value: 1 } },
+      });
+    }
+    expect(latest?.canUndo).toBe(false);
+  });
+
+  it("hovering another row and back restores the tuned settings when the playing row is picked", async () => {
+    const tuned = { speed: { type: "number" as const, value: 9 } };
+    const saved = answer();
+    saved.scenes[0]!.groups[0]!.plays = { type: "effect", effect: "aurora", props: clone(tuned) };
+    patchSnap({ scenes: saved });
+    api.scenes.list.mockResolvedValue(clone(saved));
+    api.effect.mockImplementation(async (id: string) => ({
+      ...clone(DETAIL),
+      schema: { ...clone(DETAIL.schema), id, name: id },
+      props: { speed: { type: "number", value: 1 } },
+    }));
+    render(<Harness />);
+    const aurora = await screen.findByRole("button", { name: /Aurora/ });
+    fireEvent.pointerEnter(screen.getByRole("button", { name: /^Fire/ }));
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+    fireEvent.pointerEnter(aurora);
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "aurora" }));
+    fireEvent.click(aurora);
+    await waitFor(() => expect(api.scenes.put).toHaveBeenCalled());
+    const body = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene };
+    expect(body.scene.groups[0]!.plays).toEqual({ type: "effect", effect: "aurora", props: tuned });
+    expect(latest?.canUndo).toBe(false);
+  });
+
+  it("hiding the window while pointing at an effect puts the group's own effect back (#931 A-221)", async () => {
+    render(<Harness />);
+    const fire = await screen.findByRole("button", { name: /Fire/ });
+    fireEvent.pointerEnter(fire);
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+    // Closing or hiding to the tray destroys the window with no unmount; the shell sends pagehide
+    // for the page's last calls.
+    fireEvent(window, new Event("pagehide"));
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "aurora" }));
+  });
+
+  it("hiding the page while pointing at an effect puts the group's own effect back (#931 A-221)", async () => {
+    render(<Harness />);
+    const fire = await screen.findByRole("button", { name: /Fire/ });
+    fireEvent.pointerEnter(fire);
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+    // Hidden to the tray without being destroyed: the page becomes hidden, with no unmount.
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "aurora" }));
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  });
+
+  it("a chosen effect survives pagehide", async () => {
+    render(<Harness />);
+    const fire = await screen.findByRole("button", { name: /Fire/ });
+    fireEvent.click(fire);
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+    fireEvent(window, new Event("pagehide"));
+    await act(async () => Promise.resolve());
+    expect(lastPlays()).toEqual({ type: "effect", effect: "fire" });
+  });
 });

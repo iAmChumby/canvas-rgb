@@ -6,7 +6,7 @@
 // tile opens the code flow. A tile adds on a click or a tap, and lifts on a drag or Space/Enter.
 
 import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type Ref } from "react";
-import { Code, MagnifyingGlass } from "@phosphor-icons/react";
+import { Code, DotsNine, MagnifyingGlass } from "@phosphor-icons/react";
 import { Segmented } from "@/components/Segmented";
 import { Thumb } from "@/components/Thumb";
 import { Highlighted, matchEffect } from "@/components/Search";
@@ -21,6 +21,8 @@ import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
 import { useRovingList } from "@/lib/useRovingList";
+import { useSnap } from "@/lib/store";
+import { PatternTile } from "@/views/effects/PatternTile";
 import s from "@/views/effects/Library.module.css";
 
 export type LibraryMode = "rail" | "tray" | "tab";
@@ -54,6 +56,8 @@ export function Library({
 }) {
   const [tab, setTab] = useState<LibraryTab>("effects");
   const [query, setQuery] = useState("");
+  /** The saved patterns, so a pattern tile draws its own dots in their colours (#936 A-010). */
+  const patterns = useSnap((st) => st.patterns);
   const knownIds = useMemo(() => knownEffectIds(effects), [effects]);
 
   const tileDisabled = (effectId: string): boolean => {
@@ -163,7 +167,16 @@ export function Library({
                 onKeyDown={(event) => onLiftKey(effect, event, tab === "masks")}
                 onClick={() => onAdd(effect.id)}
               >
-                <Thumb id={effect.id} size="sm" label={effect.name} />
+                {/* A pattern has no canvas picture: the tile draws its dots in their colours,
+                    or the mark of a picture made of LEDs while the library loads (#936 A-010). */}
+                {effect.kind === "pattern" ? (
+                  (() => {
+                    const doc = patterns?.find((p) => p.id === effect.id);
+                    return doc ? <PatternTile pattern={doc} size="sm" /> : <DotsNine size={18} />;
+                  })()
+                ) : (
+                  <Thumb id={effect.id} size="sm" label={effect.name} />
+                )}
                 <span className="rd-library-name">
                   <Highlighted text={effect.name} ranges={match.ranges} />
                 </span>
