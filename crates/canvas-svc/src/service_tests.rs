@@ -625,3 +625,22 @@ fn m1_an_untrusted_run_marker_is_never_written_over_or_deleted() {
     assert_eq!(std::fs::read(&temp).unwrap(), b"planted");
     assert!(!home.path().join(crate::safe_start::SVC_RUN_FILE).exists());
 }
+
+/// #947: a wake that only the tick gap shows restarts the color watch, as a power event does.
+#[tokio::test]
+async fn a_wake_seen_from_the_tick_gap_restarts_the_boot_color_watch() {
+    let fake = FakeOpenRgbServer::start(vec![device(0, 4)]).await.unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let boot = Rgb8::new(10, 20, 30);
+    let (mut core, _processes) = core(fake.port(), boot, &home);
+    let t0 = Instant::now();
+    core.tick(t0).await;
+    core.tick(t0 + Duration::from_secs(1)).await;
+    assert!(core.openrgb.boot_pending(), "the watch window runs after the first write");
+
+    // Eight hours on the wall clock between two ticks, and no power event.
+    let woke = t0 + Duration::from_secs(3600);
+    core.fans.tick_at(woke, std::time::SystemTime::now() + Duration::from_secs(8 * 3600));
+    core.tick(woke).await;
+    assert!(core.openrgb.boot_pending(), "the watch window ended at the wake");
+}

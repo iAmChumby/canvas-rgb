@@ -59,6 +59,8 @@ impl Core {
             // The wake is not a heartbeat: the daemon has not said it is up, so this only moves
             // its clock (#163).
             self.daemon.refresh_heartbeat(now);
+            // A wake with no power event restarts the color watch too (#947).
+            self.openrgb.on_resume(now);
         }
         let action = self.daemon.tick(now);
         // In the same pass as any launch the tick made, and before the new daemon can be
