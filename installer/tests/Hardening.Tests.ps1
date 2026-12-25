@@ -67,6 +67,59 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $real 'canvas-rgb\top.txt')) 'files behind the junction survive'
     }
 
+    Test-Case 'purge: a folder swapped for a junction while deleting is refused at the opened handle and the target survives' {
+        $t = Join-Path $tmp 'purge-swap'; New-Tree $t
+        $swapDir = Join-Path $t 'a\b'
+        $script:SwapDone6 = $false
+        $hook = {
+            param($p)
+            if (-not $script:SwapDone6 -and $p -eq $swapDir) {
+                $script:SwapDone6 = $true
+                Remove-Item -LiteralPath $swapDir -Recurse -Force
+                New-Junction $swapDir $victim
+            }
+        }
+        Assert-Throws { Remove-UserTreeNoFollow -Root $t -BeforeEntry $hook } 'junction or symbolic link'
+        Assert-True $script:SwapDone6 'the hook really swapped the folder at the worst moment'
+        Assert-Equal ([System.IO.File]::ReadAllText($canary)) 'precious'
+        Assert-True (Test-Path -LiteralPath $canary) 'the canary outside the tree is untouched'
+    }
+    Test-Case 'purge: a file swapped for a junction while deleting is refused and the target survives' {
+        $t = Join-Path $tmp 'purge-swap-file'; New-Tree $t
+        $swapFile = Join-Path $t 'a\mid.txt'
+        $script:SwapDone6 = $false
+        $hook = {
+            param($p)
+            if (-not $script:SwapDone6 -and $p -eq $swapFile) {
+                $script:SwapDone6 = $true
+                Remove-Item -LiteralPath $swapFile -Force
+                New-Junction $swapFile $victim
+            }
+        }
+        Assert-Throws { Remove-UserTreeNoFollow -Root $t -BeforeEntry $hook } 'junction or symbolic link'
+        Assert-Equal ([System.IO.File]::ReadAllText($canary)) 'precious'
+    }
+    Test-Case 'purge: a tree deeper than a plain path (over 260 characters) is deleted completely' {
+        $t = Join-Path $tmp 'purge-long'
+        $seg = 'a' * 40
+        $deep = $t
+        foreach ($i in 1..7) { $deep = Join-Path $deep $seg }
+        New-Item -ItemType Directory -Path ('\\?\' + $deep) -Force | Out-Null
+        [System.IO.File]::WriteAllText(('\\?\' + $deep + '\deep.txt'), 'd')
+        Assert-True ($deep.Length -gt 260) "the path really is long ($($deep.Length))"
+        Remove-UserTreeNoFollow -Root $t
+        Assert-True (-not (Test-Path -LiteralPath $t)) 'long tree should be gone'
+    }
+    Test-Case 'purge: a file held open by someone else stops the delete and is left in place' {
+        $t = Join-Path $tmp 'purge-inuse'; New-Tree $t
+        $held = Join-Path $t 'a\mid.txt'
+        $fs = [System.IO.File]::Open($held, 'Open', 'Read', 'None')
+        try {
+            Assert-Throws { Remove-UserTreeNoFollow -Root $t } '.'
+            Assert-True (Test-Path -LiteralPath $held) 'the held file is still there'
+        } finally { $fs.Dispose() }
+    }
+
     $startup = Join-Path $tmp 'Startup'; $bdir = Join-Path $tmp 'appdata\canvas-rgb\signalrgb-startup-backup'
     New-Item -ItemType Directory -Path $startup, $bdir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $bdir 'SignalRgb.lnk'), 'lnk')

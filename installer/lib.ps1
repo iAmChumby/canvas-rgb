@@ -1700,31 +1700,121 @@ function Find-ReparseEntries {
 }
 
 # Deletes a folder tree that an unprivileged user could have rigged. Refuses, and deletes NOTHING, when the
-# folder or any parent of it, or anything inside it, is a junction or symbolic link. Each entry is checked again
-# just before it is deleted, and deletion never goes through Remove-Item -Recurse.
+# folder or any parent of it, or anything inside it, is a junction or symbolic link.
+#
+# The deletion itself works through handles, never through names alone. Each folder is opened with
+# FILE_FLAG_OPEN_REPARSE_POINT and held WITHOUT delete sharing while its entries are handled, so the folder
+# cannot be renamed or deleted from under the open handle. Each entry is then opened the same way, its
+# attributes are read from the opened handle (a junction swapped in after the scan reads as a reparse point
+# there and stops the delete), and it is deleted through that handle. The folder being emptied is re-identified
+# by its file id before each entry, so a parent swapped for a junction stops it too. The optional BeforeEntry
+# hook runs just before an entry is opened; nothing in production passes one, the tests use it to swap a folder
+# at the worst moment.
+function Initialize-NativeTreeDelete {
+    if ('CanvasRgb.NativeTreeDelete' -as [type]) { return }
+    Add-Type -Namespace CanvasRgb -Name NativeTreeDelete -MemberDefinition @'
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=8)]
+struct FILE_BASIC_INFO {
+    public long CreationTime; public long LastAccessTime; public long LastWriteTime; public long ChangeTime;
+    public uint FileAttributes;
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=4)]
+struct FILE_DISPOSITION_INFO { public byte DeleteFile; }
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern System.IntPtr CreateFileW(string p, uint access, uint share, System.IntPtr sec, uint disp, uint flags, System.IntPtr tmpl);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(System.IntPtr h, byte[] info);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetBasicInfo(System.IntPtr h, int cls, ref FILE_BASIC_INFO info, uint len);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetDispInfo(System.IntPtr h, int cls, ref FILE_DISPOSITION_INFO info, uint len);
+public static System.IntPtr OpenPath(string p, uint access) {
+    System.IntPtr h = CreateFileW(p, access, 3, System.IntPtr.Zero, 3, 0x00200000 | 0x02000000, System.IntPtr.Zero);
+    if (h == new System.IntPtr(-1)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "CreateFile failed for " + p);
+    return h;
+}
+public static string GetAttrs(System.IntPtr h) {
+    byte[] b = new byte[52];
+    if (!GetFileInformationByHandle(h, b)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    return System.BitConverter.ToUInt32(b, 0).ToString();   // text, not a number: the Windows PowerShell 5.1 binder dies on numeric returns from Add-Type
+}
+public static string GetId(System.IntPtr h) {
+    // Everything from byte 28 (the volume serial) on: the same object answers the same bytes on every open.
+    byte[] b = new byte[52];
+    if (!GetFileInformationByHandle(h, b)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    return System.BitConverter.ToString(b, 28, 24);
+}
+public static void Close(System.IntPtr h) { CloseHandle(h); }
+public static void ClearReadOnly(System.IntPtr h, uint attrs) {
+    FILE_BASIC_INFO i = new FILE_BASIC_INFO(); i.CreationTime = -1; i.LastAccessTime = -1; i.LastWriteTime = -1; i.ChangeTime = -1; i.FileAttributes = attrs & ~1u; if (i.FileAttributes == 0) i.FileAttributes = 0x80;
+    if (!SetBasicInfo(h, 0, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(BasicInfo) failed");
+}
+public static void MarkDelete(System.IntPtr h) {
+    FILE_DISPOSITION_INFO i = new FILE_DISPOSITION_INFO(); i.DeleteFile = 1;
+    if (!SetDispInfo(h, 4, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(Disposition) failed");
+}
+'@
+}
+
+function ConvertTo-LongPath {
+    param([string]$Path)
+    if ($Path.StartsWith('\\?\')) { return $Path }
+    $p = [System.IO.Path]::GetFullPath($Path)
+    if ($p.StartsWith('\\')) { return '\\?\UNC\' + $p.Substring(2) }
+    return '\\?\' + $p
+}
+function ConvertFrom-LongPath {
+    param([string]$Path)
+    if ($Path.StartsWith('\\?\UNC\')) { return '\\' + $Path.Substring(8) }
+    if ($Path.StartsWith('\\?\')) { return $Path.Substring(4) }
+    return $Path
+}
+
+# Opens one entry the safe way: through its own handle, the link itself when it is a link, and with no delete
+# sharing, so nobody else can delete or rename it while this handle is held. DELETE | READ_ATTRIBUTES |
+# WRITE_ATTRIBUTES | read-or-list.
+function Open-TreeDeleteHandle {
+    param([string]$Path)
+    try { return [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x10181) }
+    catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
+}
+function Assert-TreeFolderUnchanged {
+    param([string]$Path, [string]$Id)
+    # Read-only here: the folder is held open without delete sharing, so a second open asking for
+    # DELETE would be refused by our own handle.
+    try { $h = [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x80) }
+    catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
+    try { $now = [CanvasRgb.NativeTreeDelete]::GetId($h) } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
+    if ($now -ne $Id) { throw "STOP: '$(ConvertFrom-LongPath $Path)' changed while deleting. Stopped." }
+}
+
 function Remove-UserTreeNoFollow {
-    param([string]$Root)
+    param([string]$Root, [scriptblock]$BeforeEntry)
     if (-not (Test-Path -LiteralPath $Root)) { return }
     $bad = Get-ReparseInChain -Path $Root
     if ($bad) { throw "STOP: '$bad' is a junction or symbolic link, so '$Root' was not deleted. Check it yourself and remove or fix it." }
     $inside = @(Find-ReparseEntries -Root $Root)
     if ($inside.Count -gt 0) { throw "STOP: '$($inside[0])' inside '$Root' is a junction or symbolic link, so nothing was deleted. Check it yourself and remove or fix it." }
+    Initialize-NativeTreeDelete
     $del = {
-        param($dir, $self)
-        foreach ($e in [System.IO.Directory]::EnumerateFileSystemEntries($dir)) {
-            $a = [System.IO.File]::GetAttributes($e)
-            if ($a -band [System.IO.FileAttributes]::ReparsePoint) { throw "STOP: '$e' became a junction or symbolic link while deleting. Stopped." }
-            if ($a -band [System.IO.FileAttributes]::Directory) {
-                & $self $e $self
-                [System.IO.Directory]::Delete($e, $false)
-            } else {
-                if ($a -band [System.IO.FileAttributes]::ReadOnly) { [System.IO.File]::SetAttributes($e, [System.IO.FileAttributes]::Normal) }
-                [System.IO.File]::Delete($e)
+        param($p, $self)
+        $h = Open-TreeDeleteHandle -Path $p
+        try {
+            $attrs = [uint32][CanvasRgb.NativeTreeDelete]::GetAttrs($h)
+            if ($attrs -band 0x400) { throw "STOP: '$(ConvertFrom-LongPath $p)' became a junction or symbolic link while deleting. Stopped." }
+            if ($attrs -band 0x10) {
+                $id = [CanvasRgb.NativeTreeDelete]::GetId($h)
+                foreach ($e in @([System.IO.Directory]::EnumerateFileSystemEntries($p))) {
+                    if ($BeforeEntry) { & $BeforeEntry (ConvertFrom-LongPath $e) }
+                    Assert-TreeFolderUnchanged -Path $p -Id $id
+                    & $self $e $self
+                }
             }
-        }
+            if ($attrs -band 0x1) { [CanvasRgb.NativeTreeDelete]::ClearReadOnly($h, [uint32]$attrs) }
+            [CanvasRgb.NativeTreeDelete]::MarkDelete($h)
+        } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
     }
-    & $del $Root $del
-    [System.IO.Directory]::Delete($Root, $false)
+    & $del (ConvertTo-LongPath $Root) $del
 }
 
 # May this recorded Startup shortcut be moved back? Both ends must be exactly where setup put them: the shortcut
