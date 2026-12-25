@@ -703,6 +703,13 @@
   font-size: var(--t14);
 }
 
+/* The field's own outline is suppressed (the box is the control), so the site focus ring draws
+   around the whole box while its field is focused (#935). */
+.docs-root .a-tree-filter:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
 .docs-root .a-tree-filter input::placeholder {
   color: var(--mute);
 }

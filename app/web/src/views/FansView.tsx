@@ -3,11 +3,11 @@
 import { scrollFocus } from "@/lib/scrollFocus";
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
-import { Checkbox } from "@/components/Checkbox";
+import { Checkbox, TickGlyph } from "@/components/Checkbox";
 import { Chip } from "@/components/Chip";
 import { Popover } from "@/components/Popover";
 import { NumberField, TextField } from "@/components/NumberField";
@@ -681,9 +681,7 @@ function FanCard({
       }}
     >
       {selectMode && (
-        <span className="tick-box" data-checked={checked ? "true" : "false"} aria-hidden="true">
-          {checked ? <Check size={12} weight="bold" /> : blocked ? <Minus size={12} weight="bold" /> : null}
-        </span>
+        <TickGlyph checked={checked} />
       )}
       <span className="fan-card-head">
         <span className="fig fan-card-name">{header.label}</span>

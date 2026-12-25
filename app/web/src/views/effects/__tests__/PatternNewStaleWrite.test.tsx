@@ -25,6 +25,7 @@ vi.mock("@/lib/store", () => ({
   refreshPatterns: vi.fn(),
   refreshLights: vi.fn(),
   useSnap: (pick: (state: { lights: null; devices: null }) => unknown) => pick({ lights: null, devices: null }),
+  useServiceReturn: () => undefined,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 
@@ -75,11 +76,11 @@ function ring(rev: number | undefined, id = "pattern:Intake"): Pattern {
   };
 }
 
-async function open(pattern: Pattern, fresh: boolean): Promise<void> {
+async function open(pattern: Pattern, fresh: boolean, onClose: () => void = () => {}): Promise<void> {
   render(
     <>
       <NotifyHost />
-      <PatternNew pattern={pattern} fresh={fresh} taken={["pattern:Intake"]} onClose={() => {}} onSaved={() => {}} />
+      <PatternNew pattern={pattern} fresh={fresh} taken={["pattern:Intake"]} onClose={onClose} onSaved={() => {}} />
     </>,
   );
   await screen.findByRole("button", { name: "Fill all" });
@@ -127,6 +128,30 @@ describe("the Effects page's pattern editor and another window (#473)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await act(async () => {});
     expect(sentRev(1)).toBe(9);
+  });
+
+  it("Escape in the name field asks before painted strokes are dropped (#928)", async () => {
+    const onClose = vi.fn();
+    await open(ring(undefined, "pattern:new"), true, onClose);
+    fireEvent.click(screen.getByRole("button", { name: "Fill all" }));
+    const field = screen.getByLabelText("Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Fill all" })).toBeTruthy();
+  });
+
+  it("Escape in the name field of an untouched new pattern closes it (#928)", async () => {
+    const onClose = vi.fn();
+    await open(ring(undefined, "pattern:new"), true, onClose);
+    const field = screen.getByLabelText("Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull();
   });
 
   it("a new pattern names no revision: its first save is a create", async () => {

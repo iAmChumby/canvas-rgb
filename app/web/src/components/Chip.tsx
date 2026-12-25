@@ -64,14 +64,25 @@ export function Chip({
         aria-pressed={pressed ?? false}
         aria-busy={pending || undefined}
         aria-describedby={describedBy}
-        disabled={disabled || pending}
+        // Pending never disables: a disabled button drops keyboard focus to the page top.
+        // The press is refused through aria-disabled and the guards below instead.
+        disabled={disabled}
+        aria-disabled={pending || undefined}
         aria-label={label}
         data-tip={title}
         aria-description={title !== label ? title : undefined}
         data-scene={dataScene}
         data-testid={testId}
-        onClick={onClick}
-        onPointerDown={onPointerDown}
+        onClick={() => {
+          if (!pending) onClick();
+        }}
+        onPointerDown={
+          pending
+            ? undefined
+            : onPointerDown
+        }
+        // Keys are not presses: a pending chip still hears its own keys (the scene strip's
+        // Ctrl+Arrow reorder), while activation stays refused through the guarded click above.
         onKeyDown={onKeyDown}
         onDragStart={onDragStart}
       >

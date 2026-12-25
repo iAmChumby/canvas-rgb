@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
+import { useServiceReturn } from "@/lib/store";
 import { onStackPreviewFeed } from "@/lib/stackPreview";
 import { StackSession, newEpoch } from "@/views/effects/stackDraft";
 import type { LoadState } from "@/components/Loading";
@@ -105,6 +106,12 @@ export function usePreview({
       setPreviewError(caught(e));
     }
   }
+
+  // The service answering again resends a preview that failed while it was away (#928), instead
+  // of leaving it stopped until the next edit.
+  useServiceReturn(() => {
+    if (previewError) flushPreview();
+  });
 
   /** Sends now, and forgets both timers: a send is the end of the wait either way. */
   function flushPreview() {

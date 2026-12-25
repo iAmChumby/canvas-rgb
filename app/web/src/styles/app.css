@@ -1424,6 +1424,16 @@ a.btn {
   border-color: transparent;
 }
 
+/* A latched plain key reads latched (#935): the pressed face the chips carry, folded skirt and
+   all. The primary key is left out: its pressed state is already its accent face (a key that
+   turns primary while latched, like the Fans select key, keeps that look). */
+.btn[aria-pressed="true"]:not(.btn-primary) {
+  background: var(--live-soft);
+  border-color: var(--live);
+  color: var(--ink);
+  box-shadow: 0 0 0 var(--skirt);
+}
+
 /* A destructive label: the error ink, which holds 4.5:1 or better on the raised key in both
    themes (#726), rather than the status red, which drops to 4.4:1 on dark keys. */
 .btn-danger {
@@ -1674,7 +1684,7 @@ button.chip:hover {
   background: var(--hover);
 }
 
-button.chip:active:not(:disabled) {
+button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--press);
   border-color: var(--ink);
   box-shadow: inset 0 1px 0 var(--press);
@@ -7125,14 +7135,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   letter-spacing: 0;
 }
 
-/* The value at the end of a row: the page's own state, in figures. */
+/* The value at the end of a row: the page's own state, in figures. It takes the dim ink, not the
+   muted one (#935): on the active row's live-tinted face the muted ink fell under 4.5:1 in both
+   themes (4.47:1 dark and 4.20:1 light at the worst live hue); the dim ink clears 7:1 at every hue. */
 .rail-value {
   /* #586 R5: a user-named value is shown whole or not at all. RailValue measures it in JS and
      hides it when it does not fit; the row's tooltip and description keep the full value. */
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--mute);
+  color: var(--dim);
   font-family: var(--fm);
   font-size: var(--t14);
   text-align: right;
@@ -8877,6 +8889,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   stroke: var(--line-2);
   stroke-width: 0.8;
   pointer-events: none;
+}
+
+/* Where each light's LEDs sit (#935): without a fill the dots took the SVG default black, which
+   vanished on the dark well (1.05:1). The dim ink marks them in both themes without reading as
+   a lit part (the part rects carry the lit state). */
+.rd-desk .led-dot {
+  fill: var(--dim);
 }
 
 .rd-desk .desk-line {

@@ -1,0 +1,3 @@
+- An interrupted light setup whose backup is gone or damaged no longer deletes your lights and scenes: they stay as they are, and a new setup can start. (#909)
+- After an interrupted light setup put your lights and scenes back, restarting no longer puts them back again over your newer changes. (#909)
+- An old file that is locked or too big no longer stops you from removing a light or finishing a light setup. (#909)
