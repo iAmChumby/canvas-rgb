@@ -65,7 +65,16 @@ if ($userRestore) {
     }
     if (-not $failed) {
         Remove-Item -LiteralPath $userRestorePath -Force
-        if (Test-Path -LiteralPath $backupDir) { try { Remove-UserTreeNoFollow -Root $backupDir } catch { Write-Host $_.Exception.Message; $failed = $true } }
+        if (Test-Path -LiteralPath $backupDir) {
+            $kept = @(try { Get-ChildItem -LiteralPath $backupDir -Force -Filter '*.lnk' | ForEach-Object { $_.Name } } catch { })
+            if ($kept.Count) {
+                # Versions up to 0.24.0 could set a shortcut aside without recording it: this is its only copy.
+                $recordKept = $true
+                Write-Host "kept $backupDir (it holds start-up shortcuts no record names: $($kept -join ', '))"
+            } else {
+                try { Remove-UserTreeNoFollow -Root $backupDir } catch { Write-Host $_.Exception.Message; $failed = $true }
+            }
+        }
         Write-Host 'SignalRGB autostart restored; it starts at next logon.'
     } else {
         $recordKept = $true

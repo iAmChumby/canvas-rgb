@@ -99,6 +99,11 @@ try {
         Assert-True $r.AutoStarts
         $q = Get-SignalRgbStatus -ServiceInfo $svcOff -StartupFiles @('C:\Users\x\Startup\SignalRgb.lnk')
         Assert-True $q.AutoStarts
+        Assert-Equal @($q.LeftFiles).Count 0
+        # A file setup cannot put back is named, so the wizard never says there is nothing to switch off (#951).
+        $l = Get-SignalRgbStatus -ServiceInfo $svcOff -StartupFiles @('C:\Users\x\Startup\SignalRgb.cmd', 'C:\Users\x\Startup\other.cmd')
+        Assert-True (-not $l.AutoStarts)
+        Assert-Equal (@($l.LeftFiles) -join ',') 'C:\Users\x\Startup\SignalRgb.cmd'
     }
     Test-Case 'signalrgb: running is judged from process names starting with SignalRgb' {
         Assert-True (Get-SignalRgbStatus -ServiceInfo $svcOff -ProcessNames @('explorer', 'SignalRgb')).Running

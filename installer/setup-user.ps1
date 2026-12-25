@@ -35,7 +35,9 @@ if (Get-ItemProperty -LiteralPath $runKey -Name $c.RunKeyDaemon -ErrorAction Sil
 Set-ItemProperty -LiteralPath $runKey -Name $c.RunKeyTray -Value ('"{0}"' -f (Join-Path $InstallDir $c.TrayExe))
 Write-Host "HKCU Run: set $($c.RunKeyTray)"
 
+$signalRgbStaysOn = $false
 if ($SignalRgb -eq 'Y') {
+    foreach ($f in $found.LeftFiles) { Write-Host "Startup: left $f in place. If it starts SignalRGB with Windows, delete it yourself." }
     $restore = Join-Path $appData $c.RestoreFile
     $backupDir = Join-Path $appData 'signalrgb-startup-backup'
     # An earlier install may have left a record. Its entries stay in it, what SignalRGB has added since goes in
@@ -48,6 +50,7 @@ if ($SignalRgb -eq 'Y') {
     } catch { $unreadable = $_.Exception.Message }
     if ($unreadable) {
         Write-Host "restore record unreadable: $restore ($unreadable). It was kept as it is, and SignalRGB still starts with Windows."
+        $signalRgbStaysOn = $true
     } else {
         $oldRuns = @(if ($earlier) { @($earlier.runValues) | Where-Object { $_ -and $_.name } })
         $oldFiles = @(if ($earlier) { @($earlier.startupShortcuts) | Where-Object { $_ -and $_.originalPath } })
@@ -83,4 +86,6 @@ if ($SignalRgb -eq 'Y') {
 
 $bin = Join-Path $InstallDir 'bin'
 if (Set-UserPathEntry -Entry $bin) { Write-Host "PATH: added $bin to the user PATH (open a new terminal)" } else { Write-Host "PATH: $bin already on the user PATH" }
+# 3: everything above is done, except that SignalRGB still starts with Windows.
+if ($signalRgbStaysOn) { exit 3 }
 exit 0

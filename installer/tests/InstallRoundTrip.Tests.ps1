@@ -242,6 +242,7 @@ try {
         Assert-Equal $r1.Code 0 $r1.Out
         Assert-True (Test-Path -LiteralPath $cmdPath) 'SignalRgb.cmd must stay in Startup'
         Assert-True (Test-Path -LiteralPath $urlPath) 'SignalRgb.url must stay in Startup'
+        foreach ($p in $cmdPath, $urlPath) { Assert-True ($r1.Out -match [regex]::Escape("left $p in place")) "must say it left ${p}:`n$($r1.Out)" }
         Assert-True (-not (Test-Path -LiteralPath $lnkPath)) 'SignalRgb.lnk must be moved aside'
 
         $r2 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
@@ -337,7 +338,8 @@ try {
         Write-FakeRunFile $sb.RunFile @{ 'SignalRgb' = '"C:\x\SignalRgb.exe"' }
 
         $r = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
-        Assert-Equal $r.Code 0 $r.Out
+        # 3 tells the wizard to say that SignalRGB still starts with Windows.
+        Assert-Equal $r.Code 3 $r.Out
         Assert-Equal ([System.IO.File]::ReadAllText($sb.RestoreFile)) '{not json'
         Assert-True (Test-Path -LiteralPath $lnk) 'shortcut must stay in place when record is kept'
         Assert-Equal (Read-FakeRunFile $sb.RunFile)['SignalRgb'] '"C:\x\SignalRgb.exe"' 'Run value must stay in place'
@@ -356,6 +358,22 @@ try {
         $r3 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'" -f (Escape-PsSingle $sb.Install))
         Assert-Equal $r3.Code 0 $r3.Out
         Assert-Equal (Read-FakeRunFile $sb.RunFile)['SignalRgb'] $cmd
+    }
+
+    Test-Case 'A-175: uninstall never deletes a shortcut that an earlier version set aside without recording it' {
+        foreach ($purge in '', ' -PurgeConfig') {
+            $sb = New-RoundTripSandbox ('a175-unrecorded' + $purge.Trim())
+            Write-FakeRunFile $sb.RunFile @{ 'SignalRgb' = '"C:\x\SignalRgb.exe"' }
+            $r1 = Invoke-Sandbox $sb 'setup-user.ps1' ("-InstallDir '{0}' -SignalRgb Y" -f (Escape-PsSingle $sb.Install))
+            Assert-Equal $r1.Code 0 $r1.Out
+            New-Item -ItemType Directory -Path $sb.BackupDir -Force | Out-Null
+            $only = Join-Path $sb.BackupDir 'SignalRgb.lnk'
+            [System.IO.File]::WriteAllText($only, 'only copy')
+            $r2 = Invoke-Sandbox $sb 'uninstall-user.ps1' ("-InstallDir '{0}'$purge" -f (Escape-PsSingle $sb.Install))
+            Assert-Equal $r2.Code 0 $r2.Out
+            Assert-True (Test-Path -LiteralPath $only) "the only copy was deleted:`n$($r2.Out)"
+            Assert-Equal (Read-FakeRunFile $sb.RunFile)['SignalRgb'] '"C:\x\SignalRgb.exe"'
+        }
     }
 
     Test-Case 'A-175: partial failure while moving startup shortcuts allows clean uninstall of the rest' {

@@ -355,9 +355,12 @@ function Find-SignalRgbAutostart {
     $startupHits = @($StartupFiles | Where-Object {
         $_ -and ((Split-Path -Leaf $_) -match '(?i)SignalRgb') -and ([System.IO.Path]::GetExtension($_) -ieq '.lnk')
     })
+    # Anything else there with its name stays where it is, and the person is told.
+    $left = @($StartupFiles | Where-Object { $_ -and ((Split-Path -Leaf $_) -match '(?i)SignalRgb') -and ($_ -notin $startupHits) })
     return [pscustomobject]@{
         RunValues        = @($runHits)
         StartupFiles     = $startupHits
+        LeftFiles        = $left
         ServiceStartType = $ServiceStartType
         ServiceName      = $ServiceName
     }
@@ -1485,6 +1488,7 @@ function Test-SignalRgbProcessName {
 #   Installed   its Windows service exists, or an Uninstall entry named SignalRgb, or %LOCALAPPDATA%\VortxEngine exists
 #   AutoStarts  the service is set to Automatic, or a Run value / Startup shortcut of it exists (Find-SignalRgbAutostart)
 #   Running     a process named SignalRgb* is running
+#   LeftFiles   other files in the Startup folder with its name, which setup leaves alone
 function Get-SignalRgbStatus {
     param($ServiceInfo, [object[]]$UninstallEntries = @(), [string]$LocalAppData = '',
           [hashtable]$RunValues = @{}, [string[]]$StartupFiles = @(), [string[]]$ProcessNames = @())
@@ -1494,7 +1498,7 @@ function Get-SignalRgbStatus {
     $installed = [bool]$ServiceInfo -or (@($UninstallEntries).Count -gt 0) -or $vortx
     $auto = ($st -eq 'Automatic') -or (@($found.RunValues).Count -gt 0) -or (@($found.StartupFiles).Count -gt 0)
     $running = @($ProcessNames | Where-Object { Test-SignalRgbProcessName -Name $_ }).Count -gt 0
-    [pscustomobject]@{ Installed = $installed; AutoStarts = ($installed -and $auto); Running = $running }
+    [pscustomobject]@{ Installed = $installed; AutoStarts = ($installed -and $auto); Running = $running; LeftFiles = $found.LeftFiles }
 }
 
 function Get-SignalRgbStatusNow {

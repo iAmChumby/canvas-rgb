@@ -120,7 +120,7 @@ Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 
 # Per-user steps, unelevated (setup-user.ps1 is shared with the Inno installer).
 & (Join-Path $PSScriptRoot 'setup-user.ps1') -InstallDir $InstallDir -SignalRgb $SignalRgb
-if (-not $?) { Fail 'The per-user step failed.' }
+if (-not $? -and $LASTEXITCODE -ne 3) { Fail 'The per-user step failed.' }
 
 # The tray starts, as the person who ran setup and never elevated: the elevated child above stopped
 # any running canvas-rgb, and without this the tray stays gone until the next sign-in (#555). Like
