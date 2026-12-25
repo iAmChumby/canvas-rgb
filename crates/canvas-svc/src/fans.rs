@@ -1553,13 +1553,16 @@ impl FanController {
     }
 
     /// The headers of a saved profile or a whole config, checked against the chip. A header the
-    /// chip does not report is accepted when a saved profile already holds it, when it is a known
-    /// graphics fan header (the card is absent now), or while no board chip can report any (#910).
-    /// Any other name is refused.
+    /// chip does not report is accepted when a saved profile already holds it, or when it belongs
+    /// to hardware that is absent now: a graphics fan with no graphics card, a board header with
+    /// no board chip (#910). Any other name is refused.
     fn check_saved_headers(&self, headers: &BTreeMap<String, FanMode>) -> Result<(), FanError> {
         let Some(chip) = self.chip.as_ref() else { return Ok(()) };
         let stored = |id: &str| self.config.profiles.iter().any(|p| p.headers.contains_key(id));
-        let board_reported = chip.map_name() != crate::gpu_fans::NVML_ONLY_MAP;
+        let is_gpu = |id: &str| crate::gpu_fans::GPU_CHANNELS.iter().any(|c| c.id == id);
+        let no_card = !chip.channels().iter().any(|c| is_gpu(c.id));
+        let no_board = chip.map_name() == crate::gpu_fans::NVML_ONLY_MAP;
+        let is_board = |id: &str| crate::chip::MAPS.iter().any(|map| map.channels.iter().any(|c| c.id == id));
         for (id, mode) in headers {
             if let Some(spec) = chip.channels().iter().find(|c| c.id == id.as_str()) {
                 if !spec.controllable() && *mode != FanMode::Bios {
@@ -1567,11 +1570,7 @@ impl FanController {
                 }
                 continue;
             }
-            let known_gpu = id
-                .strip_prefix(canvas_proto::fans::GPU_FAN_HEADER_PREFIX)
-                .and_then(|n| n.parse::<usize>().ok())
-                .is_some_and(|n| (1..=crate::gpu_fans::MAX_GPU_FANS).contains(&n));
-            if !known_gpu && !stored(id) && board_reported {
+            if !(stored(id) || (no_card && is_gpu(id)) || (no_board && is_board(id))) {
                 return Err(FanError::Validation(format!("unknown header {id}")));
             }
         }
@@ -1597,8 +1596,9 @@ impl FanController {
     /// this copy carry the same `rev`.
     ///
     /// Issue #910: a save only edits the headers the chip reports right now (no chip, no graphics
-    /// card, or a header the chip does not have). An unreported header keeps the entry the saved
-    /// profile holds, so pressing Save on a page showing no headers cannot erase stored curves.
+    /// card, or a header the chip does not have). An unreported header the save leaves out keeps
+    /// the entry the saved profile holds, so a save from a page that cannot show it erases nothing;
+    /// one the save names (a file for the command line) takes what was sent.
     pub fn put_profile(&mut self, profile: FanProfile, now: Instant) -> Result<(), FanError> {
         validate_profile(&profile, self.config.floor_percent)?;
         let saved = self.config.profiles.iter().find(|p| p.name == profile.name).cloned();
@@ -1606,7 +1606,7 @@ impl FanController {
         if let Some(saved) = &saved {
             for (id, mode) in &saved.headers {
                 if !self.header_reported(id) {
-                    profile.headers.insert(id.clone(), mode.clone());
+                    profile.headers.entry(id.clone()).or_insert_with(|| mode.clone());
                 }
             }
         }

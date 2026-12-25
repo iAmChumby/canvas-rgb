@@ -144,6 +144,21 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     expect(put.mock.calls[0]?.[2]).toBeUndefined();
   });
 
+  it("takes the new name back when the switch fails, so the rename can be tried again", async () => {
+    await page();
+    vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
+    vi.spyOn(api, "switchFanProfile").mockRejectedValue(new Error("the fan service did not answer"));
+    const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Gaming" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(remove.mock.calls).toEqual([["Gaming"]]));
+    expect(await screen.findByText(/the fan service did not answer/)).toBeTruthy();
+  });
+
   it("carries the saved curves of headers that are absent now into a renamed or duplicated profile", async () => {
     await page();
     const absent: FanMode = { mode: "fixed", percent: 55 };

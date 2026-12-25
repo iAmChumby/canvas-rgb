@@ -925,7 +925,14 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                     name === old ? revs.current.get(old) : undefined,
                   );
                   remember(saved);
-                  await api.switchFanProfile(name);
+                  try {
+                    await api.switchFanProfile(name);
+                  } catch (e) {
+                    // The rename did not happen: take the new name back, so the same rename can be
+                    // tried again. The service refuses this if it did switch after all.
+                    if (old !== name) await api.deleteFanProfile(name).then(() => revs.current.delete(name), () => {});
+                    throw e;
+                  }
                   if (old !== name) {
                     await api.deleteFanProfile(old);
                     revs.current.delete(old);

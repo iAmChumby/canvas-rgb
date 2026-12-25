@@ -3134,12 +3134,21 @@ fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
     assert_eq!(saved.headers.get("gpu_fan1"), Some(&FanMode::Fixed { percent: 60 }), "the reported header changed");
     assert_eq!(saved.headers.get("sys_fan1"), Some(&curve), "the stored board curve stays");
     assert_eq!(gpu.target_of(0), Some(60), "the changed graphics header applied");
+
+    // The board headers are known names while the board chip is absent; a misspelt one, and a fan
+    // the card in the PC does not have, are not.
+    for (id, known) in [("sys_fan2", true), ("cpu_fna", false), ("gpu_fan3", false), ("gpu_fan01", false)] {
+        let headers = BTreeMap::from([(id.to_string(), FanMode::Fixed { percent: 60 })]);
+        let answer = fans.put_profile(FanProfile { name: "Default".into(), rev: 0, headers }, t0);
+        assert_eq!(answer.is_ok(), known, "{id}: {answer:?}");
+    }
 }
 
 #[test]
 fn issue910_with_the_graphics_card_absent_a_save_changes_and_removes_reported_headers_only() {
     // Graphics card absent but the board chip reports: a reported header can be changed or left
-    // out (removed); an unreported header keeps its stored curve even if the save sends another.
+    // out (removed); an unreported header left out keeps its stored curve, and one the save names
+    // takes what was sent.
     let t0 = Instant::now();
     let gpu_curve = FanMode::Curve { source: TempSource::Gpu, points: vec![point(30.0, 30), point(70.0, 80)] };
     let mut config = FansFile::default();
@@ -3157,7 +3166,6 @@ fn issue910_with_the_graphics_card_absent_a_save_changes_and_removes_reported_he
                 rev: 0,
                 headers: BTreeMap::from([
                     ("sys_fan1".into(), FanMode::Fixed { percent: 60 }),
-                    ("gpu_fan1".into(), FanMode::Fixed { percent: 70 }),
                 ]),
             },
             t0,
@@ -3167,6 +3175,13 @@ fn issue910_with_the_graphics_card_absent_a_save_changes_and_removes_reported_he
     assert_eq!(saved.headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 60 }), "a reported header changed");
     assert_eq!(saved.headers.get("cpu_fan"), None, "a reported header left out of the save was removed");
     assert_eq!(saved.headers.get("gpu_fan1"), Some(&gpu_curve), "the unreported header keeps its stored curve");
+
+    for mode in [FanMode::Fixed { percent: 70 }, FanMode::Bios] {
+        let headers = BTreeMap::from([("gpu_fan1".to_string(), mode.clone())]);
+        r.fans.put_profile(FanProfile { name: "Quiet".into(), rev: 0, headers }, t0).unwrap();
+        let saved = r.fans.config().profiles.iter().find(|p| p.name == "Quiet").unwrap();
+        assert_eq!(saved.headers.get("gpu_fan1"), Some(&mode), "an edit of an unreported header is kept");
+    }
 }
 
 #[test]
