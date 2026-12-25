@@ -1,0 +1,3 @@
+- A chain setup recovery whose backup folder is gone now changes nothing instead of deleting your lights, scenes and header sizes. (#909)
+- A failed chain setup that already put your lights and scenes back no longer rolls them back again on every restart; it only retries the header size and keeps edits you made since. (#909)
+- A locked or oversized old file no longer stops you removing a light or saving a chain, and the startup backup still runs with the files it can read. (#909)

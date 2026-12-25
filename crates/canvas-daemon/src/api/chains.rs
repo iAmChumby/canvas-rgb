@@ -438,7 +438,15 @@ async fn commit_the_setup(
     // The snapshot copies files, so it runs on a blocking thread, not a runtime worker.
     let snapshot_home = home.clone();
     let snapshot = tokio::task::spawn_blocking(move || {
-        crate::storage::snapshot(&snapshot_home, "before-chain-setup")
+        crate::storage::snapshot_required(
+            &snapshot_home,
+            "before-chain-setup",
+            &[
+                canvas_proto::scene::LIGHTS_FILE,
+                canvas_proto::scene::SCENES_FILE,
+                canvas_proto::config::ZONES_FILE,
+            ],
+        )
     })
     .await
     .map_err(|e| ApiFailure::internal(format!("the snapshot before the commit did not finish: {e}")))?
@@ -453,6 +461,7 @@ async fn commit_the_setup(
         restore_leds: restore.leds,
         final_leds: plan.final_leds,
         snapshot,
+        files_restored: false,
     };
     // The setup's restore record and the commit's intent are one set (#681): a failed write
     // leaves the record the setup wrote and no intent, never a new intent beside another setup's
@@ -535,12 +544,28 @@ async fn commit_the_setup(
             adapter.set_zone_size(&device_id, zone, raised).await
         };
         let mut rolled_back = true;
-        if let Err(files) = &files {
-            rolled_back = false;
-            tracing::warn!(
-                error = %files,
-                "the commit's files could not be put back; the intent stays for the next start"
-            );
+        match &files {
+            Ok(()) => {
+                // The files are back: record that, so a later start retries only the header
+                // resize and never puts this snapshot over newer edits (#909 A-029).
+                let marked = crate::chain_records::IntentRecord {
+                    files_restored: true,
+                    ..intent.clone()
+                };
+                if let Err(e) = crate::chain_records::write_intent_async(&home, &marked).await {
+                    tracing::warn!(
+                        error = %e,
+                        "the files were put back but the intent could not be marked; the next start puts the same snapshot back"
+                    );
+                }
+            }
+            Err(files) => {
+                rolled_back = false;
+                tracing::warn!(
+                    error = %files,
+                    "the commit's files could not be put back; the intent stays for the next start"
+                );
+            }
         }
         if let Err(back) = &back {
             rolled_back = false;
@@ -816,32 +841,50 @@ async fn roll_back_intent(
     home: &FsPath,
     intent: &crate::chain_records::IntentRecord,
 ) {
-    if let Err(e) = crate::chain_records::rollback_files_async(home, intent).await {
-        tracing::warn!(
-            device = %intent.device_id, zone = intent.zone_index, error = %e,
-            "the interrupted commit's files could not be put back; both records stay for the next start"
-        );
-        return;
-    }
-    // The store was loaded from the files the interrupted commit wrote. What the snapshot holds
-    // is what it must run on now, and the supervisor's sizes must be those.
-    let reload_from = home.to_path_buf();
-    let Ok(reloaded) = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from)).await
-    else {
-        tracing::warn!(
+    if !intent.files_restored {
+        if let Err(e) = crate::chain_records::rollback_files_async(home, intent).await {
+            tracing::warn!(
+                device = %intent.device_id, zone = intent.zone_index, error = %e,
+                "the interrupted commit's files could not be put back; both records stay for the next start"
+            );
+            return;
+        }
+        // Record that the files are back before touching the header, so a resize error leaves a
+        // record that retries only the resize (#909 A-029).
+        let marked = crate::chain_records::IntentRecord { files_restored: true, ..intent.clone() };
+        if let Err(e) = crate::chain_records::write_intent_async(home, &marked).await {
+            tracing::warn!(
+                device = %intent.device_id, zone = intent.zone_index, error = %e,
+                "the files were put back but the record could not be marked; both records stay for the next start"
+            );
+            return;
+        }
+        // The store was loaded from the files the interrupted commit wrote. What the snapshot
+        // holds is what it must run on now, and the supervisor's sizes must be those.
+        let reload_from = home.to_path_buf();
+        let Ok(reloaded) =
+            tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&reload_from)).await
+        else {
+            tracing::warn!(
+                device = %intent.device_id, zone = intent.zone_index,
+                "the files were put back but the store could not be reloaded; both records stay for the next start"
+            );
+            return;
+        };
+        let sizes = reloaded.zones.sizes.clone();
+        crate::store_io::store_edit(app, |store| {
+            store.lights = reloaded.lights;
+            store.scenes = reloaded.scenes;
+            store.zones = reloaded.zones;
+        })
+        .await;
+        *app.zones.write().await = sizes;
+    } else {
+        tracing::info!(
             device = %intent.device_id, zone = intent.zone_index,
-            "the files were put back but the store could not be reloaded; both records stay for the next start"
+            "the interrupted commit's files were already put back; retrying only the header resize"
         );
-        return;
-    };
-    let sizes = reloaded.zones.sizes.clone();
-    crate::store_io::store_edit(app, |store| {
-        store.lights = reloaded.lights;
-        store.scenes = reloaded.scenes;
-        store.zones = reloaded.zones;
-    })
-    .await;
-    *app.zones.write().await = sizes;
+    }
 
     let resized = {
         let mut adapter = app.adapter.lock().await;

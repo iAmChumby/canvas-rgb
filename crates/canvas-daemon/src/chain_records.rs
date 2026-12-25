@@ -30,7 +30,9 @@ pub struct RestoreRecord {
 }
 
 /// Everything a commit needs to be undone. `snapshot` is the folder name `storage::snapshot`
-/// returned.
+/// returned. `files_restored` is set once the three files have been put back from the snapshot,
+/// so a later start retries only the header resize and never restores the old files over newer
+/// edits (#909 A-029). A record written before it existed reads as `false`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntentRecord {
     pub device_id: DeviceId,
@@ -41,6 +43,9 @@ pub struct IntentRecord {
     pub final_leds: u32,
     /// The snapshot taken before the commit, by its folder name under `backups\`.
     pub snapshot: String,
+    /// The three files are already back from the snapshot; only the header resize is left.
+    #[serde(default)]
+    pub files_restored: bool,
 }
 
 /// Writes `chain-restore.json` atomically: it must be on disk before the length is raised.
@@ -191,6 +196,12 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
 /// be read", not "was not there".
 pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()> {
     let from = paths::backups_dir_in(home).join(snapshot);
+    if !from.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("the snapshot folder {snapshot} is missing; no file was changed"),
+        ));
+    }
     let skipped = snapshot_skips(&from)?;
     let mut restores: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
     let mut removals: Vec<std::path::PathBuf> = Vec::new();
@@ -430,6 +441,7 @@ mod tests {
             restore_leds: 48,
             final_leds: 16,
             snapshot: "20260101-120000-before-chain-commit".into(),
+            files_restored: false,
         };
         write_intent(&home, &record).unwrap();
         assert_eq!(read_intent(&home), Some(record));
@@ -455,6 +467,7 @@ mod tests {
             restore_leds: 48,
             final_leds: 16,
             snapshot: "20260101-120000-before-chain-commit".into(),
+            files_restored: false,
         };
         let gate = storage::write_gate_in(&home);
 
@@ -698,6 +711,26 @@ mod tests {
 
     /// #632 review: a file the snapshot recorded as skipped (it could not be read) is left as it
     /// is by a restore, never deleted or replaced with an empty one.
+    /// #909 A-028: a snapshot folder that is gone changes nothing: the three live files stay as
+    /// they are instead of being read as "the snapshot did not have them" and removed.
+    #[test]
+    fn a_restore_with_no_snapshot_folder_changes_nothing() {
+        let home = temp_home("restore-missing-folder");
+        let lights = br#"{"schema_version":1,"lights":[{"id":"kept"}]}"#;
+        let scenes = br#"{"schema_version":1,"active":"s","scenes":[{"id":"s","name":"S","rev":1}]}"#;
+        let zones = br#"{"schema_version":1,"sizes":{"openrgb:board":{"0":48}}}"#;
+        std::fs::write(home.join(LIGHTS_FILE), lights).unwrap();
+        std::fs::write(home.join(SCENES_FILE), scenes).unwrap();
+        std::fs::write(home.join(ZONES_FILE), zones).unwrap();
+
+        let error = restore_files_from_snapshot(&home, "20260101T120000-before-chain-setup")
+            .expect_err("a missing snapshot folder is an error");
+        assert!(error.to_string().contains("missing"), "{error}");
+        assert_eq!(std::fs::read(home.join(LIGHTS_FILE)).unwrap(), lights);
+        assert_eq!(std::fs::read(home.join(SCENES_FILE)).unwrap(), scenes);
+        assert_eq!(std::fs::read(home.join(ZONES_FILE)).unwrap(), zones);
+    }
+
     #[test]
     fn a_file_the_snapshot_recorded_as_skipped_is_left_alone_by_a_restore() {
         let home = temp_home("restore-skipped");

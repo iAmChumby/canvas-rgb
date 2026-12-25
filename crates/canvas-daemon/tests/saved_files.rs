@@ -332,6 +332,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 restore_leds: 48,
                 final_leds: 120,
                 snapshot: "20260101T120000-before-chain-setup".into(),
+                files_restored: false,
             };
             let bytes = serde_json::to_vec_pretty(&record).unwrap();
             write(CHAIN_INTENT_FILE, &bytes);
@@ -497,6 +498,7 @@ fn load_and_save(kind: Kind, home: &Path) -> Outcome {
                 restore_leds: 60,
                 final_leds: 120,
                 snapshot: "20260101T120000-before-chain-setup".into(),
+                files_restored: false,
             };
             let saved = write_intent(home, &record).map_err(|e| e.to_string());
             Outcome { loaded, saved }

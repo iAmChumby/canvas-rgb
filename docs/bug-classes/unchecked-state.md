@@ -608,3 +608,21 @@ or acts as if a step worked without checking that it did.
   (`a_start_over_a_permission_denied_chain_record_says_how_to_allow_it` in `tests/chains.rs`).
   **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
   aside before it is replaced, and a save that would exceed the read cap is refused.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), chain recovery and snapshots: a chain
+  recovery with no snapshot folder treated every missing source as a removal and deleted the lights,
+  scenes and header sizes; it now checks the folder first and changes nothing. A commit whose files
+  were put back but whose header resize failed replayed the snapshot at every start over newer edits;
+  `IntentRecord.files_restored` (additive, default false for records already on disk) is written
+  after the files are back, and a later start only retries the resize. `storage::snapshot_required`
+  takes the files the action writes (light delete: lights and scenes; chain commit: lights, scenes
+  and zones), and the startup `storage::snapshot` is best effort, skipping and recording unreadable
+  files in `snapshot-skips.json`. Tests:
+  `a_restore_with_no_snapshot_folder_changes_nothing` (`chain_records.rs`),
+  `a_snapshot_needs_only_the_files_the_action_writes_and_startup_is_best_effort` (`storage.rs`),
+  `a_locked_layouts_file_does_not_stop_removing_a_light` (`tests/lights.rs`) and
+  `a_recovery_that_already_put_the_files_back_only_retries_the_resize` (`tests/chains.rs`); red on
+  the old code, green after. **Sibling search:** every `storage::snapshot` caller was given the files
+  its action writes (`api/lights.rs`, `api/chains.rs`, the leftover-light cleanup and the
+  before-scenes snapshot in `storage.rs`); the startup call stays best effort. **The rule:** a
+  snapshot requires only what the action will write, a missing backup folder changes nothing, and a
+  finished recovery is recorded so it never runs twice.

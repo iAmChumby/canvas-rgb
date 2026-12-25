@@ -1819,6 +1819,7 @@ async fn start_up_rolls_back_a_leftover_intent() {
                 restore_leds: EARLIER,
                 final_leds,
                 snapshot: name,
+                files_restored: false,
             },
         )
         .expect("the intent record");
@@ -1870,6 +1871,76 @@ async fn start_up_rolls_back_a_leftover_intent() {
         "the device list still carries the interrupted commit's length"
     );
     assert_eq!(chains(&rig).await.chains[0].state, ChainSetupState::NotSetUp);
+}
+
+/// #909 A-029: once a recovery has put the files back, a later start retries only the header
+/// resize. The newer scene and light files stay as the owner left them, not the snapshot's.
+#[tokio::test]
+async fn a_recovery_that_already_put_the_files_back_only_retries_the_resize() {
+    let device = DeviceId(BOARD.into());
+    let old_lights = rig_lights();
+    let old_scenes = rig_scenes(&old_lights.lights);
+    let old_zones = ZonesFile {
+        schema_version: canvas_proto::config::ZONES_SCHEMA,
+        sizes: std::collections::BTreeMap::from([(
+            BOARD.to_string(),
+            std::collections::BTreeMap::from([(0, EARLIER), (1, SECOND_EARLIER)]),
+        )]),
+    };
+    let plan = plan_commit(&old_lights, &old_scenes, &device, 0, &seven_parts(), 300)
+        .expect("the plan fits");
+    let final_leds = plan.final_leds;
+    let mut newer_lights = old_lights.clone();
+    newer_lights.lights[0].name = Some("Kept after recovery".into());
+    let mut newer_scenes = old_scenes.clone();
+    newer_scenes.scenes[0].name = "Edited after recovery".into();
+    let newer_lights_for_prepare = newer_lights.clone();
+    let newer_scenes_for_prepare = newer_scenes.clone();
+    let prepare = move |home: &Path| {
+        // The snapshot holds the files as they were before the interrupted commit.
+        std::fs::write(home.join(LIGHTS_FILE), serde_json::to_vec_pretty(&old_lights).unwrap()).unwrap();
+        std::fs::write(home.join(SCENES_FILE), serde_json::to_vec_pretty(&old_scenes).unwrap()).unwrap();
+        std::fs::write(home.join(ZONES_FILE), serde_json::to_vec_pretty(&old_zones).unwrap()).unwrap();
+        let snapshot = snapshot(home, "before-chain-setup").expect("the commit's snapshot");
+        let name = snapshot.file_name().unwrap().to_str().unwrap().to_string();
+        // The first recovery put the files back and saved the intent with `files_restored`; the
+        // resize failed. Since then the owner edited the scene and named a light.
+        std::fs::write(home.join(LIGHTS_FILE), serde_json::to_vec_pretty(&newer_lights_for_prepare).unwrap())
+            .unwrap();
+        std::fs::write(home.join(SCENES_FILE), serde_json::to_vec_pretty(&newer_scenes_for_prepare).unwrap())
+            .unwrap();
+        let intent = serde_json::json!({
+            "device_id": BOARD,
+            "zone_index": 0,
+            "restore_leds": EARLIER,
+            "final_leds": final_leds,
+            "snapshot": name,
+            "files_restored": true,
+        });
+        std::fs::write(home.join(CHAIN_INTENT_FILE), serde_json::to_vec_pretty(&intent).unwrap()).unwrap();
+        write_restore(
+            home,
+            &RestoreRecord { device_id: DeviceId(BOARD.into()), zone_index: 0, leds: EARLIER },
+        )
+        .expect("the restore record");
+    };
+    let rig = rig_prepared("files-already-back", fake(final_leds).await, prepare).await;
+
+    assert!(
+        wait_until(Duration::from_secs(60), || rig.server.zone_leds(0, 0) == Some(EARLIER)).await,
+        "start-up never retried the header resize: {:?}",
+        rig.server.zone_leds(0, 0)
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), || !rig.home.join(CHAIN_INTENT_FILE).exists()).await,
+        "the intent is deleted once the resize worked"
+    );
+    assert!(
+        wait_until(Duration::from_secs(30), || !rig.home.join(CHAIN_RESTORE_FILE).exists()).await,
+        "the restore record is deleted"
+    );
+    assert_eq!(read_lights(&rig.home), newer_lights, "the snapshot did not replace the newer lights");
+    assert_eq!(read_scenes(&rig.home), newer_scenes, "the snapshot did not replace the newer scenes");
 }
 
 /// Review Focus 4 in the files: setting the same chain up again with fewer parts keeps the ids by

@@ -1048,13 +1048,25 @@ pub const IMPORT_FILES: [&str; 9] = [
     FANS_LAST_FILE,
 ];
 
-/// The daemon's whole user directory, as a snapshot folder under `backups\`.
-///
-/// Every file on [`SNAPSHOT_KEEP`] is required: a copy that fails removes the folder it was making
-/// and returns the error, so a caller that needs the snapshot refuses before it changes anything.
+/// Copies the user directory into a snapshot folder under `backups\`, requiring only the files
+/// in `required`: a file that cannot be read is skipped, logged once and recorded in
+/// [`SNAPSHOT_SKIPS_FILE`], so one locked or oversized old file never stops an action that does
+/// not write it (#909 A-198). A required file that cannot be read or copied refuses the
+/// snapshot, with the file named, so an action that needs it refuses before changing anything.
 /// The copies go through [`write_atomic`], so the writer gate sees them too.
+pub fn snapshot_required(
+    home: &Path,
+    label: &str,
+    required: &[&str],
+) -> std::io::Result<PathBuf> {
+    snapshot_at(home, label, &timestamp(), required)
+}
+
+/// The best-effort snapshot the daemon takes at start: copies every readable file on
+/// [`SNAPSHOT_KEEP`], skips and records any that cannot be read, and refuses nothing but a
+/// folder it could not create (#909 A-198).
 pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
-    snapshot_at(home, label, &timestamp(), &SNAPSHOT_KEEP)
+    snapshot_at(home, label, &timestamp(), &[])
 }
 
 /// The snapshot before a config import: required for exactly the files the import writes, best
@@ -1097,7 +1109,7 @@ fn snapshot_at(
                 tracing::warn!(
                     file = name,
                     error = %e,
-                    "a file the import does not write is not in its snapshot; it is left as it is"
+                    "a file the snapshot does not need is not in it; it is left as it is"
                 );
                 skipped.insert(name.to_string(), e.to_string());
             }
@@ -1489,7 +1501,7 @@ impl Store {
         // is made here, or nothing is removed.
         let writes_lights = !orphans.is_empty() && !self.lights_blocked;
         let recoverable = if writes_lights {
-            match snapshot(&self.home, "before-removing-leftover-lights") {
+            match snapshot_required(&self.home, "before-removing-leftover-lights", &[LIGHTS_FILE, SCENES_FILE]) {
                 Ok(_) => true,
                 Err(e) => {
                     // Nothing is removed and nothing is written: the owner's files stay byte for
@@ -1718,7 +1730,7 @@ impl Store {
             pending.snapshotted = true;
             crate::logging::warn_if_err(
                 "the snapshot before the scenes migration could not be taken; it goes on without one",
-                snapshot(&self.home, "before-scenes"),
+                snapshot_required(&self.home, "before-scenes", &[LIGHTS_FILE, SCENES_FILE]),
             );
         }
         let layouts = pending.layouts.clone();
@@ -4043,6 +4055,47 @@ power = "running"
                 "{name} is byte for byte what it was"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #909 A-198: a snapshot needs only the files the action writes, and the startup snapshot is
+    /// best effort: a locked file the action never touches is skipped and recorded, not a refusal.
+    #[cfg(windows)]
+    #[test]
+    fn a_snapshot_needs_only_the_files_the_action_writes_and_startup_is_best_effort() {
+        let dir = temp_home("snapshot-needed");
+        std::fs::write(dir.join(LIGHTS_FILE), br#"{"schema_version":1,"lights":[]}"#).unwrap();
+        std::fs::write(dir.join(SCENES_FILE), br#"{"schema_version":1,"active":"s","scenes":[]}"#).unwrap();
+        std::fs::write(dir.join("layouts.json"), br#"{"schema_version":1}"#).unwrap();
+        let layouts = hold_exclusively(&dir.join("layouts.json"));
+
+        let snap = snapshot_required(&dir, "before-removing-a-light", &[LIGHTS_FILE, SCENES_FILE])
+            .expect("a locked layouts.json is not needed by a light delete");
+        assert!(snap.join(LIGHTS_FILE).exists());
+        assert!(snap.join(SCENES_FILE).exists());
+        assert!(!snap.join("layouts.json").exists());
+        let skips: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(snap.join(SNAPSHOT_SKIPS_FILE)).unwrap()).unwrap();
+        assert!(skips.contains_key("layouts.json"), "{skips:?}");
+
+        let startup = snapshot(&dir, "startup").expect("the startup snapshot is best effort");
+        assert!(startup.join(LIGHTS_FILE).exists());
+        assert!(!startup.join("layouts.json").exists(), "the locked file is skipped");
+        let skips: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(startup.join(SNAPSHOT_SKIPS_FILE)).unwrap()).unwrap();
+        assert!(skips.contains_key("layouts.json"), "{skips:?}");
+        drop(layouts);
+
+        // A file the action does write is required: when it cannot be read, the snapshot fails and
+        // leaves no folder behind.
+        let lights = hold_exclusively(&dir.join(LIGHTS_FILE));
+        let backups = paths::backups_dir_in(&dir);
+        let before = std::fs::read_dir(&backups).unwrap().count();
+        let refused = snapshot_required(&dir, "refused", &[LIGHTS_FILE, SCENES_FILE])
+            .expect_err("a locked lights.json is required");
+        assert!(refused.to_string().contains(LIGHTS_FILE), "{refused}");
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), before, "no folder is left behind");
+        drop(lights);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
