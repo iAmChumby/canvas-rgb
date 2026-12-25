@@ -77,6 +77,10 @@ fn with_editor_policy<'a, R: Runtime>(
         // WebView2's own zoom keys and its status bar are browser chrome; the editor has no use
         // for either. Release builds keep devtools off.
         .zoom_hotkeys_enabled(false)
+        // WebView2's general autofill ("Suggestions") looks like browser chrome too: it may
+        // offer earlier entries in name and search fields and does not honor autocomplete="off"
+        // on Windows (#931 A-296).
+        .general_autofill_enabled(false)
         // Tauri's own drop handler keeps file drops from the page on Windows, so an effect file
         // dropped on the Effects page did nothing (#937 A-025). With it off the page gets them,
         // and its browser guard (`browserGuard.ts`) refuses the ones no page takes.
@@ -841,6 +845,7 @@ mod tests {
             ".on_navigation(",
             ".on_new_window(",
             ".zoom_hotkeys_enabled(false)",
+            ".general_autofill_enabled(false)",
             ".devtools(",
             "harden_webview(",
             "SetAreBrowserAcceleratorKeysEnabled(false)",
