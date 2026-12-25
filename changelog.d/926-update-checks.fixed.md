@@ -1,0 +1,1 @@
+- With experimental builds on, canvas-rgb no longer says it is up to date when one of the two update sources could not be read. (#926)

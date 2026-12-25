@@ -818,14 +818,15 @@ impl Controller {
         read_result(&self.settings.result_path).filter(|r| !r.ok).and_then(|r| r.version.parse().ok())
     }
 
-    /// Reads one feed. `allow_pre` says whether that feed may offer a pre-release.
+    /// Reads one feed. `experimental` says whether this is the experimental feed: only that one
+    /// may offer a pre-release, and only its 404 reads as an empty feed (below).
     async fn fetch_feed<R: Runtime>(
         &self,
         app: &AppHandle<R>,
         endpoint: &Url,
-        allow_pre: bool,
+        experimental: bool,
     ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        let updater = self.build_updater(app, endpoint.clone(), allow_pre).map_err(|e| {
+        let updater = self.build_updater(app, endpoint.clone(), experimental).map_err(|e| {
             log::append(&format!("update: could not build the updater: {e}"));
             CheckFailReason::Other
         })?;
@@ -842,6 +843,21 @@ impl Controller {
             }
             Err(e) => {
                 log::append(&format!("update: check failed: {e}"));
+                // A 404 from the experimental feed means no experimental release has been
+                // published yet: an empty feed, not a failed check. The plugin reports every
+                // non-success status as `ReleaseNotFound`, so the status is asked again here;
+                // anything but 404 (a 500, a rate limit, no answer) stays a failure. The stable
+                // feed's 404 stays a failure too (its release may still be attaching).
+                if experimental && matches!(e, tauri_plugin_updater::Error::ReleaseNotFound) {
+                    let endpoint = endpoint.clone();
+                    let status = tauri::async_runtime::spawn_blocking(move || probe_status(&endpoint, PROBE_TIMEOUT))
+                        .await
+                        .unwrap_or(None);
+                    if status == Some(404) {
+                        log::append("update: the experimental feed has no release yet; it reads as empty");
+                        return Ok(None);
+                    }
+                }
                 Err(classify(&e, endpoint).await)
             }
         }
@@ -867,16 +883,26 @@ impl Controller {
             log::append("update: the channel changed to stable during the check; the experimental feed's answer is dropped");
             return stable;
         }
+        // Any offer wins. With no offer, a failure on either feed is the check's failure (the
+        // stable feed's reason when both fail): "could not look" is never "nothing there", so a
+        // check that could not read a feed never says "up to date" (A-163).
         match (stable, experimental) {
             (Ok(stable), Ok(experimental)) => Ok(newest(stable, experimental)),
-            (Ok(stable), Err(why)) => {
-                // One feed down is not a failed check when the other one answered.
+            (Ok(Some(offer)), Err(why)) => {
                 log::append(&format!("update: the experimental feed could not be read: {why:?}"));
-                Ok(stable)
+                Ok(Some(offer))
             }
-            (Err(why), Ok(experimental)) => {
+            (Err(why), Ok(Some(offer))) => {
                 log::append(&format!("update: the stable feed could not be read: {why:?}"));
-                Ok(experimental)
+                Ok(Some(offer))
+            }
+            (Err(why), Ok(None)) => {
+                log::append(&format!("update: the stable feed could not be read: {why:?}"));
+                Err(why)
+            }
+            (Ok(None), Err(why)) => {
+                log::append(&format!("update: the experimental feed could not be read: {why:?}"));
+                Err(why)
             }
             (Err(why), Err(_)) => Err(why),
         }
@@ -1386,14 +1412,25 @@ fn unreachable(kind: std::io::ErrorKind) -> bool {
     )
 }
 
-/// One plain GET of the feed after the plugin found no manifest: 403/429 with
-/// `x-ratelimit-remaining: 0` is the rate limit, no connection is offline, the rest is other.
-fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn probe_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
         .build()
-        .into();
+        .into()
+}
+
+/// The status one plain GET of the feed answers, when it answers at all. The plugin reports
+/// every non-success status alike (`ReleaseNotFound`), so telling a 404 from a 500 takes this
+/// second look.
+fn probe_status(endpoint: &Url, timeout: Duration) -> Option<u16> {
+    probe_agent(timeout).get(endpoint.as_str()).call().ok().map(|resp| resp.status().as_u16())
+}
+
+/// One plain GET of the feed after the plugin found no manifest: 403/429 with
+/// `x-ratelimit-remaining: 0` is the rate limit, no connection is offline, the rest is other.
+fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
+    let agent = probe_agent(timeout);
     match agent.get(endpoint.as_str()).call() {
         // As in `classify`: only a failure to reach the host is offline; a timeout is something else.
         Err(ureq::Error::ConnectionFailed | ureq::Error::HostNotFound) => CheckFailReason::Offline,

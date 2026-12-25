@@ -714,3 +714,10 @@ or acts as if a step worked without checking that it did.
   The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
   no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
   reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
+- [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): with experimental builds on, a feed
+  that could not be read (a 500, or a 404 from the stable feed while its release was still
+  attaching) beside a feed answering "nothing newer" was read as "Up to date" and stamped as a
+  finished check. Fixed: in `fetch_manifest` any offer wins, and with no offer any failure is the
+  check's failure (the stable feed's reason first); the one empty feed is the experimental feed's
+  404, read in `fetch_feed`. Test: `every_pair_of_feed_answers_decides_the_check` over the fake
+  server, all sixteen pairings. **The rule:** "could not look" is never "nothing there".

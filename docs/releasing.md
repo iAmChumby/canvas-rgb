@@ -293,6 +293,13 @@ go through everything above: the same signature key, the same download hosts, th
 two signature checks and the same install through the service. Turning the switch off withdraws any experimental
 offer at once and never downgrades: a dev build stays until a stable release newer than it comes out.
 
+On the experimental channel both feeds are read and their answers combine in `fetch_manifest`: an offer from
+either feed wins (the newer one, stable on a tie). With no offer, a failure on either feed is the check's
+failure (the stable feed's reason when both fail), and a failed check does not count as a check. Only two
+feeds that both answered with nothing newer read as up to date. A 404 from the experimental feed is an empty
+feed, because no experimental release may exist yet; a 404 from the stable feed is a failure, because its
+release may still be attaching.
+
 Who may publish: experimental builds are signed with the release key and install as SYSTEM with no prompt on every
 PC that turned the switch on, so the trust boundary of test builds applies to every publish. A build is published
 only from `main`, by a person or the agent grind Luke approved (2026-11-05, tracking #215), never by a push

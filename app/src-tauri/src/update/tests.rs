@@ -2542,6 +2542,9 @@ fn the_experimental_channel_prefers_a_stable_release_newer_than_the_dev_build() 
 fn the_experimental_channel_refuses_a_dev_build_that_is_not_newer() {
     for announced in [DEV, "0.1.2-dev.2", "0.1.1-dev.9", "0.1.1"] {
         let h = harness_on(DEV, "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+        // The stable feed answers with nothing newer, so the check's answer is the experimental
+        // feed's alone (a stable 404 would be a failed check, A-163).
+        h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
         h.server.experimental_release(announced, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
         let s = h.check(true);
         assert_eq!(s.phase, UpdatePhase::UpToDate, "{announced} is not newer than {DEV}");
@@ -2639,6 +2642,97 @@ fn turning_the_experimental_channel_off_offers_nothing_older() {
     assert_eq!(s.phase, UpdatePhase::UpToDate, "the older stable release is not offered: no downgrade");
     assert!(s.available.is_none());
     assert_eq!(h.server.hits("/experimental.json"), 1, "the experimental feed is not read again");
+}
+
+/// Every pairing of the two feeds' answers decides the check (A-163): any offer wins; with no
+/// offer, any failure is the check's failure (the stable feed's reason first); only two feeds
+/// that answered with nothing newer are "up to date". A 404 from the experimental feed is an
+/// empty feed (no experimental release exists yet); a 404 from the stable feed is a failure
+/// (its release may still be attaching).
+#[test]
+fn every_pair_of_feed_answers_decides_the_check() {
+    #[derive(Clone, Copy, Debug)]
+    enum Side {
+        Offer,
+        Nothing,
+        NotFound,
+        ServerError,
+    }
+    use Side::*;
+
+    #[derive(Debug)]
+    enum Expected {
+        Available(&'static str),
+        UpToDate,
+        Failed,
+    }
+    use Expected as E;
+
+    fn serve(h: &Harness, stable: Side, experimental: Side) {
+        match stable {
+            Offer => h.server.release("0.1.2", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            Nothing => h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            NotFound => h.server.set("/latest.json", Resp::status(404)),
+            ServerError => h.server.set("/latest.json", Resp::status(500)),
+        }
+        match experimental {
+            Offer => h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin")),
+            Nothing => h.server.experimental_release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
+            NotFound => h.server.set("/experimental.json", Resp::status(404)),
+            ServerError => h.server.set("/experimental.json", Resp::status(500)),
+        }
+    }
+
+    let rows: [(Side, Side, E); 16] = [
+        (Offer, Offer, E::Available("0.1.2")),
+        (Offer, Nothing, E::Available("0.1.2")),
+        (Offer, NotFound, E::Available("0.1.2")),
+        (Offer, ServerError, E::Available("0.1.2")),
+        (Nothing, Offer, E::Available(DEV)),
+        (Nothing, Nothing, E::UpToDate),
+        (Nothing, NotFound, E::UpToDate),
+        (Nothing, ServerError, E::Failed),
+        (NotFound, Offer, E::Available(DEV)),
+        (NotFound, Nothing, E::Failed),
+        (NotFound, NotFound, E::Failed),
+        (NotFound, ServerError, E::Failed),
+        (ServerError, Offer, E::Available(DEV)),
+        (ServerError, Nothing, E::Failed),
+        (ServerError, NotFound, E::Failed),
+        (ServerError, ServerError, E::Failed),
+    ];
+    for (stable, experimental, expected) in rows {
+        let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+        serve(&h, stable, experimental);
+        let s = h.check(true);
+        match expected {
+            E::Available(version) => {
+                assert_eq!(s.phase, UpdatePhase::Available, "stable {stable:?}, experimental {experimental:?}");
+                assert_eq!(s.available.as_ref().map(|a| a.version.as_str()), Some(version), "stable {stable:?}, experimental {experimental:?}");
+            }
+            E::UpToDate => {
+                assert_eq!(s.phase, UpdatePhase::UpToDate, "stable {stable:?}, experimental {experimental:?}");
+                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
+            }
+            E::Failed => {
+                assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }), "stable {stable:?}, experimental {experimental:?}: {s:?}");
+                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
+                assert_eq!(h.stored().last_check, None, "a failed check is not a check: stable {stable:?}, experimental {experimental:?}");
+                assert!(matches!(h.stored().last_result, Some(LastResult::Failed { .. })), "stable {stable:?}, experimental {experimental:?}");
+            }
+        }
+    }
+
+    // Both feeds failing: the stable feed's reason is the check's reason.
+    let limited = Resp::status(403).header("x-ratelimit-remaining", "0");
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    h.server.set("/latest.json", limited.clone());
+    h.server.set("/experimental.json", Resp::status(500));
+    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::RateLimited }, "the stable feed's reason wins");
+    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    h.server.set("/latest.json", Resp::status(500));
+    h.server.set("/experimental.json", limited);
+    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other }, "the stable feed's reason wins again");
 }
 
 /// The dev offer on screen is withdrawn the moment the channel goes back to stable, before any
