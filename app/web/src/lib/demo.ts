@@ -2681,7 +2681,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     if (seg.length === 2 && method === "DELETE") {
       const stack = stackOrNotFound(id);
       if (s.activeEffect === stack.id && url.searchParams.get("force") !== "true") {
-        fail(409, "conflict", `${stack.id} is on the lights; delete it with ?force=true and the lights will go black`);
+        fail(409, "conflict", `${stack.id.replace(/^stack:/, "")} is on the lights. Delete it anyway and the lights go dark.`);
       }
       delete s.stacks[stack.id];
       delete s.userPresets[stack.id];

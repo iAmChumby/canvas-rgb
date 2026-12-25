@@ -12,11 +12,10 @@
 // menu. The webview-level context-menu switch is deliberately left on: it would also take the
 // native menu away from a text field, and a page cannot put it back.
 //
-// A file dropped anywhere in the window is refused too (#937 A-025): the browser's own answer to
-// a drop is to navigate to the file, which would lose the editor's place. The one drop the app
-// owns — a file onto the Effects page, for import — still lands: its handlers run on the way up
-// and this guard only refuses the default. The window's own drag-drop handler is off as well
-// (`with_editor_policy` in `app/src-tauri/src/editor.rs`), so nothing outside the page sees it.
+// A file dropped on a page that takes none is refused too (#937 A-025): the browser's own answer
+// is to open the file in place of the editor. The window hands file drops to the page
+// (`with_editor_policy` in `app/src-tauri/src/editor.rs`), because the Effects page imports a
+// dropped effect; its handlers run first, and this guard leaves a drag they took alone.
 
 import { tauriHost } from "@/lib/host";
 
@@ -78,10 +77,11 @@ export function installBrowserGuard(): () => void {
   };
 
   const onDragOverOrDrop = (event: DragEvent) => {
-    // Refusing dragover is what stops the browser offering a navigation; refusing the drop is
-    // the belt to its braces. A page that owns a drop (the Effects import) has already had its
-    // handlers by the time the event reaches the window.
+    // Only files: text dragged into a field stays the field's own business.
+    if (event.defaultPrevented || !event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
+    // The pointer says that this place takes no file.
+    event.dataTransfer.dropEffect = "none";
   };
 
   document.addEventListener("contextmenu", onContextMenu);

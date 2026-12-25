@@ -206,7 +206,7 @@ describe("A-009: deleting a saved stack from its detail pane", () => {
       new ApiFailure(
         409,
         "conflict",
-        "stack:Sunset Glow is played by a group of Evening; delete it with ?force=true and that group will go dark",
+        "Sunset Glow plays in Evening. Delete it anyway and the groups that play it go dark.",
       ),
     );
     await openStack();
@@ -216,7 +216,7 @@ describe("A-009: deleting a saved stack from its detail pane", () => {
     fireEvent.click(screen.getByRole("button", { name: /Delete Sunset Glow|Delete stack/ }));
 
     // The daemon's own sentence, naming the scene, beside the forced key.
-    expect(await screen.findByText(/played by a group of Evening/)).toBeTruthy();
+    expect(await screen.findByText(/plays in Evening/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete anyway" }));
     await waitFor(() => expect(api.deleteStack).toHaveBeenCalledWith(STACK_ID, true));
   });

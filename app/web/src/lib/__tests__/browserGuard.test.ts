@@ -142,13 +142,25 @@ describe("the browser guard in the Tauri host", () => {
     expect(wheel({ deltaY: 120 }).defaultPrevented).toBe(false);
   });
 
-  it("refuses a file dropped anywhere in the window (#937 A-025)", () => {
-    // A drop outside the Effects import area must not navigate the window to the file.
-    for (const type of ["dragover", "drop"]) {
+  it("refuses a file on a page that takes none, and leaves other drags alone (#937 A-025)", () => {
+    const drag = (type: string, target: Element, kinds: string[]) => {
       const event = new Event(type, { bubbles: true, cancelable: true });
-      document.body.dispatchEvent(event);
-      expect(event.defaultPrevented, type).toBe(true);
+      const dataTransfer = { types: kinds, dropEffect: "copy" };
+      Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+      target.dispatchEvent(event);
+      return { refused: event.defaultPrevented, effect: dataTransfer.dropEffect };
+    };
+    const host = mount('<input value="x"><section>takes files</section>');
+    const input = host.querySelector("input")!;
+    const importer = host.querySelector("section")!;
+    importer.addEventListener("dragover", (event) => event.preventDefault());
+
+    for (const type of ["dragover", "drop"]) {
+      expect(drag(type, document.body, ["Files"]), type).toEqual({ refused: true, effect: "none" });
+      expect(drag(type, input, ["text/plain"]), type).toEqual({ refused: false, effect: "copy" });
     }
+    // The page that imports files took the drag first: the pointer keeps saying "copy".
+    expect(drag("dragover", importer, ["Files"])).toEqual({ refused: true, effect: "copy" });
   });
 
   it("installs nothing when the editor runs in a plain browser", () => {

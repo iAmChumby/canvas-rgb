@@ -77,10 +77,9 @@ fn with_editor_policy<'a, R: Runtime>(
         // WebView2's own zoom keys and its status bar are browser chrome; the editor has no use
         // for either. Release builds keep devtools off.
         .zoom_hotkeys_enabled(false)
-        // The window's own drag-drop handler is off (#937 A-025): a file dropped on the window
-        // must never reach the webview as a navigation or a Tauri drag-drop event. The one drop
-        // the app owns (a file onto the Effects page, for import) is a page handler's, and the
-        // page guard refuses the browser default everywhere else.
+        // Tauri's own drop handler keeps file drops from the page on Windows, so an effect file
+        // dropped on the Effects page did nothing (#937 A-025). With it off the page gets them,
+        // and its browser guard (`browserGuard.ts`) refuses the ones no page takes.
         .disable_drag_drop_handler()
         .devtools(cfg!(debug_assertions))
         .on_navigation(move |url| match window_action(url) {

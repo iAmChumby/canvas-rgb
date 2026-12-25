@@ -1,1 +1,2 @@
-- A saved stack can now be deleted from its detail pane, with the same confirm, Undo and refusal sentence an effect delete gives; and a file dropped anywhere else in the window is ignored instead of opening. (#937)
+- A saved stack can be deleted from the Effects page, with a question first and Undo after it. (#937)
+- In the installed app, an effect file dropped onto the Effects page is imported; before, the drop did nothing. (#937)

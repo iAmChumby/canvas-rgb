@@ -241,8 +241,8 @@ async fn delete_the_stack(
     if !named_by.is_empty() && !query.force {
         let names: Vec<String> = named_by.iter().map(|(_, name)| name.clone()).collect();
         return Err(ApiFailure::conflict(format!(
-            "{} is played by a group of {}; delete it with ?force=true and that group will go dark",
-            stack.id,
+            "{} plays in {}. Delete it anyway and the groups that play it go dark.",
+            stack.id.strip_prefix(STACK_ID_PREFIX).unwrap_or(&stack.id),
             names.join(", ")
         )));
     }
