@@ -1,0 +1,3 @@
+- Two windows editing effects keep the newer edit on the lights, whoever looked last.
+- An HTML draft too large for the lights is now refused with a plain sentence before it is built, instead of after.
+- Deleting a scene from the command line re-reads the list first, so a scene another window changed or set active since the read is left alone.

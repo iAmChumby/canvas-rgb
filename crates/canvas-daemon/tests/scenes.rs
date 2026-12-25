@@ -1976,6 +1976,42 @@ async fn a_stack_with_an_html_layer_is_refused_when_another_scene_plays_it() {
     );
 }
 
+/// #917: an HTML draft the scene's HTML limit refuses is turned away before its file is built:
+/// the builder runs no script for it, on the first beat or a later one.
+#[tokio::test]
+async fn an_html_draft_over_the_limit_is_refused_before_it_is_built() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let builds = Arc::new(AtomicUsize::new(0));
+    let inner = fake_builder_with_panic(None);
+    let counted = builds.clone();
+    let builder: canvas_daemon::user_effects::Builder = Arc::new(move |id, source| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        inner(id, source)
+    });
+    let mut scenes = draft_scenes_file();
+    // The left group plays the saved effect the draft is of, the right one another HTML
+    // effect, and a third group a third: the draft would run three HTML runtimes.
+    scenes.scenes[0].groups[1].plays =
+        Plays::Effect { effect: "html:audio".into(), props: Props::new() };
+    let rig = rig_unstarted_with(scenes, &[], builder).await;
+    canvas_daemon::scenes::restore_active(&rig.app).await;
+    add_third_group(&rig, "main", "html:audio").await;
+    let before = builds.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        let body = serde_json::json!({ "html": MINE, "props": {} });
+        let (status, answer) = send(&rig, "PUT", routes::EFFECT_DRAFT, Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        let message = answer["message"].as_str().unwrap_or_default();
+        assert!(message.contains("HTML"), "the limit refusal is the answer: {message}");
+    }
+    assert_eq!(
+        builds.load(Ordering::SeqCst),
+        before,
+        "a refused draft built nothing, so no beat runs its scripts"
+    );
+    assert!(rig.app.draft.snapshot().is_none(), "no draft is on the lights");
+}
+
 /// A scene that would run more HTML groups than a scene may is refused before it is set.
 #[tokio::test]
 async fn setting_a_scene_that_runs_too_many_html_groups_is_refused() {

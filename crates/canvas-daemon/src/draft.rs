@@ -531,7 +531,18 @@ fn refuse_in_safe_start(app: &App) -> Result<(), PutError> {
 /// the editor, however many times its code changes. A PUT that is superseded while it built (a
 /// Stop, or another source) answers `false` and leaves the newer state alone. A beat whose
 /// source is already building joins that build rather than starting another.
-pub async fn put(app: &Arc<App>, html: &str, props: &Props) -> Result<bool, PutError> {
+///
+/// `epoch` and `seq` are the page's session order, as a stack draft's are (#917): a PUT from an
+/// older epoch, or a sequence already seen, answers `false`. A caller that sends neither (an
+/// older editor) keeps the old behavior while no epoch owns the slot; while one does, its PUT
+/// is superseded like any older page's.
+pub async fn put(
+    app: &Arc<App>,
+    html: &str,
+    props: &Props,
+    epoch: Option<&str>,
+    seq: Option<u64>,
+) -> Result<bool, PutError> {
     refuse_in_safe_start(app)?;
     let source_hash = crate::user_effects::source_hash(html);
     let id = format!("{}{source_hash}", canvas_proto::consts::DRAFT_ID_PREFIX);
@@ -543,6 +554,15 @@ pub async fn put(app: &Arc<App>, html: &str, props: &Props) -> Result<bool, PutE
     {
         let _gate = app.draft.gate.lock().await;
         expire_locked(app).await;
+        match (epoch, seq) {
+            (Some(epoch), Some(seq)) => {
+                if !app.draft.epochs.offer(epoch, seq) {
+                    return Ok(false);
+                }
+            }
+            _ if app.draft.epochs.live().is_some() => return Ok(false),
+            _ => {}
+        }
         let existing = app.draft.snapshot();
 
         // The same source and the same kind: only the lease, and maybe the props, moved. The
@@ -577,7 +597,7 @@ pub async fn put(app: &Arc<App>, html: &str, props: &Props) -> Result<bool, PutE
         // queuing a third build.
         if let Some(building) = app.draft.find_build(|b| b.is_html(html)) {
             app.draft.update_in_flight(building.token, props);
-            app.draft.adopt_build(building.token, None);
+            app.draft.adopt_build(building.token, epoch.map(str::to_string));
             app.draft.renew_lease();
             return Ok(true);
         }
@@ -592,7 +612,11 @@ pub async fn put(app: &Arc<App>, html: &str, props: &Props) -> Result<bool, PutE
             return Err(PutError::Busy);
         };
         slot = acquired;
-        token = app.draft.begin_build(Building::Html { source: Arc::from(html) }, props, None);
+        token = app.draft.begin_build(
+            Building::Html { source: Arc::from(html) },
+            props,
+            epoch.map(str::to_string),
+        );
     }
     // Every exit path from here frees the route: an error, a join error, or a panic in the
     // blocking task must not leave a token for later beats to join. The lease stays in this
@@ -607,6 +631,15 @@ pub async fn put(app: &Arc<App>, html: &str, props: &Props) -> Result<bool, PutE
     if !app.draft.is_current(token) {
         return Ok(false);
     }
+
+    // The scene must not start more HTML runtimes than it may (#917): the check needs only the
+    // effect id and its groups, so a draft it refuses is turned away before its scripts run,
+    // as a stack draft's is. The same check runs again when the build lands.
+    let pre_effect_id = saved_effect_id(app, &source_hash).unwrap_or_else(|| id.clone());
+    let pre_target = crate::scenes::takeover_groups(app, &pre_effect_id).await;
+    crate::scenes::check_takeover_html_limit(app, &pre_effect_id, &pre_target, None)
+        .await
+        .map_err(PutError::Validation)?;
 
     // Building it runs the file's scripts, so it goes on a blocking thread, and the gate is not
     // held while it runs: Stop and expiry answer at once.
@@ -1302,9 +1335,10 @@ pub fn status(app: &App) -> canvas_proto::api::DraftStatus {
     match app.draft.snapshot() {
         Some(slot) => {
             let (epoch, seq) = match (&slot.kind, watermark) {
-                (SlotKind::Stack { .. } | SlotKind::Pattern { .. }, Some((epoch, seq))) => {
-                    (Some(epoch), Some(seq))
-                }
+                (
+                    SlotKind::Stack { .. } | SlotKind::Pattern { .. } | SlotKind::Html { .. },
+                    Some((epoch, seq)),
+                ) => (Some(epoch), Some(seq)),
                 _ => (None, None),
             };
             canvas_proto::api::DraftStatus {
