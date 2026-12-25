@@ -179,7 +179,7 @@ describe("the scene strip's order", () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
-  it("Escape during a lifted drag swallows the release's click, and the next click works (#916 A-230)", () => {
+  it("Escape during a lifted drag swallows the release's click, and the next click works (#931 A-230)", () => {
     const { keys, onReorder, onSet } = setup();
     // Press the non-playing Evening key and drag a little, still over it.
     fireEvent.pointerDown(keys[1]!, { pointerType: "mouse", clientX: 120, clientY: 20, button: 0 });

@@ -313,7 +313,7 @@ describe("the frame strip", () => {
     expect(api.putPatternDraft).not.toHaveBeenCalled();
   });
 
-  it("Escape during a lifted frame drag swallows the release's click, and the next click works (#916 A-230)", async () => {
+  it("Escape during a lifted frame drag swallows the release's click, and the next click works (#931 A-230)", async () => {
     show(framed([RED, GREEN, BLUE]));
     await settle();
     keys().forEach((k, i) => {

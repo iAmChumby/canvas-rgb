@@ -399,7 +399,7 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
           edit((d) => setPlays(d, groupId, { type: "off" }), "Play nothing");
         }
       } else {
-        // Picking the effect already playing keeps its tuned settings (#916 A-220), and
+        // Picking the effect already playing keeps its tuned settings (#931 A-220), and
         // changes nothing: the restore above has put them back if a preview replaced them,
         // so there is no undo step either. (Choosing a different effect before its detail
         // has loaded still writes no props: that is a different fault, left as it was.)

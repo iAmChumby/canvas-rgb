@@ -284,7 +284,7 @@ export function useStripReorder(
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !press.current) return;
       // The drag is called off: nothing is written. A lifted drag also marks the click that
-      // follows the release as canceled (#916 A-230), so Escape then letting go cannot switch
+      // follows the release as canceled (#931 A-230), so Escape then letting go cannot switch
       // scenes; the next press clears the mark again.
       const wasLifted = lifted.current;
       releaseCapture(press.current);

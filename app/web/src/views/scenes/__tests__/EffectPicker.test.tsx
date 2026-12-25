@@ -585,7 +585,7 @@ describe("the effect picker", () => {
     await waitFor(() => expect(lastPlays("g-fans")).toEqual({ type: "effect", effect: "pattern:Intake" }));
   });
 
-  it("picking the effect already playing keeps its tuned settings and adds no undo step (#916 A-220)", async () => {
+  it("picking the effect already playing keeps its tuned settings and adds no undo step (#931 A-220)", async () => {
     const tuned = { speed: { type: "number" as const, value: 9 } };
     const saved = answer();
     saved.scenes[0]!.groups[0]!.plays = { type: "effect", effect: "aurora", props: clone(tuned) };
@@ -639,7 +639,7 @@ describe("the effect picker", () => {
     expect(latest?.canUndo).toBe(false);
   });
 
-  it("hiding the window while pointing at an effect puts the group's own effect back (#916 A-221)", async () => {
+  it("hiding the window while pointing at an effect puts the group's own effect back (#931 A-221)", async () => {
     render(<Harness />);
     const fire = await screen.findByRole("button", { name: /Fire/ });
     fireEvent.pointerEnter(fire);
@@ -650,7 +650,7 @@ describe("the effect picker", () => {
     await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "aurora" }));
   });
 
-  it("hiding the page while pointing at an effect puts the group's own effect back (#916 A-221)", async () => {
+  it("hiding the page while pointing at an effect puts the group's own effect back (#931 A-221)", async () => {
     render(<Harness />);
     const fire = await screen.findByRole("button", { name: /Fire/ });
     fireEvent.pointerEnter(fire);

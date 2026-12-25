@@ -177,7 +177,7 @@ export function useFrameReorder(
     window.addEventListener("pointercancel", cancel);
     // clearEnded is registered before the Escape key handler: listeners run in registration
     // order, so an Escape that calls off a lifted drag marks the next click after the clear
-    // (#916 A-230's sibling in the frame strip).
+    // (#931 A-230's sibling in the frame strip).
     window.addEventListener("keydown", clearEnded);
     window.addEventListener("keydown", key);
     window.addEventListener("blur", cancel);

@@ -55,7 +55,7 @@ describe("the area picker's Shift+Arrow resizing", () => {
     expect(use()).toEqual({ kind: "rect", x: 16, y: 150, width: 111, height: 47 });
   });
 
-  it("Shift+Left and Shift+Up shrink from the right and bottom edges (#916 A-129)", () => {
+  it("Shift+Left and Shift+Up shrink from the right and bottom edges (#931 A-129)", () => {
     const { press, use } = show();
     press("ArrowLeft");
     press("ArrowUp");

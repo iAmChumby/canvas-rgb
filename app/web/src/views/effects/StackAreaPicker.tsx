@@ -380,7 +380,7 @@ export function StackAreaPicker({
     event.preventDefault();
     if (event.shiftKey) {
       // Right and Down grow from the right and bottom edges; Left and Up shrink the same edges
-      // (#916 A-129), so every Shift+Arrow has a way to make the rectangle smaller too.
+      // (#931 A-129), so every Shift+Arrow has a way to make the rectangle smaller too.
       const sx = (event.key === "ArrowRight" || event.key === "ArrowLeft" ? 1 : 0) as -1 | 0 | 1;
       const sy = (event.key === "ArrowDown" || event.key === "ArrowUp" ? 1 : 0) as -1 | 0 | 1;
       const dx = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
