@@ -112,6 +112,30 @@ describe("a new effect's one name (#731)", () => {
     expect(screen.getByText("code-name.html")).toBeTruthy();
   });
 
+  it("renaming in the code does not rebuild the editor: its view and undo history survive (A-007)", async () => {
+    await openBlank();
+    const before = await editorSource();
+    const content = await editorContent();
+    content.focus();
+    fireEvent.keyDown(content, { key: "a", code: "KeyA", keyCode: 65, ctrlKey: true });
+    await act(async () => {
+      fireEvent.paste(content, {
+        clipboardData: { getData: () => before.replace("<title>My effect</title>", "<title>Code Name</title>") },
+      });
+    });
+    // The name (and with it the editor's label) follows the code.
+    await waitFor(() => expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Code Name"));
+
+    // The same view is still there, now carrying the new label: a rebuilt view would be a new
+    // node with no memory of the paste.
+    expect(await editorContent()).toBe(content);
+    expect(content.getAttribute("aria-label")).toBe("The code of Code Name");
+
+    // Undo still reaches the paste: the history was not thrown away by the rename.
+    fireEvent.keyDown(content, { key: "z", code: "KeyZ", keyCode: 90, ctrlKey: true });
+    await waitFor(async () => expect(await editorSource()).toContain("<title>My effect</title>"));
+  });
+
   it("escapes a typed name in the code and keeps it readably in the field", async () => {
     await openBlank();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Fish & Chips" } });

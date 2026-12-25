@@ -5,6 +5,9 @@ import type { DisplayValue } from "./DisplayValue";
 
 /**
  * One display as `GET /displays` reports it: what it is, how it is set, and what it shows now
- * (`shown: None` when it is blank or not written yet).
+ * (`shown: None` when it is blank or not written yet). `saved` says whether a config is stored
+ * for the display, so a stored display that shows nothing (unplugged, held by another app, or
+ * with no value to show) is not mistaken for one that was never set up. An older daemon sends
+ * no `saved`; the editor then falls back to `shown`.
  */
-export type DisplayStatus = { info: DisplayInfo, config: DisplayConfig, shown: DisplayValue | null, };
+export type DisplayStatus = { info: DisplayInfo, config: DisplayConfig, shown: DisplayValue | null, saved?: boolean, };

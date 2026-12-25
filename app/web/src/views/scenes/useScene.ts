@@ -387,7 +387,8 @@ export interface UseScene {
   setProps(groupId: string, props: Props): void;
   setBrightness(groupId: string, n: number): void;
   setActive(id: string): void;
-  create(name: string, copyOf?: string): void;
+  /** Makes a scene and plays it; resolves with its id, or null when the daemon refused it. */
+  create(name: string, copyOf?: string): Promise<string | null>;
   /** Deletes a scene; resolves false when the daemon refused, so no undo step exists (#916 A-235). */
   remove(id: string): Promise<boolean>;
   /** A scene's own name, whether or not it is the one playing. */
@@ -550,6 +551,8 @@ export function useScene(): UseScene {
   const history = useRef<History>({ sceneId: "", past: [], future: [] });
   /** The write loop is on its way. */
   const flushing = useRef(false);
+  /** The whole-scene writes that wait for the queue to drain (a rename of the active scene). */
+  const flushWaiters = useRef<Array<() => void>>([]);
   /** A whole-scene write is on its way, so no live write may start. */
   const writing = useRef(false);
   const error = useRef<Failure | null>(null);
@@ -977,9 +980,23 @@ export function useScene(): UseScene {
     } finally {
       flushing.current = false;
       // A write that came while this loop was on its way goes now.
-      if (outgoing.current.size > 0) void flush();
+      if (outgoing.current.size > 0) {
+        void flush();
+      } else {
+        const waiters = flushWaiters.current.splice(0);
+        for (const resolve of waiters) resolve();
+      }
     }
   }, [adoptScene, body, fail, publish, settleQuiet, waitForLive]);
+
+  /** Waits until no whole-scene write is on its way or waiting. */
+  const awaitFlush = useCallback(async () => {
+    if (!flushing.current && outgoing.current.size === 0) return;
+    await new Promise<void>((resolve) => {
+      flushWaiters.current.push(resolve);
+      void flush();
+    });
+  }, [flush]);
 
   /**
    * A new edit cancels the Undos and Redos that still wait for their turn: running one after the
@@ -1590,11 +1607,51 @@ export function useScene(): UseScene {
   /**
    * Puts a name on a scene. The scene's revision is read again, so the write is never stale.
    * `expected` is the name the undo or redo was made from (#916 review): a name another window
-   * put there since is that window's, and the write is refused instead of overwriting it.
+   * put there since is that window's, and the write is refused instead of overwriting it. The
+   * active scene's name instead rides the edit queue (#917), drained and re-read first.
    */
   const putName = useCallback(
     async (id: string, name: string, expected?: string) => {
       const realId = resolveId(id);
+      if (known.current.activeId === realId) {
+        // The active scene's name goes through the same write queue as every other edit
+        // (#917): a rename sent beside a save already on its way races that save for the
+        // same revision, and one of the two is refused as another window's change. The
+        // queue is drained first, the scene is read again, and the rename rides on it.
+        await awaitFlush();
+        const answer = await api.scenes.list();
+        const scene = answer.scenes.find((s) => s.id === realId);
+        if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
+        if (expected !== undefined && scene.name !== expected) {
+          throw new ApiFailure(409, "conflict", NOTHING_UNDONE);
+        }
+        if (scene.name === name) return;
+        // The rename is bound to the scene it was made for (#917 round 2): if the active scene
+        // changed while this waited for the queue, `edit` would write the name onto the new
+        // active scene, so the rename goes to its own scene's route instead, by id.
+        if (known.current.activeId !== realId) {
+          const savedScene = await api.scenes.put(realId, { scene: { ...scene, name }, expected_rev: scene.rev });
+          if (savedScene && typeof savedScene.rev === "number") adoptScene(savedScene);
+          return;
+        }
+        // The scene as it stands now is the base the rename rides on: a save of another
+        // window's since our last answer is in it, with its revision.
+        saved.current = scene;
+        edit(
+          (draft) => {
+            draft.name = name;
+          },
+          "Rename the scene",
+          { transient: true },
+        );
+        await awaitFlush();
+        const landed = (await api.scenes.list()).scenes.find((s) => s.id === realId);
+        if (!landed) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
+        if (landed.name !== name) {
+          throw new ApiFailure(409, "conflict", expected !== undefined ? NOTHING_UNDONE : CONFLICT_MESSAGE);
+        }
+        return;
+      }
       const answer = await api.scenes.list();
       const scene = answer.scenes.find((s) => s.id === realId);
       if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
@@ -1606,7 +1663,7 @@ export function useScene(): UseScene {
       // lane behind this write takes its base (name and rev) from it (#916 round 2).
       if (savedScene && typeof savedScene.rev === "number") adoptScene(savedScene);
     },
-    [adoptScene, resolveId],
+    [adoptScene, awaitFlush, edit, resolveId],
   );
 
   /**
@@ -1629,13 +1686,13 @@ export function useScene(): UseScene {
         await api.scenes.setActive(made.id);
       };
       // #916 A-235: the step exists only once the daemon accepted the make.
-      void (async () => {
+      return (async () => {
         try {
           await make();
         } catch (e) {
           fail(caught(e));
           await refreshScenes();
-          return;
+          return null;
         }
         fail(null);
         if (saved.current && madeId && saved.current.id === madeId) saved.current = null;
@@ -1659,6 +1716,7 @@ export function useScene(): UseScene {
         };
         pushCommand(command, true);
         await refreshScenes();
+        return madeId;
       })();
     },
     [assertOurs, fail, forgetProduced, noteProduced, pushCommand, resolveId, runAsync],

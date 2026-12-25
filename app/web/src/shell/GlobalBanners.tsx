@@ -8,6 +8,7 @@ import { ArrowCircleUp, CloudSlash, Copy, FolderOpen, Pulse, WarningCircle, Film
 import { Banner } from "@/components/Banner";
 import { ReportIssue } from "@/components/ReportIssue";
 import { Button, ButtonLink } from "@/components/Button";
+import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { api } from "@/lib/endpoints";
 import { canUpdate, openLogsFolder, openServiceLogsFolder, tauriHost, updateInstall, updateLater, updateSkip } from "@/lib/host";
 import { sendUpdate } from "@/lib/updateActions";
@@ -313,14 +314,20 @@ function ServiceBannerKeys() {
   const [report, setReport] = useState<AboutReport | null>(null);
   const [showReport, setShowReport] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboardCopy();
+  const refusal = refused ?? (clipboard.refused ? COPY_REFUSED : null);
+
+  // Ask once for the report as the keys appear, so Copy details can write in the press itself
+  // with the Windows version. A failed fetch stays silent; the report key keeps its own fetch
+  // and refusal, and Copy details writes what is there with "unknown" until the answer (#926).
+  useEffect(() => {
+    void api.aboutReport().then(setReport).catch(() => {});
+  }, []);
 
   const copy = () => {
+    setRefused(null);
     const text = `Fan control has been unavailable for a while. Windows: ${report?.windows ?? "unknown"}`;
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => setCopied(true))
-      .catch(() => setRefused("The clipboard refused the copy."));
+    void clipboard.copy(text);
   };
 
   const reportKey = () => {
@@ -333,7 +340,7 @@ function ServiceBannerKeys() {
   return (
     <div className="upd-banner-acts">
       <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={copy}>
-        {copied ? "Copied details" : "Copy details"}
+        {clipboard.copied ? "Copied details" : "Copy details"}
       </Button>
       <Button size="sm" variant="ghost" onClick={reportKey}>
         Report issue
@@ -352,7 +359,7 @@ function ServiceBannerKeys() {
         Open service logs
       </Button>
       {tauriHost() === null ? <span className="mute upd-note">Tray app only</span> : null}
-      {refused ? <span className="mute upd-note">{refused}</span> : null}
+      {refusal ? <span className="mute upd-note">{refusal}</span> : null}
       {showReport ? <ReportIssue report={report} compact /> : null}
     </div>
   );
