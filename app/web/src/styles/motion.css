@@ -443,7 +443,6 @@
   color: var(--dim);
 }
 
-
 .skeleton {
   border-radius: var(--r-sm);
   /* A step darker than the controls at rest, so a placeholder reads on a panel in both themes. */
@@ -554,21 +553,6 @@
   animation: canvas-fade var(--dur) var(--ease) both;
 }
 
-/* On a phone the row above the frame is the way back (an arrow, then the page's name). The line sits
-   in that row, on the right, as it sits in the page head on a wide page, and the name steps aside
-   while the line is there so the two never meet. The name is only hidden from the eye: it stays
-   in the accessibility tree, so a reader still hears where the arrow goes. */
-@media (max-width: 720px) {
-  .peripheral-detail:has(.load-stage) .peripheral-back > span:last-child {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
 .load-stage-text {
   min-width: 0;
   overflow: hidden;
@@ -640,7 +624,6 @@
   gap: var(--s4);
   height: var(--row-w, 52px);
 }
-
 
 /* Items that share the height of their panel, a hairline between them, like the rows of a table. */
 .skel-rows {
@@ -824,25 +807,6 @@
   }
 }
 
-@media (max-width: 720px) {
-  .skel-sized {
-    min-height: var(--sh-n);
-  }
-
-  .skel-prop {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: var(--s2);
-    height: var(--row-n, 66px);
-  }
-
-  .skel-save {
-    height: 0;
-    overflow: hidden;
-  }
-}
-
 /* ==========================================================================
    Command palette
    ========================================================================== */
@@ -972,21 +936,6 @@
   text-align: center;
 }
 
-/* On a phone the palette is a sheet that comes up from the bottom. */
-@media (max-width: 720px) {
-  .cmdk-backdrop {
-    align-items: end;
-    padding-top: 0;
-  }
-
-  .cmdk {
-    width: 100%;
-    max-height: 86vh;
-    border-radius: var(--r-lg) var(--r-lg) 0 0;
-    animation: sheet-up var(--dur) var(--ease) both;
-  }
-}
-
 /* ==========================================================================
    Effects gallery
    ========================================================================== */
@@ -1079,18 +1028,6 @@
 @media (max-width: 960px) {
   .effect-gallery {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 860px) {
-  .effect-gallery {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 620px) {
-  .effect-gallery {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1328,44 +1265,6 @@
 
 .effect-gallery-wrap {
   min-width: 0;
-}
-
-@media (max-width: 720px) {
-  .effects-push[data-pushed="true"] .effect-gallery {
-    animation: push-out-left var(--dur-slow) var(--ease) both;
-  }
-
-  /* The back control plays the push in reverse. */
-  .effects-push[data-closing="true"] .effect-gallery {
-    animation: push-back-right var(--dur-slow) var(--ease) both;
-  }
-
-  /* The pushed detail owns everything below the status strip: it is full bleed, so nothing of
-     the gallery can show in the gutter beside it. The top edge is fixed when the sheet opens
-     (--sheet-top), so a strip that changes height does not move the sheet. */
-  .effect-sheet {
-    position: fixed;
-    top: var(--sheet-top, var(--strip-h, 0px));
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    overflow-y: auto;
-    padding: var(--s3) var(--s4) 104px;
-    background-color: var(--g1);
-    background-image: radial-gradient(var(--dot) 1px, transparent 1.4px);
-    background-size: 22px 22px;
-    animation: push-in-right var(--dur-slow) var(--ease) both;
-  }
-
-  .effect-sheet[data-closing="true"] {
-    animation: push-out-right var(--dur-slow) var(--ease) both;
-  }
-
-  /* Once the push has settled the gallery is out of the way, and out of the tab order. */
-  .effects-push[data-settled="true"] .effect-gallery-wrap {
-    visibility: hidden;
-  }
 }
 
 .effect-sheet-head {

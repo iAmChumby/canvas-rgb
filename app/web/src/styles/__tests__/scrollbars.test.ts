@@ -105,14 +105,9 @@ const SCROLL_PANES = [
   ".rd-layers > .layer-list",
   ".rd-library-scroll",
   ".rd-layer-edit",
-  '.rd-stacks-phone .rd-stack-main[data-empty="true"]',
-  '.rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"])', // the phone stack column scrolls for its save error (#755)
   ".rd-picker",
   ".rd-add-list",
-  ".rd-layer-sheet .rd-layer-edit",
   ".cmdk-list",
-  ".effect-sheet",
-  ".preset-chips",
   ".fixedList",
   ".chain",
   ".panel",
@@ -133,16 +128,15 @@ const SCROLL_PANES = [
   ".sheet", // the setup checklist's sheet on a phone (#579)
   ".files", // the diagnostics bundle's file list (#575)
   ".preview", // the Report issue preview of the prefilled text (#575)
-  '.app[data-takeover="off"] .rd-displays .rd-displays-grid', // the display cards on a phone (#593)
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
 ];
 
 /**
- * The bars that hide themselves on purpose: the Peripherals key row, the preset keys on a phone
- * and the Scenes page's scene keys scroll sideways with no bar at all (a fade on the edge says so).
+ * The bars that hide themselves on purpose: the Peripherals key row and the Scenes page's
+ * scene keys scroll sideways with no bar at all (a fade on the edge says so).
  * Every one of them has to say so here.
  */
-const HIDDEN_ON_PURPOSE = [".rd-peri-keys", ".preset-chips", ".strip"];
+const HIDDEN_ON_PURPOSE = [".rd-peri-keys", ".strip"];
 
 const THUMB = "var(--scroll-thumb) var(--scroll-track)";
 const THUMB_HOVER = "var(--scroll-thumb-hover) var(--scroll-track)";
