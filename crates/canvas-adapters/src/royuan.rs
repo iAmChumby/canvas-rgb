@@ -1414,7 +1414,14 @@ impl RoyuanAdapter {
             return false;
         }
         self.mode_13s.push_back(Attempt { at: now, unix_ms: unix_ms_now() });
-        let _ = self.persist(now);
+        if self.persist(now).is_err() {
+            // The entry is not on the disk, so it must not be spent: put the stamp back and
+            // refuse, exactly as `start_upload` does for its attempt. The caller keeps the
+            // colour streaming (`show_picture`, `advance_upload`), and `persist` has already
+            // told the log once an hour that no picture will be uploaded this run.
+            self.mode_13s.pop_back();
+            return false;
+        }
         true
     }
 
@@ -4049,6 +4056,19 @@ mod tests {
         assert_eq!(mode_count(&g), 0, "the hour's pictures stay spent across the restart");
         assert_eq!(g.picture.mode, Some(21), "so the board keeps the colour");
         assert!(color_count(&g) > 0);
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_saved_does_not_enter_the_picture_mode() {
+        let _serial = serial();
+        let store = FakeStore::read_only(StoredStills::default());
+        let (mut a, _) = rig_stored(true, store.clone());
+        let t0 = Instant::now();
+        a.open_and_init().expect("connect");
+        assert!(!a.may_enter_picture(at(t0, 0)), "an unsaved entry must not be spent");
+        assert!(a.mode_13s.is_empty(), "the stamp is taken back");
+        assert!(store.saved().modes_13_ms.is_empty(), "nothing reached the disk");
+        assert!(!a.may_enter_picture(at(t0, 1000)), "and the run stays refused");
     }
 
     #[test]

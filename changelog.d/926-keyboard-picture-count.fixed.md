@@ -1,0 +1,1 @@
+- When the keyboard's picture count cannot be saved, the picture no longer shows: the app keeps the color instead of spending the board's flash on an entry it could not record. (#926)
