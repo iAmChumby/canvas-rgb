@@ -92,7 +92,7 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
             " Graphics fans are controlled by the advanced setting.",
         ),
     };
-    let driver_fix = format!("Install PawnIO, then restart canvas-rgb.{graphics_fix}");
+    let driver_fix = format!("Install PawnIO, then restart the PC.{graphics_fix}");
     let chip_fix = format!("Nothing to install: this board has no chip canvas-rgb supports.{graphics_fix}");
     Some(match problem {
         ChipProblem::PawnIoUnavailable => note(
@@ -278,7 +278,7 @@ mod tests {
         let faults = build(LinkState::Connected, Some(&bad), &[]);
         assert_eq!(faults[0].kind, FaultKind::FanChip);
         assert!(faults[0].cause.as_deref().unwrap_or("").contains("is missing or did not load"));
-        assert_eq!(faults[0].fix, "Install PawnIO, then restart canvas-rgb.");
+        assert_eq!(faults[0].fix, "Install PawnIO, then restart the PC.");
         bad.chip_problem = Some(ChipProblem::ChipNotFound);
         let faults = build(LinkState::Connected, Some(&bad), &[]);
         assert_eq!(faults[0].affected, "Fan headers can't be driven.");
