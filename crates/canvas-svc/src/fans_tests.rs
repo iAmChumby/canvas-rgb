@@ -2975,7 +2975,7 @@ fn issue912_a_saved_curve_temperature_outside_the_range_is_repaired_towards_fast
         assert!(!log.contains("cpu_fan"), "no line for a curve in range: {log}");
     }
     // Any NaN temperature puts the header at full speed, never BIOS.
-    for pts in [vec![(30.0, 30), (f32::NAN, 100)], vec![(f32::NAN, 100), (70.0, 100)], vec![(200.0, 100)]] {
+    for pts in [vec![(30.0, 30), (f32::NAN, 100)], vec![(f32::NAN, 100), (70.0, 100)]] {
         let dir = tempfile::tempdir().unwrap();
         let mut headers = BTreeMap::new();
         headers.insert("cpu_fan".to_string(), curve(&pts));
@@ -2993,6 +2993,36 @@ fn issue912_a_saved_curve_temperature_outside_the_range_is_repaired_towards_fast
             "points {pts:?}"
         );
     }
+}
+
+/// A curve whose points all end up on one bound keeps its sensor: with the graphics card at its
+/// ceiling and a cool processor the header still goes to full speed.
+#[test]
+fn issue912_a_curve_repaired_to_one_speed_keeps_its_sensor_and_its_protection() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let points = vec![point(200.0, 30), point(300.0, 40)];
+    let mut headers = BTreeMap::new();
+    headers.insert("sys_fan1".to_string(), FanMode::Curve { source: TempSource::Gpu, points });
+    let file = FansFile {
+        profiles: vec![FanProfile { rev: 0, name: "Default".into(), headers }],
+        ..Default::default()
+    };
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let (cpu, gpu) = (FakeTemp::new(40.0), FakeTemp::new(100.0));
+    let nct = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> = BTreeMap::from([
+        (TempSource::Cpu, Box::new(cpu) as Box<dyn TempReader>),
+        (TempSource::Gpu, Box::new(gpu) as Box<dyn TempReader>),
+    ]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(nct)), None, temps, file, confirmed());
+    fans.set_gpu_rated_max_c(Some(95.0));
+    fans.correct_curve_temps();
+    fans.startup(t0);
+    for s in 1..=5u64 {
+        fans.tick_at(t0 + Duration::from_secs(s), wall(s));
+    }
+    assert_eq!(header(&fans.status(), "sys_fan1").pwm_percent, Some(100), "{:?}", fans.status());
 }
 
 #[test]

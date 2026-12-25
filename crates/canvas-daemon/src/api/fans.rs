@@ -293,7 +293,7 @@ async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<Json<serde
         // 404 for an unknown name) or the 503 is what the caller gets.
         let was_there = guard
             .as_ref()
-            .map_or(false, |fans| fans.profiles.iter().any(|p| p.name == name));
+            .is_some_and(|fans| fans.profiles.iter().any(|p| p.name == name));
         let sent = send_under_fans_lock(
             &app,
             &canvas_proto::pipe::PipeRequest::DeleteProfile { name: name.clone() },
