@@ -5,6 +5,10 @@
 //! file's port keys are ignored), so this test never needs 127.0.0.1:9430 and never reaches
 //! the user's running daemon. The OpenRGB port is a free port nothing listens on.
 
+// A release daemon ignores the test ports: it would take the installed app's API port and drive the
+// real OpenRGB (#952).
+#![cfg(debug_assertions)]
+
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

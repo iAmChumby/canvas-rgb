@@ -9,6 +9,10 @@
 //! port. The OpenRGB port is a free port too (`CANVAS_RGB_FAKE_OPENRGB_PORT`), so the test never
 //! reaches a real OpenRGB server.
 
+// A release daemon ignores the test ports: it would take the installed app's API port and drive the
+// real OpenRGB (#952).
+#![cfg(debug_assertions)]
+
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
