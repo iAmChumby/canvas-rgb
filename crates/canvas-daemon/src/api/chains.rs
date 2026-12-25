@@ -883,6 +883,8 @@ fn unreadable_record_message(record: &crate::chain_records::UnreadableRecord) ->
     const HELD: [i32; 2] = [32, 33];
     let next = if record.error.raw_os_error().is_some_and(|code| HELD.contains(&code)) {
         "Close any program that has it open, then try again."
+    } else if record.error.kind() == std::io::ErrorKind::PermissionDenied {
+        "Check that the file may be read by your user, then try again."
     } else if record.error.kind() == std::io::ErrorKind::InvalidData {
         "The file is too big to read. Move it out of canvas-rgb's folder, then try again."
     } else {

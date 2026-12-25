@@ -594,7 +594,7 @@ pub fn read_file_at(home: &std::path::Path, run: &str) -> Result<Option<RunRecor
         Err(e) => return Err(format!("the run record at {} cannot be read: {e}", path.display())),
     };
     let bytes = crate::storage::without_bom(&bytes);
-    if bytes.is_empty() {
+    if crate::storage::is_blank(bytes) {
         tracing::warn!(path = %path.display(), "the run record is empty; nothing is treated as held");
         return Ok(None);
     }

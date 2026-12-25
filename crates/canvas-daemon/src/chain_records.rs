@@ -160,7 +160,7 @@ fn snapshot_skips(from: &Path) -> io::Result<std::collections::BTreeSet<String>>
         return Ok(std::collections::BTreeSet::new());
     };
     let bytes = crate::storage::without_bom(&bytes);
-    if bytes.is_empty() {
+    if crate::storage::is_blank(bytes) {
         tracing::warn!(
             file = storage::SNAPSHOT_SKIPS_FILE,
             "the snapshot's skip record is empty; no file is treated as skipped"
@@ -349,7 +349,7 @@ fn read_record<T: DeserializeOwned>(home: &Path, name: &str) -> Option<T> {
         }
     };
     let bytes = crate::storage::without_bom(&bytes);
-    if bytes.is_empty() {
+    if crate::storage::is_blank(bytes) {
         tracing::warn!(
             path = %path.display(),
             "{name} is empty; it is left on disk and nothing is treated as held"

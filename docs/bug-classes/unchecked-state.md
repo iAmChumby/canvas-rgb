@@ -598,4 +598,13 @@ or acts as if a step worked without checking that it did.
   (including `layouts.json`, `snapshot-skips.json`, `peripheral-values.json` and the config import's
   parse check) and every store save path; the tray's own files are handled separately (A-210).
   **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
+  aside before it is replaced, and a save that would exceed the read cap is refused. Review round
+  2: the branch keeps main's one size check (`refuse_too_large`, `ErrorKind::FileTooLarge`, #912/#983)
+  and drops the second one, so `patterns.rs`'s plain-word "8 MB" refusal and main's
+  `a_save_that_would_outgrow_the_read_cap_is_refused_and_the_rest_still_loads` stay green; every
+  saved-file reader treats whitespace-only bytes as empty through `storage::is_blank` (the table's
+  blank row and the import `blank` case); and a permission-denied chain record says to check that
+  the file may be read by the user
+  (`a_start_over_a_permission_denied_chain_record_says_how_to_allow_it` in `tests/chains.rs`).
+  **The rule:** a saved file's read tells missing from empty and unreadable, a damaged one is copied
   aside before it is replaced, and a save that would exceed the read cap is refused.

@@ -635,6 +635,12 @@ pub(crate) fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(&UTF8_BOM).unwrap_or(bytes)
 }
 
+/// Bytes that are empty or hold only ASCII whitespace (spaces, tabs, line breaks): a saved file
+/// with nothing written in it counts as empty, not damaged (#909 review round 2).
+pub(crate) fn is_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(u8::is_ascii_whitespace)
+}
+
 /// Reads and parses a JSON or TOML file.
 ///
 /// A missing or empty file yields `Ok(None)`. A file that exists but cannot be read yields `Err`:
@@ -679,7 +685,7 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
     expected: &str,
 ) -> Result<ParsedBytes<T>, StorageError> {
     let bytes = without_bom(bytes);
-    if bytes.is_empty() {
+    if is_blank(bytes) {
         tracing::warn!(path = %path.display(), "{expected} is empty; starting from defaults");
         return Ok(ParsedBytes::Empty);
     }
@@ -839,7 +845,7 @@ fn read_layouts_read_only(path: &Path) -> Option<LayoutsFile> {
         }
     };
     let bytes = without_bom(&bytes);
-    if bytes.is_empty() {
+    if is_blank(bytes) {
         tracing::warn!(file = LAYOUTS_FILE, "layouts.json is empty; it is not migrated and is left as it is");
         return None;
     }
@@ -994,7 +1000,7 @@ pub fn check_before_replace(
         }
     };
     let body = without_bom(&bytes);
-    if body.is_empty() || parses(body) {
+    if is_blank(body) || parses(body) {
         return Ok(());
     }
     tracing::error!(path = %path.display(), "{expected} did not parse; its copy is kept aside before it is replaced");
@@ -2257,10 +2263,10 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
             // the load (defaults in use, damaged bytes kept), so the import may replace it.
             Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
                 let body = without_bom(&text);
-                // An empty file (or one holding only a byte-order mark) is not damaged: the
-                // load starts from defaults without moving anything aside, so the import may
-                // replace it like a missing file.
-                if body.is_empty() {
+                // An empty file (or one holding only a byte-order mark or whitespace) is not
+                // damaged: the load starts from defaults without moving anything aside, so the
+                // import may replace it like a missing file.
+                if is_blank(body) {
                     continue;
                 }
                 let parses = if name == LIGHTS_FILE {
@@ -3500,7 +3506,8 @@ power = "running"
     fn an_empty_or_bom_only_lights_or_scenes_file_does_not_block_an_import() {
         let bom = [0xEFu8, 0xBB, 0xBF];
         for name in [SCENES_FILE, LIGHTS_FILE] {
-            let cases: [(&str, &[u8]); 2] = [("empty", b""), ("bom", &bom)];
+            let cases: [(&str, &[u8]); 3] =
+                [("empty", b""), ("bom", &bom), ("blank", b" \t\r\n  \n")];
             for (tag, bytes) in cases {
                 let dir = temp_home(&format!("import-{tag}-{name}"));
                 std::fs::write(dir.join(name), bytes).unwrap();

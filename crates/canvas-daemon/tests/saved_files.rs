@@ -635,6 +635,25 @@ fn every_saved_file_keeps_its_bytes_and_tells_damage_from_missing() {
             !copy_holding(&file, b""),
             "{tag}: an empty file is not damaged and needs no copy"
         );
+
+        // 6. Whitespace only (spaces and line breaks) counts as empty like no bytes: defaults are
+        //    used, no copy is made, and a save writes the file.
+        let home = TempHome::new(&format!("{tag}-blank"));
+        seed(kind, home.path());
+        let file = home.path().join(kind.file());
+        let blank = b" \t\r\n  \n";
+        std::fs::write(&file, blank).unwrap();
+        let out = load_and_save(kind, home.path());
+        assert!(!out.loaded, "{tag}: a whitespace-only file loads as defaults");
+        assert!(
+            out.saved.is_ok(),
+            "{tag}: a whitespace-only file saves: {:?}",
+            out.saved
+        );
+        assert!(
+            !copy_holding(&file, blank),
+            "{tag}: a whitespace-only file is not damaged and needs no copy"
+        );
     }
 }
 

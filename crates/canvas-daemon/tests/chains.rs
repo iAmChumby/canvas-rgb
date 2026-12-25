@@ -2413,6 +2413,41 @@ async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_start_over_a_permission_denied_chain_record_says_how_to_allow_it() {
+    let rig = rig("permission-record", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    assert!(
+        wait_until(Duration::from_secs(30), || rig
+            .app
+            .leftovers_replayed
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .await,
+        "the start-up replay never ran"
+    );
+    let path = rig.home.join(CHAIN_INTENT_FILE);
+    // A folder where the record should be makes opening it fail with access denied.
+    std::fs::create_dir(&path).expect("a folder takes the record's place");
+
+    let (status, body) = start(&rig, 0).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(CHAIN_INTENT_FILE),
+        "the refusal names the file: {message}"
+    );
+    assert!(
+        message.contains("may be read by your user"),
+        "the refusal says how to allow it: {message}"
+    );
+    assert!(
+        !message.contains("Restart canvas-rgb"),
+        "a restart will not fix permissions: {message}"
+    );
+}
+
 /// Two ends of one setup at once (a cancel and the timeout): the header goes back once.
 #[tokio::test]
 async fn two_ends_at_once_put_the_header_back_once() {

@@ -1297,7 +1297,7 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
         return Ok(BTreeMap::new());
     };
     let bytes = crate::storage::without_bom(&bytes);
-    if bytes.is_empty() {
+    if crate::storage::is_blank(bytes) {
         tracing::warn!(path = %path.display(), "peripheral-values.json is empty; nothing is kept");
         return Ok(BTreeMap::new());
     }

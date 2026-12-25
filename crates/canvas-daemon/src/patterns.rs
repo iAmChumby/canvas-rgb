@@ -146,7 +146,7 @@ impl Patterns {
             }
         };
         let bytes = crate::storage::without_bom(&bytes);
-        if bytes.is_empty() {
+        if crate::storage::is_blank(bytes) {
             tracing::warn!(path = %path.display(), "patterns.json is empty; starting with no patterns");
             return None;
         }
