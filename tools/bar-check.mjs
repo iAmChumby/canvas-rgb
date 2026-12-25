@@ -707,6 +707,29 @@ const keysAt = (page) => page.evaluate(() =>
     [...document.querySelectorAll(".strip-inner .rd-actions button")]
       .find((b) => b.offsetWidth > 0 && (b.getAttribute("aria-label") ?? "").startsWith(word))?.getBoundingClientRect().left ?? null));
 
+/** Keeps the last presses and scrolls of the page, for the report on a state that could not be driven. */
+const RECORD_PRESSES = () => {
+  const log = (window.__presses = []);
+  for (const type of ["pointerdown", "pointerup", "click", "scroll"]) {
+    addEventListener(type, (event) => {
+      const el = event.target instanceof Element ? event.target : null;
+      const at = Math.round(performance.now());
+      if (type === "scroll" && log.at(-1)?.startsWith("scroll")) log.pop();
+      log.push(type === "scroll" ? `scroll @${at}` : `${type} ${(el?.closest("button") ?? el)?.getAttribute("aria-label") ?? el?.tagName} @${at}`);
+      if (log.length > 12) log.shift();
+    }, true);
+  }
+};
+
+/** What the page held when a state could not be driven: a rare miss in CI explains itself. */
+const PAGE_AT_MISS = () => ({
+  now: Math.round(performance.now()),
+  presses: window.__presses ?? [],
+  undoKeys: [...document.querySelectorAll('button[aria-label^="Undo"]')].map((b) => b.getAttribute("aria-label")),
+  open: [...document.querySelectorAll('button[aria-expanded="true"]')].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim()),
+  says: [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent.trim().slice(0, 80)).filter(Boolean),
+});
+
 /** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
   for (const el of [document.scrollingElement, document.querySelector(".content")]) el?.scrollTo(0, 0);
@@ -840,6 +863,7 @@ async function main() {
           localStorage.setItem("canvas-rgb.demo-onboarded", "1");
         } catch { /* storage blocked */ }
       }, scheme);
+      await ctx.addInitScript(RECORD_PRESSES);
       const page = await ctx.newPage();
       for (const state of CHECK_STATES) {
         let url = state.url;
@@ -868,7 +892,9 @@ async function main() {
           }
           await driveState(page, state);
         } catch (e) {
-          note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
+          note(await page.evaluate(MEASURE), state, size, scheme, [
+            `${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 400)}\n         the page: ${JSON.stringify(await page.evaluate(PAGE_AT_MISS))}`,
+          ]);
           continue;
         }
         await page.waitForTimeout(350);
