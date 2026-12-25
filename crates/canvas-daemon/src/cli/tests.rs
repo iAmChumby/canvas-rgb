@@ -57,6 +57,10 @@ fn numbers_are_range_checked() {
     assert!(parse_prop_value(&kind, "50").is_ok());
     assert!(parse_prop_value(&kind, "500").is_err());
     assert!(parse_prop_value(&kind, "abc").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "number {bad}: {err}");
+    }
 }
 
 #[test]
@@ -79,6 +83,10 @@ fn hues_are_range_checked() {
     let kind = PropKind::Hue { default: 0.0 };
     assert!(parse_prop_value(&kind, "180").is_ok());
     assert!(parse_prop_value(&kind, "400").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "hue {bad}: {err}");
+    }
 }
 
 #[test]
@@ -90,6 +98,10 @@ fn angles_are_parsed() {
     );
     assert!(parse_prop_value(&kind, "400").is_err());
     assert!(parse_prop_value(&kind, "abc").is_err());
+    for bad in ["NaN", "inf", "-inf"] {
+        let err = parse_prop_value(&kind, bad).unwrap_err();
+        assert!(err.contains("is not a number"), "angle {bad}: {err}");
+    }
 }
 
 #[test]

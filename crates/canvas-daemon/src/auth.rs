@@ -39,7 +39,7 @@ fn error_response(
     let body = ApiError {
         error: code.to_string(),
         message: message.to_string(),
-        hint: Some(crate::api::scrub_errors::hint_for(code).to_string()),
+        hint: crate::api::scrub_errors::hint_for(code).map(str::to_string),
         ..Default::default()
     };
     let mut response = (status, axum::Json(body)).into_response();
