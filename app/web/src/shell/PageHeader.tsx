@@ -101,16 +101,7 @@ function useSlot(pick: (slots: StripSlots) => HTMLElement | null): HTMLElement |
  * was cut grows back as soon as the row has room (#586 B7).
  */
 function roomFor(heading: HTMLElement, row: HTMLElement, titleBox: HTMLElement): number {
-  const wraps =
-    row.closest<HTMLElement>(".strip")?.dataset.barRows === "2" &&
-    getComputedStyle(row).getPropertyValue("--bar-wraps").trim() === "1";
-  const secondLine = [
-    "strip-page-actions",
-    ...(row.closest<HTMLElement>(".strip")?.dataset.barNow === "second" ? ["strip-now"] : []),
-  ];
-  const others = rowItems(row).filter(
-    (el) => el !== titleBox && el.offsetWidth > 0 && !(wraps && secondLine.some((c) => el.classList.contains(c))),
-  );
+  const others = rowItems(row).filter((el) => el !== titleBox && el.offsetWidth > 0);
   const beside = ([...titleBox.children] as HTMLElement[]).filter((el) => !el.contains(heading) && el.offsetWidth > 0);
   const px = (value: string) => parseFloat(value) || 0;
   const rowGap = px(getComputedStyle(row).columnGap);

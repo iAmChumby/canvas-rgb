@@ -514,7 +514,7 @@ mod tests {
         Pattern {
             rev: 0,
             id: format!("pattern:{name}"),
-            built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
+            built_on: BuiltOn { led_count: 12, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
             frames: vec![Frame { colors, hold: 0, transition: None, extra: serde_json::Map::new() }],
             motion: Motion::none(),
             playback: None,
@@ -553,7 +553,7 @@ mod tests {
         let store = Patterns::new(&dir);
         let big = |n: usize| {
             let mut big = pattern(&format!("Big{n}"));
-            big.built_on = BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None , extra: Default::default() };
+            big.built_on = BuiltOn { led_count: 300, arrangement: Arrangement::Strip, grid: None, extra: Default::default() };
             let frame = Frame { colors: vec![Rgb8::WHITE; 300], hold: 100, transition: None, extra: serde_json::Map::new() };
             big.frames = vec![frame; 256];
             big

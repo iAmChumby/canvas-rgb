@@ -125,7 +125,7 @@ mod tests {
     }
 
     fn scene(id: &str, rev: u64, groups: Vec<Group>) -> Scene {
-        Scene { id: id.into(), name: id.to_uppercase(), rev, groups , extra: Default::default() }
+        Scene { id: id.into(), name: id.to_uppercase(), rev, groups, extra: Default::default() }
     }
 
     fn gaming() -> Scene {

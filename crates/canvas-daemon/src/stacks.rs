@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-        Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
+        Stack { rev: 0, id: id.to_string(), layers, extra: Default::default() }
     }
 
     fn layer(id: &str, effect: &str) -> StackLayer {

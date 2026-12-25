@@ -242,9 +242,9 @@ mod tests {
     #[test]
     fn white_balance_validates_its_gains() {
         assert!(WhiteBalance::neutral().is_valid());
-        assert!(WhiteBalance { red: 0.0, green: 0.5, blue: 1.0 , extra: Default::default() }.is_valid());
-        assert!(!WhiteBalance { red: 1.1, green: 1.0, blue: 1.0 , extra: Default::default() }.is_valid());
-        assert!(!WhiteBalance { red: -0.1, green: 1.0, blue: 1.0 , extra: Default::default() }.is_valid());
-        assert!(!WhiteBalance { red: f32::NAN, green: 1.0, blue: 1.0 , extra: Default::default() }.is_valid());
+        assert!(WhiteBalance { red: 0.0, green: 0.5, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: 1.1, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: -0.1, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
+        assert!(!WhiteBalance { red: f32::NAN, green: 1.0, blue: 1.0, extra: Default::default() }.is_valid());
     }
 }

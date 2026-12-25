@@ -95,7 +95,7 @@ pub fn plan_commit(
             id,
             device_id: device.clone(),
             zone_index: zone,
-            leds: Some(LedSlice { start, count: part.leds , extra: Default::default() }),
+            leds: Some(LedSlice { start, count: part.leds, extra: Default::default() }),
             name: Some(part.name.clone()),
             arrangement: part.kind.arrangement(),
             reversed: previous.map(|l| l.reversed).unwrap_or(false),
@@ -332,7 +332,7 @@ mod tests {
             id: part_light_id(device, zone, n),
             device_id: device.clone(),
             zone_index: zone,
-            leds: Some(LedSlice { start: run.0, count: run.1 , extra: Default::default() }),
+            leds: Some(LedSlice { start: run.0, count: run.1, extra: Default::default() }),
             name: Some(name.into()),
             arrangement: kind.arrangement(),
             reversed,
@@ -361,7 +361,7 @@ mod tests {
     }
 
     fn scene(id: &str, groups: Vec<Group>) -> Scene {
-        Scene { id: id.into(), name: id.into(), rev: 0, groups , extra: Default::default() }
+        Scene { id: id.into(), name: id.into(), rev: 0, groups, extra: Default::default() }
     }
 
     fn scenes(list: Vec<Scene>) -> ScenesFile {
@@ -374,7 +374,7 @@ mod tests {
     }
 
     fn lights_file(list: Vec<Light>) -> LightsFile {
-        LightsFile { schema_version: LIGHTS_SCHEMA, lights: list, chains: Vec::new() , extra: Default::default() }
+        LightsFile { schema_version: LIGHTS_SCHEMA, lights: list, chains: Vec::new(), extra: Default::default() }
     }
 
     fn part_ids(device: &DeviceId, zone: u32, count: u32) -> Vec<LightId> {
@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(plan.scenes.scenes[0].groups[0].members, part_ids(&d, ZONE, 3));
         assert_eq!(
             plan.lights.chains,
-            vec![ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::SetUp , extra: Default::default() }]
+            vec![ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::SetUp, extra: Default::default() }]
         );
     }
 
@@ -473,7 +473,7 @@ mod tests {
         )]);
         let mut with_chains = lights;
         with_chains.chains = vec![
-            ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::SetUp , extra: Default::default() },
+            ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::SetUp, extra: Default::default() },
             ChainRecord {
                 device_id: other_device(),
                 zone_index: 2,
@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(plan.lights.chains.len(), 2);
         assert_eq!(
             plan.lights.chains[1],
-            ChainRecord { device_id: other_device(), zone_index: 2, state: ChainState::Empty , extra: Default::default() }
+            ChainRecord { device_id: other_device(), zone_index: 2, state: ChainState::Empty, extra: Default::default() }
         );
     }
 
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(plan.scenes.scenes[0].groups[0].members, vec![other_light.id]);
         assert_eq!(
             plan.lights.chains,
-            vec![ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::Empty , extra: Default::default() }]
+            vec![ChainRecord { device_id: d.clone(), zone_index: ZONE, state: ChainState::Empty, extra: Default::default() }]
         );
     }
 
@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(plan.final_leds, 8, "the run counts once, never 64");
         assert_eq!(plan.lights.lights.len(), 1);
         let light = &plan.lights.lights[0];
-        assert_eq!(light.leds, Some(LedSlice { start: 0, count: 8 , extra: Default::default() }));
+        assert_eq!(light.leds, Some(LedSlice { start: 0, count: 8, extra: Default::default() }));
         assert_eq!(light.copies, Some(8));
         assert_eq!(light.kind, Some(ChainPartKind::Other));
         assert_eq!(light.arrangement, Arrangement::Strip);

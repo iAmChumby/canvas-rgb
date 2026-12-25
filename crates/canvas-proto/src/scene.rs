@@ -590,7 +590,7 @@ mod tests {
     #[test]
     fn lights_file_round_trips() {
         let mut l = light("a");
-        l.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
+        l.leds = Some(LedSlice { start: 12, count: 12, extra: Default::default() });
         l.name = Some("Front fan".into());
         l.arrangement = Arrangement::Ring;
         l.reversed = true;
@@ -655,7 +655,7 @@ mod tests {
     fn copies_round_trips_and_a_light_without_it_loads() {
         assert_eq!(COPIES_MAX, 32);
         let mut mirrored = light("a");
-        mirrored.leds = Some(LedSlice { start: 0, count: 8 , extra: Default::default() });
+        mirrored.leds = Some(LedSlice { start: 0, count: 8, extra: Default::default() });
         mirrored.kind = Some(ChainPartKind::Other);
         mirrored.copies = Some(8);
         let json = serde_json::to_string(&mirrored).unwrap();
@@ -679,8 +679,8 @@ mod tests {
             schema_version: LIGHTS_SCHEMA,
             lights: vec![light("a")],
             chains: vec![
-                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, state: ChainState::SetUp , extra: Default::default() },
-                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 1, state: ChainState::Empty , extra: Default::default() },
+                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 0, state: ChainState::SetUp, extra: Default::default() },
+                ChainRecord { device_id: DeviceId("openrgb:mb".into()), zone_index: 1, state: ChainState::Empty, extra: Default::default() },
             ],
             extra: Default::default(),
         };

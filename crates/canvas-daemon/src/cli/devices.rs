@@ -255,7 +255,7 @@ pub fn devices_white_balance_set(
             )));
         }
     }
-    let balance = canvas_proto::color::WhiteBalance { red, green, blue , extra: Default::default() };
+    let balance = canvas_proto::color::WhiteBalance { red, green, blue, extra: Default::default() };
     // Neutral gains store nothing and clear a leftover entry, so they need no known device; any
     // other gains are refused for an id neither list knows, before anything is written (#913).
     if !balance.is_neutral() && !white_balance_device_known(api, id)? {

@@ -38,7 +38,7 @@ use canvas_proto::DeviceId;
 
 /// A pattern of `led_count` LEDs laid out as `arrangement`, no cell map.
 fn on(led_count: u32, arrangement: Arrangement) -> BuiltOn {
-    BuiltOn { led_count, arrangement, grid: None , extra: Default::default() }
+    BuiltOn { led_count, arrangement, grid: None, extra: Default::default() }
 }
 
 /// A grid pattern of `width` by `height` cells.
@@ -46,7 +46,7 @@ fn on_grid(width: u32, height: u32) -> BuiltOn {
     BuiltOn {
         led_count: width * height,
         arrangement: Arrangement::Grid,
-        grid: Some(GridSize { width, height , extra: Default::default() }),
+        grid: Some(GridSize { width, height, extra: Default::default() }),
         extra: Default::default(),
     }
 }
@@ -470,7 +470,7 @@ fn light_of(member: &Member) -> Light {
         id: member.light.to_string(),
         device_id: DeviceId(format!("openrgb:{}", member.light)),
         zone_index: 0,
-        leds: member.leds.map(|(start, count)| LedSlice { start, count , extra: Default::default() }),
+        leds: member.leds.map(|(start, count)| LedSlice { start, count, extra: Default::default() }),
         name: None,
         arrangement: member.arrangement,
         reversed: false,

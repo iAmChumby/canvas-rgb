@@ -91,7 +91,7 @@ fn cases() -> Vec<Case> {
     let slice_devices =
         vec![device("d0", vec![zone(0, ZoneKind::Linear, 8), zone(1, ZoneKind::Linear, 40)])];
     let mut sliced = light("a", "d0", 1, Arrangement::Strip);
-    sliced.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
+    sliced.leds = Some(LedSlice { start: 12, count: 12, extra: Default::default() });
     sliced.reversed = true;
     let slice_lights = vec![sliced];
 

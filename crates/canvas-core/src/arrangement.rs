@@ -869,7 +869,7 @@ mod tests {
         )];
         let mut sliced = strip("a", "d0");
         sliced.zone_index = 1;
-        sliced.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
+        sliced.leds = Some(LedSlice { start: 12, count: 12, extra: Default::default() });
         let plan = build_group_plan(&ids(&["a"]), GroupMode::FlowAcross, &[sliced], &devices);
         let light = &plan.lights[0];
         // The zone before it has 8 LEDs, so the slice starts at 8 + 12.
@@ -990,7 +990,7 @@ mod tests {
     fn a_slice_that_runs_past_its_zone_is_clamped() {
         let devices = vec![device("d0", vec![zone(0, ZoneKind::Linear, 20)])];
         let mut sliced = strip("a", "d0");
-        sliced.leds = Some(LedSlice { start: 16, count: 12 , extra: Default::default() });
+        sliced.leds = Some(LedSlice { start: 16, count: 12, extra: Default::default() });
         // The zone only has 4 LEDs left of the slice.
         assert_eq!(light_led_count(&sliced, &devices), 4);
         let plan = build_group_plan(&ids(&["a"]), GroupMode::FlowAcross, &[sliced], &devices);
@@ -1005,7 +1005,7 @@ mod tests {
         let devices =
             vec![device("d0", vec![zone(0, ZoneKind::Matrix { width: 4, height: 4, map }, 16)])];
         let mut sliced = light("a", "d0", 0, Arrangement::Grid);
-        sliced.leds = Some(LedSlice { start: 12, count: 4 , extra: Default::default() });
+        sliced.leds = Some(LedSlice { start: 12, count: 4, extra: Default::default() });
         let plan = build_group_plan(&ids(&["a"]), GroupMode::EachItsOwn, &[sliced], &devices);
         let leds = &plan.lights[0].leds;
         assert_eq!(leds.len(), 4);

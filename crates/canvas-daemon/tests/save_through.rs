@@ -125,7 +125,7 @@ async fn rig(number: usize) -> Rig {
         chains: Vec::new(),
         extra: Default::default(),
     };
-    let scene = |id: &str, groups: Vec<Group>| Scene { id: id.into(), name: id.into(), rev: 1, groups , extra: Default::default() };
+    let scene = |id: &str, groups: Vec<Group>| Scene { id: id.into(), name: id.into(), rev: 1, groups, extra: Default::default() };
     let scenes = ScenesFile {
         schema_version: canvas_proto::scene::SCENES_SCHEMA,
         active: "main".into(),

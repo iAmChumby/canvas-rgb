@@ -1153,7 +1153,7 @@ fn unknown_fields_survive_a_change_and_save_in_config_toml() {
     with_balance.settings.fps = 45;
     with_balance.white_balance.insert(
         DeviceId("openrgb:board".to_string()),
-        canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() },
+        canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0, extra: Default::default() },
     );
     let mut text = toml::to_string_pretty(&with_balance).unwrap();
     let first_newline = text.find('\n').unwrap();
@@ -1243,7 +1243,7 @@ fn unknown_top_level_fields_survive_a_change_and_save_in_zones_effects_displays_
     let mut store = Store::load_from(home.path());
     store.peripherals.set(
         &DeviceId("fake:other".into()),
-        PeripheralAccess { reads: true, writes: false , extra: Default::default() },
+        PeripheralAccess { reads: true, writes: false, extra: Default::default() },
     );
     store.save_peripherals().unwrap();
     let saved: serde_json::Value =
@@ -1311,7 +1311,7 @@ fn unknown_fields_survive_a_change_and_save_in_lights_scenes_and_stacks() {
     assert!(stacks.get("stack:Marker").is_some(), "the stack loads");
     stacks
         .put(
-            Stack { rev: 0, id: "stack:Saved".into(), layers: vec![stack_layer()] , extra: Default::default() },
+            Stack { rev: 0, id: "stack:Saved".into(), layers: vec![stack_layer()], extra: Default::default() },
             &known,
         )
         .unwrap();
@@ -1852,7 +1852,7 @@ async fn echoed_saved_unknown_fields_are_accepted_typos_refused_and_saved_values
         let mut config = ConfigFile::default();
         config.white_balance.insert(
             DeviceId("openrgb:board".to_string()),
-            canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() },
+            canvas_proto::color::WhiteBalance { red: 0.5, green: 1.0, blue: 1.0, extra: Default::default() },
         );
         let mut text = toml::to_string_pretty(&config).unwrap();
         let header = text.find("[white_balance.").expect("the white-balance table is written");

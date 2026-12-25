@@ -402,7 +402,7 @@ fn with_area(mut layer: StackLayer, area: LayerArea) -> StackLayer {
 }
 
 fn stack(id: &str, layers: Vec<StackLayer>) -> Stack {
-    Stack { rev: 0, id: id.to_string(), layers , extra: Default::default() }
+    Stack { rev: 0, id: id.to_string(), layers, extra: Default::default() }
 }
 
 /// A clock the tests move by hand: `Instant` plus a millisecond offset.
@@ -7128,7 +7128,7 @@ async fn the_expected_rev_query_parses_through_the_router() {
 #[tokio::test]
 async fn a_stack_loaded_from_disk_keeps_its_rev() {
     let home = TempHome::new("rev-reload");
-    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")] , extra: Default::default() };
+    let saved = Stack { rev: 7, id: "stack:Kept".into(), layers: vec![layer("l1", "solid")], extra: Default::default() };
     canvas_daemon::stacks::write_file(&home.path, std::slice::from_ref(&saved))
         .expect("stacks.json is written");
     let harness = harness_at(home);

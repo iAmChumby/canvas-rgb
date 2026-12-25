@@ -1516,7 +1516,7 @@ mod tests {
         Pattern {
             rev: 0,
             id: "pattern:Test".into(),
-            built_on: BuiltOn { led_count: leds, arrangement, grid: None , extra: Default::default() },
+            built_on: BuiltOn { led_count: leds, arrangement, grid: None, extra: Default::default() },
             frames,
             motion: Motion::none(),
             playback: None,
@@ -3821,7 +3821,7 @@ mod tests {
     #[test]
     fn a_sequence_fits_the_pattern_once_to_the_sum_of_the_leds() {
         let built = ramp(13);
-        let on = BuiltOn { led_count: 13, arrangement: Arrangement::Ring, grid: None , extra: Default::default() };
+        let on = BuiltOn { led_count: 13, arrangement: Arrangement::Ring, grid: None, extra: Default::default() };
         for (shape, arrangement) in
             [(SequenceShape::Ring, Arrangement::Ring), (SequenceShape::Line, Arrangement::Strip)]
         {
@@ -3953,7 +3953,7 @@ mod tests {
     #[test]
     fn no_sequence_fits_each_light_on_its_own() {
         let built = ramp(13);
-        let on = BuiltOn { led_count: 13, arrangement: Arrangement::Ring, grid: None , extra: Default::default() };
+        let on = BuiltOn { led_count: 13, arrangement: Arrangement::Ring, grid: None, extra: Default::default() };
         let (f1, f2, s) =
             run_sequence(&SEQ_ORDER, seq_lights(), None, pattern_on(13, Arrangement::Ring, built.clone()), 0);
         assert_eq!(f1, fit_colors(&built, &on, 8, Arrangement::Ring));
@@ -4054,7 +4054,7 @@ mod tests {
     const LONG: u32 = 100_000;
 
     fn fade_of(ms: u32, easing: canvas_proto::pattern::Easing) -> Option<canvas_proto::pattern::Transition> {
-        Some(canvas_proto::pattern::Transition { kind: canvas_proto::pattern::TransitionKind::Fade, ms, easing , extra: Default::default() })
+        Some(canvas_proto::pattern::Transition { kind: canvas_proto::pattern::TransitionKind::Fade, ms, easing, extra: Default::default() })
     }
 
     fn solid(leds: usize, colour: Rgb8, hold: u32, transition: Option<canvas_proto::pattern::Transition>) -> PatternFrame {
@@ -4066,7 +4066,7 @@ mod tests {
     fn framed_at(ms: u64, frames: Vec<PatternFrame>, looping: bool) -> Vec<Rgb8> {
         let mut pattern = pattern_with(frames, 8, Arrangement::Ring);
         if !looping {
-            pattern.playback = Some(canvas_proto::pattern::Playback { looping: false , extra: Default::default() });
+            pattern.playback = Some(canvas_proto::pattern::Playback { looping: false, extra: Default::default() });
         }
         played_for(ms, 8, ring("d1"), PatternTestEffect::new(pattern), 100)
     }
@@ -4507,7 +4507,7 @@ mod group_preview_tests {
         let pattern = Pattern {
             rev: 0,
             id: "pattern:Test".into(),
-            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Strip, grid: None , extra: Default::default() },
+            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Strip, grid: None, extra: Default::default() },
             frames: vec![PatternFrame { colors: vec![RED; 4], hold: 0, transition: None, extra: Default::default() }],
             motion: Motion::none(),
             playback: None,

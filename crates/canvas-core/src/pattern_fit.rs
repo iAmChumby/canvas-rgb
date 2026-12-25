@@ -137,7 +137,7 @@ mod tests {
     }
 
     fn on(leds: u32, arrangement: Arrangement) -> BuiltOn {
-        BuiltOn { led_count: leds, arrangement, grid: None , extra: Default::default() }
+        BuiltOn { led_count: leds, arrangement, grid: None, extra: Default::default() }
     }
 
     /// Where a colour sits in the source: the tests' colours are all distinct.

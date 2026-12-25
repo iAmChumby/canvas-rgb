@@ -97,7 +97,7 @@ mod tests {
     }
 
     fn on(leds: u32, arrangement: Arrangement) -> BuiltOn {
-        BuiltOn { led_count: leds, arrangement, grid: None , extra: Default::default() }
+        BuiltOn { led_count: leds, arrangement, grid: None, extra: Default::default() }
     }
 
     #[test]
@@ -117,7 +117,7 @@ mod tests {
             kind_words(&BuiltOn {
                 led_count: 20,
                 arrangement: Arrangement::Grid,
-                grid: Some(GridSize { width: 5, height: 4 , extra: Default::default() }),
+                grid: Some(GridSize { width: 5, height: 4, extra: Default::default() }),
                 extra: Default::default(),
             }),
             "grid 5 by 4"

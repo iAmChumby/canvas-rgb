@@ -81,14 +81,6 @@ export function onFrame(listener: FrameListener): () => void {
   };
 }
 
-export function currentFrame(): Frame | null {
-  return lastFrame;
-}
-
-export function getPreviewStatus(): PreviewStatus {
-  return status;
-}
-
 function subscribeStatus(listener: () => void): () => void {
   statusListeners.add(listener);
   return () => {

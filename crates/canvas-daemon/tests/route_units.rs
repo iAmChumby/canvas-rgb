@@ -97,7 +97,7 @@ fn base_store() -> Store {
         id: LIGHT_ID.into(),
         device_id: DeviceId(UNDRIVEN.into()),
         zone_index: 0,
-        leds: Some(LedSlice { start: 0, count: 8 , extra: Default::default() }),
+        leds: Some(LedSlice { start: 0, count: 8, extra: Default::default() }),
         name: Some("First".into()),
         arrangement: Arrangement::Strip,
         reversed: false,
@@ -107,7 +107,7 @@ fn base_store() -> Store {
         extra: Default::default(),
     };
     let mut store = Store {
-        lights: LightsFile { schema_version: LIGHTS_SCHEMA, chains: Vec::new(), lights: vec![light] , extra: Default::default() },
+        lights: LightsFile { schema_version: LIGHTS_SCHEMA, chains: Vec::new(), lights: vec![light], extra: Default::default() },
         ..Default::default()
     };
     store.scenes = ScenesFile {
@@ -341,7 +341,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 let initial = Pattern {
                     rev: 0,
                     id: "pattern:P".into(),
-                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
+                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
                     frames: vec![Frame {
                         colors: vec![Rgb8::BLACK; 4],
                         hold: 0,
@@ -367,7 +367,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 let updated = Pattern {
                     rev: 0,
                     id: "pattern:P".into(),
-                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
+                    built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
                     frames: vec![Frame {
                         colors: vec![Rgb8::new(0xff, 0, 0); 4],
                         hold: 0,
@@ -537,7 +537,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
                 wait_for("peripheral access applied", || rig.fake.log().connected).await;
                 let disk = Store::load_from(&home).peripherals;
                 let id = rig.fake.id();
-                assert_eq!(disk.access(&id), canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() }, "{case:?}");
+                assert_eq!(disk.access(&id), canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false, extra: Default::default() }, "{case:?}");
             }
             Case::DisplayDelete => {
                 wait_for("display closed", || rig.display.lock().unwrap().disconnects == 1).await;

@@ -1,9 +1,8 @@
 //! Who is listening on the daemon's port?
 //!
-//! This is the shared client copy of the owner check. The daemon has its own copy at
-//! `crates/canvas-daemon/src/peer.rs`; clients (the tray) use this
-//! crate instead of pulling in the whole daemon crate (tokio, axum, the effect library)
-//! for one check. Keep the decision logic in step with the daemon's copy.
+//! This is the one owner check: the daemon and its clients (the tray, the command line) all
+//! call it. Clients use this crate instead of pulling in the whole daemon crate (tokio, axum,
+//! the effect library) for one check.
 //!
 //! The API token is a bearer secret: whoever holds it can drive the lights and the fans.
 //! The clients send it to whatever answers on the daemon's port, so a local process that

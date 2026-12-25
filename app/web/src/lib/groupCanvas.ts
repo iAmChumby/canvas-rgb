@@ -183,6 +183,3 @@ export function canvasDevices(
 ): { id: string; name: string }[] {
   return (canvas?.deviceIds ?? []).map((id) => ({ id, name: deviceName(devices, id) }));
 }
-
-/** The LEDs a light draws on the stage, capped so a huge light never makes a huge drawing. */
-export const MAX_DRAWN_LEDS = 600;

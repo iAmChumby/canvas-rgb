@@ -342,7 +342,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
         (
             "PUT",
             "/api/v1/devices/dev/white-balance",
-            serde_json::to_string(&WhiteBalance { red: 0.5, green: 1.0, blue: 1.0 , extra: Default::default() }).unwrap(),
+            serde_json::to_string(&WhiteBalance { red: 0.5, green: 1.0, blue: 1.0, extra: Default::default() }).unwrap(),
         ),
         (
             "PUT",
@@ -375,7 +375,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
         (
             "PUT",
             "/api/v1/peripherals/fake:pad/access",
-            serde_json::to_string(&PeripheralAccess { reads: true, writes: true , extra: Default::default() }).unwrap(),
+            serde_json::to_string(&PeripheralAccess { reads: true, writes: true, extra: Default::default() }).unwrap(),
         ),
         (
             "PUT",

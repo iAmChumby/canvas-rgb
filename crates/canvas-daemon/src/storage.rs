@@ -3101,7 +3101,7 @@ power = "running"
         config.settings.warmth = 2700;
         config.white_balance.insert(
             canvas_proto::device::DeviceId("openrgb:kb".into()),
-            canvas_proto::color::WhiteBalance { red: 0.8, green: 1.0, blue: 1.0 , extra: Default::default() },
+            canvas_proto::color::WhiteBalance { red: 0.8, green: 1.0, blue: 1.0, extra: Default::default() },
         );
         write_toml(&dir.join(CONFIG_FILE), &config).unwrap();
         let loaded = Store::load_from(&dir);
@@ -3165,7 +3165,7 @@ power = "running"
             // #50: this machine's white balance, by its own devices.
             white_balance: [(
                 canvas_proto::device::DeviceId("royuan:KB".into()),
-                canvas_proto::color::WhiteBalance { red: 0.7, green: 1.0, blue: 1.0 , extra: Default::default() },
+                canvas_proto::color::WhiteBalance { red: 0.7, green: 1.0, blue: 1.0, extra: Default::default() },
             )]
             .into_iter()
             .collect(),
@@ -3967,7 +3967,7 @@ power = "running"
                     id: "openrgb:board#z0p1".into(),
                     device_id: canvas_proto::DeviceId("openrgb:board".into()),
                     zone_index: 0,
-                    leds: Some(LedSlice { start: 0, count: 10 , extra: Default::default() }),
+                    leds: Some(LedSlice { start: 0, count: 10, extra: Default::default() }),
                     name: Some("Intake".into()),
                     arrangement: Arrangement::Ring,
                     reversed: true,
@@ -3980,7 +3980,7 @@ power = "running"
                     id: "openrgb:board#z0p2".into(),
                     device_id: canvas_proto::DeviceId("openrgb:board".into()),
                     zone_index: 0,
-                    leds: Some(LedSlice { start: 10, count: 20 , extra: Default::default() }),
+                    leds: Some(LedSlice { start: 10, count: 20, extra: Default::default() }),
                     name: Some("Exhaust".into()),
                     arrangement: Arrangement::Strip,
                     reversed: false,
@@ -4007,7 +4007,7 @@ power = "running"
             "the bundle's split light survives the migration",
         );
         assert_eq!(intake.name.as_deref(), Some("Intake"), "its label survives");
-        assert_eq!(intake.leds, Some(LedSlice { start: 0, count: 10 , extra: Default::default() }), "its slice survives");
+        assert_eq!(intake.leds, Some(LedSlice { start: 0, count: 10, extra: Default::default() }), "its slice survives");
         assert_eq!(intake.arrangement, Arrangement::Ring, "its arrangement survives");
         assert!(intake.reversed, "its reversed flag survives");
         assert!(lights.lights.iter().any(|l| l.id == "openrgb:board#z0p2"), "the second slice survives too");
@@ -4528,7 +4528,7 @@ power = "running"
             ("name", Box::new(|l: &mut Light| l.name = Some("My keyboard".into()))),
             (
                 "leds",
-                Box::new(|l: &mut Light| l.leds = Some(canvas_proto::layout::LedSlice { start: 0, count: 4 , extra: Default::default() })),
+                Box::new(|l: &mut Light| l.leds = Some(canvas_proto::layout::LedSlice { start: 0, count: 4, extra: Default::default() })),
             ),
             (
                 "kind",
@@ -4865,7 +4865,7 @@ power = "running"
         ));
         store.peripherals.set(
             &canvas_proto::DeviceId("fake:pad".into()),
-            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false , extra: Default::default() },
+            canvas_proto::peripheral::PeripheralAccess { reads: true, writes: false, extra: Default::default() },
         );
     }
 

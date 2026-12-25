@@ -28,23 +28,23 @@ fn base() -> Pattern {
     Pattern {
         rev: 0,
         id: "pattern:Base".into(),
-        built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
+        built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
         frames: vec![
             Frame {
                 colors: colors(200, 0, 0),
                 hold: 300,
-                transition: Some(Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut , extra: Default::default() }),
+                transition: Some(Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut, extra: Default::default() }),
                 extra: serde_json::Map::new(),
             },
             Frame {
                 colors: colors(0, 200, 0),
                 hold: 500,
-                transition: Some(Transition { kind: TransitionKind::Cut, ms: 0, easing: Easing::Linear , extra: Default::default() }),
+                transition: Some(Transition { kind: TransitionKind::Cut, ms: 0, easing: Easing::Linear, extra: Default::default() }),
                 extra: serde_json::Map::new(),
             },
         ],
         motion: Motion::spin(0.25),
-        playback: Some(Playback { looping: true , extra: Default::default() }),
+        playback: Some(Playback { looping: true, extra: Default::default() }),
         extra: serde_json::Map::new(),
     }
 }
@@ -79,7 +79,7 @@ fn cases() -> Vec<Case> {
         pair("the motion kind changes", |p| p.motion = Motion::none()),
         pair("the motion speed changes", |p| p.motion = Motion::spin(0.5)),
         pair("playback goes away", |p| p.playback = None),
-        pair("playback stops looping", |p| p.playback = Some(Playback { looping: false , extra: Default::default() })),
+        pair("playback stops looping", |p| p.playback = Some(Playback { looping: false, extra: Default::default() })),
         // The other direction of each option: a document that says there is no transition, or no
         // playback, against one that says there is but not to loop.
         pair("a frame's transition goes away", |p| p.frames[0].transition = None),
@@ -88,12 +88,12 @@ fn cases() -> Vec<Case> {
             |p| p.frames[0].transition = None,
             |p| {
                 p.frames[0].transition =
-                    Some(Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut , extra: Default::default() })
+                    Some(Transition { kind: TransitionKind::Fade, ms: 400, easing: Easing::EaseInOut, extra: Default::default() })
             },
         ),
         pair_after(
             "playback is nothing instead of set not to loop",
-            |p| p.playback = Some(Playback { looping: false , extra: Default::default() }),
+            |p| p.playback = Some(Playback { looping: false, extra: Default::default() }),
             |p| p.playback = None,
         ),
         pair("a frame's hold changes", |p| p.frames[0].hold += 1),

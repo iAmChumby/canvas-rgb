@@ -83,7 +83,6 @@ impl DeviceInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
-#[ts(export)]
 pub struct AdapterCapabilities {
     pub resizable_zones: bool,
     pub identify: bool,

@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn a_slice_and_part_round_trip() {
         let mut zone: PlacedZone = serde_json::from_str(OLD_ZONE).unwrap();
-        zone.leds = Some(LedSlice { start: 12, count: 12 , extra: Default::default() });
+        zone.leds = Some(LedSlice { start: 12, count: 12, extra: Default::default() });
         zone.part = Some(Part { kind: PartKind::Fan, facing: Facing::Up, mapped: true });
         let back: PlacedZone = serde_json::from_str(&serde_json::to_string(&zone).unwrap()).unwrap();
         assert_eq!(back, zone);

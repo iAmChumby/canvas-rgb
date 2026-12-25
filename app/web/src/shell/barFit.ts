@@ -51,37 +51,28 @@ export type BarFit = {
   /** The fan profile switch: the segmented strip, or its dropdown when the names do not fit
    * at any window width (#933 A-050). Absent where the page has no profile switch. */
   profiles?: "segments" | "dropdown";
-  rows: "1" | "2";
-  /** Where the name of what is playing is drawn: beside the title, on the keys' line, or only its
-   *  swatch (the page body then says the name). */
-  now: "first" | "second" | "gone";
+  /** What is drawn of what is playing: its name beside the title, or only its swatch (the page
+   *  body then says the name). */
+  now: "first" | "gone";
 };
 
 /**
- * One rule for everything that can leave the row (#586 B9, B10, B12), in priority order: the
- * context leaves first, then the secondary keys go to the overflow, then the fan profile switch
- * becomes its dropdown (#933 A-050), then a name a person typed is
- * cut, and only then does a primary key that still cannot fit take a second row. Where the first
- * line is still short, now playing moves to the second line, and a name that fits on neither line
- * leaves only its swatch. Each step is taken only when the row does not fit without it, so a thing
- * is in the bar whenever it fits there, and nothing is ever drawn over its neighbour.
+ * One rule for everything that can leave the one-line row (#586 B9, B10, B12), in priority order:
+ * the context leaves first, then the secondary keys go to the overflow, then the fan profile
+ * switch becomes its dropdown (#933 A-050), and a name a person typed is cut. Each step is taken
+ * only when the row does not fit without it, so a thing is in the bar whenever it fits there, and
+ * nothing is ever drawn over its neighbour. A name that still does not fit leaves only its swatch.
  *
  * It must run with `data-measure` on the strip (nothing shrinks), and it leaves the attributes it
  * tried in place; the caller publishes the answer.
- *
- * `pageActions`: the page draws keys of its own in the bar. Such a page holds the phone's second
- * row in every state (`rows: "2"`), so its bar is one height from the first frame and nothing
- * below it moves between states (#586 R7, R8). Only a stylesheet that wraps the row has a second
- * line at all; on a desktop the answer is one row as it always was.
  */
-export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false): BarFit {
+export function fitBar(strip: HTMLElement, row: HTMLElement): BarFit {
   const root = document.documentElement;
-  const answer: BarFit = { context: "bar", secondary: "bar", rows: "1", now: "first" };
+  const answer: BarFit = { context: "bar", secondary: "bar", now: "first" };
   const apply = () => {
     root.dataset.barContext = answer.context;
     root.dataset.barSecondary = answer.secondary;
     root.dataset.barProfiles = answer.profiles ?? "segments";
-    strip.dataset.barRows = answer.rows;
     strip.dataset.barNow = answer.now;
   };
   apply();
@@ -96,86 +87,23 @@ export function fitBar(strip: HTMLElement, row: HTMLElement, pageActions = false
   const all = () => rowItems(row);
   const floor = middleCut(full, USER_TITLE_FLOOR);
   const now = row.querySelector<HTMLElement>(".strip-now");
-  const primary = row.querySelector("[data-bar-primary]");
-  /** Only a stylesheet that wraps the row gives it a second line (the phone's). */
-  const wraps = () => getComputedStyle(row).getPropertyValue("--bar-wraps").trim() === "1";
-  /** The last step of a one-line bar: the swatch stays and the page body says the name. */
-  const oneLine = () => {
-    if (now && !fits(all, floor)) {
-      answer.now = "gone";
-      apply();
-    }
-    return answer;
-  };
-  // A page with actions owns the phone's two rows in every state, so its height does not move
-  // when a change is staged. On a desktop the stylesheet does not wrap, and the answer is one row.
-  if (pageActions) {
-    answer.rows = "2";
-    apply();
-    if (!wraps()) {
-      answer.rows = "1";
-      apply();
-    }
-  }
-  const forced = pageActions && answer.rows === "2";
-  // One row: the context leaves first (1), then the secondary keys (5), then the name is cut.
-  if (!forced) {
-    if (!fits(all)) {
-      answer.context = "body";
-      apply();
-    }
-    if (!fits(all)) {
-      answer.secondary = "menu";
-      apply();
-    }
-    // The fan profile switch becomes its dropdown when the names still do not fit (#933
-    // A-050): the stylesheet's 900 px rule only knows the strip's width, not the names.
-    if (row.querySelector(".rd-profile-segments") && !fits(all)) {
-      answer.profiles = "dropdown";
-      apply();
-    }
-    if (!primary || fits(all, floor)) return oneLine();
-    answer.rows = "2";
-    apply();
-    if (!wraps()) {
-      answer.rows = "1";
-      apply();
-      return oneLine();
-    }
-  }
-  // With the keys on their own line, both lines are asked again.
-  answer.context = "bar";
-  answer.secondary = "bar";
-  apply();
-  const first = () =>
-    rowItems(row).filter(
-      (el) => !el.classList.contains("strip-page-actions") && !(answer.now !== "first" && el === now),
-    );
-  if (!fits(first)) {
+  // The context leaves first (1), then the secondary keys (5), then the name is cut.
+  if (!fits(all)) {
     answer.context = "body";
     apply();
   }
-  // Pause and search stay on the title's line on every page (B12): now playing is what moves.
-  if (now && !fits(first, floor)) {
-    answer.now = "second";
-    apply();
-  }
-  const actions = row.querySelector<HTMLElement>(".rd-actions");
-  const secondLine = () =>
-    (actions?.offsetWidth ?? 0) +
-    (answer.now === "second" && now ? now.offsetWidth + (parseFloat(getComputedStyle(row).columnGap) || 0) : 0);
-  // A page may send a key to the overflow on the second line even though it would fit, to give the
-  // room to words that need it (`data-phone-menu`).
-  if (actions && (actions.querySelector("[data-phone-menu]") || secondLine() > row.clientWidth + 0.5)) {
+  if (!fits(all)) {
     answer.secondary = "menu";
     apply();
   }
-  // The same profile swap on the keys' own line (#933 A-050).
-  if (actions?.querySelector(".rd-profile-segments") && secondLine() > row.clientWidth + 0.5) {
+  // The fan profile switch becomes its dropdown when the names still do not fit (#933 A-050):
+  // the stylesheet's 900 px rule only knows the strip's width, not the names.
+  if (row.querySelector(".rd-profile-segments") && !fits(all)) {
     answer.profiles = "dropdown";
     apply();
   }
-  if (now && (!fits(first, floor) || (answer.now === "second" && secondLine() > row.clientWidth + 0.5))) {
+  // The last step: the swatch stays and the page body says the name.
+  if (now && !fits(all, floor)) {
     answer.now = "gone";
     apply();
   }

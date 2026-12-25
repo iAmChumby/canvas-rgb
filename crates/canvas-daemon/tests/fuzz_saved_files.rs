@@ -214,7 +214,7 @@ fn valid_file(file: &str) -> Vec<u8> {
         PERIPHERALS_FILE => json(&PeripheralsFile::default()),
         LIGHTS_FILE => json(&lights),
         SCENES_FILE => json(&default_scenes(&lights)),
-        STACKS_FILE => json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new() , extra: Default::default() }),
+        STACKS_FILE => json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new(), extra: Default::default() }),
         PATTERNS_FILE => json(&PatternsFile::default()),
         other => panic!("no valid file for {other}"),
     }
@@ -604,13 +604,13 @@ fn json_shapes(base: &[u8]) -> Vec<Vec<u8>> {
 #[test]
 fn stack_and_pattern_reload_never_panic_or_overwrite() {
     let mut cases = Cases::new("stores");
-    let stack = json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new() , extra: Default::default() });
+    let stack = json(&StackFile { schema_version: STACKS_SCHEMA, stacks: Vec::new(), extra: Default::default() });
     let pattern = json(&PatternsFile {
         schema_version: PATTERNS_SCHEMA,
         patterns: vec![Pattern {
             id: "pattern:Solid".into(),
             rev: 0,
-            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None , extra: Default::default() },
+            built_on: BuiltOn { led_count: 4, arrangement: Arrangement::Ring, grid: None, extra: Default::default() },
             frames: vec![Frame {
                 colors: vec![Rgb8 { r: 1, g: 2, b: 3 }; 4],
                 hold: 0,

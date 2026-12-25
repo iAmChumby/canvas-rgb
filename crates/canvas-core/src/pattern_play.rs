@@ -186,17 +186,17 @@ mod tests {
     }
 
     fn fade(ms: u32, easing: Easing) -> Option<Transition> {
-        Some(Transition { kind: TransitionKind::Fade, ms, easing , extra: Default::default() })
+        Some(Transition { kind: TransitionKind::Fade, ms, easing, extra: Default::default() })
     }
 
     fn pattern(frames: Vec<Frame>, looping: bool) -> Pattern {
         Pattern {
             rev: 0,
             id: "pattern:Test".into(),
-            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None , extra: Default::default() },
+            built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Strip, grid: None, extra: Default::default() },
             frames,
             motion: Motion::none(),
-            playback: (!looping).then_some(Playback { looping: false , extra: Default::default() }),
+            playback: (!looping).then_some(Playback { looping: false, extra: Default::default() }),
             extra: Default::default(),
         }
     }

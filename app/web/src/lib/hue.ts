@@ -86,30 +86,6 @@ export function dominantHue(rgb: Uint8Array): FrameHue | null {
   return { hue, share };
 }
 
-/**
- * The same answer, by a different road: the circular mean of every pixel's hue, with no bins
- * and no threshold. It is what the measurement harness compares the dominant hue against, so
- * the two do not share a mistake.
- */
-export function meanHue(rgb: Uint8Array): FrameHue | null {
-  let x = 0;
-  let y = 0;
-  let w = 0;
-  for (let i = 0; i + 2 < rgb.length; i += 3) {
-    const p = pixelHue(rgb[i] ?? 0, rgb[i + 1] ?? 0, rgb[i + 2] ?? 0);
-    if (!p) continue;
-    const rad = (p.hue * Math.PI) / 180;
-    x += Math.cos(rad);
-    y += Math.sin(rad);
-    w += 1;
-  }
-  if (w === 0) return null;
-  let hue = (Math.atan2(y, x) * 180) / Math.PI;
-  if (hue < 0) hue += 360;
-  // How close the pixels are to one hue: 1 when they all agree, 0 when they are spread out.
-  return { hue, share: Math.hypot(x, y) / w };
-}
-
 /** The distance between two hues, in degrees, the short way round. */
 export function hueDistance(a: number, b: number): number {
   const d = Math.abs((((a - b) % 360) + 360) % 360);

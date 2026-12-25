@@ -40,13 +40,3 @@ const BY_ID: Record<string, EffectCategory> = {
 export function categoryOf(id: string): EffectCategory | null {
   return BY_ID[id] ?? null;
 }
-
-/** How many of the effects in `ids` are in each category. */
-export function categoryCounts(ids: string[]): Record<EffectCategory, number> {
-  const counts: Record<EffectCategory, number> = { ambient: 0, motion: 0, reactive: 0, nature: 0 };
-  for (const id of ids) {
-    const c = BY_ID[id];
-    if (c) counts[c] += 1;
-  }
-  return counts;
-}

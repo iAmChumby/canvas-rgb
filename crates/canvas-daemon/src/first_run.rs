@@ -5,9 +5,7 @@
 //! 320x200 canvas, activates Aurora and opens the editor's dismissible "size your ARGB
 //! headers" panel.
 
-use canvas_proto::device::{DeviceInfo, DeviceKind, ZoneInfo, ZoneKind};
-use canvas_proto::layout::ZoneShape;
-use canvas_proto::Rgb8;
+use canvas_proto::device::{DeviceInfo, ZoneInfo};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -32,14 +30,6 @@ pub fn signalrgb_log_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("WhirlwindFX").join("SignalRgb").join("Logs")
-}
-
-/// SignalRGB's effect cache, where the reference `effect.html` lives.
-pub fn signalrgb_cache_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("WhirlwindFX").join("SignalRgb").join("cache").join("effects")
 }
 
 /// Where the JARGB counts came from.
@@ -335,28 +325,6 @@ fn counts_in_text(text: &str) -> Option<Vec<u32>> {
     }
 }
 
-/// The shape a zone gets by default, from the device kind and the zone.
-///
-/// Fans are rings, RAM and ARGB headers are strips, a single-LED peripheral is a point
-/// (one blob of light) and a matrix keeps its own map. A multi-LED keyboard that reports
-/// one long line is laid out as a grid, which reads as a keyboard.
-pub fn default_shape(kind: DeviceKind, zone: &ZoneInfo) -> ZoneShape {
-    let name = zone.name.to_ascii_lowercase();
-    if matches!(zone.kind, ZoneKind::Matrix { .. }) {
-        return ZoneShape::Auto;
-    }
-    if name.contains("fan") && zone.led_count > 1 {
-        return ZoneShape::Ring;
-    }
-    if matches!(zone.kind, ZoneKind::Single) || zone.led_count == 1 {
-        return ZoneShape::Point;
-    }
-    match kind {
-        DeviceKind::Keyboard => ZoneShape::Grid { columns: zone.led_count.div_ceil(6).max(1) },
-        _ => ZoneShape::Strip,
-    }
-}
-
 /// What a case slot holds.
 /// How long the device list must hold still before the first run trusts it: longer than
 /// one supervisor refresh (5 s), so a device still being detected shows up first.
@@ -649,11 +617,6 @@ pub async fn size_headers(
     // A `zones.json` the store could not read at load kept the sizing off disk: the headers are
     // lit for this run, and the next start tries again.
     Sizing { devices, saved: zones_writable }
-}
-
-/// The colour the devices get before the first run's layout is applied.
-pub fn first_frame_color() -> Rgb8 {
-    Rgb8::BLACK
 }
 
 /// Whether the first run still has to happen.
