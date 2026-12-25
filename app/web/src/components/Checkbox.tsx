@@ -42,7 +42,9 @@ export function Checkbox({
       }}
     >
       <span className="tick-box" aria-hidden="true">
-        {mixed || (blocked && !checked) ? <Minus size={12} weight="bold" /> : checked ? <Check size={12} weight="bold" /> : null}
+        {/* The glyph matches aria-checked: minus only for a partly ticked column, so a blocked
+            unticked box shows empty rather than looking partly ticked. */}
+        {mixed ? <Minus size={12} weight="bold" /> : checked ? <Check size={12} weight="bold" /> : null}
       </span>
     </button>
   );
