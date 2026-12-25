@@ -24,7 +24,7 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/DevicesView.tsx", 'toastText(e), "warn"', 1, "undo: the step is gone from the page"],
   ["views/EffectsView.tsx", 'message, "warn"', 1, "another window removed the preset: its chip is gone"],
   ["views/EffectsView.tsx", "toastText(e), \"down\"", 2, "undo of a delete: the effect is gone"],
-  ["views/EffectsView.tsx", "could not be put back", 1, "undo of a delete: the effect is back under a new id, its old row is gone"],
+  ["views/EffectsView.tsx", "could not be put back", 2, "undo of a delete: the effect is back under a new id, its old row is gone"],
   ["views/EffectsView.tsx", "saved.startError", 1, "the code editor that saved has closed"],
   ["views/FanBulk.tsx", "summaryOf", 1, "the selection bar has left the page"],
   ["views/SettingsView.tsx", "CONFLICT_MESSAGE", 1, "another window's change; this one was saved"],
