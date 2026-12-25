@@ -243,9 +243,10 @@ daemon passes the request to the service on its pipe. The service stages its own
 SYSTEM, so no permission prompt appears and the tray comes back as the user. While setup runs it holds
 `update-running.lock` beside `update-result.json`; until it lets go, a report that is not ok is not settled. When the daemon or the service
 is down (503 or no connection), the tray starts setup itself and setup raises its own permission prompt, as
-before. The tray falls back only when the request certainly never reached the service (no connection, a 503 from the
-daemon for an absent service pipe, an untrusted listener, no token). A refusal (422 invalid file, signature or
-version; 409 an install already runs; 403/500 for any other refusal, such as a staging folder that fails closed)
+before. The tray falls back only when nothing was sent (no connection, a 503 from the
+daemon because the service pipe is absent or the service refused the greeting, an untrusted listener, no
+token). A refusal of the request itself (422 invalid file, signature or version; 409 an install already runs;
+403/500 for any other refusal, such as a staging folder that fails closed)
 ends the update with the service's message and starts nothing. A request that went out without a clear answer (a
 timeout, a reset, a 502 from the daemon, a reply lost because setup stopped the daemon) leaves `pending` set and
 shows "canvas-rgb may be installing the update; it restarts on its own": the tray never starts a second setup.
