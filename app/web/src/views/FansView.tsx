@@ -46,6 +46,7 @@ import type { TempSource } from "@/proto/TempSource";
 import type { TempReading } from "@/proto/TempReading";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
+import { Toggle } from "@/components/Toggle";
 import { StaleNotice } from "@/components/StaleNotice";
 import sheetS from "@/views/FansView.module.css";
 import { useRovingList } from "@/lib/useRovingList";
@@ -428,6 +429,7 @@ export function FansView() {
               ) : undefined
             }
           >
+          <GraphicsWithoutBoard fans={fans} />
           {(!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
@@ -517,6 +519,46 @@ export function FansView() {
       </div>
       )}
       </LoadFrame>
+    </div>
+  );
+}
+
+/**
+ * The advanced setting of #925, shown only when the graphics card's fans are the only ones read:
+ * no motherboard fan chip. The service decides what it allows.
+ */
+function GraphicsWithoutBoard({ fans }: { fans: FansStatus }) {
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState<Failure | null>(null);
+  if (fans.headers.length === 0 || !fans.headers.every((h) => h.id.startsWith("gpu_fan"))) return null;
+  const send = async (enabled: boolean) => {
+    setSending(true);
+    setErr(null);
+    try {
+      await api.putGpuFansWithoutBoard({ enabled });
+    } catch (e) {
+      setErr(caught(e));
+    }
+    // Read also after a failure: off can be saved while a fan has not confirmed yet.
+    await refreshFans();
+    setSending(false);
+  };
+  return (
+    <div className="stack" style={{ gap: 6, marginBottom: 12 }} data-slot="fan-gpu-without-board">
+      <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <span>Advanced: graphics fans without a motherboard chip</span>
+        <Toggle
+          label="Control graphics fans without a motherboard fan chip"
+          checked={fans.gpu_fans_without_board}
+          disabled={sending}
+          onChange={(next) => void send(next)}
+        />
+      </span>
+      <p className="mute">
+        Lets canvas-rgb set your graphics card&apos;s fan speeds with no motherboard fan chip; the card still slows
+        itself down or shuts off if it overheats.
+      </p>
+      {err && <ErrorState compact error={err} next="Press the switch again to retry." />}
     </div>
   );
 }

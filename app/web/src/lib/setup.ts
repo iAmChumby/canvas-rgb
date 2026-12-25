@@ -141,10 +141,13 @@ function fanRead(status: Status | null, fans: FansStatus | null, fansError: stri
   if (fansError || !fans) return { state: "unknown", value: "The fans are not read" };
   // An older service sends no field: a missing answer never reads as healthy.
   if (!fans.chip_checked) return { state: "unknown", value: "The fan chip is not checked" };
-  if (fans.chip_problem === "pawn_io_unavailable") {
-    return { state: "absent", value: "Not on this PC: PawnIO is unavailable" };
+  if (fans.chip_problem) {
+    const why = fans.chip_problem === "pawn_io_unavailable" ? "PawnIO is unavailable" : "no supported fan chip";
+    // Issue #925: graphics fans can work without the motherboard chip.
+    if (!fans.headers.some((h) => h.id.startsWith("gpu_fan"))) return { state: "absent", value: `Not on this PC: ${why}` };
+    if (fans.gpu_fans_without_board) return { state: "done", value: "Graphics fans only (advanced setting)" };
+    return { state: "absent", value: `Graphics fans stay automatic: ${why}. See Fans, Advanced` };
   }
-  if (fans.chip_problem) return { state: "absent", value: "Not on this PC: no supported fan chip" };
   if (!fans.chip) return { state: "todo", value: "No fan chip yet" };
   const answering = fans.headers.filter((h) => h.available && h.rpm !== null).length;
   if (answering === 0) return { state: "todo", value: "No header reports a speed" };
