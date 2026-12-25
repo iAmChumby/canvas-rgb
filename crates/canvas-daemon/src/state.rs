@@ -1280,11 +1280,13 @@ pub struct DeviceSink {
     tx: tokio::sync::watch::Sender<Vec<canvas_proto::Rgb8>>,
     /// While this is active the engine's frames are dropped (the identify override).
     gate: Option<Arc<crate::identify::IdentifyGate>>,
+    /// Told of every frame handed over, so a sleep can wait for it (#947).
+    sent: Option<Arc<crate::last_frame::LastFrame>>,
 }
 
 impl DeviceSink {
     pub fn new(id: DeviceId, tx: tokio::sync::watch::Sender<Vec<canvas_proto::Rgb8>>) -> Self {
-        Self { id, tx, gate: None }
+        Self { id, tx, gate: None, sent: None }
     }
 
     /// A sink that obeys the identify override and lets its ticker reach the same writer.
@@ -1294,7 +1296,13 @@ impl DeviceSink {
         gate: Arc<crate::identify::IdentifyGate>,
     ) -> Self {
         gate.register(id.clone(), tx.clone());
-        Self { id, tx, gate: Some(gate) }
+        Self { id, tx, gate: Some(gate), sent: None }
+    }
+
+    /// Notes every frame in `sent` until the device's writer is done with it.
+    pub fn tracking(mut self, sent: Arc<crate::last_frame::LastFrame>) -> Self {
+        self.sent = Some(sent);
+        self
     }
 }
 
@@ -1318,7 +1326,12 @@ impl FrameSink for DeviceSink {
         // The newest frame wins. The writer takes the frame that is there when it is ready:
         // a frame that arrives while the device is behind replaces the older one instead of
         // being dropped, and the engine never blocks.
-        self.tx.send_replace(colors);
+        match &self.sent {
+            Some(sent) => sent.send(&self.id, &self.tx, colors),
+            None => {
+                self.tx.send_replace(colors);
+            }
+        }
     }
 }
 

@@ -12,8 +12,12 @@
 //! Nothing is logged per frame: the writer tasks only store a time here, and the quit path reads
 //! it once.
 
+use canvas_proto::{DeviceId, Rgb8};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
 /// The wall-clock time of the last frame a writer task handed to the adapter without an error.
 #[derive(Default)]
@@ -22,6 +26,8 @@ pub struct LastFrame {
     unix_ms: AtomicU64,
     /// Frames sent since the daemon started.
     frames: AtomicU64,
+    /// Devices holding a frame their writer has not finished with.
+    unwritten: Mutex<HashSet<DeviceId>>,
 }
 
 fn now_unix_ms() -> u64 {
@@ -33,6 +39,33 @@ impl LastFrame {
     pub fn record(&self) {
         self.unix_ms.store(now_unix_ms(), Ordering::Relaxed);
         self.frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Hands `frame` to a device's writer and notes that it is on its way.
+    pub(crate) fn send(&self, device: &DeviceId, to: &watch::Sender<Vec<Rgb8>>, frame: Vec<Rgb8>) {
+        let mut unwritten = self.unwritten.lock().unwrap_or_else(|e| e.into_inner());
+        unwritten.insert(device.clone());
+        to.send_replace(frame);
+    }
+
+    /// The writer is done with a frame, written or refused; a newer one may be waiting.
+    pub(crate) fn finished(&self, device: &DeviceId, frames: &watch::Receiver<Vec<Rgb8>>) {
+        let mut unwritten = self.unwritten.lock().unwrap_or_else(|e| e.into_inner());
+        if !frames.has_changed().unwrap_or(false) {
+            unwritten.remove(device);
+        }
+    }
+
+    /// The device's writer is gone: nothing will be written to it.
+    pub(crate) fn forget(&self, device: &DeviceId) {
+        self.unwritten.lock().unwrap_or_else(|e| e.into_inner()).remove(device);
+    }
+
+    /// Returns once no frame is on its way to a device. The caller bounds the wait.
+    pub(crate) async fn written(&self) {
+        while !self.unwritten.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
     }
 
     /// Logs the time of the last frame, with `when` saying what asked (the daemon was told to
