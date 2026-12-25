@@ -135,6 +135,81 @@ try {
         Remove-UserTreeNoFollow -Root $t
         Assert-True (-not (Test-Path -LiteralPath $t)) 'long tree should be gone'
     }
+    Test-Case 'purge: a file another program has open, sharing deletes (a scanner, the indexer), does not stop it' {
+        foreach ($share in 'ReadWrite, Delete', 'Read, Delete', 'Delete') {
+            $t = Join-Path $tmp 'purge-shared'; New-Tree $t
+            $fs = [System.IO.File]::Open((Join-Path $t 'a\mid.txt'), 'Open', 'Read', $share)
+            try {
+                Remove-UserTreeNoFollow -Root $t
+                Assert-True (-not (Test-Path -LiteralPath $t)) "the tree is gone while the file is still open ($share)"
+            } finally { $fs.Dispose() }
+        }
+    }
+    Test-Case 'purge: the folder above swapped for a symbolic link to this PC through its own share is refused' {
+        $above = Join-Path $tmp 'purge-unc'; $t = Join-Path $above 'canvas-rgb'
+        New-Item -ItemType Directory -Path $above -Force | Out-Null; New-Tree $t
+        $other = Join-Path $tmp 'purge-unc-other'; $theirs = Join-Path $other 'canvas-rgb'
+        New-Item -ItemType Directory -Path $other -Force | Out-Null; New-Tree $theirs
+        $unc = '\\localhost\' + $other.Substring(0, 1) + '$' + $other.Substring(2)
+        $probe = Join-Path $tmp 'unc-probe'
+        & cmd.exe /c "mklink /D `"$probe`" `"$unc`"" 2>&1 | Out-Null
+        if (-not (Test-Path -LiteralPath (Join-Path $probe 'canvas-rgb\top.txt'))) { Skip-Case 'purge: symbolic link to a share' 'no right to make symbolic links, or the drive share is closed'; return }
+        [System.IO.Directory]::Delete($probe, $false)
+        $before = @(Get-ChildItem -LiteralPath $theirs -Recurse -Force).Count
+        # The tree by its own path and by the share, the link to the share and to the folder itself.
+        $viaShare = '\\localhost\' + $t.Substring(0, 1) + '$' + $t.Substring(2)
+        $moved = Join-Path $tmp 'purge-unc-moved'
+        foreach ($case in @($t, $unc), @($viaShare, $unc), @($viaShare, $other)) {
+            $script:SwapDone6 = $false
+            $hook = {
+                param($p)
+                if (-not $script:SwapDone6) {
+                    $script:SwapDone6 = $true
+                    Rename-Item -LiteralPath $above -NewName 'purge-unc-moved'
+                    if ($case[1] -eq $unc) { & cmd.exe /c "mklink /D `"$above`" `"$unc`"" 2>&1 | Out-Null } else { New-Junction $above $other }
+                }
+            }
+            try {
+                # A share may refuse to follow the link by itself ("could not be opened"); either way nothing is deleted.
+                Assert-Throws { Remove-UserTreeNoFollow -Root $case[0] -BeforeEntry $hook } 'junction or symbolic link|could not be opened'
+                Assert-True $script:SwapDone6 'the hook swapped the folder above'
+                Assert-Equal @(Get-ChildItem -LiteralPath $theirs -Recurse -Force).Count $before "tree $($case[0]), link to $($case[1])"
+            } finally {
+                if ([System.IO.File]::GetAttributes($above) -band 0x400) { [System.IO.Directory]::Delete($above, $false) }
+                if (Test-Path -LiteralPath $moved) { Rename-Item -LiteralPath $moved -NewName 'purge-unc' }
+            }
+        }
+    }
+    Test-Case 'purge: a tree on a share is deleted, and a folder in it swapped for a link is refused' {
+        $t = Join-Path $tmp 'purge-share'; New-Tree $t
+        $unc = '\\localhost\' + $t.Substring(0, 1) + '$' + $t.Substring(2)
+        if (-not (Test-Path -LiteralPath (Join-Path $unc 'top.txt'))) { Skip-Case 'purge: tree on a share' 'the drive share is closed'; return }
+        Remove-UserTreeNoFollow -Root $unc
+        Assert-True (-not (Test-Path -LiteralPath $t)) 'the tree on the share is gone'
+        New-Tree $t
+        $swapDir = Join-Path $t 'a'
+        $script:SwapDone6 = $false
+        $hook = {
+            param($p)
+            if (-not $script:SwapDone6 -and $p.EndsWith('\a')) {
+                $script:SwapDone6 = $true
+                Rename-Item -LiteralPath $swapDir -NewName 'a-moved'
+                New-Junction $swapDir $victim
+            }
+        }
+        Assert-Throws { Remove-UserTreeNoFollow -Root $unc -BeforeEntry $hook } 'junction or symbolic link'
+        Assert-Equal ([System.IO.File]::ReadAllText($canary)) 'precious'
+    }
+    Test-Case 'purge: a tree reached through a substituted drive letter is deleted' {
+        $letter = @('R', 'Q', 'P', 'O', 'N', 'M' | Where-Object { -not (Test-Path -LiteralPath "${_}:\") })[0]
+        if (-not $letter) { Skip-Case 'purge: substituted drive' 'no free drive letter'; return }
+        $base = Join-Path $tmp 'purge-subst'; New-Tree (Join-Path $base 'canvas-rgb')
+        & subst.exe "${letter}:" $base
+        try {
+            Remove-UserTreeNoFollow -Root "${letter}:\canvas-rgb"
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $base 'canvas-rgb'))) 'the tree is gone'
+        } finally { & subst.exe "${letter}:" /D }
+    }
     Test-Case 'purge: a file held open by someone else stops the delete and is left in place' {
         $t = Join-Path $tmp 'purge-inuse'; New-Tree $t
         $held = Join-Path $t 'a\mid.txt'
@@ -193,6 +268,17 @@ try {
         Assert-True ($src -cnotmatch '(?<![A-Za-z])Move-Item') 'no Move-Item'
         Assert-True ($src -notmatch 'Remove-Item[^\r\n]*-Recurse') 'no Remove-Item -Recurse'
         Assert-True ($src.Contains('Remove-UserTreeNoFollow')) 'purge goes through the no-follow remover'
+    }
+    Test-Case 'uninstall-user.ps1: a profile folder that cannot be read (its share is offline) does not stop the rest' {
+        $src = Get-Content -LiteralPath (Join-Path $instDir 'uninstall-user.ps1') -Raw
+        $from = $src.IndexOf('# This may run in the elevated uninstaller'); $to = $src.IndexOf('$failed = $false')
+        Assert-True ($from -gt 0 -and $to -gt $from) 'the check is where this test looks for it'
+        $check = [scriptblock]::Create($src.Substring($from, $to - $from).Replace('exit 1', "throw 'stopped'"))
+        $appData = '\\canvas-rgb-no-such-host.invalid\share\canvas-rgb'
+        Assert-Throws { Get-ReparseInChain -Path $appData } 'could not be read'
+        . $check
+        $appData = Join-Path $tmp 'j1'
+        Assert-Throws { . $check } 'stopped'
     }
 
     # ---- finding 3: PawnIO signer pin and protected copy

@@ -141,20 +141,24 @@ try {
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'   # absolute: a bare name resolves through PATH, which a user may control
     if (-not (Get-Service -Name $c.ServiceName -ErrorAction SilentlyContinue)) {
         $a = Get-ServiceCreateArgs -ServiceExePath $svcExe
-        & $sc @a | ForEach-Object { Say "  sc create: $_" }
-        if ($LASTEXITCODE -ne 0) { throw "sc.exe create failed (exit $LASTEXITCODE)" }
+        $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $a
+        $r.Lines | ForEach-Object { Say "  sc create: $_" }
+        if ($r.ExitCode -ne 0) { throw "sc.exe create failed (exit $($r.ExitCode))" }
     } else {
         $ca = Get-ServiceConfigArgs -ServiceExePath $svcExe
-        & $sc @ca | ForEach-Object { Say "  sc config: $_" }
-        if ($LASTEXITCODE -ne 0) { throw "sc.exe config failed (exit $LASTEXITCODE)" }
+        $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $ca
+        $r.Lines | ForEach-Object { Say "  sc config: $_" }
+        if ($r.ExitCode -ne 0) { throw "sc.exe config failed (exit $($r.ExitCode))" }
     }
     Clear-ServiceHoldMarker
     $f = Get-ServiceRecoveryArgs
-    & $sc @f | ForEach-Object { Say "  sc failure: $_" }
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe failure failed (exit $LASTEXITCODE)" }
+    $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $f
+    $r.Lines | ForEach-Object { Say "  sc failure: $_" }
+    if ($r.ExitCode -ne 0) { throw "sc.exe failure failed (exit $($r.ExitCode))" }
     $ff = Get-ServiceFailureFlagArgs
-    & $sc @ff | ForEach-Object { Say "  sc failureflag: $_" }
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe failureflag failed (exit $LASTEXITCODE)" }
+    $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $ff
+    $r.Lines | ForEach-Object { Say "  sc failureflag: $_" }
+    if ($r.ExitCode -ne 0) { throw "sc.exe failureflag failed (exit $($r.ExitCode))" }
     Start-Service -Name $c.ServiceName
     (Get-Service -Name $c.ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     Say "  service $($c.ServiceName) is Running"

@@ -336,22 +336,48 @@ function Initialize-ApiToken {
 
 # ---------------------------------------------------------------- service + shim
 
+# One argument as a program's argv parser (CommandLineToArgvW) reads it back unchanged.
+function ConvertTo-NativeArgument {
+    param([string]$Value)
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    # Backslashes count double in front of a quote, the closing one included.
+    $v = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $v = [regex]::Replace($v, '(\\+)$', '$1$1')
+    return '"' + $v + '"'
+}
+
+# Runs a console program and returns its exit code and output lines. Windows PowerShell 5.1's own call operator
+# drops the quotes inside an argument, so sc.exe would store a service path without them; here every argument
+# arrives as it was given.
+function Invoke-NativeProgram {
+    param([string]$FilePath, [string[]]$ArgumentList)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (@($ArgumentList | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $out = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        return @{ ExitCode = $proc.ExitCode; Lines = @($out -split '\r?\n' | Where-Object { $_ }) }
+    } finally { $proc.Dispose() }
+}
+
 function Get-ServiceCreateArgs {
     param([string]$ServiceExePath)
     $c = $script:CanvasConst
-    return @('create', $c.ServiceName, 'binPath=', ('\"' + $ServiceExePath + '\"'), 'start=', 'auto',
+    return @('create', $c.ServiceName, 'binPath=', ('"' + $ServiceExePath + '"'), 'start=', 'auto',
              'DisplayName=', $c.ServiceDisplayName)
 }
 
 # The update half of the same registration, with the same quoting: sc config rewrites the
 # stored path, so a service registered without quotes by an older build is repaired here.
-# The quotes are backslash-escaped because Windows PowerShell 5.1 does not escape embedded
-# quotes for a native program: plain quotes are stripped by the child's argv parser and
-# sc.exe would store the path unquoted.
 function Get-ServiceConfigArgs {
     param([string]$ServiceExePath)
     $c = $script:CanvasConst
-    return @('config', $c.ServiceName, 'binPath=', ('\"' + $ServiceExePath + '\"'), 'start=', 'auto')
+    return @('config', $c.ServiceName, 'binPath=', ('"' + $ServiceExePath + '"'), 'start=', 'auto')
 }
 
 # Restart after 5 s on the first two failures and after a minute on later ones, so a service that
@@ -1720,6 +1746,8 @@ struct FILE_BASIC_INFO {
 }
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=4)]
 struct FILE_DISPOSITION_INFO { public byte DeleteFile; }
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=4)]
+struct FILE_DISPOSITION_INFO_EX { public uint Flags; }
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
 static extern System.IntPtr CreateFileW(string p, uint access, uint share, System.IntPtr sec, uint disp, uint flags, System.IntPtr tmpl);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(System.IntPtr h);
@@ -1732,6 +1760,8 @@ static extern uint GetLongPathNameW(string path, System.Text.StringBuilder longP
 static extern bool SetBasicInfo(System.IntPtr h, int cls, ref FILE_BASIC_INFO info, uint len);
 [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
 static extern bool SetDispInfo(System.IntPtr h, int cls, ref FILE_DISPOSITION_INFO info, uint len);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetDispInfoEx(System.IntPtr h, int cls, ref FILE_DISPOSITION_INFO_EX info, uint len);
 public static System.IntPtr OpenPath(string p, uint access) {
     System.IntPtr h = CreateFileW(p, access, 3, System.IntPtr.Zero, 3, 0x00200000 | 0x02000000, System.IntPtr.Zero);
     if (h == new System.IntPtr(-1)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "CreateFile failed for " + p);
@@ -1744,7 +1774,7 @@ public static string GetAttrs(System.IntPtr h) {
 }
 public static string GetRealPath(System.IntPtr h) {
     System.Text.StringBuilder b = new System.Text.StringBuilder(32768);
-    uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 0);
+    uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 2);   // 2: named by its volume, so a drive letter's meaning and a RAM disk without one play no part
     if (n == 0 || n >= b.Capacity) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
     return b.ToString();
 }
@@ -1758,7 +1788,11 @@ public static void ClearReadOnly(System.IntPtr h, uint attrs) {
     FILE_BASIC_INFO i = new FILE_BASIC_INFO(); i.CreationTime = -1; i.LastAccessTime = -1; i.LastWriteTime = -1; i.ChangeTime = -1; i.FileAttributes = attrs & ~1u; if (i.FileAttributes == 0) i.FileAttributes = 0x80;
     if (!SetBasicInfo(h, 0, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(BasicInfo) failed");
 }
+// DELETE | POSIX_SEMANTICS: the name is gone at once, also while a program that shares deleting (a virus scanner,
+// the indexer) still has the file open, so its folder can go too. File systems without it get the older call.
 public static void MarkDelete(System.IntPtr h) {
+    FILE_DISPOSITION_INFO_EX x = new FILE_DISPOSITION_INFO_EX(); x.Flags = 3;
+    if (SetDispInfoEx(h, 21, ref x, (uint)System.Runtime.InteropServices.Marshal.SizeOf(x))) return;
     FILE_DISPOSITION_INFO i = new FILE_DISPOSITION_INFO(); i.DeleteFile = 1;
     if (!SetDispInfo(h, 4, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(Disposition) failed");
 }
@@ -1781,11 +1815,23 @@ function ConvertFrom-LongPath {
 
 # Opens one entry the safe way: through its own handle, the link itself when it is a link, and with no delete
 # sharing, so nobody else can delete or rename it while this handle is held. DELETE | READ_ATTRIBUTES |
-# WRITE_ATTRIBUTES | read-or-list.
+# WRITE_ATTRIBUTES, and no read right: a program that shares only deleting would refuse that one.
 function Open-TreeDeleteHandle {
     param([string]$Path)
-    try { return [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x10181) }
+    try { return [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x10180) }
     catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
+}
+
+# Where a \\?\ path is when no folder on it is a link: where its drive or share really is (also through subst or a
+# mapped drive), then its long name. Worked out from the path before anything in the tree is opened.
+function Get-ExpectedRealPath {
+    param([string]$LongPath)
+    $top = [regex]::Match($LongPath, '^\\\\\?\\(UNC\\[^\\]+\\[^\\]+|[A-Za-z]:)').Value
+    if (-not $top) { throw "STOP: '$(ConvertFrom-LongPath $LongPath)' is not a folder on a drive or a share. Stopped." }
+    try { $h = [CanvasRgb.NativeTreeDelete]::OpenPath("$top\", [uint32]0x80) }
+    catch { throw "STOP: '$(ConvertFrom-LongPath $top)' could not be opened ($($_.Exception.Message)). Stopped." }
+    try { $at = [CanvasRgb.NativeTreeDelete]::GetRealPath($h) } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
+    return $at.TrimEnd('\') + [CanvasRgb.NativeTreeDelete]::GetLongName($LongPath).Substring($top.Length)
 }
 
 function Remove-UserTreeNoFollow {
@@ -1803,11 +1849,8 @@ function Remove-UserTreeNoFollow {
         try {
             $attrs = [uint32][CanvasRgb.NativeTreeDelete]::GetAttrs($h)
             if ($attrs -band 0x400) { throw "STOP: '$(ConvertFrom-LongPath $p)' became a junction or symbolic link while deleting. Stopped." }
-            # A share on another computer has names of its own (a mapped drive, DFS); nothing there is this PC's.
             $is = [CanvasRgb.NativeTreeDelete]::GetRealPath($h)
-            if (-not $is.StartsWith('\\?\UNC\') -and $is -ine $real) {
-                throw "STOP: '$(ConvertFrom-LongPath $p)' leads to '$(ConvertFrom-LongPath $is)' through a junction or symbolic link above it. Stopped."
-            }
+            if ($is -ine $real) { throw "STOP: '$(ConvertFrom-LongPath $p)' leads somewhere else through a junction or symbolic link above it. Stopped." }
             if ($attrs -band 0x10) {
                 foreach ($e in @([System.IO.Directory]::EnumerateFileSystemEntries($p))) {
                     & $self $e ($real + '\' + [System.IO.Path]::GetFileName($e)) $self
@@ -1818,7 +1861,7 @@ function Remove-UserTreeNoFollow {
         } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
     }
     $long = (ConvertTo-LongPath $Root).TrimEnd('\')
-    & $del $long ([CanvasRgb.NativeTreeDelete]::GetLongName($long)) $del
+    & $del $long (Get-ExpectedRealPath $long) $del
 }
 
 # May this recorded Startup shortcut be moved back? Both ends must be exactly where setup put them: the shortcut
@@ -1837,7 +1880,7 @@ function Test-StartupRestoreEntry {
     if ([System.IO.Path]::GetDirectoryName($b) -ine $bd) { return (& $no "the backup is not directly inside '$bd'") }
     if ([System.IO.Path]::GetFileName($o) -ine [System.IO.Path]::GetFileName($b)) { return (& $no 'the backup and the shortcut have different names') }
     foreach ($p in $o, $b) {
-        $bad = Get-ReparseInChain -Path $p
+        try { $bad = Get-ReparseInChain -Path $p } catch { return (& $no $_.Exception.Message) }
         if ($bad) { return (& $no "'$bad' is a junction or symbolic link") }
     }
     if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { return (& $no 'the backup file is gone') }
@@ -2079,7 +2122,7 @@ function Assert-InstallDirProtected {
             $state = if ($locked) { 'Setup locked this folder to administrators only before it found this.' }
                      elseif ($created) { 'Setup asked for this folder to be created already protected, and changed nothing else.' }
                      else { 'The folder''s permissions were not changed.' }
-            "Nothing was copied. $state Setup never deletes or takes over your files. Choose a folder under Program Files (the default) or directly under a drive (such as D:\canvas-rgb), then run setup again."
+            "Nothing was copied. $state Setup never deletes or takes over your files. Choose another folder, under Program Files (the default) or directly under a drive (such as D:\canvas-rgb), or remove this one yourself, then run setup again."
         } else {
             'Nothing was removed or run. Install canvas-rgb again into the default folder under Program Files, then remove this old folder by hand.'
         }

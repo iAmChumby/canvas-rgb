@@ -19,7 +19,10 @@ $userRestorePath = Join-Path $appData $c.RestoreFile
 # This may run in the elevated uninstaller (Inno cannot hand work to the original user at uninstall time), and
 # %APPDATA%\canvas-rgb is writable by an ordinary user. So nothing below follows a junction or symbolic link:
 # refuse the whole per-user cleanup when the folder, or any folder above it, is one.
-$bad = Get-ReparseInChain -Path $appData
+# A folder that cannot be read now (a redirected profile whose share is offline) is left alone further down, each
+# step with its own check; the start-up entries and the PATH entry, which are elsewhere, still go.
+$bad = $null
+try { $bad = Get-ReparseInChain -Path $appData } catch { Write-Host "$appData was left alone: $($_.Exception.Message)" }
 if ($bad) {
     Write-Host "STOP: '$bad' is a junction or symbolic link. The per-user cleanup did not run. Check it yourself and remove or fix it."
     exit 1
