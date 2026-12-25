@@ -1,0 +1,4 @@
+- A menu whose value is missing no longer shows the first choice as if it were picked. (#920)
+- The effect list now says when it cannot be loaded and offers Try again. (#920)
+- A failed stack preview now ends with an error instead of waiting forever. (#920)
+- Add devices now says plainly when there are no devices yet. (#920)
