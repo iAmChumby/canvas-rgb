@@ -688,9 +688,12 @@ export function PeripheralsView() {
     try {
       await api.putPeripheralAccess(detail.info.id, { reads, writes });
     } catch (e) {
-      // The change itself failed: nothing was changed.
+      // The daemon saves the access before it opens the device, so a failure here can still
+      // mean the access landed (#919 A-150). Read the device again so the switches show what
+      // is saved; a plain read keeps this refusal on the page.
       noteFailure(detail.info.id, false);
       setDeviceSaveError(detail.info.id, caught(e));
+      await loadDetail(detail.info.id);
       return;
     }
     // The access is saved. The read that follows only refreshes the page.

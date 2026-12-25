@@ -6,7 +6,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use canvas_proto::api::{FanProfileName, PutFanHot};
+use canvas_proto::api::{FanProfileName, PutFanHot, PutGpuFansWithoutBoard};
 use canvas_proto::config::FansFile;
 use canvas_proto::fans::{
     hot_limit_status, validate_hot_limits, validate_mode, validate_profile, FanMode, FanProfile, FansStatus,
@@ -176,6 +176,27 @@ pub async fn put_header_availability(
             }
         }
     }
+}
+
+/// `PUT /api/v1/fans/gpu-without-board` (issue #925).
+///
+/// The advanced setting that lets the graphics fans be controlled with no motherboard fan chip.
+/// The service saves it and decides what it allows. Answers the fan status read after it.
+pub async fn put_gpu_without_board(
+    State(app): State<Arc<App>>,
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult<Json<FansStatus>> {
+    // A value first, as the other fans owner-word route does: the body is strict.
+    let body: PutGpuFansWithoutBoard = serde_json::from_value(body)
+        .map_err(|_| ApiFailure::validation("the body must be {\"enabled\": true or false}".to_string()))?;
+    let request = canvas_proto::pipe::PipeRequest::SetGpuFansWithoutBoard { enabled: body.enabled };
+    let _guard = app.fans_last.write().await;
+    let written = expect_ok(send_under_fans_lock(&app, &request).await?);
+    // Also after a refusal: turning it off can be saved while a fan has not confirmed yet.
+    let status = refresh_fan_status(&app, |_| {}).await;
+    written?;
+    tracing::info!(enabled = body.enabled, "graphics fan control without a motherboard fan chip changed");
+    status.map(Json).ok_or_else(|| ApiFailure::service_unavailable("the fan service is not reachable"))
 }
 
 /// `GET /api/v1/fans/profile`.

@@ -46,6 +46,7 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("EFFECTS_IMPORT", "post"),
     // The fan service saves these: `fans_tests.rs` in canvas-svc fails its writes.
     ("FAN_HOT", "put"),
+    ("FAN_GPU_WITHOUT_BOARD", "put"),
     ("FAN_HEADER", "patch"),
     ("FAN_HEADER_AVAILABILITY", "put"),
     ("FAN_PROFILE", "patch"),

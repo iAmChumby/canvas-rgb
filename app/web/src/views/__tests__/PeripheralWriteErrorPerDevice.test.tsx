@@ -349,6 +349,43 @@ describe("unsent edits", () => {
   });
 });
 
+describe("an access change the device could not open (#919 A-150)", () => {
+  it("shows the saved access once the detail is read again, and keeps the refusal readable", async () => {
+    const savedOff = { ...mouse("x6:access-saved", "Saved Mouse"), access: { reads: true, writes: false } };
+    const savedOn = { ...savedOff, access: { reads: true, writes: true } };
+    api.peripherals.mockResolvedValue({ peripherals: [savedOff.info] });
+    let reads = 0;
+    api.peripheral.mockImplementation(() => Promise.resolve(++reads === 1 ? savedOff : savedOn));
+    // The daemon saves the access, then cannot open the device: it answers 500 with both facts.
+    api.putPeripheralAccess.mockRejectedValue(
+      new Error("The access is saved, but the device could not be opened."),
+    );
+    page();
+    const change = await screen.findByRole("switch", { name: "Change settings on this peripheral" });
+    expect(change.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(change);
+    await screen.findByText("The access is saved, but the device could not be opened.");
+    // The switch follows what the daemon saved, and the refusal is still on the page.
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Change settings on this peripheral" }).getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(screen.queryByText("The access is saved, but the device could not be opened.")).toBeTruthy();
+    expect(api.peripheral.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a refusal that saved nothing leaves the switch where the daemon left it, with the reason shown", async () => {
+    const device = { ...mouse("x6:access-refused", "Refused Mouse"), access: { reads: true, writes: false } };
+    api.peripherals.mockResolvedValue({ peripherals: [device.info] });
+    api.peripheral.mockResolvedValue(device);
+    api.putPeripheralAccess.mockRejectedValue(new Error("the access was not saved"));
+    page();
+    fireEvent.click(await screen.findByRole("switch", { name: "Change settings on this peripheral" }));
+    await screen.findByText("the access was not saved");
+    await settle();
+    expect(screen.getByRole("switch", { name: "Change settings on this peripheral" }).getAttribute("aria-checked")).toBe("false");
+  });
+});
+
 describe("a failed access change", () => {
   it("leaves the unsent edits it did not carry", async () => {
     const device = mouse("x6:access", "Access Mouse");

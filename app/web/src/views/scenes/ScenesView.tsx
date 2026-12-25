@@ -125,7 +125,7 @@ export function ScenesView() {
   const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
-  const { scene, unassigned, error, undo, redo } = use;
+  const { scene, unassigned, error, errorSeq, errorScene, undo, redo } = use;
   /** The groups of the scene that plays, in the order they are in. */
   const groups = scene?.groups ?? [];
   /** The list the group rows are in: the drag's marker stands in the gaps of it. */
@@ -179,9 +179,22 @@ export function ScenesView() {
   // A refused write says so in the toast lane, which floats: the page does not move for it.
   // The message names the scene and says the change was not saved (#736): the bare failure
   // sentence ("Changed in another window") could not be tied to anything on the page.
+  // Each failure carries its own number and the scene it happened on (A-225): a switch or a
+  // rename since does not re-announce the old failure under the new name, and a second
+  // identical conflict still announces.
+  const announcedError = useRef<number | null>(null);
   useEffect(() => {
-    if (error) notify(toastText(error, `${scene?.name ?? "The scene"} was not saved:`), "down");
-  }, [error, scene?.name]);
+    if (!error) return;
+    const seq = errorSeq ?? -1;
+    if (announcedError.current === seq) return;
+    announcedError.current = seq;
+    // A failure whose scene is known names it (even after a switch or a deletion); one whose
+    // scene is explicitly unknown (`null`) says "The scene" rather than blaming whichever
+    // scene is active now. Only a source that carries no scene at all (`undefined`, a fake)
+    // falls back to the active scene's name.
+    const who = errorScene ?? (errorScene === undefined ? (scene?.name ?? "The scene") : "The scene");
+    notify(toastText(error, `${who} was not saved:`), "down");
+  }, [error, errorSeq, errorScene, scene?.name]);
 
   // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. A key in a text
   // field is the field's own: the browser undoes the typing there.
@@ -711,7 +724,7 @@ export function ScenesView() {
         onNew={() => newScene(true)}
         onJumpToNew={jumpToNotice}
         onReorder={(order, options) => use.reorderScenes(order, options)}
-        failure={error}
+        failure={error ? (errorSeq ?? error) : error}
         renaming={renaming}
       />
 
