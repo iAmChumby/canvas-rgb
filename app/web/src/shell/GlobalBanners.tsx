@@ -14,6 +14,7 @@ import { canUpdate, openLogsFolder, openServiceLogsFolder, tauriHost, updateInst
 import { sendUpdate } from "@/lib/updateActions";
 import { installFailedSentence, isInstalling, isSkipped } from "@/lib/updateWords";
 import { messageOf } from "@/lib/errors";
+import { signalRgbNames, signalRgbStep } from "@/lib/setup";
 import { fmtSeconds } from "@/lib/format";
 import { requestNavigation } from "@/lib/navigationGuard";
 import { patchSnap, refreshStatus, statusRetry, useSnap } from "@/lib/store";
@@ -99,11 +100,8 @@ export function StandingNotices() {
             </Button>
           }
         >
-          Detected:{" "}
-          {[conflict.process ? "SignalRgb.exe" : null, conflict.service ? "SignalRgb.Service" : null]
-            .filter(Boolean)
-            .join(" and ")}
-          . Close SignalRGB (right-click its icon by the clock, then Exit), then check again.
+          Detected: {signalRgbNames(conflict.process, conflict.service)}.{" "}
+          {signalRgbStep(conflict.process, conflict.service)} Then check again.
         </Banner>
       )}
       {noScene && (

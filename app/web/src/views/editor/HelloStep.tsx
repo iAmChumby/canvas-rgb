@@ -9,6 +9,7 @@ import { Greeting } from "@/views/editor/Greeting";
 import { Fold, StepFrame } from "@/views/editor/OnboardStep";
 import { HELLO_EFFECT } from "@/views/editor/onboardEffects";
 import { rescanForDevices, refreshStatus, useSnap } from "@/lib/store";
+import { signalRgbStep } from "@/lib/setup";
 import s from "@/views/editor/onboarding.module.css";
 import { ErrorState } from "@/components/ErrorState";
 import type { Failure } from "@/lib/errors";
@@ -152,11 +153,7 @@ function Gate({
   };
   // One message per cause the service can tell apart: the process has a tray icon, the
   // service does not, so a service-only conflict is told where it can actually be stopped.
-  const lead = service
-    ? process
-      ? "Quit SignalRGB from its tray icon, and stop SignalRgb.Service in Windows Services."
-      : "SignalRGB's background service is still running. Stop SignalRgb.Service in Windows Services, or turn it off in SignalRGB's settings."
-    : "Quit SignalRGB from its tray icon.";
+  const lead = signalRgbStep(process, service);
   return (
     <StepFrame
       kicker="SignalRGB"

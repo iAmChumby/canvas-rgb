@@ -56,6 +56,8 @@ pub struct Snapshot {
     pub update_failed: Option<String>,
     /// What the update check is doing, or how it ended, when no update is on offer.
     pub update_check: Option<String>,
+    /// The last tray menu action that failed, shown until the next action succeeds (#927).
+    pub action_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,7 @@ impl Snapshot {
             update: None,
             update_failed: None,
             update_check: None,
+            action_error: None,
         }
     }
 }
@@ -152,11 +155,13 @@ struct AutoOpens {
     damaged_counter_logged: bool,
 }
 
-/// Managed state: the last snapshot applied, and the automatic editor opens.
+/// Managed state: the last snapshot applied, automatic editor opens, and the last action error.
 #[derive(Default)]
 pub struct TrayState {
     last: Mutex<Option<Snapshot>>,
     auto: Mutex<AutoOpens>,
+    /// The last tray menu action that failed, cleared when the next action succeeds (#927).
+    action_error: Mutex<Option<String>>,
     start_ask: Mutex<StartAsk>,
 }
 
@@ -194,6 +199,41 @@ impl StartAsk {
     fn should_ask(&self, now: Instant) -> bool {
         self.until.is_some_and(|until| now < until)
     }
+}
+
+/// Formats a failed tray action for the menu row and tooltip (no Tauri types, #927).
+fn action_error_text(what: &str, error: &str) -> String {
+    let reason = error.lines().next().unwrap_or_default().trim();
+    if reason.is_empty() {
+        format!("Couldn't {what}")
+    } else {
+        let mut text = format!("Couldn't {what}: {reason}");
+        if text.chars().count() > 100 {
+            text = text.chars().take(99).collect();
+            text.push('…');
+        }
+        text
+    }
+}
+
+/// Updates the held tray error after an action finishes: a failure replaces it and a success
+/// clears it. Pure (no Tauri types) so unit tests cover it directly (#927).
+fn apply_action_outcome(slot: &mut Option<String>, what: &str, outcome: Result<(), &str>) -> bool {
+    let next = match outcome {
+        Ok(()) => None,
+        Err(error) => Some(action_error_text(what, error)),
+    };
+    if *slot == next {
+        false
+    } else {
+        *slot = next;
+        true
+    }
+}
+
+/// The notice row the tray menu shows for `snap`, if a recent action failed (#927).
+fn action_error_notice(snap: &Snapshot) -> Option<&str> {
+    snap.action_error.as_deref()
 }
 
 /// Creates the tray icon. The daemon need not be running: the tray starts offline and
@@ -350,6 +390,7 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) -> bool {
     snap.update_failed = update::failed_version(app);
     snap.update_check = update::check_note(app);
     let state = app.state::<TrayState>();
+    snap.action_error = state.action_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let changed = {
         let mut last = state.last.lock().unwrap_or_else(|p| p.into_inner());
         if last.as_ref() == Some(&snap) {
@@ -523,6 +564,7 @@ fn poll() -> Snapshot {
         update: None,
         update_failed: None,
         update_check: None,
+        action_error: None,
     }
 }
 
@@ -567,6 +609,9 @@ fn tooltip(snap: &Snapshot) -> String {
     }
     if let Some(version) = &snap.update {
         line.push_str(&format!(" · update {version} available"));
+    }
+    if let Some(note) = action_error_notice(snap) {
+        line.push_str(&format!(" · {note}"));
     }
     line
 }
@@ -645,6 +690,16 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
     };
 
     let mut items: Vec<Box<dyn IsMenuItem<R>>> = Vec::new();
+    if let Some(note) = action_error_notice(snap) {
+        items.push(Box::new(MenuItem::with_id(
+            app,
+            "action-error",
+            note,
+            false,
+            None::<&str>,
+        )?));
+        items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    }
     if let Some(version) = &snap.update {
         items.push(Box::new(MenuItem::with_id(
             app,
@@ -821,8 +876,24 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             }
             "update-check" => update::check_in_background(app),
             "logs" => {
-                if let Err(e) = commands::open_logs(app) {
-                    log::append(&e);
+                let outcome = commands::open_logs(app);
+                if let Err(ref e) = outcome {
+                    log::append(e);
+                }
+                let changed = {
+                    let state = app.state::<TrayState>();
+                    let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
+                    let status = match &outcome {
+                        Ok(()) => Ok(()),
+                        Err(e) => Err(e.as_str()),
+                    };
+                    apply_action_outcome(&mut slot, "open logs folder", status)
+                };
+                if changed {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        refresh(&handle);
+                    });
                 }
             }
             "quit" => close::request(app, close::Then::Quit),
@@ -838,8 +909,15 @@ where
 {
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = call(api::client()) {
+        let outcome = call(api::client());
+        let err_text = outcome.as_ref().err().map(ToString::to_string);
+        if let Some(ref e) = err_text {
             log::append(&format!("{what} failed: {e}"));
+        }
+        {
+            let state = app.state::<TrayState>();
+            let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
+            apply_action_outcome(&mut slot, what, err_text.as_deref().map_or(Ok(()), Err));
         }
         refresh(&app);
         editor::notify_state_changed(&app);
@@ -1195,5 +1273,23 @@ mod tests {
         };
         assert_eq!(menu_item_text(&offered, "update-check-status"), None);
         assert!(!tooltip(&offered).contains("Up to date"), "{}", tooltip(&offered));
+    }
+
+    #[test]
+    fn failed_tray_actions_are_shown_until_the_next_action_succeeds() {
+        let mut slot: Option<String> = None;
+        assert!(apply_action_outcome(&mut slot, "switch fan profile", Err("the fan service is not reachable")));
+        assert_eq!(slot.as_deref(), Some("Couldn't switch fan profile: the fan service is not reachable"));
+
+        let failed = Snapshot { action_error: slot.clone(), ..snap() };
+        assert_eq!(action_error_notice(&failed), slot.as_deref());
+        assert_eq!(menu_item_text(&failed, "action-error").as_deref(), slot.as_deref());
+        assert!(tooltip(&failed).contains("Couldn't switch fan profile"), "{}", tooltip(&failed));
+
+        assert!(apply_action_outcome(&mut slot, "set lighting power", Ok(())));
+        assert_eq!(slot, None);
+        let recovered = Snapshot { action_error: slot, ..snap() };
+        assert_eq!(menu_item_text(&recovered, "action-error"), None);
+        assert!(!tooltip(&recovered).contains("Couldn't"), "{}", tooltip(&recovered));
     }
 }
