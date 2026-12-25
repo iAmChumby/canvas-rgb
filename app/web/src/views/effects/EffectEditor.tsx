@@ -798,7 +798,8 @@ export function EffectEditor({
       void api
         .putDraft(body)
         .then((status) => {
-          if (!mounted.current || id !== draftRequest.current) return;
+          // A Stop or a Save since then ended the draft: a late answer changes nothing.
+          if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
           applyStatus(status);
           if (status.applied === false) {
             superseded();
@@ -811,7 +812,7 @@ export function EffectEditor({
           scheduleBeat(status.heartbeat_ms || HEARTBEAT_FALLBACK_MS);
         })
         .catch((e: unknown) => {
-          if (!mounted.current || id !== draftRequest.current) return;
+          if (!mounted.current || !draftOn.current || id !== draftRequest.current) return;
           setDraftError(caught(e));
           setDraftState("expiring");
           // It replaced any beat still on its way, so the next beat is its own to schedule.
