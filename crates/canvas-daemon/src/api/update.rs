@@ -34,8 +34,9 @@ pub fn validate(request: &InstallUpdateRequest) -> Result<(), String> {
 /// 202 once the service runs setup; 422 for a refused file, signature or version; 409 while an
 /// install runs. The statuses tell the tray whether the request reached the service:
 ///
-/// - 503 only when the pipe could not be opened, so nothing was sent; the tray then falls back to
-///   the permission prompt.
+/// - 503 only when nothing was sent: the pipe could not be opened, or the service refused
+///   the greeting before any request (`Refused`, A-177); the tray then falls back to the
+///   permission prompt.
 /// - 502 when the exchange broke after the pipe opened, or the service answered with something
 ///   that is not an answer to this request: setup may be running, so the tray never falls back.
 /// - Every other refusal by the service (`unauthorized` 403, `internal` and any other code 500)
@@ -79,9 +80,23 @@ fn bad_gateway(message: impl Into<String>) -> ApiFailure {
     ApiFailure::new(StatusCode::BAD_GATEWAY, error_codes::INTERNAL, message)
 }
 
-/// 503 only for an absent pipe (nothing was sent); a break after that is 502.
+/// 503 only when nothing was sent (A-177): the pipe could not be opened, or the service
+/// refused the greeting with its reason (`Refused`). A break after the request was sent
+/// is 502, because the update may have started.
 fn pipe_failure(e: crate::pipe_client::PipeError) -> ApiFailure {
     match &e {
+        crate::pipe_client::PipeError::Refused { message, .. } => ApiFailure::service_unavailable(
+            format!(
+                "Couldn't install the update: the canvas-rgb service refused the connection and \
+                 nothing was sent ({message}). Check that it is running, then install the update again."
+            ),
+        )
+        .logged(e),
+        crate::pipe_client::PipeError::Connect(_) => ApiFailure::service_unavailable(
+            "Couldn't install the update: the canvas-rgb service is not reachable and nothing was \
+             sent. Check that it is running, then install the update again.",
+        )
+        .logged(e),
         crate::pipe_client::PipeError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
             ApiFailure::service_unavailable(
                 "Couldn't install the update: the canvas-rgb service is not reachable. Check that \
@@ -114,6 +129,39 @@ mod tests {
     fn a_relative_path_is_refused() {
         assert!(validate(&req(r"setup.exe", "c2ln")).is_err());
         assert!(validate(&req("", "c2ln")).is_err());
+    }
+
+    /// Nothing sent is 503, so the tray falls back; a refusal carries the service's
+    /// reason (A-177). A break after sending stays 502: it may have started.
+    #[test]
+    fn pipe_failure_maps_nothing_sent_to_503_and_a_break_to_502() {
+        use crate::pipe_client::PipeError;
+
+        let refused = pipe_failure(PipeError::Refused {
+            code: "unauthorized".into(),
+            message: "not the launched daemon".into(),
+        });
+        assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(refused.code, error_codes::SERVICE_UNAVAILABLE);
+        assert!(refused.message.contains("not the launched daemon"), "{}", refused.message);
+        assert!(refused.message.contains("nothing was sent"), "{}", refused.message);
+
+        let unopened = pipe_failure(PipeError::Connect(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        )));
+        assert_eq!(unopened.status, StatusCode::SERVICE_UNAVAILABLE);
+
+        let busy = pipe_failure(PipeError::Connect(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        )));
+        assert_eq!(busy.status, StatusCode::SERVICE_UNAVAILABLE);
+
+        let broke = pipe_failure(PipeError::Io(std::io::Error::from(
+            std::io::ErrorKind::BrokenPipe,
+        )));
+        assert_eq!(broke.status, StatusCode::BAD_GATEWAY);
+        assert!(broke.message.contains("whether the update started"), "{}", broke.message);
     }
 
     #[test]

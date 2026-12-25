@@ -607,7 +607,7 @@ fn spawn_pipe_client(app: Arc<App>) {
                             start_mode,
                             last_exit,
                             safe_start,
-                        }) => {
+                        }) if protocol == canvas_proto::pipe::PROTOCOL_VERSION => {
                             tracing::info!(protocol, service_version, "the service is up");
                             // Help & About shows the service that answered, not a guess (#574 R6).
                             app.set_service_version(service_version.clone());

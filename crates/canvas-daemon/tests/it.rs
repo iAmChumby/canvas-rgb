@@ -33,6 +33,7 @@ mod frame_latest;
 mod fuzz_preview;
 mod fuzz_saved_files;
 mod header_read_bound;
+mod hello_refusal;
 mod identify_log;
 mod lights;
 mod pattern_fit_vectors;

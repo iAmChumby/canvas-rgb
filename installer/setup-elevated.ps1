@@ -147,6 +147,9 @@ try {
     $f = Get-ServiceRecoveryArgs
     & $sc @f | ForEach-Object { Say "  sc failure: $_" }
     if ($LASTEXITCODE -ne 0) { throw "sc.exe failure failed (exit $LASTEXITCODE)" }
+    $ff = Get-ServiceFailureFlagArgs
+    & $sc @ff | ForEach-Object { Say "  sc failureflag: $_" }
+    if ($LASTEXITCODE -ne 0) { throw "sc.exe failureflag failed (exit $LASTEXITCODE)" }
     Start-Service -Name $c.ServiceName
     (Get-Service -Name $c.ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     Say "  service $($c.ServiceName) is Running"
