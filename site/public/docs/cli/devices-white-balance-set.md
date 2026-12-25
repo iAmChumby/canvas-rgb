@@ -6,7 +6,7 @@
 canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>
 ```
 
-Sets one device's white-balance gains, each a number from 0 to 1. The device need not be connected. Neutral gains (1, 1, 1) store no entry.
+Sets one device's white-balance gains, each a number from 0 to 1. The id must be one `devices list` knows, one with a saved light, or one that already carries a white balance (a device that is away counts); any other id is refused and nothing is changed. While the daemon is still starting and the device list is empty, the write goes through. Neutral gains (1, 1, 1) store no entry.
 
 ## Flags
 

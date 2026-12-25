@@ -125,6 +125,9 @@ pub(super) fn json_prop_kind(
 }
 
 /// Parses the `--<prop> <value>` pairs the CLI takes after `effects activate`.
+///
+/// A property given twice is refused with the same sentence as [`parse_prop_args`]: the second
+/// value would otherwise win silently by its place (#913).
 pub fn parse_activate_props(args: &[String]) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     let mut index = 0;
@@ -139,6 +142,9 @@ pub fn parse_activate_props(args: &[String]) -> Result<BTreeMap<String, String>,
         let Some(value) = args.get(index + 1) else {
             return Err(format!("--{key} needs a value"));
         };
+        if map.contains_key(key) {
+            return Err(format!("--{key} is given twice; give each property once"));
+        }
         map.insert(key.to_string(), value.clone());
         index += 2;
     }
