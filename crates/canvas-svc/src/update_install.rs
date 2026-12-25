@@ -1052,6 +1052,7 @@ impl UpdateInstaller {
             return Finish::Done;
         }
         let run_script = self.setup_reported_success(pending);
+        let mut user_step_failure: Option<String> = None;
         if run_script {
             let script = app.join("installer").join("setup-user.ps1");
             let script_line = format!(
@@ -1062,22 +1063,47 @@ impl UpdateInstaller {
             );
             match self.run_as_user(&script_line, app, true) {
                 Ok(Some(0)) => tracing::info!(version = %pending.version, "setup-user.ps1 ran as the console user and exited 0"),
-                Ok(Some(code)) => tracing::warn!(
+                // Exit 3 is the by-hand install's partial success (SignalRGB left on): setup
+                // still reports ok there, so it does not count as this step failing.
+                Ok(Some(3)) => tracing::warn!(
                     version = %pending.version,
-                    code = %crate::process::describe_exit_code(code),
-                    "setup-user.ps1 exited with a non-zero code; the tray still starts"
+                    "setup-user.ps1 exited 3 (done, except SignalRGB was left on); the tray still starts"
                 ),
-                Ok(None) => tracing::warn!(
-                    version = %pending.version,
-                    limit_s = self.cfg.user_step_limit.as_secs_f32(),
-                    "setup-user.ps1 did not finish within the wait limit; the tray still starts"
-                ),
+                Ok(Some(code)) => {
+                    tracing::warn!(
+                        version = %pending.version,
+                        code = %crate::process::describe_exit_code(code),
+                        "setup-user.ps1 exited with a non-zero code; the tray still starts"
+                    );
+                    user_step_failure = Some(format!(
+                        "Setup could not set up canvas-rgb for your account (code {code}). The background part is installed. Download canvas-rgb and run its setup to finish."
+                    ));
+                }
+                Ok(None) => {
+                    tracing::warn!(
+                        version = %pending.version,
+                        limit_s = self.cfg.user_step_limit.as_secs_f32(),
+                        "setup-user.ps1 did not finish within the wait limit; the tray still starts"
+                    );
+                    user_step_failure = Some(format!(
+                        "Setup could not set up canvas-rgb for your account (it did not finish within {} seconds). The background part is installed. Download canvas-rgb and run its setup to finish.",
+                        self.cfg.user_step_limit.as_secs()
+                    ));
+                }
                 Err(e) if e.kind() == io::ErrorKind::NotConnected => {
                     tracing::warn!(version = %pending.version, error = %e, "no user is logged on at the console; the update stays pending");
                     return Finish::NoUser;
                 }
-                Err(e) => tracing::error!(version = %pending.version, error = %e, "setup-user.ps1 could not be run as the console user"),
+                Err(e) => {
+                    tracing::error!(version = %pending.version, error = %e, "setup-user.ps1 could not be run as the console user");
+                    user_step_failure = Some(format!(
+                        "Setup could not set up canvas-rgb for your account (it could not be started: {e}). The background part is installed. Download canvas-rgb and run its setup to finish."
+                    ));
+                }
             }
+        }
+        if let Some(message) = &user_step_failure {
+            self.report_user_step_failure(pending, message);
         }
         // The tray starts either way: after a failed setup it is what shows update-result.json.
         let tray_line = format!("\"{}\" --after-update", app.join("canvas-rgb.exe").display());
@@ -1093,6 +1119,36 @@ impl UpdateInstaller {
             Err(e) => tracing::error!(version = %pending.version, error = %e, "the tray could not be started as the console user"),
         }
         Finish::Done
+    }
+
+    /// Setup wrote `ok:true` before this step ran, so a step that failed afterwards would still
+    /// read as "Updated" in the tray (#926). Rewrite that same result file to not-ok before the
+    /// tray starts: the file already exists for this, and every tray version reads it the same
+    /// way, so this also works when the tray the service starts is a released one. Only the fresh
+    /// ok report for this version is ever rewritten, and the write is a temp file renamed over
+    /// it, so the tray never reads half a report.
+    fn report_user_step_failure(&self, pending: &PendingUpdate, message: &str) {
+        if !self.setup_reported_success(pending) {
+            tracing::warn!(version = %pending.version, "the result file no longer holds this update's ok report; it is left as it is");
+            return;
+        }
+        let app = &self.cfg.app_dir;
+        let path = app.join("update-result.json");
+        let tmp = app.join("update-result.json.tmp");
+        let json = serde_json::json!({
+            "version": pending.version,
+            "ok": false,
+            "code": 11,
+            "message": message,
+        });
+        let write = std::fs::write(&tmp, json.to_string()).and_then(|()| std::fs::rename(&tmp, &path));
+        match write {
+            Ok(()) => tracing::warn!(version = %pending.version, "update-result.json now reports the failed per-user step; the tray shows it"),
+            Err(e) => {
+                tracing::error!(version = %pending.version, error = %e, "the failed per-user step could not be recorded in update-result.json");
+                remove_file_logged(&tmp, "a result temp file");
+            }
+        }
     }
 
     /// Whether `{app}\update-result.json` is fresh (written at or after the marker's start time) and says
@@ -1512,7 +1568,7 @@ pub mod win {
         fn start(&mut self, command_line: &str, dir: &Path) -> io::Result<Box<dyn ChildProcess>> {
             // The user steps must run with the user's own environment ($env:APPDATA is theirs, not SYSTEM's):
             // no environment block, no process.
-            crate::daemon::launch_as_console_user(command_line, Some(dir), true)
+            crate::daemon::launch_as_console_user(command_line, Some(dir))
         }
     }
 

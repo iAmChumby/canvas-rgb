@@ -201,37 +201,108 @@ pub async fn port_is_open(host: &str, port: u16) -> bool {
     tokio::net::TcpStream::connect((host, port)).await.is_ok()
 }
 
-/// Asks the service whether it owns the OpenRGB server.
-///
-/// The service does not exist yet in milestone 1, so this normally fails and the daemon
-/// starts OpenRGB itself.
-pub async fn service_owns_openrgb() -> Option<OpenRgbServerState> {
-    let mut client = match PipeClient::connect().await {
+/// What the service says about its OpenRGB server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAnswer {
+    /// There is no service: its pipe does not exist.
+    Absent,
+    /// The service is there and did not answer: busy, still starting, or not talking to this
+    /// daemon.
+    NoAnswer,
+    State(OpenRgbServerState, u16),
+}
+
+/// Asks the service listening on `pipe` whether it owns the OpenRGB server, and on which port.
+pub async fn service_openrgb_state(pipe: &str) -> ServiceAnswer {
+    let mut client = match PipeClient::connect_named(pipe).await {
         Ok(client) => client,
-        Err(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ServiceAnswer::Absent,
+        Err(_) => return ServiceAnswer::NoAnswer,
     };
     let hello = PipeRequest::Hello {
         protocol: canvas_proto::pipe::PROTOCOL_VERSION,
         daemon_pid: std::process::id(),
     };
     if client.request(&hello).await.is_err() {
-        return None;
+        return ServiceAnswer::NoAnswer;
     }
     match client.request(&PipeRequest::OpenRgbState).await {
-        Ok(PipeResponse::OpenRgb { state, .. }) => Some(state),
-        _ => None,
+        Ok(PipeResponse::OpenRgb { state, port }) => ServiceAnswer::State(state, port),
+        _ => ServiceAnswer::NoAnswer,
     }
 }
+
+/// Who looks after the OpenRGB server, from what the service answered (#948).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenRgbOwner {
+    /// The service runs OpenRGB or is starting it: the daemon never starts a second server;
+    /// its reconnect loop waits for the service's.
+    Service,
+    /// The daemon starts OpenRGB itself: there is no service, or it has given up running
+    /// OpenRGB for good.
+    StartOwn,
+    /// The service's server is not up (not started yet, or it exited), or the service did not
+    /// answer. The service's next tick starts it, so ask again shortly.
+    WaitForService,
+}
+
+/// Decides who looks after OpenRGB from the service's answer (#948). The answer's port does
+/// not change the decision: a service that is starting, running or restarting its server
+/// owns it on its own port, whatever port this daemon would use. `NotStarted` and `Crashed`
+/// end with the service's next tick, unless it cannot start the server at all (its file is
+/// missing, say). An absent service, or one that has disabled its server for good, leaves the
+/// daemon to start its own.
+pub fn openrgb_owner(answer: ServiceAnswer) -> OpenRgbOwner {
+    use OpenRgbServerState as State;
+    match answer {
+        ServiceAnswer::State(State::Running | State::Starting, _) => OpenRgbOwner::Service,
+        ServiceAnswer::State(State::NotStarted | State::Crashed, _) | ServiceAnswer::NoAnswer => {
+            OpenRgbOwner::WaitForService
+        }
+        ServiceAnswer::State(State::Disabled, _) | ServiceAnswer::Absent => OpenRgbOwner::StartOwn,
+    }
+}
+
+/// How long [`ensure_openrgb_running`] waits for the service's server before starting its own:
+/// the service starts OpenRGB on its next tick (1 s), so a few ticks settle it.
+pub const SERVICE_START_WAIT: Duration = Duration::from_secs(3);
 
 /// Starts the OpenRGB server, unless the service owns it or something already answers.
 ///
 /// Returns the process when the daemon started it; the caller kills it on quit.
 pub async fn ensure_openrgb_running(port: u16) -> Option<ServerProcess> {
-    // The service owns OpenRGB in milestone 3: it is already running.
-    if let Some(state) = service_owns_openrgb().await {
-        if state == OpenRgbServerState::Running {
-            tracing::info!("the service owns the OpenRGB server");
-            return None;
+    // The service owns OpenRGB in milestone 3. A `NotStarted` answer is its state before
+    // its first tick starts the server, so ask for a while before deciding it never will
+    // (an older service that disabled its server also answers `NotStarted` for good: the
+    // wait is what tells the two apart, and the port check below still stops a second
+    // server if one is listening by then).
+    let mut waited = Duration::ZERO;
+    loop {
+        let answer = service_openrgb_state(canvas_proto::pipe::PIPE_NAME).await;
+        match openrgb_owner(answer) {
+            OpenRgbOwner::Service => {
+                if !matches!(answer, ServiceAnswer::State(_, service_port) if service_port == port) {
+                    tracing::warn!(
+                        ?answer,
+                        port,
+                        "the service runs OpenRGB on another port; connecting to the port this daemon was started with"
+                    );
+                }
+                tracing::info!("the service owns the OpenRGB server");
+                return None;
+            }
+            OpenRgbOwner::StartOwn => break,
+            OpenRgbOwner::WaitForService => {
+                if waited >= SERVICE_START_WAIT {
+                    tracing::warn!(
+                        waited_s = waited.as_secs(),
+                        "the service has not started OpenRGB; starting our own server"
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                waited += Duration::from_millis(250);
+            }
         }
     }
 
@@ -1092,6 +1163,59 @@ mod tests {
         assert!(budget.record());
         assert!(budget.record());
         assert!(!budget.record(), "the fourth restart in the window is refused");
+    }
+
+    // ---- #948: who looks after OpenRGB, from the service's answer
+
+    #[test]
+    fn a_service_that_owns_openrgb_stops_the_daemon_starting_a_second_server() {
+        // The daemon must not start its own, on the service's port and on any other.
+        for state in [OpenRgbServerState::Running, OpenRgbServerState::Starting] {
+            for port in [6742, 6799] {
+                assert_eq!(
+                    openrgb_owner(ServiceAnswer::State(state, port)),
+                    OpenRgbOwner::Service,
+                    "{state:?} on port {port}"
+                );
+            }
+        }
+        // Not up: the service's next tick starts it, so the daemon waits and asks again
+        // instead of racing it, and does not wait for ever on one that cannot be started.
+        for state in [OpenRgbServerState::NotStarted, OpenRgbServerState::Crashed] {
+            assert_eq!(openrgb_owner(ServiceAnswer::State(state, 6742)), OpenRgbOwner::WaitForService, "{state:?}");
+        }
+    }
+
+    /// A service that is there and does not answer (busy, or closing the connection) is asked
+    /// again; only a pipe that does not exist means there is none.
+    #[tokio::test]
+    async fn a_service_that_does_not_answer_is_waited_for() {
+        let name = format!(r"\\.\pipe\canvas-rgb-test-owner-{}", std::process::id());
+        assert_eq!(service_openrgb_state(&name).await, ServiceAnswer::Absent);
+        let server = tokio::net::windows::named_pipe::ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .unwrap();
+        let hang_up = tokio::spawn(async move { server.connect().await });
+        let answer = service_openrgb_state(&name).await;
+        assert_eq!(answer, ServiceAnswer::NoAnswer);
+        assert_eq!(openrgb_owner(answer), OpenRgbOwner::WaitForService);
+        hang_up.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn the_daemon_starts_openrgb_only_when_no_service_looks_after_it() {
+        assert_eq!(openrgb_owner(ServiceAnswer::Absent), OpenRgbOwner::StartOwn, "there is no service");
+        assert_eq!(
+            openrgb_owner(ServiceAnswer::State(OpenRgbServerState::Disabled, 6742)),
+            OpenRgbOwner::StartOwn,
+            "the service has given up running OpenRGB for good"
+        );
+        assert_eq!(
+            openrgb_owner(ServiceAnswer::State(OpenRgbServerState::Disabled, 6799)),
+            OpenRgbOwner::StartOwn,
+            "given up, on a changed port too"
+        );
     }
 
     #[test]
