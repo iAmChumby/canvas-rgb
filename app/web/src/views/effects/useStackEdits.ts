@@ -15,7 +15,9 @@ import {
   areaAsRect,
   duplicateLayer,
   insertLayerAt,
+  htmlLayers,
   knownEffectIds,
+  layerHtmlSlots,
   layerEffectRefusal,
   layerNameProblem,
   layerValues,
@@ -336,19 +338,32 @@ export function useStackEdits({
       notify(`Layer ${gone.name} deleted`, "info", {
         label: "Undo",
         onClick: () => {
+          // Layers added since the delete may have taken its room: a stack over a limit cannot
+          // be saved, so the undo is refused as adding a layer is (#912).
+          const now = draftRef.current.layers;
+          // Back already (Ctrl+Z), and not another layer that was given the free id since.
+          if (now.some((layer) => layer.id === gone.id && layer.name === gone.name && layer.effect === gone.effect)) return;
+          const added = layerHtmlSlots(gone, knownIdsRef.current);
+          const full = now.length >= MAX_LAYERS
+            ? `A stack holds ${MAX_LAYERS} layers`
+            : added > 0 && htmlLayers(now, knownIdsRef.current) + added > MAX_HTML_LAYERS
+              ? `A stack holds ${MAX_HTML_LAYERS} HTML layers`
+              : null;
+          const id = now.some((layer) => layer.id === gone.id) ? nextLayerId(now) : gone.id;
+          if (full || !id) {
+            notify(`Layer ${gone.name} was not put back: ${full}. Remove one first.`, "warn");
+            return;
+          }
           setDraft(
-            (current) =>
-              current.layers.some((layer) => layer.id === gone.id)
-                ? current
-                : {
-                    ...current,
-                    layers: insertLayerAt(current.layers, gone, Math.min(index, current.layers.length)),
-                  },
+            (current) => ({
+              ...current,
+              layers: insertLayerAt(current.layers, { ...gone, id }, Math.min(index, current.layers.length)),
+            }),
             undefined,
             false,
             `restore ${gone.name}`,
           );
-          pick(gone.id);
+          pick(id);
         },
       });
     }

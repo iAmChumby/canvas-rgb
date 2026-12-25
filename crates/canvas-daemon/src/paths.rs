@@ -118,9 +118,11 @@ pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
 /// cannot stall the daemon or fill memory before the parse refuses it (#635).
 pub const MAX_CONFIG_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The largest request body `POST /api/v1/config/import` accepts, matched to [`MAX_CONFIG_BYTES`]
-/// so a backup the CLI can read from disk is also accepted over the API.
-pub const CONFIG_IMPORT_BODY_LIMIT: usize = MAX_CONFIG_BYTES as usize;
+/// The most bytes a config bundle may hold, read from a file by the command line or sent to
+/// `POST /api/v1/config/import`. One bundle carries every file above, written with line breaks and
+/// indentation, so it can be several times as large as one of them; anything the app exports must
+/// import again (#912).
+pub const MAX_BUNDLE_BYTES: u64 = 4 * MAX_CONFIG_BYTES;
 
 /// Reads a file and tells "absent" from "could not read": `Ok(None)` when it does not exist,
 /// `Err` for any other failure (a sharing violation, a permission denial, a disk error).
@@ -130,6 +132,11 @@ pub const CONFIG_IMPORT_BODY_LIMIT: usize = MAX_CONFIG_BYTES as usize;
 /// A file over [`MAX_CONFIG_BYTES`] is the same unreadable case: its length is taken from the
 /// directory entry before the file is opened, so it is never read whole (#635).
 pub fn read_checked(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    read_checked_up_to(path, MAX_CONFIG_BYTES)
+}
+
+/// [`read_checked`] for a file with its own cap: a config bundle ([`MAX_BUNDLE_BYTES`]).
+pub fn read_checked_up_to(path: &Path, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     // The length comes before any read: a file grown by a bug or a script is refused without its
     // bytes ever reaching memory, and a read that would fail (a sharing violation) cannot hide
     // why the file was refused.
@@ -138,8 +145,8 @@ pub fn read_checked(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    if length > MAX_CONFIG_BYTES {
-        return Err(over_the_cap(path, length));
+    if length > cap {
+        return Err(over_the_cap(path, length, cap));
     }
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -150,20 +157,20 @@ pub fn read_checked(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     // the read stops one byte over the cap and a file that grew is refused instead of read whole.
     use std::io::Read as _;
     let mut bytes = Vec::with_capacity(length as usize);
-    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(over_the_cap(path, bytes.len() as u64));
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(over_the_cap(path, bytes.len() as u64, cap));
     }
     Ok(Some(bytes))
 }
 
-/// The refusal for a file over [`MAX_CONFIG_BYTES`]: a read error, so every caller treats it as
+/// The refusal for a file over its cap: a read error, so every caller treats it as
 /// unreadable (left where it is, its saves refused) rather than as a file to replace.
-fn over_the_cap(path: &Path, length: u64) -> std::io::Error {
+fn over_the_cap(path: &Path, length: u64, cap: u64) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         format!(
-            "{} is {length} bytes, over the {MAX_CONFIG_BYTES} byte cap for a file the daemon reads; it is left as it is",
+            "{} is {length} bytes, over the {cap} byte cap for a file the daemon reads; it is left as it is",
             path.display()
         ),
     )

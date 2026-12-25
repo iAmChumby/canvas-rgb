@@ -282,8 +282,26 @@ impl WriteGate {
 /// guard: a caller that holds `app.store` and waits here still waits with the store lock held, so
 /// routes keep the #241 order (change under the lock, drop it, write on the blocking pool).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    refuse_too_large(path, bytes)?;
     let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     write_atomic_locked(path, bytes)
+}
+
+/// A file over the read cap could not be read back at the next start (#912), so it is never
+/// written: the save is refused and the file that is there stays.
+fn refuse_too_large(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if bytes.len() as u64 <= paths::MAX_CONFIG_BYTES {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::FileTooLarge,
+        format!(
+            "{} would be {} bytes, over the {} bytes the daemon reads",
+            file_name(path),
+            bytes.len(),
+            paths::MAX_CONFIG_BYTES
+        ),
+    ))
 }
 
 /// [`write_atomic`] for the one caller that already holds [`SET_WRITER`]: a set write's rollback.
@@ -524,6 +542,9 @@ fn write_set_with(
     files: &[(PathBuf, Vec<u8>)],
     after_rename: &mut dyn FnMut(usize),
 ) -> std::io::Result<()> {
+    for (path, bytes) in files {
+        refuse_too_large(path, bytes)?;
+    }
     let _writer = SET_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     if files.is_empty() {
         return Ok(());

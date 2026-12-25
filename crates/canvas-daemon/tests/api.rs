@@ -2182,12 +2182,10 @@ async fn a_large_pattern_export_imports_back_and_other_routes_keep_the_default_l
     let bytes = axum::body::to_bytes(export.into_body(), 16 * 1024 * 1024)
         .await
         .expect("the export reads");
-    assert!(
-        bytes.len() > 2 * 1024 * 1024,
-        "expected an export larger than axum's 2 MiB default, got {} bytes",
-        bytes.len()
-    );
+    // The bundle holds every file at once, so a backup can be larger than any one of them may be:
+    // spaces after the JSON stand in for the scenes and stacks of a full setup.
     let text = String::from_utf8(bytes.to_vec()).expect("utf8 json");
+    let text = format!("{text}{}", " ".repeat(canvas_daemon::paths::MAX_CONFIG_BYTES as usize));
 
     let imported = router
         .clone()
@@ -2204,7 +2202,7 @@ async fn a_large_pattern_export_imports_back_and_other_routes_keep_the_default_l
     // Over the import route's own limit, the daemon answers 413 with the API error shape.
     let huge = format!(
         "{{\"pad\":\"{}\"}}",
-        "x".repeat(canvas_daemon::paths::MAX_CONFIG_BYTES as usize + 1024)
+        "x".repeat(canvas_daemon::paths::MAX_BUNDLE_BYTES as usize + 1024)
     );
     let refused = router
         .clone()

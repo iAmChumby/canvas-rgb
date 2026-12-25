@@ -166,7 +166,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(
             routes::CONFIG_IMPORT,
             post(settings::config_import)
-                .layer(axum::extract::DefaultBodyLimit::max(crate::paths::CONFIG_IMPORT_BODY_LIMIT)),
+                .layer(axum::extract::DefaultBodyLimit::max(crate::paths::MAX_BUNDLE_BYTES as usize)),
         )
         .route(routes::QUIT, post(status::quit))
         .route(routes::UPDATE_INSTALL, post(update::install))

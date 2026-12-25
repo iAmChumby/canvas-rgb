@@ -370,7 +370,7 @@ pub async fn config_import(
 ) -> ApiResult<Json<ConfigImported>> {
     // The body is read as bytes, so an oversized backup is answered with the API's own error
     // shape and not axum's plain text.
-    let bytes = crate::api::limited_body(body, crate::paths::CONFIG_IMPORT_BODY_LIMIT)?;
+    let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
     let bundle: ExportBundle = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
     // Issue #130: the hot limits are validated against the rated maxima from the
