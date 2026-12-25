@@ -1024,16 +1024,15 @@ fn dedupe_first_by<T>(entries: &mut Vec<T>, mut key_of: impl FnMut(&T) -> String
     dropped
 }
 
-/// Copies `path` aside as [`quarantine`] does and records it, for a load that is about to drop
-/// entries the file holds (#912 A-300): the dropped entries stay recoverable from the copy.
+/// Copies `path` aside as [`quarantine`] does, for a load that is about to drop entries the
+/// file holds (#912 A-300): the dropped entries stay recoverable from the copy. Nothing is
+/// recorded for the copy: the file was read fine, so the set-aside note ("could not be read
+/// and was reset") would be false for a copied entry. The caller's log line names the drop.
 /// True when nothing on disk can be lost (a copy was kept, or there is no file); false when the
 /// copy could not be made, so the caller keeps the entries as they are.
 fn copied_aside(path: &Path) -> bool {
     match quarantine(path) {
-        Ok(Some(copy)) => {
-            record_set_aside(path, &copy);
-            true
-        }
+        Ok(Some(_copy)) => true,
         Ok(None) => true,
         Err(error) => {
             tracing::error!(
@@ -2448,22 +2447,6 @@ pub fn validate_bundle_rated(
     Ok(())
 }
 
-/// Whether `app_version` names 0.24.0 or older (#912 A-136). 0.24.0's import applied no
-/// blank-name check, so a file it wrote — and an export from such a file — can hold a blank
-/// scene or group name; a bundle that names a newer version could only hold one by hand, and
-/// the import refuses it as a save would. A version that does not parse is not an old one.
-fn from_0_24_or_older(app_version: &str) -> bool {
-    let version: Vec<u64> = app_version
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
-        .take(3)
-        .map(|part| part.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
-        .map(|digits| digits.parse::<u64>().unwrap_or(u64::MAX))
-        .collect();
-    version.as_slice() <= [0, 24, 0].as_slice()
-}
-
 /// Refuses a bundle whose scenes cannot be made valid. The bundle's scenes are repaired on the
 /// way in (a light in two groups, an empty group, an `active` that names nothing), and what the
 /// repair cannot fix is a validation error here, before anything is written.
@@ -2475,26 +2458,11 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
         return Ok(());
     };
     let before = scenes;
-    // #912 A-136: the check a save makes (`check_names` in scenes.rs), with its words and the
-    // entry named. A 0.24.0 bundle is the exception: it can carry a blank name 0.24.0 itself
-    // imported, so it imports with a plain name instead (see `prepared_scenes`).
-    if !from_0_24_or_older(&bundle.app_version) {
-        for scene in &before.scenes {
-            if scene.name.trim().is_empty() {
-                return Err(ImportError::Scenes(format!("scene {}: a scene needs a name", scene.id)));
-            }
-            for group in &scene.groups {
-                if group.name.trim().is_empty() {
-                    return Err(ImportError::Scenes(format!(
-                        "scene {}: group {} needs a name",
-                        scene.id, group.id
-                    )));
-                }
-            }
-        }
-    }
-    let (lights, scenes, _) =
-        prepared_scenes(bundle.lights.as_ref(), scenes, devices, from_0_24_or_older(&bundle.app_version));
+    // #912 A-136: a blank scene or group name is not a refusal here. The repair gives it a
+    // plain name (see `crate::scenes::repair`), for every bundle version: a file 0.24.0 wrote
+    // can hold a blank, and a newer daemon that loaded such a file exports it under its own
+    // stamp, so refusing by stamp would refuse the owner's own backup.
+    let (lights, scenes, _) = prepared_scenes(bundle.lights.as_ref(), scenes, devices);
     // A member the repair had to drop on a device that IS known (a split light of a bundle exported
     // without its lights file) would be lost without a word: refuse and name it instead, so the owner
     // can export again with the lights. A member naming no known device is debris; repair drops it.
@@ -2538,15 +2506,12 @@ fn validate_bundle_scenes(bundle: &ExportBundle, devices: &[DeviceInfo]) -> Resu
 /// leaves one invalid.
 ///
 /// A light (or a header's chain record) the bundle carries twice is kept once, the first copy
-/// (#912 A-300), as at a normal load. When `rename_blank_names` holds — a 0.24.0 bundle, which
-/// can carry a blank scene or group name 0.24.0 itself imported — a blank name becomes a plain
-/// one instead of refusing the import (#912 A-136); a bundle from a newer version is refused
-/// before this runs (see [`validate_bundle_scenes`]).
+/// (#912 A-300), as at a normal load. A blank scene or group name becomes a plain one in the
+/// repair (#912 A-136), as at a normal load.
 fn prepared_scenes(
     lights: Option<&LightsFile>,
     scenes: &ScenesFile,
     devices: &[DeviceInfo],
-    rename_blank_names: bool,
 ) -> (LightsFile, ScenesFile, Vec<String>) {
     let mut changes = Vec::new();
     let mut lights = lights.cloned().unwrap_or_else(crate::scenes::empty_lights);
@@ -2572,23 +2537,6 @@ fn prepared_scenes(
     lights.schema_version = LIGHTS_SCHEMA;
     let mut scenes = scenes.clone();
     scenes.schema_version = SCENES_SCHEMA;
-    if rename_blank_names {
-        for scene in &mut scenes.scenes {
-            if scene.name.trim().is_empty() {
-                scene.name = "Unnamed scene".into();
-                changes.push(format!("scene {} had no name; named Unnamed scene", scene.id));
-            }
-            for group in &mut scene.groups {
-                if group.name.trim().is_empty() {
-                    group.name = "Unnamed group".into();
-                    changes.push(format!(
-                        "scene {}: group {} had no name; named Unnamed group",
-                        scene.id, group.id
-                    ));
-                }
-            }
-        }
-    }
     changes.extend(crate::scenes::repair(&mut scenes, &lights));
     (lights, scenes, changes)
 }
@@ -2765,12 +2713,7 @@ pub fn import_bundle_with_saved(
     // would leave this machine's own `layouts.json` as the only source a restart could find, and
     // that is not the bundle's.
     let (lights, scenes, repairs) = match &bundle.scenes {
-        Some(scenes) => prepared_scenes(
-            bundle.lights.as_ref(),
-            scenes,
-            devices,
-            from_0_24_or_older(&bundle.app_version),
-        ),
+        Some(scenes) => prepared_scenes(bundle.lights.as_ref(), scenes, devices),
         None => {
             let held = bundle.lights.clone().unwrap_or_else(crate::scenes::empty_lights);
             let (lights, scenes) = Store::build_scenes(&held, Some(&layouts), devices);
@@ -3284,58 +3227,50 @@ power = "running"
         bundle
     }
 
-    /// #912 A-136: a bundle from a version whose saves refuse blank names cannot carry a blank
-    /// scene name in, so the import refuses it with the save's own words, naming the scene.
+    /// #912 A-136: a blank scene or group name imports with a plain name whatever version
+    /// stamped the bundle. A file 0.24.0 wrote can hold a blank name, and a newer daemon that
+    /// loaded such a file exports it under its own version — refusing that stamp would refuse
+    /// the owner's own backup. The repair heals it instead (see `scenes::repair`).
     #[test]
-    fn a_bundle_with_a_blank_scene_name_is_refused_with_the_saves_words() {
-        let mut bundle = valid_scenes_bundle("0.25.0");
-        let scenes = bundle.scenes.as_mut().expect("the bundle has scenes");
-        let scene_id = scenes.scenes[0].id.clone();
-        scenes.scenes[0].name = "   ".into();
-        let refusal = validate_bundle(&bundle).expect_err("a blank scene name is refused");
-        let ImportError::Scenes(message) = &refusal else { panic!("{refusal} is not a scenes refusal") };
-        assert!(message.contains("a scene needs a name"), "{message}");
-        assert!(message.contains(&scene_id), "{message}");
-
-        let dir = temp_home("blank-scene-name");
-        assert!(import_bundle(&dir, &bundle, &[]).is_err(), "the import refuses too");
-        assert!(!dir.join(SCENES_FILE).exists(), "nothing is written for a refused import");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// #912 A-136: the same for a group's name, with the save's words for a group.
-    #[test]
-    fn a_bundle_with_a_blank_group_name_is_refused_with_the_saves_words() {
-        let mut bundle = valid_scenes_bundle("0.25.0");
-        let scenes = bundle.scenes.as_mut().expect("the bundle has scenes");
-        let (scene_id, group_id) = {
-            let scene = &mut scenes.scenes[0];
-            scene.groups[0].name.clear();
-            (scene.id.clone(), scene.groups[0].id.clone())
-        };
-        let refusal = validate_bundle(&bundle).expect_err("a blank group name is refused");
-        let ImportError::Scenes(message) = &refusal else { panic!("{refusal} is not a scenes refusal") };
-        assert!(message.contains(&format!("group {group_id} needs a name")), "{message}");
-        assert!(message.contains(&scene_id), "{message}");
-    }
-
-    /// #912 A-136: 0.24.0's import had no blank-name check, so a 0.24.0 file (and an export from
-    /// it) can hold a blank name. Such a bundle still imports, with a plain name in its place.
-    #[test]
-    fn a_0_24_bundle_with_blank_names_imports_with_plain_names() {
-        let mut bundle = valid_scenes_bundle("0.24.0");
-        {
-            let scene = &mut bundle.scenes.as_mut().expect("the bundle has scenes").scenes[0];
-            scene.name = "  ".into();
-            scene.groups[0].name.clear();
+    fn a_bundle_with_blank_names_imports_with_plain_names_whatever_its_version() {
+        for stamp in ["0.24.0", "9.9.9"] {
+            let mut bundle = valid_scenes_bundle(stamp);
+            {
+                let scene = &mut bundle.scenes.as_mut().expect("the bundle has scenes").scenes[0];
+                scene.name = "  ".into();
+                scene.groups[0].name.clear();
+            }
+            let dir = temp_home(&format!("blank-names-{stamp}"));
+            import_bundle(&dir, &bundle, &[]).unwrap_or_else(|e| panic!("a {stamp} bundle with blank names imports: {e}"));
+            let scenes = read_scenes(&dir);
+            assert_eq!(scenes.scenes[0].name, "Unnamed scene", "stamp {stamp}");
+            assert_eq!(scenes.scenes[0].groups[0].name, "Unnamed group", "stamp {stamp}");
+            let lights = read_lights(&dir);
+            canvas_proto::scene::validate_scene(&scenes.scenes[0], &lights.lights).expect("the imported scene is valid");
+            let _ = std::fs::remove_dir_all(&dir);
         }
-        let dir = temp_home("blank-names-0-24");
-        import_bundle(&dir, &bundle, &[]).expect("a 0.24.0 bundle with blank names imports");
-        let scenes = read_scenes(&dir);
-        assert_eq!(scenes.scenes[0].name, "Unnamed scene");
-        assert_eq!(scenes.scenes[0].groups[0].name, "Unnamed group");
-        let lights = read_lights(&dir);
-        canvas_proto::scene::validate_scene(&scenes.scenes[0], &lights.lights).expect("the imported scene is valid");
+    }
+
+    /// #912 A-136: a `scenes.json` holding a blank name (written by a 0.24.0 import) loads
+    /// healed, and the healed scene then saves.
+    #[test]
+    fn a_scenes_file_with_blank_names_loads_healed_and_the_repaired_scene_saves() {
+        let dir = temp_home("blank-names-load");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let mut scenes = crate::scenes::default_scenes(&lights);
+        scenes.scenes[0].name.clear();
+        scenes.scenes[0].groups[0].name = "  ".into();
+        std::fs::write(dir.join(LIGHTS_FILE), serde_json::to_vec(&lights).unwrap()).unwrap();
+        std::fs::write(dir.join(SCENES_FILE), serde_json::to_vec(&scenes).unwrap()).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.scenes.scenes[0].name, "Unnamed scene", "the scene name is healed at load");
+        assert_eq!(store.scenes.scenes[0].groups[0].name, "Unnamed group", "the group name is healed at load");
+        store.save_scenes().expect("the repaired scene saves");
+        let saved = read_scenes(&dir);
+        assert_eq!(saved.scenes[0].name, "Unnamed scene");
+        assert_eq!(saved.scenes[0].groups[0].name, "Unnamed group");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3370,6 +3305,7 @@ power = "running"
             .find(|name| name.starts_with(LIGHTS_FILE) && name.ends_with(".corrupt"))
             .expect("the file as it loaded is kept aside");
         assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3401,6 +3337,7 @@ power = "running"
             .find(|name| name.starts_with(DISPLAYS_FILE) && name.ends_with(".corrupt"))
             .expect("the file as it loaded is kept aside");
         assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3436,6 +3373,7 @@ power = "running"
             .find(|name| name.starts_with(EFFECTS_FILE) && name.ends_with(".corrupt"))
             .expect("the file as it loaded is kept aside");
         assert_eq!(std::fs::read(dir.join(&kept)).unwrap(), bytes, "the copy holds both entries");
+        assert!(set_aside_in(&dir).is_empty(), "a copied entry raises no set-aside note: the file was read fine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

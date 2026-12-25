@@ -170,8 +170,10 @@ fn cut_chars(text: &mut String, max: usize) -> bool {
 }
 
 /// Makes a loaded file safe: after it, every scene passes
-/// [`canvas_proto::scene::validate_scene`] against `lights`. It cuts scene and group names to
-/// their maximum (by characters), clamps brightness to 100, gives a scene id used twice a numeric
+/// [`canvas_proto::scene::validate_scene`] against `lights`. It gives a blank scene or group
+/// name a plain one (#912 A-136: a file 0.24.0 wrote can hold a blank name, and no version
+/// stamp can tell which files do, so every load and import heals it the same way), cuts scene
+/// and group names to their maximum (by characters), clamps brightness to 100, gives a scene id used twice a numeric
 /// suffix (the first keeps it), gives a group id used twice one too, drops a light's second
 /// membership (the FIRST group that names it keeps it), drops members that name no light, then
 /// empty groups. It points `active` at the first scene if it names none, and makes the default
@@ -193,11 +195,19 @@ pub fn repair(scenes: &mut ScenesFile, lights: &LightsFile) -> Vec<String> {
             scene.id = new;
         }
         scene_ids.push(scene.id.clone());
+        if scene.name.trim().is_empty() {
+            scene.name = "Unnamed scene".into();
+            changes.push(format!("scene {} had no name; named Unnamed scene", scene.id));
+        }
         if cut_chars(&mut scene.name, SCENE_NAME_MAX) {
             changes.push(format!("scene {}: its name was cut to {SCENE_NAME_MAX} characters", scene.id));
         }
         let mut held: HashSet<LightId> = HashSet::new();
         for group in &mut scene.groups {
+            if group.name.trim().is_empty() {
+                group.name = "Unnamed group".into();
+                changes.push(format!("scene {}: group {} had no name; named Unnamed group", scene.id, group.id));
+            }
             if cut_chars(&mut group.name, GROUP_NAME_MAX) {
                 changes.push(format!(
                     "scene {}: group {} name was cut to {GROUP_NAME_MAX} characters",

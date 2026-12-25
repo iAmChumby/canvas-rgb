@@ -1,2 +1,2 @@
-- An imported backup with a blank scene or group name is refused with the same words a save gives, instead of importing a scene that then cannot be saved; a backup exported by 0.24.0, which could hold such a name, still imports with a plain name in its place. (#912)
+- A scene or group with a blank name loads and imports with a plain name in its place instead of a scene that then cannot be saved, whatever version wrote the file. (#912)
 - A light, pattern, display, preset or favorite copied twice inside its saved file now loads once, the first copy, instead of appearing twice; the file as it was is kept beside the original, so nothing is lost. (#912)
