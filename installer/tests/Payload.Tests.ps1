@@ -243,9 +243,13 @@ try {
         $body = $iss.Substring($a, $iss.IndexOf('// ---- uninstall') - $a)
         Assert-True ($body -match 'if not IsUpdateRun then Exit;') 'only for /UPDATE'
         $je = $iss.Substring($iss.IndexOf('function JsonEscape'), 700)
+        $w = $iss.IndexOf('procedure WriteUpdateResult')
+        $write = if ($w -ge 0) { $iss.Substring($w, $iss.IndexOf('end;', $w) - $w) } else { '' }
+        Assert-True ($body -match 'WriteUpdateResult\(Ok, Msg\)') 'the end of setup writes the result'
         Assert-True ($je.Contains('N < 32') -and $je.Contains("'\u00'")) 'JsonEscape writes every control character below 0x20 as \u00XX'
-        Assert-True ($body.Contains('SaveStringsToUTF8FileWithoutBOM(ExpandConstant(''{app}\update-result.json'')') -and -not $body.Contains('SaveStringToFile')) 'the result is written as UTF-8 without a BOM (SaveStringToFile writes an AnsiString)'
-        foreach ($n in '"version":"{#AppVersion}"', '"ok":', '"message":"', 'update-result.json', 'FPrepError', 'FFailText') { Assert-True ($body.Contains($n)) "result file has $n" }
+        Assert-True ($write.Contains('SaveStringsToUTF8FileWithoutBOM(ExpandConstant(''{app}\update-result.json'')') -and -not $write.Contains('SaveStringToFile')) 'the result is written as UTF-8 without a BOM (SaveStringToFile writes an AnsiString)'
+        foreach ($n in '"version":"{#AppVersion}"', '"ok":', '"message":"', 'update-result.json') { Assert-True ($write.Contains($n)) "result file has $n" }
+        foreach ($n in 'FPrepError', 'FFailText') { Assert-True ($body.Contains($n)) "the message uses $n" }
         Assert-True ($body -match "(?s)\(not Ok\) and FileExists\(Exe\).*?'--after-update'") 'a failure relaunches the tray quietly'
         Assert-True ($iss -match 'Type: files; Name: "\{app\}\\update-result\.json"') 'uninstall removes the file'
         Assert-True ($iss.IndexOf('DeleteFile(ExpandConstant(''{app}\update-result.json''))') -gt 0) 'a stale result is deleted at the start of a run'

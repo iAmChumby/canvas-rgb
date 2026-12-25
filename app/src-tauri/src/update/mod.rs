@@ -643,23 +643,31 @@ impl Controller {
         allow_pre: bool,
     ) -> tauri_plugin_updater::Result<Updater> {
         let policy = self.settings.policy.clone();
+        let failed = self.failed_report();
         app.updater_builder()
             .pubkey(self.settings.pubkey.clone())
             .target(rules::TARGET)
             // The stable feed never offers a pre-release; the experimental one may. Which feed
             // a release came from decides this, not which channel the tray is on.
             .version_comparator(move |current, release| {
-                if allow_pre {
+                let newer = if allow_pre {
                     rules::is_update_experimental(&current, &release.version)
                 } else {
                     rules::is_update(&current, &release.version)
-                }
+                };
+                newer || ((allow_pre || release.version.pre.is_empty()) && rules::is_repair(&current, &release.version, failed.as_ref()))
             })
             .timeout(CHECK_TIMEOUT)
             // A redirect may only go to a host the download itself could have come from.
             .configure_client(move |client| client.redirect(redirect_policy(policy.clone())))
             .endpoints(vec![endpoint])?
             .build()
+    }
+
+    /// The version whose setup reported that it did not finish, until a later setup reports
+    /// otherwise. A half-copied update can leave the tray already at that version (#950).
+    fn failed_report(&self) -> Option<Version> {
+        read_result(&self.settings.result_path).filter(|r| !r.ok).and_then(|r| r.version.parse().ok())
     }
 
     /// Reads one feed. `allow_pre` says whether that feed may offer a pre-release.
@@ -1067,7 +1075,13 @@ impl Controller {
                     // Stamped before the start: the installer writes its result after this.
                     i.stored.pending_since_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as u64);
                 });
-                match (self.service)(p, &update.signature) {
+                // A repair of this very version: the service refuses it, so setup is started here.
+                let answer = if pending.version == self.current.to_string() {
+                    ServiceAnswer::Unavailable
+                } else {
+                    (self.service)(p, &update.signature)
+                };
+                match answer {
                     answer @ ServiceAnswer::Started => {
                         log::append(&format!("update: the service started the install of {}", pending.version));
                         *asked.borrow_mut() = Some(answer);

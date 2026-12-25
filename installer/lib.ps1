@@ -1106,23 +1106,64 @@ function Get-InstallRestartDecision {
     return 'restart'
 }
 
-# Keeps a service whose files are a mix from starting with Windows (Manual), or gives that back
-# (Automatic) once the folder holds a whole set again (#950). Release touches only a service this
-# held. No service, or one the user disabled: nothing to do.
+# The record that canvas-rgb's setup, not the person, set the service to Manual. In the machine
+# home, beside the other records setup keeps.
+function Get-ServiceHoldMarkerPath {
+    $c = Get-CanvasConst
+    return (Join-Path (Join-Path $env:ProgramData $c.AppName) 'service-hold.marker')
+}
+
+function Clear-ServiceHoldMarker {
+    $path = Get-ServiceHoldMarkerPath
+    try { if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force } } catch { }
+}
+
+# The second way to set Manual, when Set-Service refuses. Split out so a test can stand in for it.
+# The absolute path: a bare name resolves through PATH, which a user may control.
+function Invoke-ServiceDemandStart {
+    param([string]$Name)
+    & (Join-Path $env:SystemRoot 'System32\sc.exe') config $Name start= demand | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+# Keeps a service whose files are, or are about to be, a mix from starting with Windows (Manual),
+# or gives that back (Automatic) once the folder holds a whole set again (#950). A hold is recorded,
+# and only a recorded one is released: a Manual the person set themselves stays. No service, or one
+# the user disabled: nothing to do. -Result.Failed: the service still starts with Windows.
 function Set-CanvasRgbServiceHold {
-    param([bool]$Hold)
+    param([bool]$Hold, [hashtable]$Result = @{})
     $c = $script:CanvasConst
+    $Result.Failed = $false
     $svc = Get-Service -Name $c.ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) { return }
-    $from = if ($Hold) { 'Automatic' } else { 'Manual' }
-    if ([string]$svc.StartType -ne $from) { return }
-    $to = if ($Hold) { 'Manual' } else { 'Automatic' }
-    try {
-        Set-Service -Name $c.ServiceName -StartupType $to
-        "  $($c.ServiceName) start type is now $to"
-    } catch {
-        "  could not set $($c.ServiceName) to $to start ($($_.Exception.Message))"
+    $marker = Get-ServiceHoldMarkerPath
+    if (-not $Hold) {
+        if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return }
+        if ([string]$svc.StartType -eq 'Manual') {
+            try { Set-Service -Name $c.ServiceName -StartupType Automatic }
+            catch { "  could not set $($c.ServiceName) to Automatic start ($($_.Exception.Message))"; return }
+            "  $($c.ServiceName) start type is now Automatic"
+        }
+        Clear-ServiceHoldMarker
+        return
     }
+    if ([string]$svc.StartType -ne 'Automatic') { return }
+    # Recorded first: a setup killed between the two leaves a record with nothing to release.
+    try {
+        Assert-MachineHomeSafe -Path (Split-Path -Parent $marker)
+        [System.IO.File]::WriteAllText($marker, "held`r`n")
+    } catch { "  could not record that setup holds $($c.ServiceName) ($($_.Exception.Message))" }
+    try {
+        Set-Service -Name $c.ServiceName -StartupType Manual
+    } catch {
+        "  could not set $($c.ServiceName) to Manual start ($($_.Exception.Message)); trying sc.exe"
+        if (-not (Invoke-ServiceDemandStart -Name $c.ServiceName)) {
+            $Result.Failed = $true
+            "  sc.exe could not either: Windows may still start it at the next restart"
+            return
+        }
+    }
+    "  $($c.ServiceName) start type is now Manual"
 }
 
 # Runs the service exe to hand every fan header back to BIOS. Split out so a test can stand in for

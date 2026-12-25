@@ -229,7 +229,9 @@ the installer's release URL. The tray reads
 `https://github.com/iAmChumby/canvas-rgb/releases/latest/download/latest.json`. GitHub's `latest`
 never points at a pre-release, and the tray ignores a pre-release version anyway.
 
-**What the tray refuses.** A version that is not strictly newer than the running one; a download
+**What the tray refuses.** A version that is not strictly newer than the running one (one exception:
+while `update-result.json` says the running version's setup did not finish, that same version is offered
+again, and the tray starts setup itself because the service refuses it); a download
 that is not `https` on `github.com`, `objects.githubusercontent.com` or
 `release-assets.githubusercontent.com`; a redirect to any other host; a file whose signature fails,
 checked once after the download and again right before the installer starts.

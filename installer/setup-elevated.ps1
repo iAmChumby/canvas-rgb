@@ -26,6 +26,9 @@ function Say([string]$t) { Write-Step $t $LogFile }
 
 $stopState = @{ ServiceWasRunning = $false }
 $halfCopied = $false
+# Whether this run knows the folder holds one whole set: Inno's copy finished before this step, or
+# this script's own copy did. A run that fails before that may be looking at an earlier mix.
+$whole = [bool]$InnoMode
 try {
     if (-not (Test-IsAdmin)) { throw 'setup-elevated.ps1 must run elevated (setup.ps1 starts it).' }
     $programData = Join-Path $env:ProgramData $c.AppName
@@ -55,6 +58,8 @@ try {
     # 4. Install dir: binaries, shim, OpenRGB.
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $source = Resolve-PayloadSource -PayloadDir $PayloadDir -RepoRoot $RepoRoot
+    # A script install holds the service over its own copy, as a killed one reaches no catch.
+    if (-not $InnoMode) { Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ } }
     $halfCopied = -not $InnoMode
     foreach ($row in (Get-PayloadCopyPlan -SourceDir $source -InstallDir $InstallDir)) {
         if (-not (Test-Path -LiteralPath $row.From -PathType Leaf)) { throw "missing in the payload: $($row.From)" }
@@ -66,6 +71,7 @@ try {
         }
     }
     $halfCopied = $false
+    $whole = $true
     $binDir = Join-Path $InstallDir 'bin'
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $binDir 'canvas-rgb.cmd'), (Get-ShimContent), (New-Object System.Text.ASCIIEncoding))
@@ -124,6 +130,7 @@ try {
         & $sc config $c.ServiceName binPath= ('"' + $svcExe + '"') start= auto | ForEach-Object { Say "  sc config: $_" }
         if ($LASTEXITCODE -ne 0) { throw "sc.exe config failed (exit $LASTEXITCODE)" }
     }
+    Clear-ServiceHoldMarker
     $f = Get-ServiceRecoveryArgs
     & $sc @f | ForEach-Object { Say "  sc failure: $_" }
     if ($LASTEXITCODE -ne 0) { throw "sc.exe failure failed (exit $LASTEXITCODE)" }
@@ -214,7 +221,7 @@ try {
         Say "  $($c.ServiceName) stays stopped: the install folder holds a mix of the old and the new files. Run setup again."
         Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ }
     } else {
-        Set-CanvasRgbServiceHold -Hold $false | ForEach-Object { Say $_ }
+        if ($whole) { Set-CanvasRgbServiceHold -Hold $false | ForEach-Object { Say $_ } }
         Start-CanvasRgbService -WasRunning $wasRunning | ForEach-Object { Say $_ }
     }
     exit 1

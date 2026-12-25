@@ -2784,3 +2784,36 @@ fn a_late_end_of_an_old_install_task_keeps_the_new_handle() {
     h.ctl.finish_install_task(new_seq);
     assert!(h.ctl.lock().install_task.is_none(), "the new task's own end clears it");
 }
+
+// ---- repairing a half-copied update (#950) ----
+
+/// Setup copied the new tray and then failed: the tray already is that version, so the same one
+/// has to be on offer again, or nothing can repair the folder.
+#[test]
+fn a_failed_report_offers_the_same_version_again_and_never_an_older_one() {
+    let cases = [
+        ("a failed setup", r#"{"version":"0.1.1","ok":false}"#, "0.1.1", UpdatePhase::Available),
+        ("a finished setup", r#"{"version":"0.1.1","ok":true}"#, "0.1.1", UpdatePhase::UpToDate),
+        ("a failed setup of another version", r#"{"version":"0.1.0","ok":false}"#, "0.1.1", UpdatePhase::UpToDate),
+        ("an older release", r#"{"version":"0.1.1","ok":false}"#, "0.1.0", UpdatePhase::UpToDate),
+    ];
+    for (label, report, announced, phase) in cases {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        std::fs::write(h.dir.path().join("update-result.json"), report).unwrap();
+        h.server.release(announced, &fixture_text("payload.bin.sig"), fixture("payload.bin"));
+        assert_eq!(h.check(true).phase, phase, "{label}");
+    }
+}
+
+/// The service refuses the version it already is, so the repair is the installer itself.
+#[test]
+fn a_repair_of_the_same_version_starts_the_installer_without_asking_the_service() {
+    let (asker, asked) = fake_service(ServiceAnswer::Refused("the version is already installed".into()));
+    let h = harness_with_service("0.1.1", "test.key.pub", Launch::Starts, Some(asker));
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":false}"#).unwrap();
+    good_release(&h);
+    h.check(true);
+    assert_eq!(h.install().phase, UpdatePhase::Installing);
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(h.seen.calls.lock().unwrap().len(), 1);
+}

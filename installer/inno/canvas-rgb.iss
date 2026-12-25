@@ -257,7 +257,8 @@ end;
 // the fans would stay on the motherboard's own settings.
 // The script decides (it knows what this run did), it writes what it did to a log, and its exit
 // code says what happened: 0 the service runs again, 1 it could not be started, 2 it was left
-// stopped on purpose (a half-copied folder), 3 there was nothing to start.
+// stopped on purpose (a half-copied folder), 3 there was nothing to start, 4 left stopped but
+// Windows may still start it.
 // A service update asks too: its service was running, and its start finishes the update (#950).
 function RestartCanvasRgb: Integer;
 var
@@ -285,6 +286,8 @@ begin
   if Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' + Args,
       ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) then
     Result := Code;
+  // "Could not be started" is only said by a run that took something down (#950).
+  if (Result = 1) and not (FStoppedRunningService or FCopyStarted) then Result := 3;
 end;
 
 function LogTail(const LogPath: String): String;
@@ -647,6 +650,54 @@ begin
   DeleteFile(ExpandConstant('{app}\update-result.json'));
 end;
 
+// Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
+// character below 0x20 as \u00XX.
+function JsonEscape(const S: String): String;
+var
+  I, N: Integer;
+  C: String;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := Copy(S, I, 1);
+    N := Ord(S[I]);
+    if (C = '\') or (C = '"') then Result := Result + '\' + C
+    else if N < 32 then Result := Result + '\u00' + Copy('0123456789abcdef', (N div 16) + 1, 1) + Copy('0123456789abcdef', (N mod 16) + 1, 1)
+    else Result := Result + C;
+  end;
+end;
+
+// The result file a /UPDATE run leaves for the tray and the service ({app}\update-result.json).
+// It is written twice: as "did not finish" when the copy starts, so a setup that is killed is not
+// taken for a finished one, and with the outcome at the end.
+procedure WriteUpdateResult(Ok: Boolean; const Msg: String);
+var
+  Json: String;
+  Lines: TArrayOfString;
+begin
+  Json := '{"version":"{#AppVersion}","ok":';
+  if Ok then Json := Json + 'true' else Json := Json + 'false';
+  Json := Json + ',"code":' + IntToStr(FFailCode) + ',"message":"' + JsonEscape(Msg) + '"}';
+  // The plain save-string function takes an AnsiString (jrsoftware.org/ishelp/topic_scriptfunctions.htm),
+  // so a non-ASCII message would be cut to the system code page. This writes UTF-8 with no BOM.
+  SetArrayLength(Lines, 1);
+  Lines[0] := Json;
+  SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\update-result.json'), Lines, False);
+end;
+
+// Before the first file is copied: an installed service is set not to start with Windows until the
+// folder holds a whole set again, so a setup that is killed (power cut, restart, ended process)
+// leaves no mix to be started. Success sets it back.
+procedure HoldService;
+var
+  Code: Integer;
+begin
+  // token: Exec runs as Setup's own administrator token; the script only changes the start type.
+  Exec(PsExe, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\restart-canvas.ps1') + '" -HoldOnly' +
+    ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 // After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
 // user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -661,6 +712,8 @@ begin
     // and the new files. The service must not be started from that: it could run the wrong
     // program. The fans then stay on the motherboard's own curve, which is safe (#65).
     FCopyStarted := True;
+    HoldService;
+    if IsUpdateRun then WriteUpdateResult(False, 'canvas-rgb setup did not finish. Run setup again.');
     Exit;
   end;
   if CurStep <> ssPostInstall then Exit;
@@ -747,24 +800,6 @@ begin
   end;
 end;
 
-// Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
-// character below 0x20 as \u00XX.
-function JsonEscape(const S: String): String;
-var
-  I, N: Integer;
-  C: String;
-begin
-  Result := '';
-  for I := 1 to Length(S) do
-  begin
-    C := Copy(S, I, 1);
-    N := Ord(S[I]);
-    if (C = '\') or (C = '"') then Result := Result + '\' + C
-    else if N < 32 then Result := Result + '\u00' + Copy('0123456789abcdef', (N div 16) + 1, 1) + Copy('0123456789abcdef', (N mod 16) + 1, 1)
-    else Result := Result + C;
-  end;
-end;
-
 // /UPDATE only. The tray that started this run is gone (stop-canvas.ps1 ends it), so the outcome goes in a
 // file the next tray reads: {app}\update-result.json. It lives in {app} (admin-writable, user-readable)
 // rather than in a user's profile: a profile folder here belongs to whoever approved the permission
@@ -775,8 +810,7 @@ procedure DeinitializeSetup;
 var
   Code: Integer;
   Ok: Boolean;
-  Msg, Json, Exe, Note: String;
-  Lines: TArrayOfString;
+  Msg, Exe, Note: String;
   RestartCode: Integer;
 begin
   try
@@ -798,9 +832,13 @@ begin
       // update, so what this second try says is the current account (#950).
       if (Note = '') or IsServiceUpdateRun then
       begin
-        Note := '';
+        // 3: nothing to start, so what the stop step noted still stands.
         RestartCode := RestartCanvasRgb;
-        if RestartCode = 2 then
+        if RestartCode = 0 then
+          Note := ''
+        else if RestartCode = 4 then
+          Note := 'canvas-rgb is stopped: the install folder may hold a mix of the old and the new files, and Windows could not be told not to start it. Run setup again before you restart your PC.'
+        else if RestartCode = 2 then
           Note := 'canvas-rgb is stopped: the install folder may hold a mix of the old and the new files, so it was not started again. Your fans are on your motherboard''s own settings. Run setup again.'
         else if RestartCode = 1 then
           Note := 'canvas-rgb is stopped and could not be started again: your fans are on your motherboard''s own settings. Run setup again.';
@@ -817,14 +855,7 @@ begin
       else Msg := 'Setup did not finish.';
       if Note <> '' then Msg := Msg + ' ' + Note;
     end;
-    Json := '{"version":"{#AppVersion}","ok":';
-    if Ok then Json := Json + 'true' else Json := Json + 'false';
-    Json := Json + ',"code":' + IntToStr(FFailCode) + ',"message":"' + JsonEscape(Msg) + '"}';
-    // The plain save-string function takes an AnsiString (jrsoftware.org/ishelp/topic_scriptfunctions.htm),
-    // so a non-ASCII message would be cut to the system code page. This writes UTF-8 with no BOM.
-    SetArrayLength(Lines, 1);
-    Lines[0] := Json;
-    SaveStringsToUTF8FileWithoutBOM(ExpandConstant('{app}\update-result.json'), Lines, False);
+    WriteUpdateResult(Ok, Msg);
     Exe := ExpandConstant('{app}\canvas-rgb.exe');
     // token: the original user's, non-elevated (see CurStepChanged).
     // /SERVICEUPDATE: the original user is SYSTEM, so no relaunch here; the service starts the tray.
