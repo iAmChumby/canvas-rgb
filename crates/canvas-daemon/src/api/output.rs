@@ -31,9 +31,9 @@ pub struct OutputPending {
     wanted: Option<Power>,
     /// Why the lights are held black; empty outside a blackout.
     held: BTreeSet<Hold>,
-    /// Holds a power request ended that is not saved yet, each with the newest request that found
-    /// it ended or ended it. A save that lands forgets those of its own request and older ones,
-    /// never a newer one's; what is left when the last request settles is put back.
+    /// Holds a power request ended that is not saved yet, each with the number of that request. A
+    /// save that lands forgets those of its own request and older ones, never a newer one's; what
+    /// is left when the last request settles is put back.
     lifted: BTreeMap<Hold, u64>,
     /// Numbers the power requests.
     asked: u64,
