@@ -6205,3 +6205,288 @@ async fn an_unplugged_saved_device_is_listed_as_not_connected_until_it_returns()
         assert_eq!(back["current"]["fallback"], serde_json::Value::Null);
     }
 }
+
+// ---- Issue #912 (A-085): PUT /api/v1/effects/{id} ----
+
+/// The detail document `effects show --json` returns, which `effects edit --from` sends back.
+async fn detail_body(router: &axum::Router, path: &str) -> serde_json::Value {
+    let (status, body) = send(router, "GET", path, serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    body
+}
+
+/// One user preset as the API writes it.
+fn preset_doc(name: &str, props: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "name": name, "props": props })
+}
+
+/// The presets of one effect in memory and on disk.
+async fn presets_in_memory_and_disk(
+    app: &Arc<App>,
+    home: &TempHome,
+    id: &str,
+) -> (Option<Vec<canvas_proto::props::Preset>>, Option<Vec<canvas_proto::props::Preset>>) {
+    let memory = app.store.read().await.effects.presets.get(id).cloned();
+    let disk = canvas_daemon::storage::Store::load_from(&home.path)
+        .effects
+        .presets
+        .get(id)
+        .cloned();
+    (memory, disk)
+}
+
+/// #912 (A-085): a whole-detail edit refuses names and preset props with the same status and
+/// sentence as `POST /effects/{id}/presets`, and changes nothing when it refuses.
+#[tokio::test]
+async fn effects_edit_refuses_names_and_values_the_preset_route_refuses() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let many_keys: serde_json::Map<String, serde_json::Value> =
+        (0..65).map(|i| (format!("k{i}"), num(1.0))).collect();
+    let cases: Vec<(&str, serde_json::Value, StatusCode, &str)> = vec![
+        ("blank name", preset_doc("   ", serde_json::json!({})), StatusCode::UNPROCESSABLE_ENTITY, "a preset needs a name"),
+        ("41 characters", preset_doc(&"x".repeat(41), serde_json::json!({})), StatusCode::UNPROCESSABLE_ENTITY, "a preset name is at most 40 characters"),
+        ("bidi control", preset_doc("Evil\u{202E}txt", serde_json::json!({})), StatusCode::UNPROCESSABLE_ENTITY, "a preset name has no control, bidirectional or invisible characters"),
+        ("tab", preset_doc("Tab\tname", serde_json::json!({})), StatusCode::UNPROCESSABLE_ENTITY, "a preset name has no control, bidirectional or invisible characters"),
+        ("built-in clash", preset_doc("ember", serde_json::json!({})), StatusCode::CONFLICT, "ember is already a preset of this effect"),
+        ("65 keys", preset_doc("Many", serde_json::Value::Object(many_keys)), StatusCode::UNPROCESSABLE_ENTITY, "a preset holds at most 64 properties"),
+        ("9 KB of values", preset_doc("Big", serde_json::json!({ "speed": { "type": "choice", "value": "x".repeat(9000) } })), StatusCode::UNPROCESSABLE_ENTITY, "a preset's values take at most 8192 bytes"),
+    ];
+    for (label, preset, status, message) in cases {
+        let mut body = detail_body(&router, path).await;
+        body["user_presets"] = serde_json::json!([preset.clone()]);
+        let (got, answer) = send(&router, "PUT", path, body).await;
+        assert_eq!(got, status, "{label}: edit: {answer}");
+        assert_eq!(answer["message"], message, "{label}: edit sentence");
+
+        let (preset_status, preset_answer) = send(
+            &router,
+            "POST",
+            &format!("{path}/presets"),
+            serde_json::json!({ "name": preset["name"], "props": preset["props"] }),
+        )
+        .await;
+        assert_eq!(preset_status, got, "{label}: the preset route agrees on status");
+        assert_eq!(preset_answer["message"], answer["message"], "{label}: the preset route agrees on the sentence");
+
+        let (memory, disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+        assert_eq!(memory, None, "{label}: no preset in memory");
+        assert_eq!(disk, None, "{label}: nothing on disk");
+    }
+}
+
+/// #912 (A-085): a whole-detail edit refuses two names that differ only in case, and more than
+/// 100 presets, with the same status and sentence as the preset route.
+#[tokio::test]
+async fn effects_edit_refuses_case_clashes_and_too_many_presets() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let make = |name: &str| preset_doc(name, serde_json::json!({ "speed": num(10.0) }));
+
+    let mut body = detail_body(&router, path).await;
+    body["user_presets"] = serde_json::json!([make("Storm"), make("storm")]);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["message"], "storm is already a preset of this effect");
+    let (memory, disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(memory, None, "no preset in memory");
+    assert_eq!(disk, None, "nothing on disk");
+
+    // The same clash through the preset route: create Storm, then try storm.
+    let (status, _) = send(&router, "POST", &format!("{path}/presets"), make("Storm")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, clash) = send(&router, "POST", &format!("{path}/presets"), make("storm")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(clash["message"], answer["message"], "the same sentence as the preset route");
+
+    // A second entry under a name the file already holds, with different values, is refused too.
+    let mut body = detail_body(&router, path).await;
+    body["user_presets"]
+        .as_array_mut()
+        .unwrap()
+        .push(preset_doc("Storm", serde_json::json!({ "speed": num(20.0) })));
+    let (status, dup) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{dup}");
+    assert_eq!(dup["message"], "Storm is already a preset of this effect");
+
+    // Fill the list to the cap through the preset route: Storm plus P0..P98 is 100 presets.
+    for i in 0..99 {
+        let (status, _) = send(&router, "POST", &format!("{path}/presets"), make(&format!("P{i}"))).await;
+        assert_eq!(status, StatusCode::OK, "preset {i}");
+    }
+
+    // A whole-detail edit with 101 presets is refused with the same sentence as the 101st create.
+    let mut list: Vec<serde_json::Value> = (0..100).map(|i| make(&format!("P{i}"))).collect();
+    list.push(make("One too many"));
+    let mut body = detail_body(&router, path).await;
+    body["user_presets"] = serde_json::Value::Array(list);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["message"], "an effect has at most 100 presets");
+    let (status, preset_answer) = send(&router, "POST", &format!("{path}/presets"), make("One too many")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(preset_answer["message"], answer["message"], "the same sentence as the preset route");
+
+    let (memory, disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(memory.as_ref().map(Vec::len), Some(100), "the 100 stored presets stay in memory");
+    assert_eq!(disk, memory, "memory and disk agree");
+}
+
+/// #912 (A-085): saved starting values and preset values are fitted to the schema, and caps on
+/// starting values are refused, just as on `PATCH /effects/{id}/defaults`.
+#[tokio::test]
+async fn effects_edit_fits_values_and_caps_starting_values() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let mut body = detail_body(&router, path).await;
+    body["props"] = serde_json::json!({ "speed": num(9999.0), "ghost": num(1.0), "bands": { "type": "bool", "value": true } });
+    body["user_presets"] = serde_json::json!([preset_doc("Wild", serde_json::json!({ "speed": num(9999.0), "ghost": num(1.0) }))]);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    let detail = detail_body(&router, path).await;
+    assert_eq!(detail["props"]["speed"]["value"], 100.0, "starting values are clamped");
+    assert!(detail["props"].get("ghost").is_none(), "an unknown key is dropped from starting values");
+    assert_eq!(detail["props"]["bands"]["value"], 3.0, "a value of the wrong type is dropped, so the default fills back in");
+    let saved = app.store.read().await.effects.saved.get("aurora").cloned().expect("saved values");
+    assert!(!saved.contains_key("bands"), "the wrong-typed value is not saved");
+    let on_disk = canvas_daemon::storage::Store::load_from(&home.path).effects.saved.get("aurora").cloned();
+    assert_eq!(on_disk, Some(saved), "memory and disk agree");
+    let props = &detail["user_presets"][0]["props"];
+    assert_eq!(props["speed"]["value"], 100.0, "the preset number is clamped");
+    assert!(props.get("ghost").is_none(), "an unknown key is dropped from the preset");
+
+    // Starting values over the cap are refused, with the same sentence as the defaults route.
+    let many: serde_json::Map<String, serde_json::Value> =
+        (0..65).map(|i| (format!("k{i}"), num(1.0))).collect();
+    let mut body = detail_body(&router, path).await;
+    body["props"] = serde_json::Value::Object(many.clone());
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["message"], "a preset holds at most 64 properties");
+    let (status, defaults_answer) = send(&router, "PATCH", &format!("{path}/defaults"), serde_json::Value::Object(many)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(defaults_answer["message"], answer["message"]);
+    let after = detail_body(&router, path).await;
+    assert_eq!(after["props"]["speed"]["value"], 100.0, "the refusal changed nothing");
+    assert_eq!(preset_names(&after), ["Wild"], "the preset is untouched");
+}
+
+/// #912 (A-085): the whole-detail edit refuses patterns and stacks like `PATCH /defaults` does.
+#[tokio::test]
+async fn effects_edit_refuses_patterns_and_stacks() {
+    use canvas_proto::color::Rgb8;
+    use canvas_proto::pattern::{BuiltOn, Frame, Motion, Pattern};
+    use canvas_proto::scene::Arrangement;
+    use canvas_proto::stack::{BlendMode, LayerArea, Stack, StackLayer};
+
+    let (router, app, home) = build();
+    let pattern = Pattern {
+        rev: 0,
+        id: "pattern:Probe".into(),
+        built_on: BuiltOn { led_count: 1, arrangement: Arrangement::Strip, grid: None },
+        frames: vec![Frame { colors: vec![Rgb8::new(1, 2, 3)], hold: 100, transition: None, extra: serde_json::Map::new() }],
+        motion: Motion::none(),
+        playback: None,
+        extra: serde_json::Map::new(),
+    };
+    app.patterns.put_checked(pattern, None).expect("the pattern saves");
+    let stack = Stack {
+        rev: 0,
+        id: "stack:Probe".into(),
+        layers: vec![StackLayer {
+            id: "l1".into(),
+            name: "Layer 1".into(),
+            effect: "solid".into(),
+            props: canvas_proto::props::Props::new(),
+            area: LayerArea::Canvas,
+            blend: BlendMode::Normal,
+            opacity: 100,
+            visible: true,
+            mask: None,
+        }],
+    };
+    app.stacks.put(stack, &canvas_daemon::stacks::KnownEffects::from_user(&app.user_effects))
+        .expect("the stack saves");
+
+    for id in ["pattern:Probe", "stack:Probe"] {
+        let path = format!("/api/v1/effects/{id}");
+        let body = detail_body(&router, &path).await;
+        let (status, answer) = send(&router, "PUT", &path, body.clone()).await;
+        let (defaults_status, defaults) = send(&router, "PATCH", &format!("{path}/defaults"), serde_json::json!({})).await;
+        assert_eq!(status, defaults_status, "{id}: the same status as the defaults route");
+        assert_eq!(answer["message"], defaults["message"], "{id}: the same sentence as the defaults route");
+        let before = detail_body(&router, &path).await;
+        let after = detail_body(&router, &path).await;
+        assert_eq!(after, before, "{id}: nothing changed");
+    }
+    assert_eq!(presets_in_memory_and_disk(&app, &home, "aurora").await, (None, None));
+}
+
+/// #912 (A-085): a saved list that already breaks a rule stays editable: only what the request
+/// adds or changes is checked, so `effects show --json` followed by `effects edit --from` works.
+#[tokio::test]
+async fn effects_edit_keeps_saved_rule_breaking_presets_editable() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let make = |name: &str, speed: f64| canvas_proto::props::Preset {
+        name: name.to_string(),
+        props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+    };
+    let long = "L".repeat(41);
+    let mut legacy: Vec<canvas_proto::props::Preset> =
+        (0..100).map(|i| make(&format!("P{i}"), i as f64)).collect();
+    legacy.push(make("Night", 10.0));
+    legacy.push(make("night", 20.0));
+    legacy.push(make(&long, 30.0));
+    {
+        let mut store = app.store.write().await;
+        store.effects.presets.insert("aurora".into(), legacy);
+        std::fs::write(home.path.join("effects.json"), serde_json::to_vec(&store.effects.clone()).expect("json"))
+            .expect("the legacy file is written");
+    }
+
+    // A plain round trip of the saved detail is accepted, with every legacy entry intact.
+    let body = detail_body(&router, path).await;
+    assert_eq!(body["user_presets"].as_array().unwrap().len(), 103);
+    let (status, answer) = send(&router, "PUT", path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "round trip of the legacy file: {answer}");
+    let (in_memory, on_disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(in_memory.as_ref().map(Vec::len), Some(103));
+    assert_eq!(on_disk, in_memory, "memory and disk agree");
+
+    // Editing the values of a case-variant, the long name or an over-limit entry is still allowed.
+    let mut edited = body.clone();
+    let list = edited["user_presets"].as_array_mut().unwrap();
+    list[100]["props"]["speed"]["value"] = serde_json::json!(11.0);
+    list[101]["props"]["speed"]["value"] = serde_json::json!(21.0);
+    list[102]["props"]["speed"]["value"] = serde_json::json!(31.0);
+    let (status, answer) = send(&router, "PUT", path, edited).await;
+    assert_eq!(status, StatusCode::OK, "editing legacy entries' values: {answer}");
+    let after = detail_body(&router, path).await;
+    assert_eq!(after["user_presets"][100]["name"], "Night");
+    assert_eq!(after["user_presets"][100]["props"]["speed"]["value"], 11.0);
+    assert_eq!(after["user_presets"][101]["name"], "night");
+    assert_eq!(after["user_presets"][101]["props"]["speed"]["value"], 21.0);
+    assert_eq!(after["user_presets"][102]["name"], long);
+    assert_eq!(after["user_presets"][102]["props"]["speed"]["value"], 31.0);
+    let (in_memory, on_disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(in_memory.as_ref().map(Vec::len), Some(103));
+    assert_eq!(on_disk, in_memory, "memory and disk agree");
+
+    // What this request adds is still checked: a third case variant and a 104th preset are refused.
+    let mut extra_case = body.clone();
+    extra_case["user_presets"].as_array_mut().unwrap().push(preset_doc("NIGHT", serde_json::json!({})));
+    let (status, answer) = send(&router, "PUT", path, extra_case).await;
+    assert_eq!(status, StatusCode::CONFLICT, "a new case variant: {answer}");
+    assert_eq!(answer["message"], "NIGHT is already a preset of this effect");
+    let mut extra_count = body.clone();
+    extra_count["user_presets"].as_array_mut().unwrap().push(preset_doc("Fresh", serde_json::json!({})));
+    let (status, answer) = send(&router, "PUT", path, extra_count).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "104 presets: {answer}");
+    assert_eq!(answer["message"], "an effect has at most 100 presets");
+    let (in_memory, on_disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(in_memory.as_ref().map(Vec::len), Some(103), "the refusals changed nothing");
+    assert_eq!(on_disk, in_memory, "memory and disk agree");
+}
+
