@@ -149,6 +149,36 @@ describe("the per-group preview", () => {
     expect(feed.result.current.state).toBe("stopped");
   });
 
+  it("stays stopped through a hide and show after a takeover, until the owner tries again (#917 A-232)", async () => {
+    const feed = renderHook(() => useGroupPreview({ groupId: "g-one", saved: true }));
+    await settle();
+    expect(FakeSocket.opened).toHaveLength(1);
+
+    // Another window's preview took over: this stage was told to stay stopped.
+    act(() => {
+      FakeSocket.opened[0]!.onclose?.({ code: 1013 } as CloseEvent);
+    });
+    expect(feed.result.current.state).toBe("stopped");
+
+    // Minimising and restoring the window must not steal the preview back.
+    visibility("hidden");
+    visibility("visible");
+    await settle();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000);
+    });
+    expect(FakeSocket.opened).toHaveLength(1);
+    expect(feed.result.current.state).toBe("stopped");
+
+    // The person presses Try again: now a new socket is made.
+    act(() => {
+      feed.result.current.retry();
+    });
+    await settle();
+    expect(FakeSocket.opened).toHaveLength(2);
+    expect(feed.result.current.state).toBe("connecting");
+  });
+
   it("tries a closed socket again, and gives up with the preview stopped", async () => {
     const feed = renderHook(() => useGroupPreview({ groupId: "g-one", saved: true }));
     await settle();

@@ -2424,13 +2424,14 @@ const SAVED_HTML: &str = r##"<head>
   window.requestAnimationFrame(draw);
 </script>"##;
 
-/// An HTML draft PUT, as the editor sends one.
-async fn put_html_draft(rig: &Rig, html: &str) -> (StatusCode, serde_json::Value) {
+/// An HTML draft PUT, as the editor sends one: one epoch per session, and the sequence climbs
+/// on every PUT (#917: the route enforces the order since the HTML draft carries one).
+async fn put_html_draft(rig: &Rig, html: &str, seq: u64) -> (StatusCode, serde_json::Value) {
     let body = serde_json::json!({
         "html": html,
         "props": {},
         "epoch": EPOCH2,
-        "seq": 1,
+        "seq": seq,
     });
     send(rig, "PUT", routes::EFFECT_DRAFT, Some(body)).await
 }
@@ -2504,7 +2505,7 @@ async fn an_html_draft_takeover_rebuild_keeps_the_over_budget_group_dark() {
     );
 
     // A draft of a file no group plays: the engine holds the takeover group alone.
-    let (status, answer) = put_html_draft(&rig, DRAFT_HTML).await;
+    let (status, answer) = put_html_draft(&rig, DRAFT_HTML, 1).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["applied"], serde_json::json!(true), "{answer}");
 
@@ -2513,7 +2514,7 @@ async fn an_html_draft_takeover_rebuild_keeps_the_over_budget_group_dark() {
     // with the draft on its group: the reel is refused there too.
     let saved = std::fs::read_to_string(rig.home.path.join("effects").join("take518.html"))
         .expect("the imported file is in the effects folder");
-    let (status, answer) = put_html_draft(&rig, &saved).await;
+    let (status, answer) = put_html_draft(&rig, &saved, 2).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["applied"], serde_json::json!(true), "{answer}");
 
