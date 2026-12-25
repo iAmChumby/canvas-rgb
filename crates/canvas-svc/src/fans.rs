@@ -114,19 +114,11 @@ pub const TICK_GAP_RESUME: Duration = Duration::from_secs(30);
 /// has no hardware watchdog (`HARDWARE_WATCHDOG`).
 pub const SUSPEND_HOLD_CAP_TICKS: u32 = 60;
 
-/// How many times the safe-start BIOS restore is retried a second apart when a header cannot be
-/// released (#577 section 4). Meanwhile the header keeps its `manual_since` and `tick` keeps
-/// driving it, so it is never left at a fixed duty.
+/// How many times a BIOS restore is retried a second apart when a header cannot be released
+/// (#577 section 4, #923). Meanwhile the header keeps retrying slowly for as long as it is stuck.
 pub const HOLD_RESTORE_RETRIES: u32 = 3;
-/// The wait between retries after those, for as long as the hold lasts.
+/// The wait between retries after [`HOLD_RESTORE_RETRIES`], for as long as the header stays stuck.
 pub const HOLD_RESTORE_SLOW: Duration = Duration::from_secs(30);
-/// Quick retries (1 s apart) when a hand-back or user BIOS release fails outside safe start.
-pub const STUCK_RETRY_FAST: u32 = 3;
-/// Wait between slow retries after [`STUCK_RETRY_FAST`] outside safe start.
-pub const STUCK_RETRY_SLOW: Duration = Duration::from_secs(30);
-/// Maximum automatic BIOS return retries for one stuck header outside safe start, so a dead chip
-/// is not hammered forever (#923). An explicit BIOS choice resets the count and tries right away.
-pub const STUCK_RETRY_MAX: u32 = 6;
 
 /// hardware_watchdog as settled from public sources (see the report): neither the nct6687d
 /// driver nor LibreHardwareMonitor's NCT677X handling reaches a chip watchdog register.
@@ -906,13 +898,22 @@ impl FanController {
     }
 
     /// Turns the hold off and applies the saved profile, which every writer path has kept
-    /// current while it was on (#577 section 4).
+    /// current while it was on (#577 section 4). Any header still stuck (for example when the
+    /// channel map is unconfirmed, so `apply_profile` does nothing) is scheduled to retry (#923).
     pub fn leave_hold(&mut self, now: Instant) {
         self.hold = false;
         self.fans_on_bios = None;
         self.hold_retry_at = None;
         self.hold_retries = 0;
         self.apply_profile(now);
+        for &ch in &self.stuck {
+            if let Some(slot) = self.slots.get_mut(ch) {
+                if slot.stuck_retry_at.is_none() {
+                    slot.stuck_retries = 0;
+                    slot.stuck_retry_at = Some(now + Duration::from_secs(1));
+                }
+            }
+        }
     }
 
     pub fn hold_active(&self) -> bool {
@@ -948,14 +949,17 @@ impl FanController {
     /// Returns every controllable header to BIOS control, then clears the saved state.
     /// Failures are logged per header; the rest still get restored. Writes only the fan-mode
     /// register, and only to clear a header's manual bit (auto), so it runs while unconfirmed.
-    /// Returns true only when every controllable header and every header named in `bios-state.json`
-    /// was confirmed back on BIOS by a read. With no chip, a missing saved header, or after any
-    /// failure, `bios-state.json` stays on disk and the result is false.
+    /// Returns true only when every controllable header and every motherboard header named in
+    /// `bios-state.json` was confirmed back on BIOS by a read. Missing graphics-card headers are
+    /// logged and dropped so a replaced card or absent NVML never blocks restore (#923). With no
+    /// chip, a missing motherboard header, or after any failure, `bios-state.json` stays on disk
+    /// and the result is false.
     pub fn restore_all(&mut self, reason: &str) -> bool {
         let mut any_failed = self.chip.is_none();
         let mut released = Vec::new();
         let mut failed = Vec::new();
-        let mut missing = Vec::new();
+        let mut missing_board = Vec::new();
+        let mut missing_gpu = Vec::new();
         if let Some(chip) = self.chip.as_mut() {
             for (ch, spec) in chip.channels().iter().enumerate() {
                 if !spec.controllable() {
@@ -973,25 +977,35 @@ impl FanController {
                     }
                 }
             }
-            missing.extend(missing_saved_headers(&self.bios_state, chip.as_ref()));
-            if !missing.is_empty() {
-                any_failed = true;
-                tracing::error!(headers = ?missing, reason, "saved header(s) not present on the opened chip; keeping bios-state.json");
-            }
+            let (board, gpu) = missing_saved_headers(&self.bios_state, chip.as_ref());
+            missing_board.extend(board);
+            missing_gpu.extend(gpu);
         }
         if self.state_trusted {
             let path = paths::bios_state_path(&self.home);
             if let (Some(chip), Ok(disk)) = (self.chip.as_ref(), self.read_state(&path)) {
-                let extra: Vec<String> = missing_saved_headers(&disk, chip.as_ref())
-                    .into_iter()
-                    .filter(|id| !missing.contains(id))
-                    .collect();
-                if !extra.is_empty() {
-                    any_failed = true;
-                    tracing::error!(headers = ?extra, reason, "saved header(s) not present on the opened chip; keeping bios-state.json");
-                    missing.extend(extra);
+                let (board, gpu) = missing_saved_headers(&disk, chip.as_ref());
+                for id in board {
+                    if !missing_board.contains(&id) {
+                        missing_board.push(id);
+                    }
+                }
+                for id in gpu {
+                    if !missing_gpu.contains(&id) {
+                        missing_gpu.push(id);
+                    }
                 }
             }
+        }
+        if !missing_gpu.is_empty() {
+            tracing::warn!(headers = ?missing_gpu, reason, "saved graphics-card header(s) absent from the opened chip; dropping them");
+            for id in &missing_gpu {
+                self.bios_state.headers.remove(id);
+            }
+        }
+        if !missing_board.is_empty() {
+            any_failed = true;
+            tracing::error!(headers = ?missing_board, reason, "saved motherboard header(s) not present on the opened chip; keeping bios-state.json");
         }
         // #577: a header that could not be released keeps `manual_since`. Clearing it on
         // failure would stop `tick` from driving it and leave it stuck at its last duty.
@@ -1017,19 +1031,24 @@ impl FanController {
 
     /// Restores BIOS for the headers the saved state names. Used by `--restore-bios`
     /// and by the panic hook, which run without a controller. Returns how many were restored.
-    /// Fails and keeps `bios-state.json` when any saved header is absent from the opened chip
-    /// (for example, the motherboard chip failed to open while NVML worked, #923).
+    /// Fails and keeps `bios-state.json` when any saved motherboard header is absent from the
+    /// opened chip (for example, the motherboard chip failed to open while NVML worked, #923).
+    /// Absent graphics-card headers are logged and dropped so a replaced card or absent NVML
+    /// never blocks uninstall.
     pub fn restore_from_file(home: &std::path::Path, chip: &mut dyn FanChip) -> io::Result<usize> {
         let count = Self::restore_chip_only(chip)?;
         let path = paths::bios_state_path(home);
         let saved = store::load_bios_state(&path)
             .map_err(|e| io::Error::other(format!("could not read bios-state.json (kept it): {e}")))?;
-        let missing = missing_saved_headers(&saved, chip);
-        if !missing.is_empty() {
-            tracing::error!(headers = ?missing, "saved header(s) not present on the opened chip; keeping bios-state.json");
+        let (missing_board, missing_gpu) = missing_saved_headers(&saved, chip);
+        if !missing_gpu.is_empty() {
+            tracing::warn!(headers = ?missing_gpu, "saved graphics-card header(s) absent from the opened chip; dropping them");
+        }
+        if !missing_board.is_empty() {
+            tracing::error!(headers = ?missing_board, "saved motherboard header(s) not present on the opened chip; keeping bios-state.json");
             return Err(io::Error::other(format!(
-                "could not restore saved header(s) not present on the opened chip: {}",
-                missing.join(", ")
+                "could not restore saved motherboard header(s) not present on the opened chip: {}",
+                missing_board.join(", ")
             )));
         }
         store::remove_bios_state(&path).map_err(|e| io::Error::other(e.to_string()))?;
@@ -1204,18 +1223,17 @@ impl FanController {
         }
     }
 
-    /// Retries stuck BIOS returns outside safe start on a bounded schedule (#923).
+    /// Retries stuck BIOS returns outside safe start: [`HOLD_RESTORE_RETRIES`] quick tries a
+    /// second apart, then every [`HOLD_RESTORE_SLOW`] for as long as the header stays stuck (#923).
     /// Only ever calls `set_manual(ch, false)` (BIOS), so it never fights an explicit BIOS choice.
+    /// Slow retries log at debug so a dead chip does not flood the log.
     fn retry_stuck(&mut self, now: Instant) {
         let due: Vec<usize> = self
             .stuck
             .iter()
             .copied()
             .filter(|&ch| {
-                self.slots.get(ch).is_some_and(|slot| {
-                    slot.stuck_retries < STUCK_RETRY_MAX
-                        && slot.stuck_retry_at.is_some_and(|at| now >= at)
-                })
+                self.slots.get(ch).is_some_and(|slot| slot.stuck_retry_at.is_some_and(|at| now >= at))
             })
             .collect();
         for ch in due {
@@ -1245,22 +1263,22 @@ impl FanController {
                 Err(e) => {
                     let slot = &mut self.slots[ch];
                     slot.stuck_retries = slot.stuck_retries.saturating_add(1);
-                    if slot.stuck_retries >= STUCK_RETRY_MAX {
-                        slot.stuck_retry_at = None;
-                        tracing::error!(
+                    let wait = if slot.stuck_retries <= HOLD_RESTORE_RETRIES {
+                        Duration::from_secs(1)
+                    } else {
+                        HOLD_RESTORE_SLOW
+                    };
+                    slot.stuck_retry_at = Some(now + wait);
+                    if slot.stuck_retries == HOLD_RESTORE_RETRIES + 1 {
+                        tracing::warn!(
                             header = id,
                             error = %e,
-                            retries = slot.stuck_retries,
-                            "could not return header to BIOS after maximum retries; keeping header marked not on BIOS"
+                            wait_s = wait.as_secs(),
+                            "header is still not back on BIOS; retrying every {} s",
+                            HOLD_RESTORE_SLOW.as_secs()
                         );
                     } else {
-                        let wait = if slot.stuck_retries <= STUCK_RETRY_FAST {
-                            Duration::from_secs(1)
-                        } else {
-                            STUCK_RETRY_SLOW
-                        };
-                        slot.stuck_retry_at = Some(now + wait);
-                        tracing::warn!(
+                        tracing::debug!(
                             header = id,
                             error = %e,
                             retry = slot.stuck_retries,
@@ -2010,14 +2028,23 @@ fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
     }
 }
 
-/// Saved header ids in `saved` that are not present on `chip` (#923).
-fn missing_saved_headers(saved: &BiosState, chip: &dyn FanChip) -> Vec<String> {
-    saved
-        .headers
-        .keys()
-        .filter(|id| !chip.channels().iter().any(|c| c.id == id.as_str()))
-        .cloned()
-        .collect()
+/// Splits saved header ids not present on `chip` into `(missing_board, missing_gpu)`.
+/// Only missing motherboard headers fail restore (#923, A-140); missing graphics-card headers
+/// are logged and dropped so a replaced card or absent NVML never blocks uninstall.
+fn missing_saved_headers(saved: &BiosState, chip: &dyn FanChip) -> (Vec<String>, Vec<String>) {
+    let mut board = Vec::new();
+    let mut gpu = Vec::new();
+    for id in saved.headers.keys() {
+        if chip.channels().iter().any(|c| c.id == id.as_str()) {
+            continue;
+        }
+        if crate::gpu_fans::GPU_CHANNELS.iter().any(|c| c.id == id.as_str()) {
+            gpu.push(id.clone());
+        } else {
+            board.push(id.clone());
+        }
+    }
+    (board, gpu)
 }
 
 fn source_label(source: &TempSource) -> String {
