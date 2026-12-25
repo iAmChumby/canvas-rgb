@@ -275,12 +275,14 @@ pub async fn delete_profile(
 ) -> ApiResult<Json<serde_json::Value>> {
     // The delete runs on its own task (F7): a client that goes away while the copy is written
     // drops only the wait, and the write and the memory update still finish together.
-    crate::unit::on_its_own("deleting the fan profile", delete_the_profile(app, name)).await
+    crate::unit::on_its_own("deleting the fan profile", delete_the_profile(app, name.clone())).await?;
+    tracing::info!(profile = %name, "the fan profile was deleted");
+    Ok(Json(serde_json::json!({ "ok": true, "name": name })))
 }
 
 /// The delete itself, on its own task: the lock, the send (and its read-back), the copy and
 /// the status refresh.
-async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<Json<serde_json::Value>> {
+async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<()> {
     // The fans lock is held from before the send (#295 review): a whole-config push that read its
     // base before this delete would otherwise put the deleted profile back. Bounded (#225).
     {
@@ -336,8 +338,7 @@ async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<Json<serde
         .await;
     }
 
-    tracing::info!(profile = %name, "the fan profile was deleted");
-    Ok(Json(serde_json::json!({ "ok": true, "name": name })))
+    Ok(())
 }
 
 /// Maps a service error code to the API's status: `conflict` 409, `not_found` 404,

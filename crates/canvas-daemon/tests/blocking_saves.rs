@@ -282,7 +282,7 @@ fn a_dropped_profile_save_still_lands_its_write_and_memory_update() {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             if let Ok(held) = app.fans_last.try_read() {
-                if held.as_ref().map_or(false, |fans| {
+                if held.as_ref().is_some_and(|fans| {
                     fans.profiles.iter().any(|p| p.name == "quiet")
                 }) {
                     break true;
