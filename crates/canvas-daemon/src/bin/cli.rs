@@ -276,12 +276,12 @@ fn diag_dump_frames(cli: &Cli, args: &canvas_daemon::cli::DumpFramesArgs) -> Res
     let mut effect = canvas_effects::create(&args.effect)
         .ok_or_else(|| CliError::Other(format!("no effect with the id {}", args.effect)))?;
 
-    // The props.
+    // The props, through the shared parser: a repeated property is refused instead of
+    // silently keeping the last value (#913).
+    let pairs = canvas_daemon::cli::parse_prop_args(&args.props).map_err(CliError::Other)?;
     let mut props = canvas_proto::props::Props::new();
     let schema = effect.schema();
-    for pair in &args.props {
-        let (key, value) = canvas_daemon::cli::parse_prop_pair(pair)
-            .map_err(CliError::Other)?;
+    for (key, value) in pairs {
         let property = schema
             .properties
             .iter()
@@ -341,5 +341,43 @@ fn diag_dump_frames(cli: &Cli, args: &canvas_daemon::cli::DumpFramesArgs) -> Res
         write_stdout(&format!("wrote {} frames to {}\n", args.frames, out.display()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #913 review (A-081): `diag dump-frames --prop` refuses a repeated property through
+    /// the shared parser, instead of silently keeping the last value.
+    #[test]
+    fn dump_frames_refuses_a_repeated_prop() {
+        let out = std::env::temp_dir().join(format!("canvas-rgb-dumpframes-{}", std::process::id()));
+        let cli = Cli::try_parse_from([
+            "canvas-rgb",
+            "diag",
+            "dump-frames",
+            "--effect",
+            "aurora",
+            "--frames",
+            "1",
+            "--width",
+            "1",
+            "--height",
+            "1",
+            "--out",
+            out.to_str().unwrap(),
+            "--prop",
+            "speed=1",
+            "--prop",
+            "speed=2",
+        ])
+        .unwrap();
+        let Command::Diag(DiagCommand::DumpFrames(args)) = &cli.command else {
+            panic!("expected dump-frames");
+        };
+        let error = diag_dump_frames(&cli, args).unwrap_err();
+        assert!(error.to_string().contains("--prop speed is given twice"), "{error}");
+        let _ = std::fs::remove_dir_all(&out);
+    }
 }
 

@@ -1778,8 +1778,16 @@ async fn the_cli_drives_the_real_router_for_displays_peripherals_and_audio() {
     };
     assert_eq!(written["dpi-stage-1"], serde_json::json!({ "type": "number", "value": 1600.0 }));
 
-    // Displays: set, list, value, clear, delete.
+    // Displays: set, list, value, clear, delete. The API pre-configures the display (#913 keeps
+    // that); the command line then changes the saved config, as it may for a listed display.
     let display_id = "test-disp:1";
+    cli_api
+        .call(
+            "PUT",
+            "/api/v1/displays/test-disp%3A1",
+            Some(r#"{"device":"test-disp:1","source":{"kind":"api"},"unit":"celsius","decimals":1,"blink_above":null}"#),
+        )
+        .unwrap();
     let disp_args = canvas_daemon::cli::DisplaySetArgs {
         id: display_id.to_string(),
         source: Some("api".to_string()),
@@ -2104,4 +2112,175 @@ async fn a_missing_device_is_named_on_one_sentence() {
             Some("The device is no longer there. Connect it again, then pick it from the list.")
         );
     }
+}
+
+/// A-185: a failed access toggle leaves the kept readings, and they go only once the device
+/// really closes. The writes gate follows the saved access at once.
+#[tokio::test]
+async fn a_failed_disconnect_keeps_the_kept_values_and_closes_the_writes_gate() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, true).await;
+    call(&router, "GET", &format!("{path}?fresh=true")).await;
+    assert!(app.peripherals.kept(&fake.id()).is_some(), "a read is kept");
+
+    fake.0.lock().unwrap().fail_disconnect = 1;
+    let failed = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of(&fake.id().0),
+        r#"{"reads":false,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let log = fake.log();
+    assert!(log.connected, "the device did not close, so it still reads as open");
+    assert!(!log.writes_enabled, "changes are off from now on, whatever the device answers");
+    assert!(app.peripherals.kept(&fake.id()).is_some(), "the kept readings survived a failed close");
+
+    // The next toggle still counts as a change, so it forgets the readings.
+    let off = call_with_body(
+        &router,
+        "PUT",
+        &access_path_of(&fake.id().0),
+        r#"{"reads":false,"writes":false}"#,
+    )
+    .await;
+    assert_eq!(off.status(), StatusCode::OK);
+    let log = fake.log();
+    assert!(!log.connected, "the device really closed");
+    assert!(!log.writes_enabled);
+    assert!(app.peripherals.kept(&fake.id()).is_none(), "a real close forgets the kept readings");
+}
+
+/// A-185: a failed open keeps the kept readings too; the next toggle opens the device and then
+/// forgets them.
+#[tokio::test]
+async fn a_failed_connect_keeps_the_kept_values_and_the_gate_follows_the_access() {
+    let fake = FakePeripheral::default();
+    let home = TempHome::new();
+    let id = fake.id().0.clone();
+    let file = serde_json::json!({
+        "format": 1,
+        "devices": {
+            id.clone(): {
+                "adapter": "fake-peripheral",
+                "read_at_ms": 1_700_000_000_000u64,
+                "values": fake.log().values,
+            }
+        }
+    });
+    std::fs::write(home.path.join("peripheral-values.json"), serde_json::to_vec(&file).unwrap())
+        .expect("the kept values file is written");
+    let hub = canvas_daemon::peripherals::PeripheralHub::with_home(
+        vec![Box::new(fake.clone()) as Box<dyn canvas_daemon::peripherals::Peripheral>],
+        home.path.clone(),
+    );
+    hub.apply(&fake.id(), PeripheralAccess { reads: false, writes: false }).await.unwrap();
+    assert!(hub.kept(&fake.id()).is_some(), "the file's kept values are loaded");
+
+    fake.0.lock().unwrap().fail_connect = 1;
+    let failed = hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true }).await;
+    assert!(failed.is_err(), "the device refused to open");
+    let log = fake.log();
+    assert!(!log.connected);
+    assert!(log.writes_enabled, "a later read opens the device, and changes are on for it");
+    assert!(hub.kept(&fake.id()).is_some(), "the kept readings survived a failed open");
+
+    hub.apply(&fake.id(), PeripheralAccess { reads: true, writes: true }).await.unwrap();
+    let log = fake.log();
+    assert!(log.connected, "the next toggle really opened the device");
+    assert!(log.writes_enabled);
+    assert!(hub.kept(&fake.id()).is_none(), "a real open forgets the kept readings");
+}
+
+/// A device that refused to open and was opened by a later read still loses its kept readings
+/// when reading is turned off.
+#[tokio::test]
+async fn turning_reads_off_forgets_what_a_later_read_brought_in() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, true).await;
+    let access = access_path_of(&fake.id().0);
+    let off = r#"{"reads":false,"writes":false}"#;
+    assert_eq!(call_with_body(&router, "PUT", &access, off).await.status(), StatusCode::OK);
+
+    fake.0.lock().unwrap().fail_connect = 1;
+    let on = r#"{"reads":true,"writes":false}"#;
+    let refused = call_with_body(&router, "PUT", &access, on).await;
+    assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    call(&router, "GET", &format!("{path}?fresh=true")).await;
+    assert!(app.peripherals.kept(&fake.id()).is_some(), "the later read opened the device");
+
+    assert_eq!(call_with_body(&router, "PUT", &access, off).await.status(), StatusCode::OK);
+    assert!(app.peripherals.kept(&fake.id()).is_none(), "the readings went with the switch");
+}
+
+/// A-204: a client that leaves while the mouse write is still going does not lose the kept
+/// values, and the next write waits for the first one to finish.
+#[tokio::test]
+async fn a_dropped_write_keeps_the_kept_values_and_the_next_write_waits() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, true).await;
+    call(&router, "GET", &format!("{path}?fresh=true")).await;
+    assert_eq!(fake.log().reads, 1);
+
+    let (reached_tx, mut reached_rx) = tokio::sync::mpsc::unbounded_channel();
+    let go = Arc::new(tokio::sync::Semaphore::new(0));
+    fake.0.lock().unwrap().write_gate =
+        Some(common::StageGate { reached: reached_tx, go: go.clone() });
+    let first = tokio::spawn({
+        let router = router.clone();
+        let path = path.clone();
+        async move {
+            call_with_body(
+                &router,
+                "PATCH",
+                &path,
+                r#"{"dpi-stage-1":{"type":"number","value":1600}}"#,
+            )
+            .await
+        }
+    });
+    next_step(&mut reached_rx, "the first write reached the device").await;
+    first.abort();
+    assert!(first.await.is_err(), "the first request's client left");
+
+    // The next write runs normally once it gets its turn; the first device write is still held.
+    fake.0.lock().unwrap().write_gate = None;
+    let before = fake.log().writes.len();
+    let second = tokio::spawn({
+        let router = router.clone();
+        let path = path.clone();
+        async move {
+            call_with_body(
+                &router,
+                "PATCH",
+                &path,
+                r#"{"dpi-stage-2":{"type":"number","value":3200}}"#,
+            )
+            .await
+        }
+    });
+    for _ in 0..256 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!second.is_finished(), "the second write waited for the first");
+    assert_eq!(fake.log().writes.len(), before, "the second write waited for the first");
+
+    go.add_permits(1);
+    let response = ends(second, "the second write").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let kept = app.peripherals.kept(&fake.id()).expect("kept values after the writes");
+    assert_eq!(
+        kept.get("dpi-stage-1"),
+        Some(&PropValue::Number(1600.0)),
+        "the dropped write's value is remembered: {kept:?}"
+    );
+    assert_eq!(
+        kept.get("dpi-stage-2"),
+        Some(&PropValue::Number(3200.0)),
+        "the second write's value is remembered too: {kept:?}"
+    );
 }
