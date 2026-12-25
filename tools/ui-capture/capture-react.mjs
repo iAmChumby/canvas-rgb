@@ -144,7 +144,7 @@ function injectedFaults() {
         : "The PawnIO driver, which canvas-rgb needs to reach the fan chip, is missing or did not load.",
       fix: chipNotFound
         ? "GPU fans can still be set from canvas-rgb."
-        : "Install PawnIO, then restart canvas-rgb.",
+        : "Install PawnIO, then restart the PC.",
       ignore_if: chipNotFound
         ? "Your motherboard has no NCT6687D chip; GPU fans are still controlled."
         : "Your motherboard sets the fans and you do not need canvas-rgb to.",
