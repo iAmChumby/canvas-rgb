@@ -71,6 +71,8 @@ const MAX_REPORTED: usize = 32;
 /// clears the count, so an effect that recovers is running again. A frame dropped for running
 /// past its deadline does not count either way.
 const FAILED_AFTER_FRAMES: usize = EFFECT_FPS as usize;
+/// The time reading the lengths of the two queues may take, in milliseconds.
+const QUEUE_READ_MS: u64 = 5;
 /// How many times a callback stopped by the deadline is run again on a later frame
 /// (#921). One busy moment on the PC must not freeze a playing effect for good, so a
 /// timed-out animation-frame or timer callback is queued again behind the callbacks
@@ -644,8 +646,9 @@ impl HtmlEffect {
 
     /// Whether the script has asked for no other frame and no timer.
     fn nothing_left_to_run(&self) -> bool {
-        // The queues are globals the script can replace, so reading them has a deadline too.
-        self.runtime.deadline.start(self.frame_budget_ms);
+        // The queues are globals the script can replace, so reading them has a deadline too: a short
+        // one, because the frame has already used its own.
+        self.runtime.deadline.start(QUEUE_READ_MS);
         let queued = self.runtime.context.with(|ctx| {
             let queued = queued_callbacks(&ctx.globals());
             if queued.is_err() {
