@@ -1,3 +1,3 @@
-- With unsaved work open, the page stays where it is while the background service is not answering, with a notice above it; the work is there to save when the service answers again. (#928)
-- Changing the number of chain parts no longer throws away the names and kinds you typed. (#928)
-- A link that does something besides leave the page no longer does it when you choose to stay after the unsaved-work question. (#928)
+- When the background service stops answering while you have unsaved work open, the page stays, with a notice above it, and you can save once the service is back. (#928)
+- In light setup, changing how many devices are plugged in keeps the names and kinds you already typed. (#928)
+- Choosing to stay on a page with unsaved work no longer brings the setup checklist back. (#928)
