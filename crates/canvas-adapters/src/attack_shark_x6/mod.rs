@@ -400,6 +400,29 @@ fn check_value(def: &PropertyDef, value: &PropValue) -> Result<(), AdapterError>
     }
 }
 
+/// Refuses a DPI stage beyond the stage count carried in the same batch.
+///
+/// That count makes the answer static: it is known whatever the mouse holds, so the refusal
+/// goes out before anything is sent, like the range and shape checks. A stage beyond the count
+/// the mouse itself holds (no count in the batch) is judged afterwards in `plan_dpi`, on the
+/// freshly read frame. The batch count has already passed `check_value`, so it is whole and
+/// inside 1..=STAGE_COUNT here.
+fn check_stage_against_batch_count(props: &Props) -> Result<(), AdapterError> {
+    let Some(PropValue::Number(n)) = props.get(KEY_STAGE_COUNT) else {
+        return Ok(());
+    };
+    let count = *n as usize;
+    for i in 0..STAGE_COUNT {
+        if props.contains_key(&stage_key(i)) && i >= count {
+            return Err(refuse(format!(
+                "DPI stage {} is beyond the {count} stages in use. Raise the stage count first.",
+                i + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A value of the wrong shape: name the setting by its label, never by its internal key (#572).
 fn wrong_kind(label: &str) -> AdapterError {
     refuse(format!("{label} does not take that kind of value. Pick another value."))
@@ -1620,6 +1643,9 @@ impl AttackSharkX6 {
             }
             check_value(def, value)?;
         }
+        // Statically wrong values are refused above and here, before anything is sent: a stage
+        // beyond the count in this same batch needs no answer from the mouse.
+        check_stage_against_batch_count(props)?;
         // The DPI frame carries the active stage, which the mouse moves with its own button and the
         // daemon never hears about. Plan from the device's own frame: one DPI report round trip,
         // a short stall per DPI write by design (a full read is five). A write that was never
@@ -1627,8 +1653,8 @@ impl AttackSharkX6 {
         if props.keys().any(|k| k.starts_with("dpi-stage-")) && self.cache.dpi.is_some() {
             // Refresh before judging the change: the cached frame may name a stage active that
             // the mouse's own button has since left, and a dry plan on it would refuse turning
-            // that stage off forever. The one DPI read goes out even when the fresh plan then
-            // refuses; it sends no write.
+            // that stage off forever. A refusal that needs the mouse's own state (a stage beyond
+            // the count the mouse holds) still costs this one DPI read; it sends no write.
             self.refresh_dpi().await?;
         }
         let plan = self.plan(props)?;
@@ -3065,12 +3091,47 @@ mod tests {
         a.read_settings(&a.device_id()).await.unwrap();
         a.set_writes_enabled(true);
         let before = s.lock().unwrap().sent.len();
-        // The mouse has six stages in use; a seventh would be dropped by the device's mask.
+        // The mouse has six stages in use; a seventh would be dropped by the device's mask. The
+        // batch carries no count, so the mouse's own count decides: exactly one DPI read goes
+        // out to learn it, and no write.
         let err = a
             .write_settings(&a.device_id(), &number(&[("dpi-stage-7", 1600.0)]))
             .await
             .unwrap_err();
         assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("beyond the 6 stages")), "{err:?}");
+        let sent = s.lock().unwrap().sent[before..].to_vec();
+        assert_eq!(sent.len(), 1, "one DPI read reached the mouse, and no write");
+        assert_eq!(sent[0], codec::read_request(Kind::Dpi));
+        // With the count in the same batch the answer is static: refused before anything is
+        // sent, as are a DPI out of range, a value of the wrong shape, and a stage beyond the
+        // eight the mouse has.
+        let before = s.lock().unwrap().sent.len();
+        let err = a
+            .write_settings(
+                &a.device_id(),
+                &number(&[("dpi-stage-count", 6.0), ("dpi-stage-7", 1600.0)]),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("beyond the 6 stages")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-3", 30_000.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("it takes 50 to 26000")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &choice(&[("dpi-stage-3", "1600")]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("does not take that kind of value")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-9", 1600.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("no setting with that name")), "{err:?}");
         assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
         // With the count raised, the same write is accepted.
         a.write_settings(
