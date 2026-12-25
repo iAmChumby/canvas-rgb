@@ -1,1 +1,1 @@
-- Effects now keep their colours and transparency across `save()`/`restore()`, fade through `transparent`, and ignore colour and transparency values a browser would ignore. (#940)
+- Effects now keep their colors and transparency across `save()`/`restore()`, fade through `transparent`, and ignore color and transparency values a browser would ignore. (#940)

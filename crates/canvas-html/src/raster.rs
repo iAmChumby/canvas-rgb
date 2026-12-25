@@ -44,8 +44,8 @@ pub struct RadialGradientSpec {
     pub stops: Vec<(f32, CssColor)>,
 }
 
-/// The composite operations this runtime supports. Anything else falls back to
-/// source-over, which is what a browser does for an unsupported value.
+/// The composite operations this runtime supports. Assigning anything else keeps the one in
+/// force, as in a browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Composite {
     SourceOver,
@@ -761,6 +761,10 @@ impl Context {
                     Some(s) => s,
                     None => Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
                 }
+            }
+            // Two equal circles paint nothing, as in a browser.
+            FillStyle::Radial(spec) if spec.x0 == spec.x1 && spec.y0 == spec.y1 && spec.r0 == spec.r1 => {
+                Shader::SolidColor(tiny_skia::Color::TRANSPARENT)
             }
             FillStyle::Radial(spec) => {
                 let stops = gradient_stops(&spec.stops, alpha);

@@ -139,6 +139,10 @@ pub const TIMEOUT_SLOT: &str = "__timeouts";
 /// its identity across a restore.
 pub const STATE_STACK_SLOT: &str = "__ctxStateStack";
 
+/// The values behind the context's state accessors. `save` and `restore` copy them directly:
+/// what is in them was checked when the script assigned it.
+const STATE_FIELDS: [&str; 5] = ["__fillStyle", "__strokeStyle", "__globalAlpha", "__lineWidth", "__globalCompositeOperation"];
+
 /// Sets up the whole JS environment: `window`, `document`, `console`, `Math.random`,
 /// `performance`, `requestAnimationFrame` and `setTimeout`.
 ///
@@ -259,6 +263,10 @@ pub fn setup<'js>(
          __canvasContext.__globalAlpha = __canvasContext.globalAlpha; \
          __canvasContext.__lineWidth = __canvasContext.lineWidth; \
          __canvasContext.__globalCompositeOperation = __canvasContext.globalCompositeOperation; \
+         (function () { \
+         var composites = ['source-over','lighter','copy','source','destination','destination-over',\
+                           'source-in','destination-in','source-out','destination-out',\
+                           'source-atop','destination-atop','xor']; \
          Object.defineProperties(__canvasContext, { \
            fillStyle: { enumerable: true, configurable: true, \
              get: function () { return this.__fillStyle; }, \
@@ -274,12 +282,8 @@ pub fn setup<'js>(
              set: function (v) { var n = +v; if (Number.isFinite(n) && n > 0) { this.__lineWidth = n; } } }, \
            globalCompositeOperation: { enumerable: true, configurable: true, \
              get: function () { return this.__globalCompositeOperation; }, \
-             set: function (v) { \
-               if (['source-over','lighter','copy','source','destination','destination-over',\
-                    'source-in','destination-in','source-out','destination-out',\
-                    'source-atop','destination-atop','xor'].indexOf(v) >= 0) { \
-                 this.__globalCompositeOperation = v; } } } \
-         });",
+             set: function (v) { if (composites.indexOf(v) >= 0) { this.__globalCompositeOperation = v; } } } \
+         }); })();",
     )?;
     let element = Object::new(ctx.clone())?;
     element.set("id", canvas_id)?;
@@ -681,7 +685,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let globals = ctx.globals();
         if let Ok(stack) = globals.get::<_, Array<'js>>(STATE_STACK_SLOT) {
             if let Ok(entry) = Object::new(ctx.clone()) {
-                for name in ["fillStyle", "strokeStyle", "globalAlpha", "lineWidth", "globalCompositeOperation"] {
+                for name in STATE_FIELDS {
                     if let Ok(value) = this.get::<_, Value<'js>>(name) {
                         let _ = entry.set(name, value);
                     }
@@ -701,16 +705,19 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             return Ok::<(), rquickjs::Error>(());
         };
         let ctx = this.ctx().clone();
-        let popped: Option<Object<'js>> = ctx
-            .eval::<Value<'js>, _>(format!("{STATE_STACK_SLOT}.length ? {STATE_STACK_SLOT}.pop() : null").as_str())
-            .ok()
-            .and_then(|value| value.as_object().cloned());
-        let Some(entry) = popped else {
+        let Ok(stack) = ctx.globals().get::<_, Array<'js>>(STATE_STACK_SLOT) else {
             return Ok::<(), rquickjs::Error>(());
         };
+        let Some(top) = stack.len().checked_sub(1) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let Ok(entry) = stack.get::<Object<'js>>(top) else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let _ = stack.as_object().set("length", top);
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
         state.raster.restore();
-        for name in ["fillStyle", "strokeStyle", "globalAlpha", "lineWidth", "globalCompositeOperation"] {
+        for name in STATE_FIELDS {
             if let Ok(value) = entry.get::<_, Value<'js>>(name) {
                 let _ = this.set(name, value);
             }

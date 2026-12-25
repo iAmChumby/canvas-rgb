@@ -1603,9 +1603,8 @@ fn a_tile_frame_is_never_dropped_for_being_slow_and_a_live_frame_is() {
 // ---------------------------------------------------------------- #940 canvas state
 //
 // Each test runs one small script on a 100x100 canvas and compares pixels with the
-// values headless Chromium reports for the same script (re-take with
-// `node C:/t/a940/browser_ref.mjs`, Playwright from the main checkout's
-// `tools/poison-compare/js`). The values are recorded in each test.
+// values headless Chromium reports for the same script (re-take them by running the script on a
+// page through the Playwright in `tools/poison-compare/js`). The values are recorded in each test.
 
 /// Runs `body` once, inside a requestAnimationFrame callback, on a 100x100 canvas.
 fn run_body(body: &str) -> Canvas {
@@ -1750,4 +1749,19 @@ fn a_radial_gradient_keeps_its_solid_inner_disc() {
         (95..=155).contains(&outer[0]) && outer[1] <= 20 && (105..=160).contains(&outer[2]),
         "past r0 at (95,50) is not a red-blue blend: {outer:?}"
     );
+}
+
+/// Two equal circles paint nothing, in Chromium too: the red below stays.
+#[test]
+fn a_radial_gradient_between_equal_circles_paints_nothing() {
+    let canvas = run_body(
+        "ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); \
+         var g = ctx.createRadialGradient(50, 50, 30, 50, 50, 30); \
+         g.addColorStop(0, '#00ff00'); g.addColorStop(1, '#0000ff'); \
+         ctx.fillStyle = g; ctx.fillRect(0, 0, 100, 100);",
+    );
+    for (x, y) in [(50, 50), (5, 5)] {
+        let pixel = canvas.get(x, y);
+        assert!(pixel[0] > 0.99 && pixel[1] < 0.01 && pixel[2] < 0.01, "({x}, {y}) is {pixel:?}");
+    }
 }
