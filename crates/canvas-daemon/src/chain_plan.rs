@@ -95,7 +95,14 @@ pub fn plan_commit(
             id,
             device_id: device.clone(),
             zone_index: zone,
-            leds: Some(LedSlice { start, count: part.leds, extra: Default::default() }),
+            leds: Some(LedSlice {
+                start,
+                count: part.leds,
+                extra: previous
+                    .and_then(|l| l.leds.as_ref())
+                    .map(|run| run.extra.clone())
+                    .unwrap_or_default(),
+            }),
             name: Some(part.name.clone()),
             arrangement: part.kind.arrangement(),
             reversed: previous.map(|l| l.reversed).unwrap_or(false),
@@ -577,6 +584,23 @@ mod tests {
         assert_eq!(plan.scenes.scenes[0].groups[0].members, vec![p1.clone()]);
         validate_scene(&plan.scenes.scenes[0], &plan.lights.lights)
             .expect("a planned scene validates");
+    }
+
+    #[test]
+    fn a_chain_set_up_again_keeps_the_fields_a_later_version_wrote_in_a_parts_run() {
+        // #913: the light's own unknown fields already came along; its LED run's did not.
+        let d = device();
+        let mut held = old_part(&d, ZONE, 1, (0, 4), "Fan 1", ChainPartKind::Fan, false);
+        held.leds.as_mut().unwrap().extra.insert("future_slice".into(), 1.into());
+        let parts = [part("Fan 1", ChainPartKind::Fan, 6), part("Fan 2", ChainPartKind::Fan, 6)];
+
+        let plan = plan_commit(&lights_file(vec![held]), &scenes(vec![scene("desk", Vec::new())]), &d, ZONE, &parts, 12)
+            .expect("the plan fits");
+
+        let run = |i: usize| plan.lights.lights[i].leds.clone().unwrap();
+        assert_eq!((run(0).start, run(0).count), (0, 6));
+        assert_eq!(run(0).extra.get("future_slice"), Some(&1.into()));
+        assert!(run(1).extra.is_empty(), "a new part starts with none");
     }
 
     #[test]
