@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The checklist on the page (#579): beside Scenes while the onboarding is not finished, a pill and
-// a sheet on a phone, the two keys with their lifetimes, and Help's way back.
+// The checklist on the page (#579): beside Scenes while the onboarding is not finished, the two
+// keys with their lifetimes, and Help's way back.
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
@@ -33,10 +33,9 @@ import type { Status } from "@/proto/Status";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let phone = false;
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
-    matches: phone && query.includes("max-width: 720px"),
+    matches: false,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -67,7 +66,6 @@ const mount = () =>
 const panel = () => screen.queryByRole("complementary", { name: "Setup checklist" });
 
 beforeEach(() => {
-  phone = false;
   window.localStorage.clear();
   window.sessionStorage.clear();
   api.completeOnboarding.mockReset().mockResolvedValue(undefined);
@@ -222,38 +220,6 @@ describe("the setup checklist", () => {
     });
     expect(why()).not.toContain("did not reach");
     expect(why()).toContain("SignalRGB has your lights.");
-  });
-
-  it("is a pill and a sheet on a phone; Escape and the scrim shut it", () => {
-    phone = true;
-    patchSnap({ status: status() });
-    mount();
-    expect(panel()).toBeNull();
-    const pill = screen.getByTestId("setup-pill");
-    expect(pill.textContent).toContain("2/4");
-    fireEvent.click(pill);
-    const sheet = screen.getByRole("dialog", { name: "Setup checklist" });
-    expect(within(sheet).getByRole("button", { name: "Finish setup" })).toBeTruthy();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByTestId("setup-pill"));
-    fireEvent.click(screen.getByTestId("setup-scrim"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  // #722: the sheet takes the keyboard, and the pill that opened it gets it back.
-  it("gives the keyboard back to the pill when the sheet closes", () => {
-    phone = true;
-    patchSnap({ status: status() });
-    mount();
-    const pill = screen.getByTestId("setup-pill");
-    pill.focus();
-    fireEvent.click(pill);
-    const sheet = screen.getByRole("dialog", { name: "Setup checklist" });
-    expect(sheet.contains(document.activeElement)).toBe(true);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(pill);
   });
 
   it("stays shut after Not now, and Help opens it again", async () => {

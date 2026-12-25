@@ -23,10 +23,9 @@ vi.mock("@/lib/endpoints", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const phoneRef = { current: false };
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
-    matches: phoneRef.current && query.includes("max-width: 720px"),
+    matches: false,
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -40,7 +39,6 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   showAgain.mockClear();
-  phoneRef.current = false;
 });
 
 const fault = (key: string, dismissed = false): Fault => ({
@@ -157,11 +155,10 @@ describe("a dismissed fault says so and can be shown again (C2)", () => {
     expect(mark().textContent).not.toContain("All connected");
   });
 
-  it("keeps the full words in the mark on a narrow strip, with the count in the badge", () => {
+  it("keeps the full words in the mark, with the count in the badge", () => {
     // #586 R4: the strip's own content box, not the window, decides whether the words are drawn.
-    // The same full sentence is always in the DOM; CSS hides it when the strip is narrow and the
-    // icon carries the short count.
-    phoneRef.current = true;
+    // The same full sentence is always in the DOM; CSS hides it when the strip's box is narrow and
+    // the icon carries the short count.
     patchSnap({ status: status({ faults: [fault("1111111111111111", true)] }) });
     openStrip();
     const m = mark();

@@ -8,7 +8,6 @@ import { useEffect } from "react";
 
 export function useBuilderKeys({
   draft,
-  sheetOpen,
   pickerFor,
   leaving,
   naming,
@@ -20,7 +19,6 @@ export function useBuilderKeys({
   duplicate,
 }: {
   draft: unknown;
-  sheetOpen: boolean;
   pickerFor: string | null;
   leaving: boolean | string;
   naming: boolean;
@@ -49,10 +47,10 @@ export function useBuilderKeys({
       ) {
         return;
       }
-      // Any open surface owns the keyboard: the mask picker, the layer sheet, the area picker,
+      // Any open surface owns the keyboard: the mask picker, the area picker,
       // the leave and name prompts, and a drag in progress. The DOM check catches a popover or
       // dialog the flags above do not know about.
-      if (sheetOpen || pickerFor || leaving || naming || maskFor || dragSource) return;
+      if (pickerFor || leaving || naming || maskFor || dragSource) return;
       if (document.querySelector('.popover[role="dialog"]:not([inert]), [role="alertdialog"], [aria-modal="true"]')) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
@@ -74,5 +72,5 @@ export function useBuilderKeys({
     return () => window.removeEventListener("keydown", onKey);
     // `duplicate` reads the draft it was rendered with; the listener is re-registered with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, sheetOpen, pickerFor, leaving, naming, maskFor, dragSource]);
+  }, [draft, pickerFor, leaving, naming, maskFor, dragSource]);
 }

@@ -32,7 +32,6 @@ import { EffectPreview } from "@/components/EffectPreview";
 import { EmptyState } from "@/components/EmptyState";
 import { Enter, useSuccessPulse } from "@/components/Motion";
 import { Highlighted, matchEffect } from "@/components/Search";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
 import { EffectDetailShape, EffectGalleryShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
@@ -56,7 +55,6 @@ import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
 import { Popover } from "@/components/Popover";
 import { diffProps, fillDefaults, nextFreeName } from "@/lib/presetMatch";
-import { requestNavigation } from "@/lib/navigationGuard";
 import { stackLayerNames } from "@/lib/stackLayers";
 import { kindWords } from "@/lib/patternFit";
 import { appliedName, runningOf, setApplied, setShown } from "@/lib/runningPreset";
@@ -84,13 +82,6 @@ const PATTERN_ID_PREFIX = "pattern:";
 type PatternStep =
   | { kind: "choose" }
   | { kind: "open"; pattern: Pattern; fresh: boolean };
-
-/** The height the shell published for the status strip. */
-function currentStripHeight(): string {
-  if (typeof document === "undefined") return "0px";
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--strip-h").trim();
-  return value || "0px";
-}
 
 /**
  * What the groups of the playing scene run for the effect whose starting values are being
@@ -303,24 +294,6 @@ export function EffectsView() {
   }, [effectParam]);
   // The sheet's Back reaches the editor's unsaved prompt through this.
   const editorRef = useRef<EffectEditorHandle | null>(null);
-  // On a phone the detail is pushed over the gallery.
-  const narrow = useMediaQuery("(max-width: 720px)");
-  // A phone opens the sheet when the page was asked for one effect by name ("Edit effect" from
-  // a group): the effect must not sit behind the library. Read once, at mount.
-  const opensEffect = effectParam !== null && !effectParam.startsWith("stack:");
-  const [pushed, setPushed] = useState(
-    () =>
-      opensEffect &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(max-width: 720px)").matches,
-  );
-  const [closing, setClosing] = useState(false);
-  // Set when the push has settled: the gallery is then out of the way and out of the tab order.
-  const [settled, setSettled] = useState(pushed);
-  // The height of the status strip when the sheet opened.
-  const [sheetTop, setSheetTop] = useState<string | null>(() =>
-    pushed ? currentStripHeight() : null,
-  );
 
   const pending = useRef<Values>({});
   /** The effect the waiting values were edited on. */
@@ -659,7 +632,6 @@ export function EffectsView() {
         setPicked(null);
         setLoaded(null);
         setValues({});
-        if (narrow) close();
       }
       const keep = held;
       if (keep) {
@@ -730,29 +702,6 @@ export function EffectsView() {
   const libraryIds = (effects ?? []).map((e) => e.id);
 
   /**
-   * On a phone the pushed sheet starts under the status strip. If the page behind has been
-   * scrolled (a card far down the gallery), the strip has scrolled away and a band of the page
-   * shows above the sheet. The edit mode puts the page back at the top first.
-   */
-  const pinTop = () => {
-    if (narrow && typeof window !== "undefined") window.scrollTo({ top: 0 });
-  };
-
-  /** On a phone the sheet is the detail view: a new editor opens in it, never behind it. */
-  const pushSheet = () => {
-    if (!narrow) return;
-    pinTop();
-    setPushed(true);
-    setSettled(false);
-    setSheetTop(currentStripHeight());
-    setTimeout(() => setSettled(true), 240);
-  };
-
-  // "Edit effect" from a group (`?effect=<id>`) opens that effect: on a phone the sheet it
-  // lives in opens too (its initial state above), so the page does not land on the library
-  // with the effect behind it.
-
-  /**
    * Switches the inspector into the code editor for one effect (D2.2). The detail is optional:
    * Try again after a failed read asks for the effect itself, so it retries what failed even
    * when the list has moved on.
@@ -764,7 +713,6 @@ export function EffectsView() {
     timer.current = null;
     pending.current = {};
     pendingFor.current = null;
-    pinTop();
     setNewOpen(false);
     setEditError(null);
     setEditFailed({ id, name: detail?.schema.name ?? id });
@@ -803,7 +751,6 @@ export function EffectsView() {
   const startBlank = () => {
     setNewOpen(false);
     setNewError(null);
-    pushSheet();
     setEditorTarget({
       id: null,
       name: "My effect",
@@ -826,8 +773,7 @@ export function EffectsView() {
         const name = `${titleOf(source.source) || "Effect"} copy`;
         setNewBusy(null);
         setNewOpen(false);
-        pushSheet();
-        setEditorTarget({
+            setEditorTarget({
           id: null,
           name,
           fileName: copyFileName(source.file_name, libraryIds),
@@ -844,14 +790,13 @@ export function EffectsView() {
       });
   };
 
-  /** The editor is done: the page shows the saved effect, or the library again on a phone. */
+  /** The editor is done: the page shows the saved effect. */
   const closeEditor = () => {
     setEditorTarget(null);
     setEditBusy(null);
     setEditError(null);
     setEditFailed(null);
     setNewOpen(false);
-    if (narrow) close();
   };
 
   /** Save succeeded: the library reads again and the saved effect is the one on screen. */
@@ -984,8 +929,6 @@ export function EffectsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail?.schema.id, stale, runningKey]);
 
-  // On a phone the detail becomes its own view: the gallery slides left and the detail comes
-  // in from the right, with a back control.
   const pick = (id: string) => {
     setSelectedId(id);
     // A read that failed belongs to the effect it was for: picking anything else drops it.
@@ -993,23 +936,6 @@ export function EffectsView() {
     setEditFailed(null);
     // A failed favourite or delete was said on the page the user has now moved on from.
     clearWrite(null);
-    if (narrow) {
-      setPushed(true);
-      setSettled(false);
-      // The sheet's top edge is fixed when it opens: the strip may change height later.
-      setSheetTop(currentStripHeight());
-      setTimeout(() => setSettled(true), 240);
-    }
-  };
-
-  // The back control plays the push in reverse before the sheet goes.
-  const close = () => {
-    setClosing(true);
-    setSettled(false);
-    setTimeout(() => {
-      setClosing(false);
-      setPushed(false);
-    }, 240);
   };
 
   /** A saved pattern, whole, by its id: the gallery tile and the inspector are drawn from it. */
@@ -1025,14 +951,12 @@ export function EffectsView() {
       pick(id);
       return;
     }
-    pushSheet();
     setNewOpen(false);
     setPatternStep({ kind: "open", pattern: document, fresh: false });
   };
 
   /** A pattern from the device step: all off, built on the kind that was chosen. */
   const startPattern = (builtOn: BuiltOn) => {
-    pushSheet();
     setPatternStep({ kind: "open", pattern: emptyPattern(builtOn), fresh: true });
   };
 
@@ -1634,7 +1558,6 @@ export function EffectsView() {
           key={editorTarget.id ?? `new:${editorTarget.fileName}`}
           ref={editorRef}
           target={editorTarget}
-          narrow={narrow}
           onClose={closeEditor}
           onSaved={finishSave}
         />
@@ -1643,7 +1566,6 @@ export function EffectsView() {
           effects={effects ?? []}
           busy={newBusy}
           error={newError}
-          narrow={narrow}
           onBlank={startBlank}
           onCopy={startCopy}
           onCancel={() => setNewOpen(false)}
@@ -1788,13 +1710,11 @@ export function EffectsView() {
           setNewMenu(false);
           setNewError(null);
           setNewOpen(false);
-          pushSheet();
           setPatternStep({ kind: "choose" });
         }}
         onCode={() => {
           setNewMenu(false);
           setNewError(null);
-          pushSheet();
           setNewOpen(true);
         }}
       />
@@ -2006,68 +1926,6 @@ export function EffectsView() {
         onRetry={() => void retryEffects()}
       />
 
-      {narrow ? (
-        <div
-          className="effects-push"
-          data-pushed={pushed ? "true" : "false"}
-          data-closing={closing ? "true" : "false"}
-          data-settled={settled ? "true" : "false"}
-        >
-          <div
-            className={`effect-gallery-wrap ${styles.region}`}
-            inert={pushed}
-            data-f6-region="gallery"
-            role="region"
-            aria-label="Effects gallery"
-          >
-            {gallery}
-          </div>
-          {pushed && (
-            <div
-              className={`effect-sheet ${styles.region}`}
-              data-f6-region="inspector"
-              role="region"
-              aria-label="Inspector"
-              data-closing={closing ? "true" : "false"}
-              style={{ "--sheet-top": sheetTop ?? "0px" } as React.CSSProperties}
-            >
-              <div className="effect-sheet-head">
-                <IconButton
-                  label="Back to the effects"
-                  icon={<CaretLeft size={18} />}
-                  onClick={() => {
-                    // The pattern panel asks before its unsaved strokes are dropped, as a rail link does:
-                    // the editor registers a guard while it has strokes, and this goes through it.
-                    if (patternStep) requestNavigation(() => setPatternStep(null));
-                    // The editor asks before unsaved work is left (D2.2).
-                    else if (editing) editorRef.current?.requestLeave();
-                    else if (newOpen) setNewOpen(false);
-                    else if (editError) {
-                      // A source read that failed is this effect's, not the sheet's: Back drops it.
-                      setEditError(null);
-                      setEditFailed(null);
-                      close();
-                    } else close();
-                  }}
-                />
-                <span>Effects</span>
-                {groupHref && (
-                  <ButtonLink
-                    href={groupHref}
-                    variant="ghost"
-                    size="sm"
-                    className="effect-sheet-group"
-                    label={groupName ? `Back to ${groupName}` : "Back to the scene"}
-                  >
-                    {groupName ? `Back to ${groupName}` : "Back to the scene"}
-                  </ButtonLink>
-                )}
-              </div>
-              {detailPane}
-            </div>
-          )}
-        </div>
-      ) : (
         <div className="rd-eff-body" data-editing={editing ? "true" : "false"}>
           <div
             className={`rd-eff-gallery ${styles.region}`}
@@ -2087,7 +1945,6 @@ export function EffectsView() {
             {detailPane}
           </div>
         </div>
-      )}
     </div>
   );
 }

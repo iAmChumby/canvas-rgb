@@ -283,7 +283,6 @@ describe("deleting a layer offers Undo where it happened (#737)", () => {
         historyMoves: { current: 0 },
         setDraft: setDraft as never,
         pick,
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );
@@ -325,7 +324,6 @@ describe("a layer change names its undo step (#737)", () => {
         historyMoves: { current: 0 },
         setDraft: setDraft as never,
         pick: vi.fn(),
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );
@@ -588,7 +586,6 @@ describe("a refused layer (#798)", () => {
         historyMoves: { current: 0 },
         setDraft: vi.fn() as never,
         pick: vi.fn(),
-        setSheetOpen: vi.fn(),
         setSchemas: vi.fn(),
       }),
     );

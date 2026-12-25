@@ -45,7 +45,6 @@ export function useStackEdits({
   historyMoves,
   setDraft,
   pick,
-  setSheetOpen,
   setSchemas,
   shown = { inspector: false, list: false },
 }: {
@@ -58,7 +57,6 @@ export function useStackEdits({
   historyMoves: { current: number };
   setDraft: (update: Stack | ((current: Stack) => Stack), run?: string, hold?: boolean, label?: string) => number;
   pick: (id: string | null) => void;
-  setSheetOpen: (open: boolean) => void;
   setSchemas: (update: (current: Record<string, PropertySchema | null>) => Record<string, PropertySchema | null>) => void;
 }) {
   const [layerProblem, setLayerProblem] = useState<string | null>(null);
@@ -320,8 +318,6 @@ export function useStackEdits({
     setDraft((current) => ({ ...current, layers: next }), undefined, false, gone ? `delete ${gone.name}` : undefined);
     if (picked === id) {
       pick(next[Math.min(index, next.length - 1)]?.id ?? null);
-      // The sheet is the removed layer's: it closes rather than showing the next one unsought.
-      setSheetOpen(false);
     }
     // Undo where the deletion happened (#737), not only in the preview header's keys: the
     // toast names the layer and puts it back at its place, as preset deletion already does.
