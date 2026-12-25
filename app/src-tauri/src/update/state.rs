@@ -94,6 +94,13 @@ pub fn load(path: &Path) -> Loaded<Stored> {
     crate::state_file::load_json(path, "update")
 }
 
+/// [`load`] behind the reparse refusal the saves use, with the same `root` they are checked
+/// against: a junction or symlink from `root` down to the file means nothing is read through it
+/// and saves stay refused.
+pub fn load_guarded(root: &Path, path: &Path) -> Loaded<Stored> {
+    crate::state_file::load_json_guarded(root, path, "update")
+}
+
 /// `Err` names the first existing folder or file from `root` down to `path` that is a symlink or a
 /// junction (a reparse point). The tray never deletes, renames, writes through or follows one; it
 /// leaves the cleanup to the person. A path that is not under `root` is refused too.

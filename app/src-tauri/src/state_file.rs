@@ -117,6 +117,25 @@ where
     }
 }
 
+/// [`load_json`] behind the same reparse refusal the saves use: when any existing folder or file
+/// from `root` down to `path` is a junction or a symlink, nothing is read through it, no damaged
+/// copy is set aside through it, and the result behaves like a file that could not be read (the
+/// defaults, saves refused). A path that is not there yet loads as missing, exactly as unguarded.
+pub fn load_json_guarded<T>(root: &Path, path: &Path, what: &str) -> Loaded<T>
+where
+    T: Default + serde::de::DeserializeOwned,
+{
+    match crate::update::state::refuse_reparse(root, path) {
+        Ok(()) => load_json(path, what),
+        Err(why) => {
+            crate::log::append(&format!(
+                "{what}: {why}; using the defaults and leaving it as it is"
+            ));
+            Loaded { value: T::default(), blocked: true }
+        }
+    }
+}
+
 /// The result of a file that read fine but does not parse: its bytes are copied aside and the
 /// defaults are used, and writes proceed. When the copy cannot be made, the file is kept and
 /// writes are refused for the run instead.

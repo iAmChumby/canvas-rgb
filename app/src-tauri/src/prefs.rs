@@ -20,6 +20,13 @@ pub fn load(path: &Path) -> Loaded<TrayPrefs> {
     crate::state_file::load_json(path, "prefs")
 }
 
+/// [`load`] behind the reparse refusal the saves use, with the same `root` they are checked
+/// against: a junction or symlink from `root` down to the file means nothing is read through it
+/// and saves stay refused.
+pub fn load_guarded(root: &Path, path: &Path) -> Loaded<TrayPrefs> {
+    crate::state_file::load_json_guarded(root, path, "prefs")
+}
+
 /// Writes next to the file, then renames over it, so a crash never leaves half a file. Refused
 /// when the file could not be read: its bytes stay.
 pub fn save(path: &Path, prefs: &Loaded<TrayPrefs>) -> std::io::Result<()> {
