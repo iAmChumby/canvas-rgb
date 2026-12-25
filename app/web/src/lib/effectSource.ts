@@ -21,43 +21,53 @@ export interface ScriptBlock {
   lineStart: number;
 }
 
-/** Every inline `<script>` block in document order, matching `crates/canvas-html/src/parse.rs`. */
+/** The index of the `>` that ends the tag at `from`, past any in a quoted value; -1 without one. */
+function tagEnd(source: string, from: number): number {
+  let quote = "";
+  for (let i = from + 1; i < source.length; i += 1) {
+    const c = source[i]!;
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === ">") return i;
+  }
+  return -1;
+}
+
+/** Every inline `<script>` block in document order, by the rules of `parse_with` in
+ * `crates/canvas-html/src/parse.rs`. */
 export function scriptBlocks(source: string): ScriptBlock[] {
-  const lower = source.toLowerCase();
   const blocks: ScriptBlock[] = [];
   let i = 0;
-  while (i < source.length) {
+  for (;;) {
     const lt = source.indexOf("<", i);
-    if (lt < 0) break;
-    if (source.startsWith("<!--", lt)) {
-      const end = source.indexOf("-->", lt + 4);
-      i = end < 0 ? source.length : end + 3;
+    if (lt < 0) return blocks;
+    if (source.startsWith("<!", lt)) {
+      const mark = source.startsWith("<!--", lt) ? "-->" : ">";
+      const end = source.indexOf(mark, lt + (mark === ">" ? 2 : 4));
+      if (end < 0) return blocks;
+      i = end + mark.length;
       continue;
     }
-    if (lower.startsWith("<script", lt)) {
-      const afterName = source[lt + 7] ?? "";
-      if (afterName === ">" || /\s/.test(afterName) || afterName === "/") {
-        const open = source.indexOf(">", lt);
-        if (open < 0) break;
-        const attrs = source.slice(lt + 7, open);
-        const hasSrc = /(?:^|\s)src(?:\s*=|\s|\/|$)/i.test(attrs);
-        const close = lower.indexOf("</script", open + 1);
-        const closeEnd = close < 0 ? source.length : close;
-        if (!hasSrc) {
-          blocks.push({
-            body: source.slice(open + 1, closeEnd),
-            lineStart: source.slice(0, open + 1).split("\n").length - 1,
-          });
-        }
-        if (close < 0) break;
-        const closeGt = source.indexOf(">", close + 8);
-        i = closeGt < 0 ? source.length : closeGt + 1;
-        continue;
-      }
+    const open = tagEnd(source, lt);
+    if (open < 0) return blocks;
+    i = open + 1;
+    const tag = source.slice(lt + 1, open);
+    if (!/^script(?=[\s/]|$)/i.test(tag)) continue;
+    // Without the values, what is left of the attributes is their names.
+    const names = tag.replace(/=\s*(?:"[^"]*"|'[^']*'|[^\s"']\S*)/g, "= ");
+    const rest = source.slice(i);
+    const close = /<\/script/i.exec(rest);
+    if (!/[\s/]src(?=[\s=/]|$)/i.test(names)) {
+      blocks.push({
+        body: close ? rest.slice(0, close.index) : rest,
+        lineStart: source.slice(0, i).split("\n").length - 1,
+      });
     }
-    i = lt + 1;
+    const gt = close ? source.indexOf(">", i + close.index) : -1;
+    if (gt < 0) return blocks;
+    i = gt + 1;
   }
-  return blocks;
 }
 
 /** The first inline `<script>`'s body, and the 0-based line of the tag that opens it. */

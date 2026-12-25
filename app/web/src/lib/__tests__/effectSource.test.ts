@@ -53,6 +53,19 @@ describe("script error line mapping (#927)", () => {
     );
   });
 
+  it("counts the same blocks as the runtime when attributes hold `>`, `src=` or a tag", () => {
+    const bodies = (source: string) => scriptBlocks(source).map((block) => block.body);
+    expect(bodies('<script data-note="see src=1">a</script>')).toEqual(["a"]);
+    expect(bodies("<script data-src=x>a</script>")).toEqual(["a"]);
+    expect(bodies('<script data-note="a > b" src="h.js"></script><script>b</script>')).toEqual(["b"]);
+    expect(bodies("<script type=module\nSRC = 'h.js'>x</script><SCRIPT\n>b</Script >")).toEqual(["b"]);
+    expect(bodies('<meta label="<script>no</script>"><!doctype <script>b</script>')).toEqual([]);
+    expect(bodies('<meta label="<script>no</script>"><scripts>no</scripts><script>b</script>')).toEqual(["b"]);
+    expect(bodies("<title>\u0130\u0130</title><script>b")).toEqual(["b"]);
+    expect(bodies("<!-- <script>no</script>")).toEqual([]);
+    expect(sourceLineOf('<title>T</title>\n<!-- c -->\n<script data-note="see src=1">\nvar = 5;\n</script>', 2)).toBe(4);
+  });
+
   it("maps a script that starts on the same line as its opening tag", () => {
     expect(sourceLineOf(sameLine, 1, 0)).toBe(3);
     expect(
