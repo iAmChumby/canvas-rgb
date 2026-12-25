@@ -2809,12 +2809,6 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
-            },
-            {
-              "name": "read_at_ms",
-              "type": "integer",
-              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
-              "optional": true
             }
           ]
         }
@@ -2921,12 +2915,6 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
-            },
-            {
-              "name": "read_at_ms",
-              "type": "integer",
-              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
-              "optional": true
             }
           ]
         }
@@ -3124,11 +3112,6 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
-            },
-            {
-              "name": "read_at_ms",
-              "type": "integer",
-              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds."
             }
           ]
         }
@@ -3248,12 +3231,6 @@
               "name": "gpu_fans_without_board",
               "type": "boolean",
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
-            },
-            {
-              "name": "read_at_ms",
-              "type": "integer",
-              "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
-              "optional": true
             }
           ]
         }
@@ -7039,12 +7016,6 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
-        },
-        {
-          "name": "read_at_ms",
-          "type": "integer",
-          "optional": true,
-          "meaning": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none."
         }
       ]
     },

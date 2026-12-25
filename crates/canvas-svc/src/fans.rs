@@ -2261,7 +2261,6 @@ impl FanController {
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
             gpu_fans_without_board: self.gpu_fans_without_board,
-            read_at_ms: None,
         }
     }
 }

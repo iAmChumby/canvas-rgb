@@ -242,9 +242,7 @@ async fn daemon_main(fakes: bool) -> Exit {
     }
     let app = Arc::new(app_inner);
     if fakes {
-        let mut status = canvas_daemon::fakes::fake_fans_status();
-        canvas_daemon::api::fans::stamp_read_at_ms(&mut status);
-        *app.fans.write().await = Some(status);
+        *app.fans.write().await = Some(canvas_daemon::fakes::fake_fans_status());
         tracing::info!(
             api_port = canvas_proto::consts::api_port(),
             openrgb_port = canvas_daemon::fakes::fake_openrgb_port(),
@@ -608,13 +606,12 @@ fn spawn_fan_poller(app: Arc<App>) {
                 return;
             }
             if let Ok(mut client) = canvas_daemon::pipe_client::PipeClient::connect().await {
-                if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { mut status }) =
+                if let Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) =
                     canvas_daemon::pipe_client::fan_poll(&mut client).await
                 {
                     // #580 R4: only a checked, healthy chip clears a fan dismissal. The
                     // service being up with no fans cache, or an older unchecked answer,
                     // leaves the key alone.
-                    canvas_daemon::api::fans::stamp_read_at_ms(&mut status);
                     canvas_daemon::faults::clear_fan_if_healthy(&app, &status).await;
                     let mut fans = app.fans.write().await;
                     *fans = Some(status);

@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplayMode, DisplaySource, DisplayUnit, DisplayValue};
-use canvas_proto::fans::{FansStatus, TempSource};
+use canvas_proto::fans::{FansStatus, TempSource, PIPE_LOST_WARN_MS};
 use canvas_proto::traits::{AdapterError, NumericDisplayAdapter};
 
 use crate::state::App;
@@ -623,7 +623,13 @@ pub async fn tick(app: &App, now: Instant) -> Duration {
     }
 
     let interval = write_interval(adapter.write_interval_ms());
-    let fans = app.fans.read().await.clone();
+    // Fan readings count while the service has answered within the warning time; after that they
+    // count as not read, as when the service never answered.
+    let fans = if app.service_down_ms.load(Ordering::SeqCst) >= PIPE_LOST_WARN_MS {
+        None
+    } else {
+        app.fans.read().await.clone()
+    };
     // Read what the pass needs under a short lock; the adapter calls below hold none.
     let (found, apis) = {
         let runtime = hub.runtime.read().await;
@@ -690,7 +696,6 @@ mod tests {
             profiles: vec![],
             floor_percent: 30,
             hot: Vec::new(),
-            read_at_ms: None,
         }
     }
 

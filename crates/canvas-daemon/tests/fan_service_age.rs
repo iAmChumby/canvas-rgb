@@ -1,5 +1,5 @@
-//! Issue #919: the fan status is unavailable while the service is down, a kept status says when
-//! its readings were read, and the down clock counts from the last answer of this outage.
+//! Issue #919: the fan status and active profile are unavailable while the service is down,
+//! and the down clock counts from the last answer of this outage.
 
 use crate::common;
 
@@ -129,42 +129,15 @@ fn build(pipe: Arc<dyn PipeLink>) -> (axum::Router, Arc<App>, TempHome) {
     (api::router(app.clone()), app, home)
 }
 
-/// A service status as the pipe delivers it, before the daemon has stamped a read time.
+/// A service status as the pipe delivers it.
 fn pipe_status() -> FansStatus {
     canvas_daemon::fakes::fake_fans_status()
 }
 
-/// After one write refreshes the status, the cached reading carries when it was read.
-#[tokio::test]
-async fn a_fan_status_read_carries_the_time_it_was_read() {
-    let pipe = Arc::new(FanPipe { status: Mutex::new(pipe_status()) });
-    let (router, _app, _home) = build(pipe);
-
-    let response = router
-        .clone()
-        .oneshot(request_with_body(
-            "PATCH",
-            "/api/v1/fans/headers/cpu_fan",
-            r#"{"mode":"bios"}"#,
-        ))
-        .await
-        .expect("the router answers");
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let response = router.oneshot(request("GET", routes::FANS)).await.expect("the router answers");
-    assert_eq!(response.status(), StatusCode::OK);
-    let status = json(response).await;
-    let read_at = status
-        .get("read_at_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or_else(|| panic!("the fan status does not carry when it was read: {status}"));
-    assert!(read_at > 0, "the read time is Unix milliseconds: {status}");
-}
-
 /// While the service is down `/fans` answers 503 instead of old readings as current; the daemon
-/// keeps the cached status for its writes, and its age stays the time it was read.
+/// keeps the cached status for its writes.
 #[tokio::test]
-async fn the_fans_route_answers_503_while_the_service_is_down_and_keeps_the_read_time() {
+async fn the_fans_route_answers_503_while_the_service_is_down_and_keeps_the_cache() {
     let pipe = Arc::new(FanPipe { status: Mutex::new(pipe_status()) });
     let (router, app, _home) = build(pipe);
 
@@ -182,7 +155,6 @@ async fn the_fans_route_answers_503_while_the_service_is_down_and_keeps_the_read
     let response = router.clone().oneshot(request("GET", routes::FANS)).await.expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
     let before = json(response).await;
-    let read_before = before.get("read_at_ms").and_then(|v| v.as_u64());
     let headers_before = before.get("headers").cloned();
 
     // The service has been gone for hours: the old readings must not answer as current.
@@ -201,22 +173,39 @@ async fn the_fans_route_answers_503_while_the_service_is_down_and_keeps_the_read
         "the cached status is kept for the write paths that read it"
     );
 
-    // The service answers again before the next poll: the kept readings keep their age.
+    // The service answers again before the next poll: the cached readings answer again.
     app.service_down_ms.store(0, Ordering::SeqCst);
     let response = router.oneshot(request("GET", routes::FANS)).await.expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
     let after = json(response).await;
-    let read_at = after
-        .get("read_at_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or_else(|| panic!("the kept fan status lost when it was read: {after}"));
-    assert!(read_at > 0, "the read time is Unix milliseconds: {after}");
-    assert_eq!(
-        Some(read_at),
-        read_before,
-        "the kept fan readings lost their age: {after}"
-    );
     assert_eq!(after.get("headers").cloned(), headers_before, "{after}");
+}
+
+/// While the service is down the active-profile read answers 503 instead of the kept profile.
+#[tokio::test]
+async fn the_active_profile_route_answers_503_while_the_service_is_down() {
+    let (router, app, _home) = build(Arc::new(NoService));
+    *app.fans.write().await = Some(pipe_status());
+
+    let response = router.clone().oneshot(request("GET", routes::FAN_PROFILE)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await.get("name").and_then(|v| v.as_str()), Some("Default"));
+
+    app.service_down_ms.store(11_520_000, Ordering::SeqCst);
+    let response = router.clone().oneshot(request("GET", routes::FAN_PROFILE)).await.expect("the router answers");
+    assert_eq!(
+        response.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "GET /fans/profile answered the cached profile while the service is down"
+    );
+    let error = json(response).await;
+    assert_eq!(error.get("error").and_then(|v| v.as_str()), Some("service_unavailable"), "{error}");
+    assert_eq!(error.get("message").and_then(|v| v.as_str()), Some("the fan service is not reachable"), "{error}");
+
+    app.service_down_ms.store(0, Ordering::SeqCst);
+    let response = router.oneshot(request("GET", routes::FAN_PROFILE)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await.get("name").and_then(|v| v.as_str()), Some("Default"));
 }
 
 /// A pipe name unique to this test process and this test, so parallel tests never share one.

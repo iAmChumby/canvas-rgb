@@ -1036,7 +1036,6 @@ fn fans_with_hot() -> canvas_proto::fans::FansStatus {
         profiles: vec!["Default".into()],
         floor_percent: 20,
         hot: Vec::new(),
-        read_at_ms: None,
     };
     let limits = HotLimits::default();
     status.hot = vec![
@@ -2760,7 +2759,6 @@ fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus 
         profiles: vec!["Default".into()],
         floor_percent: 30,
         hot: Vec::new(),
-        read_at_ms: None,
     }
 }
 
@@ -2929,6 +2927,40 @@ async fn a_missing_sensor_reading_writes_nothing() {
     *app.fans.write().await = Some(fans(vec![], vec![]));
     pass(&app, Instant::now()).await;
     assert_eq!(log.lock().unwrap().writes.len(), 1);
+}
+
+#[tokio::test]
+async fn a_cached_fan_reading_is_not_shown_after_the_pipe_warning_time_and_returns_with_the_service() {
+    let (router, app, _home, log) = build_with_display(true);
+    put_config(&router, &config(DisplaySource::CpuTemp, DisplayUnit::Celsius, 1, None)).await;
+    *app.fans.write().await = Some(fans(vec![(TempSource::Cpu, 42.5)], vec![]));
+    let now = Instant::now();
+
+    // The service has been away 5 s: a shorter gap than the warning keeps the reading.
+    app.service_down_ms.store(5_000, std::sync::atomic::Ordering::SeqCst);
+    pass(&app, now).await;
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log.writes.len(), 1, "a short gap dropped the reading");
+        assert_eq!(log.writes[0].1.value, Some(42.5), "{:?}", log.writes);
+    }
+
+    // Away 11 s, past PIPE_LOST_WARN_MS: the reading counts as not read and is not written.
+    app.service_down_ms
+        .store(canvas_proto::fans::PIPE_LOST_WARN_MS + 1_000, std::sync::atomic::Ordering::SeqCst);
+    pass(&app, now + Duration::from_millis(250)).await;
+    assert_eq!(
+        log.lock().unwrap().writes.len(),
+        1,
+        "a cached reading was written after the warning time"
+    );
+
+    // The service returns: the reading shows again.
+    app.service_down_ms.store(0, std::sync::atomic::Ordering::SeqCst);
+    pass(&app, now + Duration::from_millis(500)).await;
+    let log = log.lock().unwrap();
+    assert_eq!(log.writes.len(), 2, "the reading did not return with the service");
+    assert_eq!(log.writes[1].1.value, Some(42.5), "{:?}", log.writes);
 }
 
 #[tokio::test]

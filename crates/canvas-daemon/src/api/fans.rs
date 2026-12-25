@@ -36,20 +36,6 @@ async fn configured_floor(app: &Arc<App>) -> u8 {
         .unwrap_or(canvas_proto::fans::DEFAULT_FLOOR_PERCENT)
 }
 
-/// The wall clock in Unix milliseconds.
-fn now_unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-/// Marks a status just answered by the service with the time it was read. Kept copies keep this
-/// time, so the editor can say how old their readings are.
-pub fn stamp_read_at_ms(status: &mut FansStatus) {
-    status.read_at_ms = Some(now_unix_ms());
-}
-
 /// `GET /api/v1/fans`.
 ///
 /// 503 `service_unavailable` when the service is down (even when a status is kept for writes) or
@@ -170,8 +156,7 @@ pub async fn put_header_availability(
 
     // The word changed what the service reports, so ask it again and keep that copy.
     match crate::pipe_client::send(&app, &canvas_proto::pipe::PipeRequest::FanStatus).await {
-        Ok(canvas_proto::pipe::PipeResponse::FanStatus { mut status }) => {
-            stamp_read_at_ms(&mut status);
+        Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => {
             *app.fans.write().await = Some(status.clone());
             tracing::info!(header = %header, available = ?available, "the header availability changed");
             Ok(Json(serde_json::to_value(&status).unwrap_or(serde_json::json!({ "ok": true }))))
@@ -803,8 +788,7 @@ fn hot_rows(limits: &PutFanHot, rated_cpu: Option<f32>, rated_gpu: Option<f32>) 
 /// puts what the write changed into the cached copy; the write stands either way.
 async fn refresh_fan_status(app: &Arc<App>, patch: impl FnOnce(&mut FansStatus)) -> Option<FansStatus> {
     match send_under_fans_lock(app, &canvas_proto::pipe::PipeRequest::FanStatus).await {
-        Ok(canvas_proto::pipe::PipeResponse::FanStatus { mut status }) => {
-            stamp_read_at_ms(&mut status);
+        Ok(canvas_proto::pipe::PipeResponse::FanStatus { status }) => {
             *app.fans.write().await = Some(status.clone());
             Some(status)
         }

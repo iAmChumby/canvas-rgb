@@ -352,7 +352,6 @@ const HAND_SHAPES = {
       { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
       { name: "chip_checked", type: "boolean", meaning: "True once the fan service tried to open the chip. An older service leaves it false." },
       { name: "gpu_fans_without_board", type: "boolean", meaning: "True when the graphics fans are set to be controlled with no motherboard fan chip." },
-      { name: "read_at_ms", type: "integer", meaning: "When the daemon last read the fan status from the fan service, in Unix milliseconds." },
     ],
   },
   "FAN_PROFILES:DELETE:response": {
@@ -871,7 +870,6 @@ const FIELD_MEANINGS = {
   "FansStatus.hot": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty.",
   "FansStatus.profiles": "The names of the profiles the fan service knows.",
   "FansStatus.profile_revs": "Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none.",
-  "FansStatus.read_at_ms": "When the daemon last read the fan status from the fan service, in Unix milliseconds. A kept status keeps the time it was read, so the editor shows how old its readings are. An older daemon sends none.",
   "FansStatus.temps": "The temperature readings the fan service reports.",
   "FlashRequest.lights": "The ids of the lights to flash.",
   "FlashRequest.stop": "True stops the flash.",

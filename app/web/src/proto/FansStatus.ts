@@ -39,10 +39,4 @@ chip_checked: boolean,
  * Issue #925: the advanced setting that lets the graphics fans be controlled with no
  * motherboard fan chip. An older service sends no field and reads false (off).
  */
-gpu_fans_without_board: boolean, 
-/**
- * When the daemon read this status from the fan service, in Unix milliseconds. The daemon
- * keeps the last status while the service is down, so the kept readings carry their age. An
- * older service or daemon sends none, and a missing field reads as unknown.
- */
-read_at_ms?: bigint, };
+gpu_fans_without_board: boolean, };
