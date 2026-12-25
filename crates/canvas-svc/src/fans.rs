@@ -1066,7 +1066,10 @@ impl FanController {
             self.bios_state.headers.remove(id);
         }
         for (ch, id, duty, err) in failed {
-            self.stuck.insert(ch);
+            // A header the safety logic had handed back keeps its reason for when this works again.
+            if self.stuck.insert(ch) && self.slots[ch].handed_back {
+                self.slots[ch].handback_reason = self.slots[ch].override_reason.take();
+            }
             self.bios_state
                 .headers
                 .entry(id.to_string())
@@ -2147,6 +2150,8 @@ fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
             Ok(false) => return Ok(()),
             Ok(true) if read < HANDBACK_READS => std::thread::sleep(HANDBACK_READ_WAIT),
             Ok(true) => break,
+            // It answered "manual" a moment ago: that answer stands.
+            Err(_) if read > 1 => break,
             Err(e) => {
                 tracing::warn!(channel = ch, error = %e, "handed back, but the control mode could not be read");
                 return Ok(());

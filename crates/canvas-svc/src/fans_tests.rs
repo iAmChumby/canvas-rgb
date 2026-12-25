@@ -3625,6 +3625,40 @@ fn issue923_a_late_or_missing_mode_read_is_no_failed_handback() {
     gpu.set_policy_lag_reads(0);
     gpu.set_fail_policy(true);
     assert_eq!(FanController::restore_chip_only(&mut chip).unwrap(), 1);
+    // A card that said "manual" and then stopped answering has not confirmed anything.
+    gpu.set_policy_lag_reads(1);
+    assert!(FanController::restore_chip_only(&mut chip).is_err());
+}
+
+/// A fan handed back for safety says why again once safe start's failed release has worked.
+#[test]
+fn issue922_a_safety_reason_survives_a_release_that_failed_once() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap())),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        confirmed(),
+    );
+    fans.startup(t0);
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
+    fans.hand_back(SYS_FAN1, "CPU unavailable".into(), t0);
+    assert_eq!(header(&fans.status(), "sys_fan1").override_reason.as_deref(), Some("CPU unavailable"));
+
+    let mut other = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    other.write_duty_percent(SYS_FAN1, 60).unwrap();
+    chip.set_drop_mode_writes(true);
+    fans.enter_hold(t0 + Duration::from_secs(1));
+    assert!(header(&fans.status(), "sys_fan1").override_reason.unwrap().contains("could not return"));
+    chip.set_drop_mode_writes(false);
+    fans.tick(t0 + Duration::from_secs(3));
+    let status = fans.status();
+    assert!(header(&status, "sys_fan1").on_bios);
+    assert_eq!(header(&status, "sys_fan1").override_reason.as_deref(), Some("CPU unavailable"));
 }
 
 /// A damaged record does not block an uninstall when every motherboard header was handed back.
