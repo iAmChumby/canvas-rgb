@@ -142,11 +142,13 @@ pub async fn delete_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    crate::unit::on_its_own("removing the display config", delete_the_display(app, id)).await
+    let device_id = id.clone();
+    crate::unit::on_its_own("removing the display config", delete_the_display(app, id)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "device_id": device_id })))
 }
 
 /// The delete and the close, on their own task: the device closes after the request leaves.
-async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<Json<serde_json::Value>> {
+async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<()> {
     let device = DeviceId(id.clone());
     let key = device.clone();
     let label = id.clone();
@@ -198,7 +200,7 @@ async fn delete_the_display(app: Arc<App>, id: String) -> ApiResult<Json<serde_j
     }
     drop(adapter);
     tracing::info!(device = %id, "the display config was removed");
-    Ok(Json(serde_json::json!({ "ok": true, "device_id": id })))
+    Ok(())
 }
 
 /// `PUT /api/v1/displays/{id}/value`. The number a display with `DisplaySource::Api` shows.

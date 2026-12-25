@@ -169,7 +169,9 @@ pub async fn activate(
     Path(id): Path<String>,
     Json(request): Json<ActivateEffect>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    crate::unit::on_its_own("activating the effect", activate_the_effect(app, id, request)).await
+    let (effect_id, applied_props) =
+        crate::unit::on_its_own("activating the effect", activate_the_effect(app, id, request)).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "id": effect_id, "props": applied_props })))
 }
 
 /// The activation itself, on its own task: its save and apply finish after the request leaves.
@@ -177,7 +179,7 @@ async fn activate_the_effect(
     app: Arc<App>,
     id: String,
     request: ActivateEffect,
-) -> ApiResult<Json<serde_json::Value>> {
+) -> ApiResult<(String, Props)> {
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
 
@@ -310,7 +312,7 @@ async fn activate_the_effect(
             crate::transient::arm(&app, &schema.id);
         }
         tracing::info!(effect = %schema.id, "the effect was activated");
-        Ok::<Json<serde_json::Value>, ApiFailure>(Json(serde_json::json!({ "ok": true, "id": schema.id, "props": props })))
+        Ok::<(String, Props), ApiFailure>((schema.id.clone(), props))
     }
     .await;
     if answer.is_err() {
