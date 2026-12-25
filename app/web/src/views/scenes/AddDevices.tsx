@@ -296,7 +296,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
         <h3 className={s.pickerHeading}>Unassigned devices</h3>
         <ul className={s.addRows}>
           {free.length === 0 ? (
-            <li className={s.addEmpty}>Every device is in a group.</li>
+            <li className={s.addEmpty}>{lights.length === 0 ? "No devices yet." : "Every device is in a group."}</li>
           ) : (
             free.map((l) => row(l, "Unassigned", false))
           )}
@@ -306,7 +306,7 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
         <h3 className={s.pickerHeading}>In other groups</h3>
         <ul className={s.addRows}>
           {others.length === 0 ? (
-            <li className={s.addEmpty}>Every other device is unassigned.</li>
+            <li className={s.addEmpty}>No other groups hold a device.</li>
           ) : (
             others.map((l) => row(l, `In ${groupOf(scene, l.light.id)?.name ?? ""}`, false))
           )}

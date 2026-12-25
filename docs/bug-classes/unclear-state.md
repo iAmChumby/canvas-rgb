@@ -44,3 +44,25 @@ toast at the bottom right.
   stack or pattern said it was "removed in another window" (`refuse_rev_on_missing`), `record.save()`
   failures after a successful daemon write reported `saved: false` (`CliError::SavedWithoutRecord`
   across all 14 sites), and `config export` and `diag dump-frames` ignored `--json`.
+
+## Not known yet, could not be read, empty, and a real answer look alike
+
+A control or list drawn from a value that has not been read, failed to read, or is absent from
+its options was rendered as if the value were known: `Select` clamped a missing value to the
+first option (`Math.max(0, findIndex(...))`), the stack builder's library said "No effect
+matches that." for an unread or failed list, a failed preview left the stage canvas waiting
+forever, and the add-devices sections claimed every device was placed when there were none.
+
+- [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): the pickers. `Select` keeps
+  `chosen = -1` for an absent value: no trigger span is shown, no row is `aria-selected`, the
+  accessible name omits the value, and `aria-activedescendant` names nothing when the list is
+  empty; `onChange` fires only on an explicit pick, so a caller's held value survives a save.
+  The library mirrors the chooser popover (#734): a null list with the read's error shows
+  "The effect list could not be read" with a Retry, without one it shows skeleton lines, and
+  "No effect matches that." is left for a list that was read and is empty. `StackStage` passes
+  a failed preview to the stage's existing `feedFailed` wait end. AddDevices says "No devices
+  yet." when the lights list itself is empty and "No other groups hold a device." for an empty
+  other-groups section. The check is the per-state tests beside each fix
+  (`SelectAbsent920`, `LibraryStates920`, `StagePreviewFail920`, and the AddDevices and
+  DisplaysView cases); it cannot see a caller that syncs its held value to the first option on
+  its own, so each `Select` caller was audited for what it shows and saves while absent.

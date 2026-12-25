@@ -207,6 +207,23 @@ describe("Stop driving (#737)", () => {
   });
 });
 
+describe("a source the list no longer offers (#920 A-072)", () => {
+  it("shows nothing chosen, and Save writes the held source back unchanged", async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    (api as unknown as Record<string, unknown>).putDisplay = put;
+    // The saved source names a fan header the fan read no longer lists.
+    page([display({ source: { kind: "fan_rpm", header: "gone_fan" } })]);
+    const trigger = screen.getByRole("combobox", { name: /source/i });
+    expect(trigger.querySelector('.select-value span[data-on="true"]')).toBeNull();
+    // An unrelated edit enables Save: saving must still write the held source back.
+    fireEvent.click(screen.getByRole("checkbox", { name: /blinks/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(put).toHaveBeenCalled());
+    const saved = put.mock.calls[0]![1] as DisplayStatus["config"];
+    expect(saved.source).toEqual({ kind: "fan_rpm", header: "gone_fan" });
+  });
+});
+
 describe("the empty list (#747)", () => {
   it("says no display was found and offers a read again", () => {
     page([]);

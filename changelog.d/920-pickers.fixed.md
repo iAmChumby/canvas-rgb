@@ -1,0 +1,1 @@
+- Pickers no longer present an unread or missing value as a real one: a select whose held value is not listed shows nothing chosen and keeps it until a row is picked, the effect library waits or offers a retry while its list is unread, a failed stack preview ends the stage's wait, and the add-devices list says plainly when there are no devices yet. (#920)

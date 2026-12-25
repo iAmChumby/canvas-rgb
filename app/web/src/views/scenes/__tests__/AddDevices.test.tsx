@@ -486,3 +486,26 @@ describe("a removal that fails after its row's question closed (#798)", () => {
     );
   });
 });
+
+describe("the empty sections when there is nothing to add (#920 A-218)", () => {
+  it("with no lights at all, neither section claims every device is placed", () => {
+    render(<AddDevices groupId="g-one" lights={[]} use={fake()} onClose={() => {}} />);
+    const unassigned = screen.getByRole("region", { name: "Unassigned devices" });
+    const others = screen.getByRole("region", { name: "In other groups" });
+    expect(within(unassigned).getByText("No devices yet.")).toBeTruthy();
+    expect(within(others).getByText("No other groups hold a device.")).toBeTruthy();
+    expect(screen.queryByText("Every device is in a group.")).toBeNull();
+    expect(screen.queryByText("Every other device is unassigned.")).toBeNull();
+  });
+
+  it("with lights that are all in this group, both sections say where they are", () => {
+    const mine = clone(DEMO_LIGHTS).filter(
+      (l) => l.light.id === FIRST?.light.id || l.light.id === THIRD?.light.id,
+    );
+    render(<AddDevices groupId="g-one" lights={mine} use={fake()} onClose={() => {}} />);
+    const unassigned = screen.getByRole("region", { name: "Unassigned devices" });
+    const others = screen.getByRole("region", { name: "In other groups" });
+    expect(within(unassigned).getByText("Every device is in a group.")).toBeTruthy();
+    expect(within(others).getByText("No other groups hold a device.")).toBeTruthy();
+  });
+});
