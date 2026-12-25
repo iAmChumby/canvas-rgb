@@ -180,7 +180,42 @@ export function onLightFrame(listener: () => void): () => void {
 // socket is open while at least one component holds the feed. The Scenes page and the sidebar
 // strip both hold it, so opening the page never opens a second socket.
 const sharedStore = new Map<string, Uint8Array>();
-const sharedLookup: LightColours = (id) => sharedStore.get(id) ?? null;
+
+/**
+ * The lights some group of the active scene owns, or null while the scenes are not known. The
+ * daemon's frames name only the lights a group plays, so a light whose last group was deleted
+ * stops arriving while staying in the index: without this gate its last colours would stay on
+ * screen under "dark" until the window reloaded (#919 A-214), the same stale picture the demo
+ * never draws (`demoLightColours` leaves a light in no group black). Rebuilt only when the
+ * scenes answer changes.
+ */
+let groupedFor: ReturnType<typeof getSnap>["scenes"] = null;
+let groupedSet: Set<string> | null = null;
+function groupedLightIds(): Set<string> | null {
+  const scenes = getSnap().scenes;
+  if (!scenes) {
+    groupedFor = null;
+    groupedSet = null;
+    return null;
+  }
+  if (groupedFor !== scenes) {
+    groupedFor = scenes;
+    const active = scenes.scenes.find((s) => s.id === scenes.active);
+    groupedSet = active ? new Set(active.groups.flatMap((g) => g.members)) : null;
+  }
+  return groupedSet;
+}
+
+const sharedLookup: LightColours = (id) => {
+  const grouped = groupedLightIds();
+  if (grouped && !grouped.has(id)) {
+    // Held colours of a light no group owns are gone for good: if the light later rejoins a
+    // group, the next frame the daemon sends for it is what shows, not this stale run.
+    sharedStore.delete(id);
+    return null;
+  }
+  return sharedStore.get(id) ?? null;
+};
 let holders = 0;
 let stopShared: (() => void) | null = null;
 
@@ -275,9 +310,14 @@ function openFeed(store: Map<string, Uint8Array>): () => void {
         const next = decodeLightIndex(event.data);
         if (!next) return;
         names = next;
-        // A light the daemon no longer names has no colours to show.
+        // A light the daemon no longer names has no colours to show, and neither has one no
+        // group owns any more: the index still lists it, so this is where its colours go
+        // (#919 A-214). A frame that merely skips a grouped light one time never reaches here.
         const known = new Set(next.values());
-        for (const id of store.keys()) if (!known.has(id)) store.delete(id);
+        const grouped = groupedLightIds();
+        for (const id of store.keys()) {
+          if (!known.has(id) || (grouped && !grouped.has(id))) store.delete(id);
+        }
       } else if (event.data instanceof ArrayBuffer) {
         decodeLightFrame(event.data, names, store);
       }

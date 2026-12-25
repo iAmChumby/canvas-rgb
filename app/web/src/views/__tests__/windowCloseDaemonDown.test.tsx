@@ -323,7 +323,7 @@ describe.each([
     // The demo keeps writes off: a mouse that takes them, so there is an edit to lose.
     const info = {
       id: "x6:one", name: "Test Mouse", vendor: "Attack Shark", kind: "mouse" as const,
-      adapter: "attack-shark-x6", serial: "", location: "", connected: true,
+      adapter: "attack-shark-x6", serial: "", location: "", connected: true, settings_rev: 0,
     };
     vi.spyOn(api, "peripherals").mockResolvedValue({ peripherals: [info] });
     vi.spyOn(api, "peripheral").mockResolvedValue({

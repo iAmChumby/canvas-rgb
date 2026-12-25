@@ -153,6 +153,7 @@ export function Stage({
   dragging: libraryDrag,
   feedFailed = false,
   paused = false,
+  repaintTick,
 }: {
   stack: Stack;
   canvas: GroupCanvas | null;
@@ -195,6 +196,13 @@ export function Stage({
   feedFailed?: boolean;
   /** The picture is stopped by hand: no new frames paint until it plays again. */
   paused?: boolean;
+  /**
+   * How many preview answers the builder has applied. When given, a stopped picture earns its
+   * one repaint from this changing, not from the stack changing: the feed streams the old
+   * picture through the preview's debounce, and a repaint spent on those frames leaves the
+   * rendered one dropped (A-115). Without it, a stack change arms the repaint as before.
+   */
+  repaintTick?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ledsRef = useRef<HTMLCanvasElement>(null);
@@ -220,10 +228,20 @@ export function Stage({
     still.current = paused;
     motionOffRef.current = motionOff;
   }, [paused, motionOff]);
-  // A change to the stack, or to the group it is drawn for, earns one repaint from the feed.
+  // A change to the stack earns one repaint from the feed. With a repaint signal the preview's
+  // own answer earns it instead (A-115): arming on the stack change lets the old frames still
+  // streaming through the debounce spend it. A canvas change is different: the feed draws for
+  // the new group/lights at once and no preview PUT follows it, so it always arms (and keeping
+  // it behind the signal left a paused picture on the old canvas indefinitely).
+  useEffect(() => {
+    if (repaintTick === undefined) repaintOnce.current = true;
+  }, [stack, repaintTick]);
   useEffect(() => {
     repaintOnce.current = true;
-  }, [stack, canvas]);
+  }, [canvas]);
+  useEffect(() => {
+    repaintOnce.current = true;
+  }, [repaintTick]);
   const empty = stack.layers.length === 0;
   // The wait before the first frame: the canvas stays dark, but it says it is waiting and, after
   // the delay, wears the skeleton tone like every other canvas in the editor.
@@ -352,7 +370,9 @@ export function Stage({
     const base = { left: `${cx}%`, transform: `translateX(-${cx}%)` };
     if (roomBelow) return { ...base, top: `calc(${(dropBox.y1 / CANVAS_H) * 100}% + 6px)` };
     if (roomAbove) return { ...base, bottom: `calc(${100 - (dropBox.y0 / CANVAS_H) * 100}% + 6px)` };
-    return { ...base, top: `calc(${(dropBox.y0 / CANVAS_H) * 100}% + 6px)` };
+    // No room either side (the box fills the picture): inside its top edge, but under the
+    // Whole canvas strip rather than covered by it (A-104).
+    return { ...base, top: `max(calc(${(dropBox.y0 / CANVAS_H) * 100}% + 6px), ${STRIP_PX + 6}px)` };
   })();
 
   /** Whether a side of `units` long has room for its bar (unmeasured: yes). */

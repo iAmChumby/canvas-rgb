@@ -1309,6 +1309,61 @@ fn an_after_update_start_with_no_report_settles_instead_of_waiting() {
 }
 
 #[test]
+fn an_older_report_does_not_answer_for_the_pending_update() {
+    // The normal state after any update: its report is still on disk. Setup for the next version
+    // then dies before it writes anything. Both ways a tray learns of it: the running tray, which
+    // shows Installing, and a fresh one started by the service.
+    for report in [
+        r#"{"version":"0.1.0","ok":true}"#,
+        r#"{"version":"0.1.0","ok":false,"message":"the old failure"}"#,
+        r#"{"version":"0.1.2","ok":false,"message":"the old failure"}"#,
+    ] {
+        for running_tray in [true, false] {
+            let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+            std::fs::write(h.dir.path().join("update-result.json"), report).unwrap();
+            state::save(
+                &h.dir.path().join("update.json"),
+                &state::Loaded::new(Stored {
+                    pending: Some(info("0.1.1")),
+                    pending_since_ms: Some(now_ms() + 60_000),
+                    ..Stored::default()
+                }),
+            )
+            .unwrap();
+            let ctl = after_update_controller(&h, "0.1.0");
+            if running_tray {
+                ctl.set_phase(UpdatePhase::Installing);
+            }
+            ctl.settle_unrecorded_update();
+            ctl.reconcile_after_update();
+            let s = ctl.state();
+            assert!(
+                matches!(&s.phase, UpdatePhase::InstallFailed { message } if message.contains("without finishing")),
+                "{report} running={running_tray}: {:?}",
+                s.phase
+            );
+            assert_eq!(ctl.failed_version().as_deref(), Some("0.1.1"));
+        }
+    }
+}
+
+#[test]
+fn a_newer_report_that_replaces_the_pending_update_ends_installing() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms() - 60_000), ..Stored::default() }),
+    )
+    .unwrap();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.0","ok":true}"#).unwrap();
+    let ctl = after_update_controller(&h, "0.1.0");
+    ctl.set_phase(UpdatePhase::Installing);
+    ctl.settle_unrecorded_update();
+    ctl.reconcile_after_update();
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle, "checks and installs are possible again");
+}
+
+#[test]
 fn without_a_service_to_ask_the_launch_runs_as_before() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
     good_release(&h);

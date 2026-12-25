@@ -507,6 +507,13 @@ impl DaemonInputs {
         self.reopen_audio();
     }
 
+    /// The latest audio spectrum as of `now`: the same value [`InputSource::audio`] returns,
+    /// with the clock passed in so tests move time by hand (#919 A-042).
+    pub fn audio_at(&self, now: Instant) -> Option<Arc<AudioSpectrum>> {
+        let slot = self.audio.lock().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref().and_then(|shared| shared.latest_at(now))
+    }
+
     /// What `GET /audio/test` reports for a live lease.
     pub fn test_state(&self) -> AudioTestState {
         // A running capture may have moved to another device since it was opened (#880).
@@ -551,8 +558,7 @@ impl InputSource for DaemonInputs {
     }
 
     fn audio(&self) -> Option<Arc<AudioSpectrum>> {
-        let slot = self.audio.lock().unwrap_or_else(|e| e.into_inner());
-        slot.as_ref().and_then(|shared| shared.latest())
+        self.audio_at(Instant::now())
     }
 }
 
@@ -858,5 +864,90 @@ mod tests {
         );
         fake.switch_to(moved.clone());
         assert_eq!(inputs.test_state().source, moved);
+    }
+
+    /// #919 A-042: a quiet capture publishes silence, not the last loud spectrum.
+    #[test]
+    fn a_silent_fake_capture_publishes_zero_magnitudes() {
+        let (inputs, fake) = fake_with(vec![speakers()]);
+        fake.set_peak(Some(0.0));
+        inputs.take_lease(false);
+        assert_eq!(inputs.test_state().status, AudioTestStatus::Silent);
+        let bands = inputs.test_state().bands;
+        assert!(
+            bands.iter().all(|b| *b < 0.001),
+            "the silent capture's bands are silent: {bands:?}"
+        );
+        let audio = inputs.audio().expect("a running capture publishes its silence");
+        assert!(
+            audio.magnitudes.iter().all(|m| *m < 0.001),
+            "the silent capture publishes zero magnitudes, not a loud spectrum: {:?}",
+            audio.magnitudes
+        );
+    }
+
+    fn loud_samples() -> Vec<f32> {
+        (0..audio::FFT_SIZE)
+            .map(|i| {
+                (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / audio::SAMPLE_RATE as f32).sin()
+                    * 0.1
+            })
+            .collect()
+    }
+
+    /// #919 A-042: with time passed in, a stopped stream falls to silence after the hold, a
+    /// pause between two beats looks as it does today, and sound returns to the lights.
+    #[test]
+    fn a_stopped_fake_stream_falls_to_silence_by_the_passed_clock_and_returns() {
+        let (inputs, fake) = fake_with(vec![speakers()]);
+        inputs.take_lease(false);
+        let loud = loud_samples();
+        let t0 = Instant::now();
+        fake.deliver_at(&loud, t0);
+        let playing = inputs.audio_at(t0).expect("a published spectrum");
+        assert!(
+            playing.magnitudes.iter().any(|m| *m > 0.1),
+            "the loud tone fills a band: {:?}",
+            playing.magnitudes
+        );
+
+        // A pause between two beats, shorter than the hold, keeps the picture as before.
+        let beat = inputs
+            .audio_at(t0 + audio::SPECTRUM_MAX_AGE / 2)
+            .expect("the held spectrum");
+        assert_eq!(beat.magnitudes, playing.magnitudes, "a short pause holds the picture");
+
+        // The sound stops: after the hold the levels are zero magnitudes (a quiet passage).
+        let stopped = t0 + audio::SPECTRUM_MAX_AGE;
+        let quiet = inputs.audio_at(stopped).expect("the silent spectrum");
+        assert_eq!(quiet.centers_hz, playing.centers_hz, "the same bands");
+        assert!(
+            quiet.magnitudes.iter().all(|m| *m == 0.0),
+            "silence is zero magnitudes: {:?}",
+            quiet.magnitudes
+        );
+
+        // The sound returns and the lights react again.
+        let back = stopped + Duration::from_secs(1);
+        fake.deliver_at(&loud, back);
+        let again = inputs.audio_at(back).expect("the new spectrum");
+        assert_eq!(again.magnitudes, playing.magnitudes, "sound returns at once");
+    }
+
+    /// #919 A-042: a capture whose device goes away (the thread fails) falls to silence at once.
+    #[test]
+    fn a_fake_capture_that_fails_publishes_silence_at_once() {
+        let (inputs, fake) = fake_with(vec![speakers()]);
+        inputs.take_lease(false);
+        let t0 = Instant::now();
+        fake.deliver_at(&loud_samples(), t0);
+        assert!(inputs.audio_at(t0).is_some_and(|s| s.magnitudes.iter().any(|m| *m > 0.1)));
+        fake.fail_opened();
+        let quiet = inputs.audio_at(t0 + Duration::from_millis(1)).expect("silence while away");
+        assert!(
+            quiet.magnitudes.iter().all(|m| *m == 0.0),
+            "a device that went away leaves zero magnitudes: {:?}",
+            quiet.magnitudes
+        );
     }
 }

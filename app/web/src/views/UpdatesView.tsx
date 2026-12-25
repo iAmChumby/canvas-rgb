@@ -199,8 +199,10 @@ export function UpdatesView() {
   // the dismiss lands, for the release that filled in late — so they stay readable for the visit
   // while the visit itself counts as seen.
   const [seenNotes, setSeenNotes] = useState<UpdateState["updated_to"]>(() => u?.updated_to ?? null);
-  // The tray clones updated_to on every state push; the dismiss is sent once per release.
+  // The tray clones updated_to on every state push; the dismiss is sent once per release once
+  // the tray confirms it, and tried again on the next push after a failure (#926).
   const dismissedFor = useRef<string | null>(null);
+  const dismissingFor = useRef<string | null>(null);
 
   // The version this build replaced (#595): the one the editor last ran at, remembered across a
   // restart, since the tray's state names only the version running and the one installed. Read
@@ -222,12 +224,16 @@ export function UpdatesView() {
   // the banner's × sends, so the marker stays gone. The notes stay on screen for the visit.
   useEffect(() => {
     const to = u?.updated_to ?? null;
-    if (!to || dismissedFor.current === to.version) return;
-    dismissedFor.current = to.version;
-    void sendUpdate(updateDismissUpdated).then(() => {
-      setSeenNotes((cur) => (cur?.version === to.version ? cur : to));
+    if (!to || dismissedFor.current === to.version || dismissingFor.current === to.version) return;
+    dismissingFor.current = to.version;
+    const version = to.version;
+    void sendUpdate(updateDismissUpdated).then((failure) => {
+      if (dismissingFor.current === version) dismissingFor.current = null;
+      if (failure) return;
+      dismissedFor.current = version;
+      setSeenNotes((cur) => (cur?.version === version ? cur : to));
     });
-  }, [u?.updated_to]);
+  }, [u]);
 
   useEffect(() => {
     if (u) return;

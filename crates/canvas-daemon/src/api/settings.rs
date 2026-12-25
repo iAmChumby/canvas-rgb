@@ -410,6 +410,12 @@ impl ImportSeam {
     }
 }
 
+/// Whether a file that did not parse is still a backup: every one carries both names.
+fn names_a_backup(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .is_ok_and(|v| v.get("schema_version").is_some() && v.get("exported_at").is_some())
+}
+
 /// `POST /api/v1/config/import`.
 ///
 /// Validates the bundle and refuses fan values below the floors with 422. The bundle's fans go to
@@ -422,8 +428,20 @@ pub async fn config_import(
     // The body is read as bytes, so an oversized backup is answered with the API's own error
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
-    let bundle: ExportBundle = serde_json::from_slice(&bytes)
-        .map_err(|e| ApiFailure::validation(format!("the body is not a config bundle: {e}")))?;
+    let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
+        let (message, hint) = if names_a_backup(&bytes) {
+            (
+                "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
+                "Update canvas-rgb or choose another backup, then try again.",
+            )
+        } else {
+            (
+                "This file is not a canvas-rgb backup.",
+                "Choose a backup file exported from canvas-rgb, then try again.",
+            )
+        };
+        ApiFailure::validation(message).with_hint(hint).logged(e)
+    })?;
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

@@ -688,13 +688,20 @@ impl Controller {
         }
         let mark = state::FailedReport { version: report.version.clone(), modified_ms };
         self.change(|i| {
+            // A report from before the pending update was started is the last update's: it neither
+            // answers nor supersedes this one, which settles in `reconcile`.
+            if i.stored.pending.is_some() && i.stored.pending_since_ms.is_some_and(|since| modified_ms < since) {
+                return;
+            }
             // A pending update for this very version settles in `reconcile_pending`, with its notes.
             if i.stored.pending.as_ref().is_some_and(|p| p.version == report.version) {
                 return;
             }
             // Any other pending update is a stale one (an earlier attempt that ended unknown): this
             // install superseded it.
-            i.stored.pending = None;
+            if i.stored.pending.take().is_some() && i.phase == UpdatePhase::Installing {
+                i.phase = UpdatePhase::Idle;
+            }
             i.stored.pending_since_ms = None;
             if report.ok {
                 i.install_failed_for = None;

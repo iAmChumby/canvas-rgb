@@ -66,7 +66,7 @@ function fake(): UseScene & { calls: Record<string, unknown[][]> } {
     setProps: spy("setProps"),
     setBrightness: spy("setBrightness"),
     setActive: spy("setActive"),
-    create: spy("create"),
+    create: spy("create") as unknown as UseScene["create"],
     remove: (...args: unknown[]) => {
       (calls.remove ??= []).push(args);
       return Promise.resolve(true);

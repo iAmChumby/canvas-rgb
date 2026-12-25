@@ -265,6 +265,23 @@ describe("the sidebar strip in a scene", () => {
     expect(cells()).toEqual(Array.from({ length: 12 }, () => ""));
   });
 
+  it("rests when the last group is deleted and no frame follows (#919 A-214)", async () => {
+    show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+    render(<RailDeck />);
+    const socket = await openFeed({ "0": "a" });
+    act(() => {
+      socket.onmessage?.({ data: frame([{ index: 0, rgb: run(4, PURPLE) }]) } as MessageEvent);
+    });
+    expect(cells()[0]).toBe(rgb(PURPLE));
+
+    // The only group is deleted with the strip on screen: the daemon sends no further frames
+    // for the light, so nothing but the scenes answer can rest the cells.
+    act(() => {
+      show([], [lightView("a", 4)]);
+    });
+    expect(cells()).toEqual(Array.from({ length: 12 }, () => ""));
+  });
+
   it("shares one socket with the Scenes page, and closes it when the last holder goes", async () => {
     show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
     // The token is held until the test says so: the wait is on the token the socket waits for,

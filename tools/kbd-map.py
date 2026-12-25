@@ -16,8 +16,9 @@ Two jobs, both on the REAL board through the vendor's live 0x0F frames (no flash
   python -I tools/kbd-map.py selftest
       No hardware: checks the frame bytes against the golden bytes the Rust tests pin.
 
-Both jobs pause canvas-rgb's output first (`canvas-rgb-cli output pause`) and ALWAYS resume it at
-exit (try/finally), whatever happens in between. Needs the `hidapi` Python package (`import hid`).
+Both jobs pause canvas-rgb's output first (`canvas-rgb-cli output pause`) and put it back as they
+found it at exit (try/finally), whatever happens in between: output that was running is resumed,
+output that was already paused stays paused. Needs the `hidapi` Python package (`import hid`).
 Pass --cli PATH when canvas-rgb-cli is not on PATH. Pass --send-direct to send canvas-rgb's
 direct-mode report first (only when the board is not in canvas-rgb's mode; the scripts that
 proved 0x0F did not send it).
@@ -29,6 +30,7 @@ bottom row.
 """
 import argparse
 import csv
+import json
 import os
 import random
 import shutil
@@ -134,6 +136,17 @@ def cli_path(args):
 
 def run_cli(path, *words):
     return subprocess.run([path, *words], capture_output=True, text=True, timeout=30)
+
+
+def output_is_running(cli):
+    """Whether canvas-rgb's output runs now, so that only that is resumed afterwards."""
+    status = run_cli(cli, "output", "status", "--json")
+    try:
+        if status.returncode != 0:
+            raise ValueError(status.stderr.strip())
+        return json.loads(status.stdout)["power"] == "running"
+    except (ValueError, KeyError) as e:
+        sys.exit(f"could not read the canvas-rgb output state ({e}); nothing was sent")
 
 
 def map_slots(dev, args):
@@ -252,10 +265,12 @@ def main():
         sys.exit(f"--from/--to must satisfy 0 <= from <= to < {SLOTS}")
 
     cli = cli_path(args)
+    was_running = output_is_running(cli)
     paused = run_cli(cli, "output", "pause")
     if paused.returncode != 0:
         # Not paused: the daemon may still be driving the board, so the board is not touched.
-        run_cli(cli, "output", "resume")
+        if was_running:
+            run_cli(cli, "output", "resume")
         sys.exit(f"could not pause canvas-rgb output ({paused.stderr.strip() or paused.stdout.strip()}); nothing was sent")
     dev = None
     try:
@@ -270,8 +285,9 @@ def main():
                     time.sleep(0.3)
                 dev.close()
         finally:
-            resumed = run_cli(cli, "output", "resume")
-            if resumed.returncode != 0:
+            if not was_running:
+                print("canvas-rgb output stays paused, as it was")
+            elif run_cli(cli, "output", "resume").returncode != 0:
                 print("CANVAS-RGB OUTPUT IS STILL PAUSED: run `canvas-rgb-cli output resume`", file=sys.stderr)
             else:
                 print("canvas-rgb output resumed")

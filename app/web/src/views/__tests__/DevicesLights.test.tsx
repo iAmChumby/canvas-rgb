@@ -51,6 +51,91 @@ afterEach(() => {
 const openDetails = (name: string | RegExp = /^Details for /) =>
   fireEvent.click(screen.getByRole("button", { name: typeof name === "string" ? `Details for ${name}` : name }));
 
+describe("when the lights could not be read (#920 A-213)", () => {
+  const device: DeviceInfo = {
+    id: "fake:strip-1",
+    name: "Strip",
+    vendor: "Fake",
+    kind: "led_strip",
+    adapter: "fake",
+    adapter_index: 0,
+    serial: "s1",
+    location: "",
+    connected: true,
+    zones: [{ index: 0, name: "Strip", kind: { type: "linear" }, led_count: 10, min_leds: 1, max_leds: 99, resizable: false }],
+  };
+
+  it("says the lights could not be read and offers Try again, which reads them again", async () => {
+    const light: LightView = {
+      light: { id: "fake:strip-1#z0", device_id: device.id, zone_index: 0, leds: { start: 0, count: 10 }, name: "Strip", arrangement: "strip", reversed: false },
+      led_count: 10,
+      connected: true,
+      label: "Strip · Strip",
+    };
+    patchSnap({
+      devices: [device],
+      devicesTotal: 1,
+      devicesError: null,
+      lights: null,
+      lightsError: "the lights could not be read",
+      chains: [],
+      status: null,
+      statusError: null,
+      pending: [],
+    });
+    const list = vi.spyOn(api.lights, "list").mockResolvedValue({ lights: [light] });
+    render(<DevicesView />);
+    await screen.findAllByTestId("device-card");
+    expect(await screen.findByText(/The lights could not be read, so Blink may be missing/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText(/The lights could not be read, so Blink may be missing/)).toBeNull());
+  });
+
+  it("keeps Blink and says the lights may be old when a later read failed", async () => {
+    const light: LightView = {
+      light: { id: "fake:strip-1#z0", device_id: device.id, zone_index: 0, leds: { start: 0, count: 10 }, name: "Strip", arrangement: "strip", reversed: false },
+      led_count: 10,
+      connected: true,
+      label: "Strip · Strip",
+    };
+    patchSnap({
+      devices: [device],
+      devicesTotal: 1,
+      devicesError: null,
+      lights: [light],
+      lightsError: "the lights could not be read",
+      chains: [],
+      status: null,
+      statusError: null,
+      pending: [],
+    });
+    render(<DevicesView />);
+    await screen.findAllByTestId("device-card");
+    expect(screen.getByText(/The lights may be out of date/)).toBeTruthy();
+    expect(screen.queryByText(/Blink may be missing/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Blink/ }).length).toBeGreaterThan(0);
+  });
+
+  it("says nothing about the lights when they were read", async () => {
+    patchSnap({
+      devices: [device],
+      devicesTotal: 1,
+      devicesError: null,
+      lights: [],
+      lightsError: null,
+      chains: [],
+      status: null,
+      statusError: null,
+      pending: [],
+    });
+    cleanup();
+    render(<DevicesView />);
+    await screen.findAllByTestId("device-card");
+    expect(document.body.textContent).not.toContain("lights could not be read");
+  });
+});
+
 describe("a light's row on Devices", () => {
   it("says a light with no LEDs is not sized, not zero LEDs", async () => {
     window.history.replaceState({}, "", "/devices/?state=complete");

@@ -144,27 +144,41 @@ pub fn displays_set(api: &dyn Api, args: &DisplaySetArgs, json: bool) -> Result<
     let blink_above = args.blink_above.as_deref().map(parse_blink_above).transpose()?;
 
     let listed = api.call("GET", canvas_proto::api::routes::DISPLAYS, None)?;
-    let existing = listed
+    // `displays list` knows every display this command may configure: the ones found now, with a
+    // default config, and saved configs for displays that are away. An id in neither is refused
+    // here, before anything is written, instead of storing a phantom config (#913). The list can
+    // be empty right after a start (discovery has not answered yet); then nothing can be judged
+    // and a `--source` goes through with a default config, as it did before. The API route itself
+    // still accepts a display before it is connected.
+    let entry = listed
         .as_array()
         .into_iter()
         .flatten()
-        .find(|entry| entry.pointer("/config/device").and_then(|v| v.as_str()) == Some(args.id.as_str()))
-        .and_then(|entry| entry.get("config"))
-        .cloned();
+        .find(|entry| {
+            entry.pointer("/config/device").and_then(|v| v.as_str()) == Some(args.id.as_str())
+                || entry.pointer("/info/id").and_then(|v| v.as_str()) == Some(args.id.as_str())
+        });
+    let existing = entry.and_then(|entry| entry.get("config")).cloned();
 
     let mut config = match existing {
         Some(value) => serde_json::from_value::<DisplayConfig>(value)
             .map_err(|e| CliError::Other(format!("could not read the config of {}: {e}", args.id)))?,
-        None if source.is_some() => DisplayConfig {
-            device: DeviceId(args.id.clone()),
-            source: DisplaySource::CpuTemp,
-            unit: DisplayUnit::Celsius,
-            decimals: 1,
-            blink_above: None,
-        },
+        None
+            if (entry.is_some()
+                || listed.as_array().is_some_and(|displays| displays.is_empty()))
+                && source.is_some() =>
+        {
+            DisplayConfig {
+                device: DeviceId(args.id.clone()),
+                source: DisplaySource::CpuTemp,
+                unit: DisplayUnit::Celsius,
+                decimals: 1,
+                blink_above: None,
+            }
+        }
         None => {
             return Err(CliError::Other(format!(
-                "display {} is not listed; give --source to configure it",
+                "no display with the id {}; nothing changed",
                 args.id
             )));
         }

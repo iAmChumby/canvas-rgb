@@ -1,0 +1,5 @@
+- Copy details on the fan warning now includes your Windows version and copies at once, with Windows unknown only while the details are still loading or could not be read.
+- Copy buttons return to Copy and say the clipboard refused instead of claiming the text was copied.
+- The docs site's Copy buttons say Copy failed when the clipboard refuses or the Markdown page cannot be read.
+- After Finish setup the checklist stays closed even when the status check fails; a failed finish stays open and says why.
+- Opening What's new tries again to tell the tray if the first attempt failed, and counts the notes seen only after the tray confirms.

@@ -134,12 +134,55 @@ fn render_status(status: &serde_json::Value) -> String {
             }
         }
     }
+    // Notes from `Status.faults` (#580, #909).
+    if let Some(faults) = status.get("faults").and_then(|v| v.as_array()) {
+        for fault in faults {
+            let affected = fault.get("affected").and_then(|v| v.as_str()).unwrap_or("");
+            let fix = fault.get("fix").and_then(|v| v.as_str()).unwrap_or("");
+            let dismissed = fault.get("dismissed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let tag = if dismissed { " (dismissed)" } else { "" };
+            let _ = writeln!(out, "  note         {affected}{tag}");
+            if !fix.is_empty() && !dismissed {
+                let _ = writeln!(out, "               {fix}");
+            }
+        }
+    }
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::render_status;
+
+    /// A note in `Status.faults` is printed with its fix while active, and marked dismissed once
+    /// hidden (#909 A-200).
+    #[test]
+    fn the_status_table_prints_notes_and_their_fix() {
+        let status = serde_json::json!({
+            "version": "0.24.0",
+            "faults": [
+                {
+                    "kind": "saved_file_set_aside",
+                    "key": "0123456789abcdef",
+                    "affected": "config.toml could not be read and was reset.",
+                    "fix": "The old file is kept as config.toml.20261224-235000.corrupt in the canvas-rgb settings folder.",
+                    "dismissed": false,
+                },
+                {
+                    "kind": "open_rgb_down",
+                    "key": "fedcba9876543210",
+                    "affected": "Lights reached through OpenRGB are not available.",
+                    "fix": "Start OpenRGB.",
+                    "dismissed": true,
+                },
+            ],
+        });
+        let text = render_status(&status);
+        assert!(text.contains("config.toml could not be read and was reset."), "{text}");
+        assert!(text.contains("config.toml.20261224-235000.corrupt"), "{text}");
+        assert!(text.contains("Lights reached through OpenRGB are not available. (dismissed)"), "{text}");
+        assert!(!text.contains("Start OpenRGB."), "a dismissed note keeps its fix hidden:\n{text}");
+    }
 
     /// The scene's name and the effects its groups play: the two fields the daemon fills now
     /// (`Status.active_scene`, `Status.active_effects`). The table used to print a layout and an
