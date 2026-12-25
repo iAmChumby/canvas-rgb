@@ -1,0 +1,184 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { dismissNotifications } from "@/components/Notify";
+import { api } from "@/lib/endpoints";
+import { getSnap, patchSnap, refreshFans } from "@/lib/store";
+import { FansView } from "@/views/FansView";
+import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
+import type { FanMode } from "@/proto/FanMode";
+import type { FanProfile } from "@/proto/FanProfile";
+
+// Issue #910: the Fans page must not claim a save it did not make (no header reported, so Save
+// is off) and renaming a profile onto another profile's name is refused with both kept.
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.classList.contains("content") ? 1100 : 0;
+    },
+  });
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
+  Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
+});
+
+afterEach(() => {
+  cleanup();
+  patchSnap({ fans: null, fansError: null });
+  vi.restoreAllMocks();
+  act(() => dismissNotifications());
+});
+
+/** The page, with the strip its actions stand in. The demo answers: Default and Quiet. */
+async function page() {
+  window.history.replaceState({}, "", "/fans/");
+  await act(async () => {
+    await refreshFans();
+  });
+  render(
+    <>
+      <StripSlotsProvider>
+        <header data-testid="strip">
+          <StripSlot kind="title" />
+          <StripSlot kind="actions" />
+        </header>
+        <main className="content">
+          <FansView />
+        </main>
+      </StripSlotsProvider>
+    </>,
+  );
+  await screen.findByRole("button", { name: "Save Default" });
+}
+
+describe("the Fans page with no header reported (#910)", () => {
+  it("turns Save off and never says Saved for nothing sent", async () => {
+    await page();
+    const fans = getSnap().fans;
+    expect(fans).not.toBeNull();
+    await act(async () => {
+      patchSnap({
+        fans: {
+          ...fans!,
+          chip: null,
+          chip_checked: true,
+          chip_problem: "chip_not_found",
+          headers: [],
+        },
+      });
+    });
+    const save = screen.getByRole("button", { name: "Save Default" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    const write = vi.spyOn(api, "putFanProfile");
+    fireEvent.click(save);
+    expect(write).not.toHaveBeenCalled();
+    expect(screen.queryByText("Saved")).toBeNull();
+  });
+});
+
+describe("renaming a fan profile onto a name in use (#910)", () => {
+  it("refuses it before any write, so both profiles stay", async () => {
+    await page();
+    const put = vi.spyOn(api, "putFanProfile").mockResolvedValue({ name: "Quiet", rev: 2, headers: {} } satisfies FanProfile);
+    const switchProfile = vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Quiet" });
+    const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    const menu = await screen.findByRole("dialog", { name: "The fan profiles" });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Quiet" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(put).not.toHaveBeenCalled();
+    expect(switchProfile).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(await screen.findByText("Quiet is already a fan profile. Pick another name.")).toBeTruthy();
+    expect(menu.textContent).toContain("Quiet");
+    expect(getSnap().fans?.profiles).toEqual(["Default", "Quiet"]);
+    await waitFor(() => expect(screen.queryByText(/was saved/)).toBeNull());
+  });
+
+  it("still renames to a free name: write the new name, switch, then delete the old one", async () => {
+    await page();
+    const calls: string[] = [];
+    const put = vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => {
+      calls.push(`put ${name}`);
+      return { name, rev: 2, headers: {} } satisfies FanProfile;
+    });
+    vi.spyOn(api, "switchFanProfile").mockImplementation(async (name) => {
+      calls.push(`switch ${name}`);
+      return { name };
+    });
+    vi.spyOn(api, "deleteFanProfile").mockImplementation(async (name) => {
+      calls.push(`delete ${String(name)}`);
+      return {};
+    });
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Gaming" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(calls).toEqual(["put Gaming", "switch Gaming", "delete Default"]));
+    expect(put.mock.calls[0]?.[2]).toBeUndefined();
+  });
+
+  it("takes the new name back when the switch fails, so the rename can be tried again", async () => {
+    await page();
+    vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
+    vi.spyOn(api, "switchFanProfile").mockRejectedValue(new Error("the fan service did not answer"));
+    const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Gaming" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(remove.mock.calls).toEqual([["Gaming"]]));
+    expect(await screen.findByText(/the fan service did not answer/)).toBeTruthy();
+  });
+
+  it("carries the saved curves of headers that are absent now into a renamed or duplicated profile", async () => {
+    await page();
+    const absent: FanMode = { mode: "fixed", percent: 55 };
+    const shown = Object.fromEntries(getSnap().fans!.headers.map((h) => [h.id, h.mode]));
+    vi.spyOn(api, "savedFanProfile").mockResolvedValue({ name: "Default", rev: 4, headers: { old_fan: absent } });
+    const put = vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
+    vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Gaming" });
+    vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    expect(shown.old_fan).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]?.[1].headers).toEqual({ ...shown, old_fan: absent });
+    const field = screen.getByLabelText("New profile name");
+    field.focus();
+    fireEvent.change(field, { target: { value: "Gaming" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]?.[0]).toBe("Gaming");
+    expect(put.mock.calls[1]?.[1].headers).toEqual({ ...shown, old_fan: absent });
+  });
+});

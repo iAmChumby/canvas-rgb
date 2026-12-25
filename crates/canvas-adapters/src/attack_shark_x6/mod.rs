@@ -400,6 +400,29 @@ fn check_value(def: &PropertyDef, value: &PropValue) -> Result<(), AdapterError>
     }
 }
 
+/// Refuses a DPI stage beyond the stage count carried in the same batch.
+///
+/// That count makes the answer static: it is known whatever the mouse holds, so the refusal
+/// goes out before anything is sent, like the range and shape checks. A stage beyond the count
+/// the mouse itself holds (no count in the batch) is judged afterwards in `plan_dpi`, on the
+/// freshly read frame. The batch count has already passed `check_value`, so it is whole and
+/// inside 1..=STAGE_COUNT here.
+fn check_stage_against_batch_count(props: &Props) -> Result<(), AdapterError> {
+    let Some(PropValue::Number(n)) = props.get(KEY_STAGE_COUNT) else {
+        return Ok(());
+    };
+    let count = *n as usize;
+    for i in 0..STAGE_COUNT {
+        if props.contains_key(&stage_key(i)) && i >= count {
+            return Err(refuse(format!(
+                "DPI stage {} is beyond the {count} stages in use. Raise the stage count first.",
+                i + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A value of the wrong shape: name the setting by its label, never by its internal key (#572).
 fn wrong_kind(label: &str) -> AdapterError {
     refuse(format!("{label} does not take that kind of value. Pick another value."))
@@ -1425,7 +1448,13 @@ impl PeripheralAdapter for AttackSharkX6 {
                 .map_err(not_opened)?
                 .ok_or(AdapterError::NotConnected)?;
             // The status collection is a bonus: a mouse that only answers the read-back still works.
-            let events = opener.open_events().map_err(not_opened)?;
+            let events = match opener.open_events() {
+                Ok(events) => events,
+                Err(e) => {
+                    tracing::warn!(error = %e, "the mouse status collection could not be opened; continuing without it");
+                    None
+                }
+            };
             Ok::<_, AdapterError>((config, events))
         })
         .await
@@ -1577,7 +1606,12 @@ impl AttackSharkX6 {
         self.config = Some(config);
         let frame = frame.map_err(|f| {
             tracing::warn!("the DPI settings could not be read before the write: {}", f.message());
-            refuse("The mouse's DPI settings could not be read, so nothing was changed. Move the mouse to wake it, then try again.")
+            match &f {
+                // A failed HID call means the handle is dead: an I/O failure, so the hub drops
+                // and reopens the device (#568), with the same words the refusal carried.
+                ReadFailure::Transport(why) => io_failure(why.clone()),
+                _ => refuse("The mouse's DPI settings could not be read, so nothing was changed. Move the mouse to wake it, then try again."),
+            }
         })?;
         self.store(Kind::Dpi, &frame);
         Ok(())
@@ -1615,17 +1649,18 @@ impl AttackSharkX6 {
             }
             check_value(def, value)?;
         }
+        // Statically wrong values are refused above and here, before anything is sent: a stage
+        // beyond the count in this same batch needs no answer from the mouse.
+        check_stage_against_batch_count(props)?;
         // The DPI frame carries the active stage, which the mouse moves with its own button and the
         // daemon never hears about. Plan from the device's own frame: one DPI report round trip,
         // a short stall per DPI write by design (a full read is five). A write that was never
         // preceded by a read is still refused by `plan_dpi`.
         if props.keys().any(|k| k.starts_with("dpi-stage-")) && self.cache.dpi.is_some() {
-            // A write the cached frame already refuses (a stage beyond the count) sends nothing.
-            // (The refresh is about to clear a stale frame, so the check ignores that flag.)
-            let stale = std::mem::replace(&mut self.cache.dpi_stale, false);
-            let dry = self.plan(props);
-            self.cache.dpi_stale = stale;
-            dry?;
+            // Refresh before judging the change: the cached frame may name a stage active that
+            // the mouse's own button has since left, and a dry plan on it would refuse turning
+            // that stage off forever. A refusal that needs the mouse's own state (a stage beyond
+            // the count the mouse holds) still costs this one DPI read; it sends no write.
             self.refresh_dpi().await?;
         }
         let plan = self.plan(props)?;
@@ -1731,6 +1766,8 @@ mod tests {
         unplug_after: Option<usize>,
         /// The status collection's handle is dead: every status read fails.
         events_dead: bool,
+        /// The status collection fails to open while the config collection succeeds (#922).
+        fail_events_open: bool,
         /// Every request the adapter tried to send, the failed ones too.
         attempts: usize,
         /// Requests still go out, but every get_feature fails (the answer side of a dead handle).
@@ -1827,6 +1864,9 @@ mod tests {
             let s = self.0.lock().unwrap();
             if !s.present {
                 return Ok(None);
+            }
+            if s.fail_events_open {
+                return Err("COL03 status collection busy (fake)".into());
             }
             Ok(Some(Box::new(FakeEvents(self.0.clone()))))
         }
@@ -2649,6 +2689,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dpi_write_after_the_button_moved_off_the_cached_active_stage_succeeds() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().replies.insert(0x04, dpi_reply_with_active_stage(5));
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        // The DPI button moves the active stage to 3; the app never hears of it. The app then
+        // turns stage 5 off by lowering the count to 4, leaving the real active stage (3) on.
+        s.lock().unwrap().replies.insert(0x04, dpi_reply_with_active_stage(3));
+        a.set_writes_enabled(true);
+        let before = s.lock().unwrap().sent.len();
+        let effective = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-count", 4.0)]))
+            .await
+            .unwrap();
+        let sent = s.lock().unwrap().sent[before..].to_vec();
+        assert_eq!(sent[0], codec::read_request(Kind::Dpi), "the DPI report is refreshed first");
+        let frame = sent.last().unwrap();
+        assert_eq!(codec::active_stage_of(frame), Some(3));
+        let stages = codec::stages_of(frame);
+        assert!(stages[4].dpi.is_none(), "stage 5 is off");
+        assert_eq!(
+            effective.get("dpi-active-stage"),
+            Some(&PropValue::Choice("3".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transport_failure_in_the_pre_write_dpi_read_is_an_io_failure() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        a.set_writes_enabled(true);
+        s.lock().unwrap().unplugged = true;
+        let err = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-1", 800.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AdapterError::Io(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_pre_write_dpi_read_stays_a_refusal() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        a.read_settings(&a.device_id()).await.unwrap();
+        a.set_writes_enabled(true);
+        s.lock().unwrap().grant = 0;
+        let err = a
+            .write_effective(&a.device_id(), &number(&[("dpi-stage-1", 800.0)]))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, AdapterError::Protocol(m) if m.contains("could not be read")),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn reading_events_without_the_status_collection_is_not_connected() {
         let (mut a, _) = rig();
         a.connect().await.unwrap();
@@ -3004,12 +3102,47 @@ mod tests {
         a.read_settings(&a.device_id()).await.unwrap();
         a.set_writes_enabled(true);
         let before = s.lock().unwrap().sent.len();
-        // The mouse has six stages in use; a seventh would be dropped by the device's mask.
+        // The mouse has six stages in use; a seventh would be dropped by the device's mask. The
+        // batch carries no count, so the mouse's own count decides: exactly one DPI read goes
+        // out to learn it, and no write.
         let err = a
             .write_settings(&a.device_id(), &number(&[("dpi-stage-7", 1600.0)]))
             .await
             .unwrap_err();
         assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("beyond the 6 stages")), "{err:?}");
+        let sent = s.lock().unwrap().sent[before..].to_vec();
+        assert_eq!(sent.len(), 1, "one DPI read reached the mouse, and no write");
+        assert_eq!(sent[0], codec::read_request(Kind::Dpi));
+        // With the count in the same batch the answer is static: refused before anything is
+        // sent, as are a DPI out of range, a value of the wrong shape, and a stage beyond the
+        // eight the mouse has.
+        let before = s.lock().unwrap().sent.len();
+        let err = a
+            .write_settings(
+                &a.device_id(),
+                &number(&[("dpi-stage-count", 6.0), ("dpi-stage-7", 1600.0)]),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("beyond the 6 stages")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-3", 30_000.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("it takes 50 to 26000")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &choice(&[("dpi-stage-3", "1600")]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("does not take that kind of value")), "{err:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
+        let err = a
+            .write_settings(&a.device_id(), &number(&[("dpi-stage-9", 1600.0)]))
+            .await
+            .unwrap_err();
+        assert!(matches!(&err, AdapterError::Protocol(m) if m.contains("no setting with that name")), "{err:?}");
         assert_eq!(s.lock().unwrap().sent.len(), before, "nothing reached the mouse");
         // With the count raised, the same write is accepted.
         a.write_settings(
@@ -3096,5 +3229,16 @@ mod tests {
             a.write_settings(&a.device_id(), &choice(&[("polling", "500")])).await,
             Err(AdapterError::NotConnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn issue922_a197_failed_events_open_still_connects_mouse() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().fail_events_open = true;
+        a.connect().await.expect("mouse must still connect when optional status collection fails to open");
+        assert!(a.is_connected());
+        assert!(a.events.is_none());
+        let props = a.read_settings(&a.device_id()).await.expect("settings read-back still works without events");
+        assert!(!props.is_empty());
     }
 }

@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
-import { useMediaQuery } from "@/components/MediaQuery";
-import { PHONE_QUERY } from "@/lib/MediaQuery";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { Button } from "@/components/Button";
 
@@ -34,15 +32,9 @@ export interface Command {
  */
 export function CommandPalette({
   commands,
-  short,
   onClose,
 }: {
   commands: Command[];
-  /**
-   * The phone's list: what the palette shows before anything is typed, below the phone
-   * breakpoint. A desktop window shows every command.
-   */
-  short?: Command[];
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -50,7 +42,6 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const phone = useMediaQuery(PHONE_QUERY);
   // One id per row, so the field can name the active row with `aria-activedescendant`. The row's
   // index, not the command id, keeps the id unique: two commands can sanitise to the same tail.
   const listId = useId();
@@ -58,14 +49,29 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // With nothing typed the palette shows the phone's short list, and the whole list on a
-    // desktop; typing searches everything at every width.
-    if (!q) return phone ? short ?? commands : commands;
-    return commands.filter((c) => `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q));
-  }, [commands, short, phone, query]);
+    if (!q) return commands;
+    const matched = commands.filter((c) =>
+      `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q),
+    );
+    // A match in hidden keywords (a docs page's description, #939) ranks below a label match.
+    // Ranking only kicks in when some row matched that way, so every other search keeps the
+    // caller's order exactly. Rows are ranked inside their own group, so a group is still named
+    // once, and the sort is stable within a rank.
+    const rank = (c: Command) =>
+      c.label.toLowerCase().includes(q)
+        ? 0
+        : (c.hint ?? "").toLowerCase().includes(q)
+          ? 1
+          : (c.keywords ?? "").toLowerCase().includes(q)
+            ? 2
+            : 3;
+    if (!matched.some((c) => rank(c) === 2)) return matched;
+    const groupOrder = [...new Set(matched.map((c) => c.group))];
+    return matched.sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || rank(a) - rank(b));
+  }, [commands, query]);
 
-  // The filtered list can shrink out from under the highlight (a resize across the phone
-  // breakpoint, a search). Reset to the first row when its rows change: adjusted during render
+  // The filtered list can shrink out from under the highlight (a search). Reset to the first
+  // row when its rows change: adjusted during render
   // (the pattern Popover uses for its exit), so a row is always active and Enter always has one
   // to run. Compared by the rows' ids, not the array: the shell rebuilds the command list on
   // every status poll (once a second), and that must not move the highlight (#232 review).
@@ -153,11 +159,13 @@ export function CommandPalette({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [actionable, active, onClose]);
 
-  // Keep the active row in view.
+  // Keep the active row in view. Scrolled on the highlight and on the row ids, not on the
+  // filtered array itself: the shell rebuilds that array every status poll, and scrolling
+  // then would keep snapping the list back to the highlighted row.
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
     el?.scrollIntoView({ block: "nearest" });
-  }, [active, filtered]);
+  }, [active, filteredKey]);
 
   // The group a row starts, so a group is named once and not on every row.
   const groups = useMemo(() => {

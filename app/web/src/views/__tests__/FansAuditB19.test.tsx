@@ -236,6 +236,126 @@ describe("the fans page words and states (B19)", () => {
     );
   });
 
+  it("a poll landing while a curve write is in flight does not rewind the undo baseline (#916 A-289)", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    let releaseFirst: () => void = () => {};
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      calls += 1;
+      if (calls === 1) await firstHeld;
+      return {} as never;
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const bump = () => fireEvent.keyDown(point(), { key: "ArrowUp" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    bump(); // 30 -> 31: committed, waiting for its debounce timer.
+    await wait(300); // The timer fires: the 31 write is sent and held in flight.
+    await waitFor(() => expect(sent).toHaveLength(1));
+    bump(); // 31 -> 32: committed locally, not yet sent.
+
+    // A poll confirming the first write (31) lands while 32 is still unsent.
+    service.modes.cpu_fan = {
+      ...CURVE,
+      points: CURVE.points.map((p, i) => (i === 0 ? { ...p, percent: 31 } : p)),
+    };
+    act(() => {
+      patchSnap({ fans: answer() });
+    });
+    bump(); // 32 -> 33: its undo snapshot must be 32, never the poll's stale 31.
+
+    releaseFirst();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await wait(300);
+    const lastCurve = [...sent].reverse().find((m) => m.mode === "curve");
+    expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(32);
+  });
+
+  it("a write whose refresh fails does not rewind the undo baseline to the stale status (#916 review)", async () => {
+    await page({ cpu_fan: CURVE });
+    const sent: FanMode[] = [];
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      sent.push(mode);
+      service.modes.cpu_fan = mode;
+      return {} as never;
+    });
+    // The status read right after the first write fails once: the page still shows 30 afterwards.
+    const answering = api.fans.bind(api);
+    let failRefresh = false;
+    vi.spyOn(api, "fans").mockImplementation(async () => {
+      if (failRefresh) {
+        failRefresh = false;
+        throw new Error("the status did not answer");
+      }
+      return answering();
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const bump = () => fireEvent.keyDown(point(), { key: "ArrowUp" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    failRefresh = true;
+    bump(); // 30 -> 31: committed, its debounce sends it, the refresh after it fails.
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await wait(150); // The failed refresh lands and the write settles.
+
+    bump(); // 31 -> 32: its undo snapshot must be 31, the value the write saved, never the stale 30.
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await wait(300); // The 32 write's own timer and refresh settle.
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await wait(300);
+    const lastCurve = [...sent].reverse().find((m) => m.mode === "curve");
+    expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(31);
+  });
+
+  it("a refused curve write re-syncs the undo baseline to the service curve (#916 round 2)", async () => {
+    await page({ cpu_fan: CURVE });
+    const attempts: FanMode[] = [];
+    let refuseNext = true;
+    vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
+      attempts.push(mode);
+      if (refuseNext) {
+        refuseNext = false;
+        throw new Error("the curve was refused");
+      }
+      service.modes.cpu_fan = mode;
+      return {} as never;
+    });
+    const point = () => screen.getByRole("slider", { name: "Point 1: 30 °C" });
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const percentField = () => {
+      const input = screen.getByLabelText("Point 1 percent") as HTMLInputElement;
+      fireEvent.focus(input);
+      return input;
+    };
+
+    // 30 -> 31 is refused: the draft snaps back to the service's 30.
+    fireEvent.keyDown(point(), { key: "ArrowUp" });
+    await waitFor(() => expect(attempts).toHaveLength(1));
+    await waitFor(() => expect(percentField().value).toBe("30"));
+    await wait(150); // The snap-back settles.
+
+    // The next commit, in one step to 35: its undo snapshot must be the service's 30, never the
+    // refused 31 the draft briefly held.
+    const input = await screen.findByLabelText("Point 1 percent");
+    fireEvent.change(input, { target: { value: "35" } });
+    fireEvent.blur(input);
+    await waitFor(() =>
+      expect(attempts.some((m) => m.mode === "curve" && m.points[0]?.percent === 35)).toBe(true),
+    );
+    await wait(300); // The 35 write's refresh settles.
+
+    fireEvent.click(await screen.findByRole("button", { name: "Undo the move of point 1" }));
+    await waitFor(() => {
+      const lastCurve = [...attempts].reverse().find((m) => m.mode === "curve");
+      expect(lastCurve?.mode === "curve" && lastCurve.points[0]?.percent).toBe(30);
+    });
+  });
+
   it("a fan at 0 RPM under a curve is Stopped, and the panel sentence follows the measured duty", async () => {
     await page({ cpu_fan: CURVE });
     const fans = getSnap().fans!;

@@ -35,8 +35,10 @@ function fuzzyFind(text: string, word: string): [number, number] | null {
   const exact = text.indexOf(word);
   if (exact >= 0) return [exact, exact + word.length];
 
-  // One letter wrong.
-  for (let i = 0; i + word.length <= text.length; i++) {
+  // One letter wrong, for words long enough that one wrong letter still means something: a
+  // one-letter word would otherwise match every non-empty text, and a two-letter word any
+  // adjacent pair sharing one letter (#939).
+  for (let i = 0; word.length >= 3 && i + word.length <= text.length; i++) {
     let wrong = 0;
     for (let k = 0; k < word.length; k++) {
       if (text[i + k] !== word[k]) {

@@ -27,11 +27,12 @@ const { api } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/endpoints", () => ({ api }));
 
-const { notified } = vi.hoisted(() => ({ notified: vi.fn() }));
+const { notified, dismissed } = vi.hoisted(() => ({ notified: vi.fn(), dismissed: vi.fn() }));
 vi.mock("@/components/Notify", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/Notify")>();
   notified.mockImplementation(actual.notify);
-  return { ...actual, notify: notified };
+  dismissed.mockImplementation(actual.dismissNotification);
+  return { ...actual, notify: notified, dismissNotification: dismissed };
 });
 
 const scene = vi.hoisted(() => ({ current: null as unknown }));
@@ -177,7 +178,10 @@ function fake(over: Partial<UseScene> = {}): UseScene & { calls: Record<string, 
     setBrightness: spy("setBrightness"),
     setActive: spy("setActive"),
     create: spy("create"),
-    remove: spy("remove"),
+    remove: (...args: unknown[]) => {
+      (calls.remove ??= []).push(args);
+      return Promise.resolve(true);
+    },
     renameScene: spy("renameScene"),
     dryRunMove: spy("dryRunMove") as unknown as UseScene["dryRunMove"],
     moveGroup: spy("moveGroup") as unknown as UseScene["moveGroup"],
@@ -188,6 +192,8 @@ function fake(over: Partial<UseScene> = {}): UseScene & { calls: Record<string, 
     canUndo: false,
     canRedo: false,
     undoLabel: null,
+    ownsHistory: true,
+    undoStep: () => null,
     error: null,
   };
   return Object.assign({ ...base, ...over }, { calls });
@@ -604,12 +610,15 @@ describe("the Scenes page", () => {
     expect(del.previousElementSibling?.tagName).toBe("HR");
   });
 
-  it("deleting the scene says so, names the scene that plays next, and offers Undo", () => {
+  it("deleting the scene says so, names the scene that plays next, and offers Undo", async () => {
     const use = fake();
     mount(use);
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(use.calls.remove).toEqual([["gaming"]]);
+    await waitFor(() =>
+      expect(notified.mock.calls.some((c) => c[0] === "Gaming deleted. Focus is playing now.")).toBe(true),
+    );
     const call = notified.mock.calls.find((c) => c[0] === "Gaming deleted. Focus is playing now.") as unknown[];
     expect(call?.[1]).toBe("warn");
     expect(call?.[2]).toMatchObject({ label: "Undo" });
@@ -618,11 +627,12 @@ describe("the Scenes page", () => {
     expect(use.calls.undo).toEqual([[]]);
   });
 
-  it("the toast of a delete takes nothing back once another change came after it", () => {
+  it("the toast of a delete takes nothing back once another change came after it", async () => {
     const use = fake();
     const view = mount(use);
     fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(notified.mock.calls.length).toBeGreaterThan(0));
     const action = (notified.mock.calls.at(-1) as [string, string, { onClick: () => void }])[2];
     // The delete's step is the top one, as the hook publishes it after the delete.
     use.undoLabel = "Delete the scene";
@@ -634,28 +644,30 @@ describe("the Scenes page", () => {
     expect(use.calls.undo).toBeUndefined();
   });
 
+  it("the delete toast stays while the page is between scenes (#916 A-039)", async () => {
+    dismissed.mockClear();
+    const use = fake();
+    const view = mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(notified.mock.calls.some((c) => c[0] === "Gaming deleted. Focus is playing now.")).toBe(true),
+    );
+    const toastId = notified.mock.results.at(-1)?.value as string;
+    // The daemon made another scene play: for one render the history still belongs to the
+    // deleted scene, so the undo label is null. The toast must not vanish in that render.
+    use.undoLabel = null;
+    use.ownsHistory = false;
+    view.rerender(tree());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(dismissed).not.toHaveBeenCalledWith(toastId);
+  });
+
   it("a refused write names the scene and says it was not saved", () => {
     mount(fake({ error: "Changed in another window" }));
     expect(notified).toHaveBeenCalledWith("Gaming was not saved: Changed in another window", "down");
-  });
-
-  it("on a narrow page the sharing mode keeps a short word beside its icon", () => {
-    const mm = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      matches: query.includes("520"),
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    })) as unknown as typeof window.matchMedia;
-    try {
-      mount(fake());
-    } finally {
-      window.matchMedia = mm;
-    }
-    const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText("Across")).toBeTruthy();
-    // The full phrase is the tooltip.
-    expect(within(row).getByText((_, el) => el?.getAttribute("data-tip") === "flow across")).toBeTruthy();
   });
 
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {

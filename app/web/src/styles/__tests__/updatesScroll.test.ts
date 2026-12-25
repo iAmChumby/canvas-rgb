@@ -62,8 +62,8 @@ describe("What's new and Settings scroll panes (#124)", () => {
 
   it("no rule inside @container page (min-width ...) sets overflow (the class fix, #124)", () => {
     // The page container is narrower than the window (icon rail + padding), so a scroll rule
-    // keyed on it and the 720 px viewport phone fallback leave a band (721 to ~752 px) with
-    // neither. A pane scrolls by default and the phone block hands scrolling to the document.
+    // keyed on it can leave a band of window widths with no scroller at all. A pane scrolls
+    // by default.
     const offenders: string[] = [];
     for (const r of all) {
       if (!/@container page \([^)]*min-width/.test(r.at)) continue;
@@ -73,20 +73,11 @@ describe("What's new and Settings scroll panes (#124)", () => {
   });
 
   it.each([".rd-peripherals .peripheral-detail", ".rd-effects .rd-eff-inspector"])(
-    "%s scrolls by default and the phone block hands it back",
+    "%s scrolls by default",
     (sel) => {
       expect(hasDecl(forSelector(sel), "overflow-y", "auto", (a) => a === "")).toBe(true);
-      const phone = all.filter((r) => /^@media \(max-width: 720px\)$/.test(r.at) && r.selectors.includes(sel));
-      expect(hasDecl(phone, "overflow", "visible")).toBe(true);
     },
   );
-
-  it("the phone media query hands scrolling back to the document", () => {
-    const phone = all.filter((r) => /^@media \(max-width: 720px\)$/.test(r.at));
-    for (const sel of [".rd-settings .rd-settings-scroll", ".rd-updates .rd-updates-grid"]) {
-      expect(hasDecl(phone.filter((r) => r.selectors.includes(sel)), "overflow", "visible")).toBe(true);
-    }
-  });
 
   it("in one column the grid is the pane and the notes column stops scrolling", () => {
     const narrow = all.filter((r) => /^@media \(max-width: 960px\)$/.test(r.at));
@@ -102,11 +93,9 @@ describe("Credits scrolls its own pane (#596)", () => {
     expect(view).toContain('className="rd-credits-scroll"');
   });
 
-  it("the pane scrolls on a desktop shell and hands scrolling back on a phone", () => {
+  it("the pane scrolls on a desktop shell", () => {
     const sel = ".rd-credits .rd-credits-scroll";
     expect(hasDecl(forSelector(sel), "overflow-y", "auto", (a) => a === "")).toBe(true);
-    const phone = all.filter((r) => /^@media \(max-width: 720px\)$/.test(r.at) && r.selectors.includes(sel));
-    expect(hasDecl(phone, "overflow", "visible")).toBe(true);
   });
 });
 

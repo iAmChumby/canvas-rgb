@@ -1,0 +1,1 @@
+- Undoing an effect delete now brings back its starting values, star and presets; canceling a stack direction or speed drag leaves no undo step behind; and a fan poll landing mid-write no longer rewinds a curve undo. (#916)

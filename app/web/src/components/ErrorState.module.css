@@ -106,16 +106,6 @@
   z-index: 5;
 }
 
-/* A narrow page wraps the note, so the row holds two lines there; the document scrolls, so the
-   row can have its own room. */
-@media (max-width: 720px) {
-  .slot {
-    height: 2lh;
-    margin: calc(-1 * var(--s2)) 0;
-    line-height: 1.5;
-  }
-}
-
 /* A load error stands where a panel stood and counts as one (`.panel`), in the error's look. */
 .state:global(.panel) {
   padding: 14px 16px;

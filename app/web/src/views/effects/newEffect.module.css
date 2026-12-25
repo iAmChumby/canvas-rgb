@@ -242,15 +242,3 @@
   flex: 0 1 320px;
   min-width: 0;
 }
-
-/* A phone's sheet scrolls: the page gives the device a windowful of room, so the dots are not
-   squeezed into a 120px well. */
-@media (max-width: 720px) {
-  .page {
-    min-height: 74dvh;
-  }
-
-  .pageField {
-    flex: 1 1 auto;
-  }
-}

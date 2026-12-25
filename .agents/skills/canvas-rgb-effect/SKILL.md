@@ -137,14 +137,14 @@ $env:CANVAS_RGB_HOME = "$PWD\.build\fake-home"   # point the command line at the
 $env:CANVAS_RGB_TEST_API_PORT = '19430'
 cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects import my-effect.html
 $env:UI_CAPTURE_VIEWS = 'effects'
-$env:UI_CAPTURE_VIEWPORTS = '[{"w":1440,"h":900},{"w":390,"h":2400}]'   # tall at 390, so tiles far down are in the shot
+$env:UI_CAPTURE_VIEWPORTS = '[{"w":1440,"h":900},{"w":900,"h":600}]'   # the editor's minimum window, where tiles are tightest
 node tools/ui-capture/capture-react.mjs
 powershell -NoProfile -File tools/run-fake-daemon.ps1 -Stop
 Remove-Item Env:CANVAS_RGB_HOME, Env:CANVAS_RGB_TEST_API_PORT, Env:UI_CAPTURE_VIEWS, Env:UI_CAPTURE_VIEWPORTS
 ```
 
 Open each PNG in `.build/ui-capture/`, light and dark, and look at your effect's tile: it is not
-black, cropped or flat, and the name and the badge fit at 390. Fix what you saw and shoot again. Say
+black, cropped or flat, and the name and the badge fit at 900. Fix what you saw and shoot again. Say
 in your report which PNGs you looked at.
 
 ## Porting someone else's effect

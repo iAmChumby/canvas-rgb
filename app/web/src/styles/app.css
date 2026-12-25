@@ -143,11 +143,6 @@ html[data-motion="reduced"] *::after {
 
 /* ---------- shell ---------- */
 
-:root {
-  /* The height of the phone's bottom dock. */
-  --dock-h: 65px;
-}
-
 .app {
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
@@ -987,12 +982,6 @@ select,
   font: var(--t14) / 1.4 var(--fm);
 }
 
-@media (max-width: 720px) {
-  .status-body-line {
-    padding: var(--s2) var(--s3) 0;
-  }
-}
-
 /* The page's own actions, on the strip's right, before Pause and Search. */
 .rd-actions {
   display: flex;
@@ -1632,8 +1621,6 @@ a.btn {
   background: var(--on-accent);
 }
 
-
-
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1664,7 +1651,7 @@ button.chip:hover {
   background: var(--hover);
 }
 
-button.chip:active:not(:disabled) {
+button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--press);
   border-color: var(--ink);
   box-shadow: inset 0 1px 0 var(--press);
@@ -2015,7 +2002,6 @@ button.chip:active:not(:disabled) {
   overflow: visible;
   text-overflow: clip;
 }
-
 
 @container page (max-width: 640px) {
   .audio-picker-row {
@@ -2950,13 +2936,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 }
 
-/* The strip is outside the content box, so it follows the window, like the shell's own strip
-   rules do: on a phone the save key keeps its icon and drops its label. */
-@media (max-width: 640px) {
-  .rd-btn-text {
-    display: none;
-  }
-}
 @media (max-width: 1439px) {
   /* The page's own actions need the room: the quiet key keeps its icon. */
   .rd-lay-remap .rd-lay-text {
@@ -2966,20 +2945,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 @media (max-width: 1099px) {
   .rd-lay-zones {
-    display: none;
-  }
-}
-
-@media (max-width: 719px) {
-  /* On a phone the strip carries the save state and its keys only: the undo and redo keys
-     move to the desk, where the work they undo happens. */
-  .rd-lay-history,
-  .rd-lay-remap {
-    display: none;
-  }
-
-  .rd-lay-revert .rd-lay-text,
-  .rd-lay-save .rd-lay-text {
     display: none;
   }
 }
@@ -3766,43 +3731,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   text-transform: none;
 }
 
-/* The phone's code layer: full screen over the sheet, with Back (D2.2). */
-.eff-layer {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  background: var(--g1);
-  padding: var(--s2) var(--s3) var(--s3);
-  animation: push-in-right var(--dur-slow) var(--ease) both;
-}
-
-.eff-layer-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* The leave prompt while the code layer is up: over the code, not behind it. */
-.eff-layer-leave {
-  flex: none;
-  padding-bottom: var(--s2);
-}
-
-.eff-layer-body .eff-code {
-  flex: 1 1 auto;
-}
-
-.eff-layer-body .eff-code-body {
-  min-height: 0;
-}
-
-.eff-layer-chooser {
-  overflow: auto;
-}
-
 /* The overflow menu: the code editor is the advanced way in, under its own heading. */
 .eff-menu {
   gap: var(--s2);
@@ -3842,11 +3770,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The phone sheet's way back to the group it came from. */
-.effect-sheet-group {
-  margin-left: auto;
 }
 
 .play-on {
@@ -4492,7 +4415,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     left: 0;
     right: 0;
     top: var(--strip-h, 48px);
-    bottom: var(--dock-h, 65px);
+    bottom: 65px;
     z-index: 25;
     padding: var(--s3);
     overflow: auto;
@@ -4664,15 +4587,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   font-size: var(--t14);
 }
 
-/* Issue #255 review: on a phone the floor note's sentence must stay two lines, so the slots
-   below it keep the height the old sentence had. The tighter inset is the room it needs. */
-@media (max-width: 720px) {
-  .fan-floor-note {
-    padding-left: calc(var(--s2) - 2px);
-    padding-right: calc(var(--s2) - 2px);
-  }
-}
-
 /* The compact "don't exceed" control (#130): in the Fixed header's floor note it takes its
    own line under the note, inside the same box, so it adds no new row. */
 .hot-controls {
@@ -4816,16 +4730,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   border-color: transparent;
   background: none;
   text-decoration: underline;
-}
-
-@media (max-width: 720px) {
-  .fault-note { grid-template-columns: minmax(0, 1fr); }
-  /* U6: the icon keeps the title's row; the dismiss control drops below both. */
-  .fault-note-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .fault-note[data-action="true"] .fault-note-head,
-  .fault-note[data-action="true"] .fault-note-fields { padding-right: 0; }
-  .fault-note-action { position: static; grid-column: 1 / -1; justify-self: start; margin-top: var(--s2); }
-  .fault-note-fields { grid-template-columns: max-content minmax(0, 1fr); }
 }
 
 /* The fan editor's status: the daemon's reason, an error, "Applying". The region is as tall
@@ -5130,28 +5034,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   min-height: 39.3px; /* one line */
 }
 
-@media (max-width: 607px) {
-  .display-notice-slot {
-    min-height: 59.6px; /* two lines */
-  }
-}
-
-@media (max-width: 355px) {
-  .display-notice-slot {
-    min-height: 79.9px; /* three lines */
-  }
-}
-
 .display-notice {
   margin: 0;
-}
-
-/* Narrow: the status takes its own line in every state, so "waiting for ZEUS CAST" wrapping
-   the header cannot move the card below it. */
-@media (max-width: 520px) {
-  .display-panel .panel-head .state {
-    flex-basis: 100%;
-  }
 }
 
 .display-card {
@@ -5460,7 +5344,18 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 /* What's new (#124): in two columns the grid fills the page and only the notes column
    scrolls, so the update card stays in view. In one column (960 px and under) the whole grid
-   is the pane; on a phone (720 px and under) the document scrolls and neither is. */
+   is the pane. */
+
+/* While loading, the frame stands in the page, not in the grid's scroll pane: the shape is as
+   tall as the loaded page, which at the shortest window (600 px) is taller than the page. The
+   frame takes the page's height and clips the shape inside itself rather than running past the
+   pane with no scroller to reach it (#934). Scoped to loading: an error or empty state is never
+   clipped, however tall it grows. */
+.rd-updates .load-frame[data-state="loading"] {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
 .rd-updates .rd-updates-grid {
   flex: 1 1 auto;
   min-height: 0;
@@ -5487,32 +5382,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     overflow: visible;
     margin: 0;
     padding: 0;
-  }
-}
-
-@media (max-width: 720px) {
-  .rd-credits .rd-credits-scroll,
-  .rd-settings .rd-settings-scroll,
-  .rd-updates .rd-updates-grid,
-  .rd-peripherals .peripheral-detail,
-  .rd-effects .rd-eff-inspector {
-    flex: 0 0 auto;
-    overflow: visible;
-    margin: 0;
-    padding: 0;
-  }
-
-  /* The Devices list is the last pane to hand scrolling back to the document, and only on a
-     phone. On a desktop shell its page can be just as narrow, but `.content` is clipped there, so
-     it must keep its own scroller (#89). */
-  .rd-devices .rd-dev-list,
-  .rd-devices .load-frame[data-state="ready"] {
-    flex: 0 0 auto;
-    overflow: visible;
-  }
-
-  .rd-fans .rd-fans-right > .panel {
-    overflow: visible;
   }
 }
 
@@ -5665,353 +5534,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 }
 
-@media (max-width: 720px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
-    /* R1 is a desktop rule: a phone page scrolls, clear of the dock. The document is the
-       scroller there, so the shell is as tall as the page needs it to be. */
-    height: auto;
-    min-height: 100vh;
-  }
-
-  .main {
-    height: auto;
-    min-height: 100vh;
-  }
-
-  .content {
-    /* The content box is the page on a desktop; on a phone the document scrolls, so the box
-       only carries the width the page lays out against. */
-    container-type: inline-size;
-    overflow: visible;
-    flex: 0 0 auto;
-    height: auto;
-    padding: var(--s3) var(--s3) calc(60px + var(--s4));
-  }
-
-  .page-enter,
-  .rd-page {
-    flex: 0 0 auto;
-  }
-
-  /* #586 R8: the strip seeds its own height from the row count the page passes at render, so the
-     notice and the overlays below it do not jump on the first frame or between page states. */
-  :root {
-    --strip-h: 48px;
-  }
-  /* Two rows sit in a band tall enough to hold them whole. The count is set at render, so the
-     page below does not move between pages or states. */
-  :root:has(.strip[data-bar-rows="2"]) {
-    --strip-h: 92px;
-  }
-
-  .strip {
-    /* #591: the page bar holds the page's own keys (Save, Apply, Revert), so at phone width it
-       stays under the top while the page scrolls. Sticky keeps its height in the flow, so the
-       page below does not move when it first sticks. */
-    position: sticky;
-    top: 0;
-    z-index: 15;
-    height: var(--strip-h);
-  }
-
-  .strip-inner {
-    height: 100%;
-    padding: 0 var(--s2);
-    box-sizing: border-box;
-  }
-
-  .strip-row {
-    gap: var(--s1) var(--s2);
-    min-width: 0;
-  }
-
-  /* Pages with actions own two rows: the title above, the controls below. Both rows are fixed
-     for the page, whatever state it is in, and nothing in either row is ellipsized. */
-  .strip[data-bar-rows="2"] .strip-row {
-    /* The strip's measurement reads this: only here can the keys take a line of their own. */
-    --bar-wraps: 1;
-    flex-wrap: wrap;
-    align-content: center;
-    row-gap: 2px;
-  }
-  .strip[data-bar-rows="2"] .strip-brand,
-  .strip[data-bar-rows="2"] .rd-title {
-    order: 1;
-  }
-  .strip[data-bar-rows="2"] .strip-now {
-    order: 2;
-  }
-  .strip[data-bar-rows="2"] .strip-mark {
-    order: 3;
-  }
-  .strip[data-bar-rows="2"] .strip-controls {
-    order: 4;
-    margin-left: auto;
-  }
-  .strip[data-bar-rows="2"] .strip-page-actions {
-    order: 5;
-    flex-basis: 100%;
-    margin-left: 0;
-  }
-
-  .rd-title,
-  .rd-actions,
-  .strip-controls,
-  .strip-mark {
-    flex: none;
-  }
-
-  .rd-title {
-    margin-right: 0;
-  }
-
-  .rd-actions .seg-item {
-    padding-left: var(--s2);
-    padding-right: var(--s2);
-  }
-
-  .rd-actions {
-    border-right: 0;
-    padding-right: 0;
-    margin-right: 0;
-    gap: var(--s1);
-  }
-
-  .strip-controls {
-    gap: var(--s1);
-  }
-
-  /* A first line that cannot hold the title and now playing (a build mode's back keys and a typed
-     name) sends now playing to the keys' line, so Pause and search never move (B12). The empty
-     box is the line break between the two. */
-  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-row::after {
-    content: "";
-    order: 4;
-    flex-basis: 100%;
-  }
-  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-now {
-    order: 5;
-  }
-  .strip[data-bar-rows="2"][data-bar-now="second"] .strip-page-actions {
-    order: 6;
-    flex-basis: auto;
-    margin-left: auto;
-  }
-
-  /* On the keys' own line the unsent changes are said in words. */
-  .strip[data-bar-rows="2"] .rd-actions .rd-peri-pending-text {
-    display: inline;
-  }
-  .strip[data-bar-rows="2"] .rd-actions .rd-peri-pending::after {
-    content: none;
-  }
-
-  /* The phone has no room for the wordmark: the mark stands for the app's name. */
-  .strip-brand .wordmark {
-    display: none;
-  }
-
-  .strip-brand {
-    display: inline-flex;
-    flex: none;
-  }
-
-  /* The state's icon never gives up width: it is the one status the phone row keeps. */
-  .strip-mark {
-    padding-left: var(--s1);
-    padding-right: var(--s1);
-  }
-
-  .rail-col {
-    display: contents;
-  }
-
-  .rail {
-    position: fixed;
-    top: auto;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    z-index: 20;
-    height: var(--dock-h);
-    flex-direction: row;
-    justify-content: space-around;
-    gap: 0;
-    padding: var(--s1) var(--s2);
-    border-top: 1px solid var(--line);
-    background: var(--panel);
-  }
-
-  .rail-brand {
-    display: none;
-  }
-
-  /* Seven pages do not fit in 360 px with their words: Settings alone is 54 px wide at 14 px.
-     The quiet links share the width as icons, and the active page keeps its name, so the word
-     that is drawn is always drawn whole. min-width: 0 lets a quiet link be narrower than its
-     label was: a flex item stops at its content's width unless told otherwise, which is what
-     pushed the last links off the right edge. */
-  .rail-link {
-    /* Two rows: the icon, and the name under it. The rows are the same height for every link,
-       so a quiet link's icon and the active link's icon sit on one line, and the active link's
-       name takes the row below instead of lifting its icon. The rows sit at the bottom of the
-       link, which is where the dock's icons already were. The four sizes come from tokens.css
-       (#57), so this block holds no raw pixel measurements. */
-    display: grid;
-    grid-template-rows: var(--nav-row-icon) var(--nav-row-name);
-    gap: 0;
-    row-gap: var(--nav-row-gap);
-    justify-items: center;
-    align-content: end;
-    height: var(--nav-link-h);
-    flex: 1 1 0;
-    min-width: 0;
-    /* #57: the label of the active link clears the bottom edge of its tile. Every link takes
-       the same inset, so the icons stay on one line. */
-    padding: var(--s1) var(--s1) var(--s1);
-    font-size: var(--t14);
-  }
-
-  .rail-link[aria-current="page"] {
-    flex: 0 0 auto;
-    /* #57: the active tile's label clears the tile's bottom edge. */
-    padding: var(--s1) var(--s2) var(--s1);
-    /* The tint is drawn by the tile below, so it can hug the icon and the name. */
-    background: none;
-  }
-
-  /* The active link's tile: the icon and the name under it, and nothing else. The link's own
-     box is as tall as the quiet ones so the icons stay on one line. */
-  .rail-link[aria-current="page"]::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc(var(--nav-link-h) - var(--nav-row-icon) - var(--nav-row-gap) - var(--nav-row-name));
-    bottom: 0;
-    background: var(--live-soft);
-    border-radius: var(--r-md);
-    z-index: -1;
-  }
-
-  .rail-icon {
-    grid-row: 1;
-  }
-
-  /* The name stays in the page for screen readers; only the active link draws it. */
-  .rail-link:not([aria-current="page"]) .rail-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-
-  .rail-link .rail-label {
-    grid-row: 2;
-    line-height: 16px;
-    white-space: nowrap;
-  }
-
-  .rail-marker {
-    width: var(--mw, 0px);
-    height: 3px;
-    transform: translate3d(var(--mxn, 0px), var(--myn, 0px), 0);
-  }
-
-  .content {
-    /* The bottom dock, so the page's end is clear of it. */
-    padding: var(--s4) var(--s4) 120px;
-  }
-
-  /* The transient notice floats under the strip on a phone. It is anchored to the top, so when it
-     grows it grows downward and the page does not move for it. */
-  .banners {
-    top: var(--strip-h, 0px);
-    bottom: auto;
-    left: var(--s3);
-    right: var(--s3);
-    width: auto;
-    padding: var(--s3) var(--s4) 0;
-  }
-
-  /* A zone on a phone: the name and count on the first line with the Size button, the LED strip below.
-     Nothing is wider than the card. */
-  .zone-strip {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "name count size" "svg svg svg";
-    align-items: center;
-    gap: var(--s2) var(--s3);
-    /* The card clips its rows to its corners, so a row with no padding put its words on the edge. */
-    padding: var(--s2) var(--s4) var(--s3);
-    border-top: 1px solid var(--line);
-  }
-
-  .zone-strip:first-of-type {
-    border-top: 0;
-  }
-
-  .zone-strip .zone-strip-name {
-    grid-area: name;
-    flex: none;
-    min-width: 0;
-  }
-
-  .zone-strip .zone-strip-count {
-    grid-area: count;
-    min-width: 0;
-  }
-
-  .zone-strip .zone-strip-size {
-    grid-area: size;
-  }
-
-  .zone-strip .zone-strip-svg {
-    grid-area: svg;
-    width: 100%;
-    height: auto;
-  }
-
-  /* Every property row stacks its label above its control on a phone (#754, #755): one
-     scanning rhythm through the whole form, and a slider gets the row's full width instead
-     of the space beside its label. A number row keeps its value box in the second column. */
-  .prop-item {
-    grid-template-columns: minmax(0, 1fr) 64px;
-  }
-
-  .prop-item .field-label {
-    grid-column: 1 / -1;
-  }
-
-  .prop-item:not([data-kind="number"]) .prop-control {
-    grid-column: 1 / -1;
-  }
-
-  /* A display's readout and its controls: one above the other. */
-  .display-card {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s4);
-  }
-
-  /* A slider takes the whole row on a phone, under its label. A toggle or a short choice stays on
-     the label's line. */
-  .field-control:has(> .field-slider) {
-    width: 100%;
-  }
-
-  .field-slider {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .fans-grid .sparkline {
-    width: 120px;
-  }
-}
-
 /* ---------- effects list rows: the select button and the favourite star sit side by side ---------- */
 
 .effect-row {
@@ -6101,34 +5623,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: var(--s4);
-}
-
-@media (max-width: 720px) {
-  .render-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* On a phone the layout page is a long page: when there is something to save, the bar rides
-   above the dock, so saving a zone is one tap away and not a scroll away. A clean layout has
-   nothing to save, so the bar is not there to cover the page. */
-@media (max-width: 720px) {
-  .savebar {
-    position: fixed;
-    left: var(--s4);
-    right: var(--s4);
-    bottom: calc(var(--dock-h) + var(--s2));
-    z-index: 6;
-    animation: canvas-enter var(--dur) var(--ease) both;
-  }
-
-  .savebar[data-dirty="false"] {
-    display: none;
-  }
-
-  .layout-grid {
-    padding-bottom: 34px;
-  }
 }
 
 /* ---------- devices: a strip per zone (LED dots or a matrix grid), with a status dot per device ---------- */
@@ -6252,18 +5746,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* On a phone the keys wrap (#754): every attached peripheral is named inside the width,
-   with no sideways scroll and no hidden scrollbar to guess at. The keys are children of
-   the LoadFrame row inside the strip, so the wrap goes on that row; the strip keeps its
-   own sideways scroll for anything wider than the row (a single long key, cut with an
-   ellipsis as its own rule already allows at max-width: 100%). */
-@media (max-width: 720px) {
-  .rd-peri-keys .load-frame.load-col[data-state="ready"] {
-    flex-wrap: wrap;
-    min-width: 0;
-  }
 }
 
 /* The device head: Access is merged into it as two inline switches, and the notes under them
@@ -7164,27 +6646,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   text-transform: uppercase;
 }
 
-/*
- * The plan is drawn in its own units and scaled to the room it has (#375). On a phone the
- * drawing is smaller than those units, so the text inside it is written larger: the travel
- * numbers, their labels and the button legends come out at 14 px or more on the screen. Only
- * font sizes change, never a coordinate, so the drawing's box and every panel below it stay
- * where they were.
- */
-@media (max-width: 560px) {
-  .pad-travel-value {
-    font-size: var(--t18);
-  }
-
-  .pad-travel-label {
-    font-size: 17px;
-  }
-
-  .pad-print {
-    font-size: var(--t16);
-  }
-}
-
 .pad-map {
   display: grid;
   /* Wide enough for the longest label ("Paddle 1 (P1)"), the 128px select and the "pressed" slot. */
@@ -7341,21 +6802,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow-x: auto;
 }
 
-@media (max-width: 720px) {
-  .fans-grid .sparkline {
-    width: 96px;
-  }
-
-  /* On a phone the mapping of the buttons is the control: it goes under the plan. */
-  .pad-map {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .peripheral-head {
-    flex-wrap: wrap;
-  }
-}
-
 /* The LED zone bed on the desk: it stands for an unlit strip, so it stays near-black in both themes. */
 :root {
   --led-bed: #07080c;
@@ -7492,12 +6938,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex: none;
   min-width: 0;
   width: 128px;
-}
-
-@media (max-width: 720px) {
-  .peripheral-detail .prop-item[data-kind="number"] .field-label {
-    grid-column: 1 / -1;
-  }
 }
 
 /* These grids are declared after the 960px rule above, so the single column is restated here. */
@@ -7976,20 +7416,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 }
 
-/* The phone keeps its bottom tab bar. The deck stays on the desktop rail: a second band of
-   controls above the dock would take a fifth of every page. The value has no row of its own in
-   the dock — the dock is navigation, and its link is a grid of two rows (icon, name) — so the
-   phone says what is playing in the page. The full rail measures the value instead (#586 R5). */
-@media (max-width: 720px) {
-  .rail-value,
-  .rail-version,
-  .rail-deck,
-  .rail-status,
-  .rail-spacer {
-    display: none;
-  }
-}
-
 /* A window too short for the whole rail (the tray's smallest is 900 x 600, and the deck makes
    the rail about 600 tall): the rail scrolls rather than clips its own foot. Only in the full
    rail, where the deck is: the icon rail has no deck and is short enough anyway. */
@@ -8367,33 +7793,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex: none;
   font: var(--t14) / 1.3 var(--fm);
   color: var(--mute);
-}
-
-@media (max-width: 720px) {
-  /* Three compact tiles across: a phone shows every starter and the library's first row under
-     the stage without a scroll (#257 phase 4). */
-  .rd-starters-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--s2);
-  }
-
-  .rd-starters-head {
-    align-items: center;
-  }
-
-  .rd-starter {
-    min-height: 66px;
-    padding: var(--s1) var(--s2) var(--s2);
-  }
-
-  .rd-starter-thumbs .thumb,
-  .rd-starter-thumbs .thumb-sm {
-    height: 24px;
-  }
-
-  .rd-starter-meta {
-    font-size: var(--t14);
-  }
 }
 
 /* Every visible layer's frame sits on the picture as a faint outline (#257): the stage shows
@@ -8907,29 +8306,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   color: var(--mute);
 }
 
-/* On a phone the chip is its thumb and the x and nothing more, so the row's subtitle keeps its
-   room: "Add 70% · Rectangle" read "Rectangl…" at 390 (#257 review). */
-@media (max-width: 480px) {
-  .layer-row .layer-thumbs {
-    gap: 2px;
-  }
-
-  .layer-row .rd-mask-chip {
-    padding: 0;
-    gap: 0;
-  }
-
-  .layer-row .rd-mask-chip .thumb-sm,
-  .layer-row .rd-mask-chip .thumb {
-    width: 20px;
-    height: 14px;
-  }
-}
-
 /* The chip's hit areas (#257 review): each control is 44px tall (the row is 50px or more, so
-   nothing clips the band), and neither takes width from the other. The thumb is 20px wide on a
-   phone and the x sits against it, so the x reaches 13px right, over the row's gap, and keeps
-   its own width to the left: a finger that means the thumb never lands on the x. */
+   nothing clips the band), and neither takes width from the other. The thumb is 20px wide and
+   the x sits against it, so the x reaches 13px right, over the row's gap, and keeps its own
+   width to the left: a finger that means the thumb never lands on the x. */
 .rd-mask-chip-thumb {
   position: relative;
 }
@@ -9333,20 +8713,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   width: 64px;
 }
 
-/* A finger needs 44px: the readout and its field grow to it on a phone, and the desktop keeps its
-   own size. The two share one height, so opening the field moves nothing. */
-@media (max-width: 720px) {
-  .fig-field,
-  .fig-field-input {
-    min-height: 44px;
-    align-items: center;
-  }
-
-  .fig-field {
-    min-width: 56px;
-  }
-}
-
 .rd-presets {
   flex: 0 0 auto;
   padding: var(--s3);
@@ -9748,286 +9114,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 /* ---------- Scenes and Displays on a phone: the page fits the window (#593) ---------- */
 
-/* The same shape as the stack builder below: the shell is as tall as the window and one pane
-   scrolls (the scene's rows; the display cards). A window under 600 px tall has no room for a
-   pane, so it keeps the phone's document scroll. A takeover owns the window by its own rules. */
-@media (max-width: 720px) and (min-height: 600px) {
-  .app[data-takeover="off"]:has(.rd-scenes),
-  .app[data-takeover="off"]:has(.rd-displays) {
-    height: 100dvh;
-    min-height: 0;
-  }
-
-  .app[data-takeover="off"]:has(.rd-scenes) .main,
-  .app[data-takeover="off"]:has(.rd-displays) .main {
-    height: 100dvh;
-    min-height: 0;
-  }
-
-  .app[data-takeover="off"]:has(.rd-scenes) .content,
-  .app[data-takeover="off"]:has(.rd-displays) .content {
-    /* From nothing, not from its content's height: a tall page would squeeze the title bar. */
-    flex: 1 1 0;
-    min-height: 0;
-    overflow: hidden;
-    /* The pane ends just above the dock. */
-    padding-bottom: calc(var(--dock-h) + var(--s2));
-  }
-
-  .app[data-takeover="off"]:has(.rd-scenes) .page-enter,
-  .app[data-takeover="off"]:has(.rd-displays) .page-enter,
-  .app[data-takeover="off"] .rd-scenes,
-  .app[data-takeover="off"] .rd-displays {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  .app[data-takeover="off"] .rd-displays .rd-displays-grid {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    /* A card keeps its own height: the pane scrolls, the card is never squeezed. */
-    grid-auto-rows: max-content;
-    /* The pane reaches into the page's side padding, so a card's keys that run a few pixels past
-       its edge on a narrow phone are drawn, not cut or scrolled to sideways. */
-    margin: 0 calc(var(--s3) * -1);
-    padding: 0 var(--s3);
-  }
-}
-
-/* ---------- the stack builder on a phone (issue #95, D95.5.7, PR D) ---------- */
-
-@media (max-width: 720px) {
-  /* The builder owns the window's height: only the layer list and the properties scroll. The
-     shell's phone rules let a page scroll; this page is the exception D95.5.7 asks for. */
-  .app:has(.rd-stacks-phone) {
-    height: 100dvh;
-    min-height: 0;
-  }
-
-  /* The builder's title yields to its one key: a long stack name ellipsises instead of pushing
-     Save off the strip. The `Stack · N layers` context is a desktop line: the mockup's phone
-     strip is the back key, the name and Save (D95.5.7). */
-  /* The builder's user-named title uses the shared middle-truncation rule; Save stays visible. */
-
-  .app:has(.rd-stacks-phone) .main {
-    height: 100dvh;
-    min-height: 0;
-  }
-
-  .app:has(.rd-stacks-phone) .content {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: auto;
-    overflow: hidden;
-    padding: var(--s2) var(--s3) calc(var(--dock-h) + var(--s2));
-  }
-
-  .app:has(.rd-stacks-phone) .page-enter {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .rd-stacks-phone {
-    flex: 1 1 auto;
-    min-height: 0;
-    gap: var(--s3);
-  }
-
-  .rd-stacks-phone .rd-stack-frame {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  /* The wait keeps the phone's shape too: the picture, then the list. */
-  .rd-stacks-phone .rd-stack-shape {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s3);
-    min-height: 0;
-  }
-
-  .rd-stacks-phone .rd-stack-shape .skeleton {
-    min-height: 0;
-    height: 300px;
-  }
-
-  .rd-stacks-phone .rd-stack-shape .skeleton:first-child {
-    grid-row: auto;
-  }
-
-  .rd-stacks-phone .rd-stack-shape .skeleton:last-child {
-    height: 190px;
-  }
-
-  /* One column: the picture, the list, then the picked layer's one-line summary. */
-  .rd-stacks-phone .rd-stack-body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s3);
-    min-height: 0;
-  }
-
-  .rd-stacks-phone .rd-stack-main {
-    min-height: 0;
-    gap: var(--s3);
-  }
-
-  /* An empty stack puts the library, the starters and the layer panel under the stage; together
-     they are taller than a phone. The column scrolls rather than shrinking the picture to a
-     sliver, and the stage keeps its own height (#257 phase 4). */
-  .rd-stacks-phone .rd-stack-main[data-empty="true"] {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .rd-stacks-phone .rd-stack-main[data-empty="true"] .rd-stack-stage {
-    flex: 0 0 auto;
-  }
-
-  /* A save that failed puts its error card at the head of a non-empty column (#755): the
-     column scrolls rather than shrinking the card until Try again and Copy error clip away,
-     and the stage keeps its own height below it. The summary card waits below the fold
-     until the error clears; scrolling back is the phone's ordinary way. */
-  .rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"]) {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .rd-stacks-phone .rd-stack-main:has(> [data-anatomy="error-state"]) .rd-stack-stage {
-    flex: 0 0 auto;
-  }
-
-  .rd-stacks-phone .rd-stack-main > [data-anatomy="error-state"] {
-    flex: 0 0 auto;
-  }
-
-  /* The preview keeps its 320:200 picture and gives up height before anything is cut. The wrap
-     takes its height from its width: the picture is the stage's own 320:200 rectangle, as the
-     mockup draws it, rather than a square the height happens to give. */
-  .rd-stacks-phone .rd-stack-stage {
-    flex: 0 1 auto;
-    min-height: 0;
-    gap: var(--s2);
-    padding: var(--s3);
-  }
-
-  .rd-stacks-phone .rd-canvas-wrap {
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 100%;
-    aspect-ratio: 320 / 200;
-  }
-
-  .rd-stacks-phone .rd-stack-stage .panel-head {
-    gap: var(--s2);
-  }
-
-  /* The phone head keeps the LEDs switch: the stage draws the group's arrangement there too,
-     and the size and rate note is the part that goes to make room. */
-  .rd-stacks-phone .rd-stage-meta > .fig {
-    display: none;
-  }
-
-  .rd-stacks-phone .rd-parts {
-    display: block;
-  }
-
-  .rd-stacks-phone .rd-stage-foot {
-    gap: var(--s2);
-  }
-
-  .rd-stacks-phone .rd-layers {
-    flex: 0 0 auto;
-    padding: var(--s2);
-  }
-
-  /* A phone screen holds the picture, the list and the summary without the page scrolling: the
-     list is the thing that scrolls, capped at 22 dvh (D95.5.7). */
-  .rd-stacks-phone .rd-layers > .layer-list {
-    max-height: 22dvh;
-  }
-
-  /* A touch row is a little shorter than a pointer row, which leaves the next one showing at
-     the pane's edge: a list that scrolls says so. */
-  .rd-stacks-phone .layer-row {
-    min-height: 50px;
-  }
-
-  .rd-stacks-phone .rd-layer-summary {
-    flex: 0 0 auto;
-    padding: var(--s3);
-  }
-
-  .rd-stacks-phone .rd-layer-summary .layer-edit-head {
-    margin-bottom: 0;
-  }
-
-  /* The picked layer's sheet: #2's phone sheet (`.effect-sheet`), holding the effect, blend,
-     opacity, area and properties (D95.5.7). Nothing scrolls in it but the properties. */
-  .rd-layer-sheet[data-open="true"] {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s3);
-    overflow: hidden;
-    padding: var(--s2) var(--s3) calc(var(--dock-h) + var(--s2));
-  }
-
-  .rd-layer-sheet .effect-sheet-head {
-    flex: 0 0 auto;
-  }
-
-  .rd-layer-sheet .rd-layer-edit {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding: 0;
-    border: 0;
-    background: transparent;
-  }
-
-  .rd-layer-sheet .rd-layer-edit .prop-list {
-    flex: 0 0 auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
-  /* The area picker is a sheet on a phone, over the layer sheet (D95.5.6). */
-  .rd-scrim {
-    z-index: 70;
-    align-items: end;
-    padding: var(--s3) var(--s3) 0;
-  }
-
-  .rd-picker {
-    width: 100%;
-    max-height: calc(100dvh - var(--strip-h) - var(--s3));
-    border-radius: var(--r-lg) var(--r-lg) 0 0;
-    padding-bottom: calc(var(--dock-h) + var(--s3));
-  }
-
-  /* Four ways to say where a layer paints do not fit one phone row: they are a 2 x 2 grid,
-     with the same sliding thumb. */
-  .rd-picker .seg {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-  }
-
-  .rd-picker .seg-item {
-    justify-content: center;
-    height: 30px;
-    padding: 0 var(--s2);
-  }
-
-  .rd-layer-summary .layer-edit-title .thumb,
-  .rd-layer-summary .layer-edit-title .thumb-md {
-    width: 44px;
-    height: 28px;
-  }
-}
-
 @container page (max-height: 720px) {
   .layer-row {
     min-height: 44px;
@@ -10248,63 +9334,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rd-stacks .rd-stack-body[data-library="tray"] .rd-layers > .layer-list {
   max-height: none;
   overflow: visible;
-}
-
-/* The phone's tab strip: Layers or Library, under the stage. */
-.rd-phone-tabs .seg {
-  width: 100%;
-}
-
-.rd-phone-tabs .seg-item {
-  flex: 1 1 0;
-  justify-content: center;
-}
-
-.rd-library[data-mode="tab"] .rd-library-scroll {
-  max-height: 30dvh;
-}
-
-/* On a phone the library tab shrinks and scrolls its own grid: it never paints over the picked
-   layer's line below it, and it never takes the picture's height. */
-@media (max-width: 720px) {
-  .rd-stacks-phone .rd-library-panel {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .rd-stacks-phone .rd-library[data-mode="tab"] {
-    flex: 0 1 auto;
-    min-height: 0;
-  }
-
-  .rd-stacks-phone .rd-library[data-mode="tab"] .rd-library-scroll {
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 26dvh;
-  }
-
-  .rd-stacks-phone .rd-library-grid {
-    align-content: start;
-  }
-
-  /* Three columns on a phone (spec section 3: "Library tab: 3-column tiles"): a tile is about
-     111 px wide and 82 px tall, past the 44 px a finger needs, and more of the library shows
-     above the fold than the 150 px squares of two columns did. */
-  .rd-library[data-mode="tab"] .rd-library-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--s1);
-  }
-
-  .rd-library[data-mode="tab"] .rd-library-code {
-    min-height: 44px;
-  }
-
-  /* A wider, shorter thumb (2:1): a tile is about 82 px tall, so two full rows sit in the tab. */
-  .rd-library[data-mode="tab"] .rd-library-tile .thumb,
-  .rd-library[data-mode="tab"] .rd-library-tile .thumb-sm {
-    aspect-ratio: 2 / 1;
-  }
 }
 
 /* The insertion line while a drag is over the stack: one step of motion, then still. */
@@ -10928,34 +9957,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   .help-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-}
 
-@media (max-width: 560px) {
-  .rd-help {
-    gap: var(--s3);
-  }
-
-  .help-grid,
-  .help-main,
+  /* At the smallest window width the side column (setup checklist and links) comes first,
+     above the hero and the long system report (#934). */
   .help-side {
-    gap: var(--s3);
-  }
-
-  .help-grid > .panel,
-  .help-main > .panel,
-  .help-side > .panel {
-    padding: var(--s3);
-  }
-
-  .help-key {
-    align-items: center;
-    padding: var(--s3) var(--s1);
-  }
-  /* The receipt keeps its 320px box here too: the long report scrolls inside it. The header
-     holds its two-row height from the first frame, so neither the count nor the Copy button
-     can push the Go-to panel when the answer lands. */
-  .help-report .panel-head {
-    min-height: 52px;
-    align-content: center;
+    order: -1;
   }
 }

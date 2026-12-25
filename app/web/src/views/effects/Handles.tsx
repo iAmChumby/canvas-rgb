@@ -58,6 +58,8 @@ export function FrameHandles({
   stage,
   onChange,
   onChangeEnd,
+  onDragStart,
+  onDragCancel,
 }: {
   layer: StackLayer;
   /** The effect's schema: without it there is nothing to read, so no handle is drawn. */
@@ -69,6 +71,10 @@ export function FrameHandles({
   /** A prop changed inside `run`; `hold` keeps the step open until `onChangeEnd`. */
   onChange: (key: string, value: PropValue, run: string, hold: boolean) => void;
   onChangeEnd?: () => void;
+  /** A drag/scrub began, before its first change: the caller snapshots its history so a cancel can restore it (#916). */
+  onDragStart?: () => void;
+  /** The drag was abandoned (Escape or a lost pointer): the caller restores the snapshot and leaves no step. */
+  onDragCancel?: () => void;
 }) {
   const handle = handleOf(schema);
   const values = layerValues(schema, layer.props);
@@ -144,6 +150,7 @@ export function FrameHandles({
         down: true,
       };
       setDragging(true);
+      onDragStart?.();
       point(e.clientX, e.clientY, e.shiftKey);
     };
 
@@ -173,13 +180,19 @@ export function FrameHandles({
       end();
     };
 
+    /** The browser took the pointer: the drag is abandoned, so the caller's snapshot goes back (#916). */
+    const onCancel = (e: PointerEvent<HTMLDivElement>) => {
+      if (grip.current?.pointerId !== e.pointerId) return;
+      onDragCancel?.();
+      end();
+    };
+
     const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.key === "Escape" && grip.current) {
         // DM14: an abandoned drag puts the direction back and records no new step.
         e.preventDefault();
         e.stopPropagation();
-        const current = grip.current;
-        onChange(direction.key, { type: "angle", value: current.startRaw }, current.run, true);
+        onDragCancel?.();
         end();
         return;
       }
@@ -229,8 +242,8 @@ export function FrameHandles({
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
-          onPointerCancel={onUp}
-          onLostPointerCapture={onUp}
+          onPointerCancel={onCancel}
+          onLostPointerCapture={onCancel}
           onKeyDown={onKey}
           onKeyUp={onKeyUp}
           onBlur={() => held.current && end()}
@@ -255,6 +268,7 @@ export function FrameHandles({
     }
     grip.current = { pointerId: e.pointerId, el: e.currentTarget, run: beginRun(speed.key), key: speed.key, startX: e.clientX, startRaw: raw, down: true };
     setDragging(true);
+    onDragStart?.();
   };
 
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -273,13 +287,19 @@ export function FrameHandles({
     end();
   };
 
+  /** The browser took the pointer: the scrub is abandoned, so the caller's snapshot goes back (#916). */
+  const onCancel = (e: PointerEvent<HTMLDivElement>) => {
+    if (grip.current?.pointerId !== e.pointerId) return;
+    onDragCancel?.();
+    end();
+  };
+
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape" && grip.current) {
       // DM14: an abandoned scrub puts the speed back and records no new step.
       e.preventDefault();
       e.stopPropagation();
-      const current = grip.current;
-      onChange(speed.key, { type: "number", value: current.startRaw }, current.run, true);
+      onDragCancel?.();
       end();
       return;
     }
@@ -325,8 +345,8 @@ export function FrameHandles({
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
-      onPointerCancel={onUp}
-      onLostPointerCapture={onUp}
+      onPointerCancel={onCancel}
+      onLostPointerCapture={onCancel}
       onKeyDown={onKey}
       onKeyUp={onKeyUp}
       onBlur={() => held.current && end()}

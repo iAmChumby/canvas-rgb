@@ -19,7 +19,7 @@ concurrency:
 #   changes      which areas a pull request touches (dorny/paths-filter)
 #   versions     every copy of the version matches Cargo.toml
 #   editor       the editor builds
-#   editor-layout the page bar, the phone nav and the rail measure right in a real browser, in three shards
+#   editor-layout the page bar and the rail measure right in a real browser, in three shards
 #   editor-tests the editor's tests pass, in three shards side by side
 #   clippy       clippy is clean, in a job of its own beside the tests
 #   rust         the tests of every crate but the daemon pass, and the skill docs lint
@@ -70,12 +70,11 @@ jobs:
           filters: |
             editor:
               # The editor's own files, the TypeScript types generated from the protocol crate,
-              # the nav check's script and the Playwright package the nav check starts with.
+              # the check scripts and the Playwright package they start with.
               - 'app/web/**'
               - 'crates/canvas-proto/**'
               # The editor's device-id scrub is tested against the Rust one (#576).
               - 'crates/canvas-diag/**'
-              - 'tools/nav-check.mjs'
               - 'tools/rail-check.mjs'
               - 'tools/bar-check.mjs'
               - 'tools/font-check.mjs'
@@ -95,6 +94,8 @@ jobs:
               - 'docs/preset-equality.json'
               - 'crates/canvas-daemon/src/scenes.rs'
               - 'crates/canvas-daemon/src/thumbnail.rs'
+              # The minimum-window guard test reads the window size from the editor shell (#934).
+              - 'app/src-tauri/src/editor.rs'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.
@@ -183,6 +184,7 @@ jobs:
               - 'crates/canvas-daemon/src/**'
               - 'crates/canvas-proto/src/**'
               - 'docs/**'
+              - 'tools/set-version.ps1'
             ci:
               # A change to this workflow changes what runs, so every job runs.
               - '.github/workflows/ci.yml'
@@ -313,11 +315,6 @@ jobs:
       - name: Check the bar (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         timeout-minutes: 10
         run: node tools/bar-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-
-      - name: Check the phone nav
-        if: (success() || failure()) && matrix.shard == strategy.job-total
-        timeout-minutes: 5
-        run: node tools/nav-check.mjs
 
       # Every text the editor draws is in --fu or --fm, third-party roots and overlays
       # included (#714). jsdom loads no stylesheet, so only a browser can see it.

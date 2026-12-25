@@ -1107,8 +1107,8 @@ pub fn effects_source(api: &dyn Api, args: &SourceArgs, json: bool) -> Result<Ou
 ///
 /// Refused, before anything is sent, for an effect the run did not import, for an effect any
 /// scene still plays, and for an effect a saved stack uses as a layer or as a layer's mask (the
-/// scenes and the stacks are named; there is no flag to force it, because those groups and
-/// layers would go dark). The effect's whole content is copied into the run's folder, and the
+/// scenes and the stacks are named; there is no flag to force it, because those groups would go
+/// dark and those stacks would play without it). The effect's whole content is copied into the run's folder, and the
 /// delete is saved to the record as pending, before the delete is sent. A dry run runs the checks
 /// and sends, copies and writes nothing.
 ///

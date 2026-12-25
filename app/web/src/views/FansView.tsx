@@ -3,11 +3,11 @@
 import { scrollFocus } from "@/lib/scrollFocus";
 import { storeLocal } from "@/lib/storage";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, Check, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Minus, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
 import { DismissFault, FaultNote } from "@/components/FaultNote";
-import { Checkbox } from "@/components/Checkbox";
+import { Checkbox, TickGlyph } from "@/components/Checkbox";
 import { Chip } from "@/components/Chip";
 import { Popover } from "@/components/Popover";
 import { NumberField, TextField } from "@/components/NumberField";
@@ -681,9 +681,7 @@ function FanCard({
       }}
     >
       {selectMode && (
-        <span className="tick-box" data-checked={checked ? "true" : "false"} aria-hidden="true">
-          {checked ? <Check size={12} weight="bold" /> : blocked ? <Minus size={12} weight="bold" /> : null}
-        </span>
+        <TickGlyph checked={checked} />
       )}
       <span className="fan-card-head">
         <span className="fig fan-card-name">{header.label}</span>
@@ -753,6 +751,19 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+  // With no header reported (no chip found, or neither a board chip nor a graphics card answers)
+  // there is nothing the page can save, so Save stays off instead of answering "Saved" for nothing.
+  const noHeaders = fans.headers.length === 0;
+
+  /**
+   * The active profile's headers for a copy under another name (Duplicate, Rename): the modes on
+   * screen over the saved entries, which also hold the headers the chip does not report now. The
+   * service only keeps those for a save under the same name, so a copy has to carry them (#910).
+   */
+  const everyHeader = async (): Promise<Record<string, FanMode>> => ({
+    ...((await api.savedFanProfile(fans.active_profile)).headers as Record<string, FanMode>),
+    ...current(),
+  });
 
   const snapshotOf = (): string => `${fans.active_profile}\n${JSON.stringify(current())}`;
   const isSaved = savedSnapshot !== null && savedSnapshot === snapshotOf();
@@ -773,6 +784,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
    * next Save names, and the headers on screen, which are this window's, are left alone.
    */
   const saveProfile = async () => {
+    if (noHeaders) return;
     const name = fans.active_profile;
     setErr(null);
     setSaveErr(null);
@@ -848,6 +860,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         size="sm"
         icon={<FloppyDisk size={14} />}
         aria-label={`Save ${fans.active_profile}`}
+        disabled={noHeaders}
+        title={noHeaders ? "No fan headers are reported, so there is nothing to save." : undefined}
         onClick={() => void saveProfile()}
       >
         {/* "Save" says what the key does; the profile selected beside it says which one. */}
@@ -877,12 +891,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
             size="sm"
             icon={<CopySimple size={14} />}
             onClick={() =>
-              void run(() =>
-                api.putFanProfile(nextName(fans.active_profile), {
-                  name: nextName(fans.active_profile),
-                  headers: current(),
-                }),
-              )
+              void run(async () => {
+                const name = nextName(fans.active_profile);
+                await api.putFanProfile(name, { name, headers: await everyHeader() });
+              })
             }
           >
             Duplicate
@@ -892,24 +904,39 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
               label="New profile name"
               placeholder="New name"
               value=""
-              onCommit={(name) =>
+              onCommit={(name) => {
+                const old = fans.active_profile;
+                // Issue #910: a rename is a write under the new name then a delete of the old one.
+                // A name another profile already has would overwrite that profile and then delete
+                // this one, losing both; refuse it before anything is sent.
+                if (name !== old && fans.profiles.includes(name)) {
+                  setSaveErr(null);
+                  setErr(`${name} is already a fan profile. Pick another name.`);
+                  return;
+                }
                 void run(async () => {
-                  const old = fans.active_profile;
                   // A new name is a new document, so it checks no revision; a write under the
                   // name this window has saved before names the revision it saved at.
                   const saved = await api.putFanProfile(
                     name,
-                    { name, headers: current() },
+                    { name, headers: await everyHeader() },
                     name === old ? revs.current.get(old) : undefined,
                   );
                   remember(saved);
-                  await api.switchFanProfile(name);
+                  try {
+                    await api.switchFanProfile(name);
+                  } catch (e) {
+                    // The rename did not happen: take the new name back, so the same rename can be
+                    // tried again. The service refuses this if it did switch after all.
+                    if (old !== name) await api.deleteFanProfile(name).then(() => revs.current.delete(name), () => {});
+                    throw e;
+                  }
                   if (old !== name) {
                     await api.deleteFanProfile(old);
                     revs.current.delete(old);
                   }
-                })
-              }
+                });
+              }}
             />
           </Field>
           {confirming ? (
@@ -1219,10 +1246,26 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   }
 
   // The last committed list follows the service's curve when the service's curve changes (#737):
-  // an adopted curve (or the confirmation of our own commit) is what an undo would replace.
+  // an adopted curve (or the confirmation of our own commit) is what an undo would replace, and
+  // it is synced exactly once per adopted key, tracked in this one ref (#916 round 2). While a
+  // write of ours is in flight or a curve edit waits for its timer, the draft is ahead of the
+  // service, so a poll landing then is stale (#916): the sync waits for idle rather than taking
+  // it, and a write merely settling never re-applies a key already synced — a failed refresh
+  // after a good write must not rewind the baseline to the stale status (#916 review). A refused
+  // write clears `applied` beside `setAdopted(null)` in `apply`, so when the draft snaps back
+  // to the service's curve the baseline re-syncs with it, key unchanged or not.
+  const baselineSync = useRef<{ key: string; applied: boolean }>({ key: serverKey, applied: true });
   useEffect(() => {
+    if (adopted !== serverKey) return;
+    const sync = baselineSync.current;
+    if (sync.key === serverKey && sync.applied) return;
+    if (writing > 0 || unsent) {
+      baselineSync.current = { key: serverKey, applied: false };
+      return;
+    }
+    baselineSync.current = { key: serverKey, applied: true };
     if (mode.mode === "curve") committedPoints.current = mode.points.map((p) => ({ ...p }));
-  }, [serverKey]); // eslint-disable-line react-hooks/exhaustive-deps -- serverKey names the mode
+  }, [adopted, serverKey, writing, unsent]); // eslint-disable-line react-hooks/exhaustive-deps -- adopted and serverKey name the mode
 
   useEffect(
     () => () => {
@@ -1254,9 +1297,11 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     try {
       await writeFanMode(header.id, next, (e) => {
         setErr(caught(e));
-        // A refused write: the draft goes back to whatever the service says.
+        // A refused write: the draft goes back to whatever the service says, and the baseline
+        // sync re-applies to that curve when it snaps back (#916 round 2).
         setSentKey(null);
         setAdopted(null);
+        baselineSync.current = { ...baselineSync.current, applied: false };
       });
       await refreshFans();
     } finally {

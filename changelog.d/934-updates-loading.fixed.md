@@ -1,0 +1,1 @@
+- At the smallest window size, the Updates page's loading frame ran past the bottom of the screen with no way to scroll to it; it now clips inside the page. (#934)

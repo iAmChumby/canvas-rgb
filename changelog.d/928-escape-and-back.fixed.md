@@ -1,0 +1,2 @@
+- Escape in a new effect's or pattern's name field asks only when there is unsaved work, so painted work is never dropped without a question. (#928)
+- Saving after the browser's Back button now lands on the page Back came from, not one page too far. (#928)

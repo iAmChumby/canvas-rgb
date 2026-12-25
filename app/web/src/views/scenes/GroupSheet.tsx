@@ -13,14 +13,13 @@
 // Every change reaches the lights at once and is on the undo stack; there is no Save and no
 // Revert.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CaretRight, CircleDashed, CirclesThree, CopySimple, DotsThree, LineSegment, Moon, PencilSimple, Plus, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { Mnemonic } from "@/components/Mnemonic";
 import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
-import { useMediaQuery } from "@/components/MediaQuery";
 import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
 import { Segmented, type SegOption } from "@/components/Segmented";
@@ -39,7 +38,7 @@ import { MemberList } from "@/views/scenes/MemberList";
 import { MoveStep } from "@/views/scenes/MoveStep";
 import { groupGoneMessage, groupOrderMoved } from "@/views/scenes/groupEdit";
 import { PropertyControls } from "@/views/PropertyControls";
-import { notify } from "@/components/Notify";
+import { dismissNotification, notify } from "@/components/Notify";
 import type { GroupMode } from "@/proto/GroupMode";
 import type { LightView } from "@/proto/LightView";
 import type { Preset } from "@/proto/Preset";
@@ -98,7 +97,6 @@ export function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const phone = useMediaQuery("(max-width: 720px)");
   const panel = useRef<HTMLElement>(null);
   useFocusTrap({ panelRef: panel, capture: false, onEscape: onClose });
   return (
@@ -113,11 +111,7 @@ export function Sheet({
         ref={panel}
       >
         <header className={s.sheetHead}>
-          <IconButton
-            label={phone ? "Back" : "Close"}
-            icon={phone ? <ArrowLeft size={18} /> : <X size={18} />}
-            onClick={onClose}
-          />
+          <IconButton label="Close" icon={<X size={18} />} onClick={onClose} />
           <h2 className={s.sheetTitle}>{title}</h2>
         </header>
         <div className={s.sheetBody}>
@@ -138,7 +132,6 @@ type Step = "group" | "effect" | "devices" | "move";
 export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }: GroupSheetProps) {
   const { edit, setProps, setBrightness, undo } = use;
   const effects = useSnap((st) => st.effects);
-  const phone = useMediaQuery("(max-width: 720px)");
   const scene = use.scene;
   const group = scene?.groups.find((g) => g.id === groupId) ?? null;
   const [step, setStep] = useState<Step>(initial ?? "group");
@@ -243,12 +236,32 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
     [groupIds, groupId, use],
   );
 
+  /** The emptied toast, with the step it belongs to (#916 A-238). */
+  const emptiedToast = useRef<{ id: string; step: object | null } | null>(null);
+
+  useEffect(() => {
+    const toast = emptiedToast.current;
+    if (!toast) return;
+    if (use.undoStep?.() === toast.step) return;
+    emptiedToast.current = null;
+    dismissNotification(toast.id);
+  }, [use.undoLabel, use]);
+
   /** A group that was left with no devices: the page says so and offers the Undo. */
   const emptied = useCallback(
     (names: string[]) => {
-      notify(groupGoneMessage(names), "warn", { label: "Undo", onClick: () => undo() });
+      const step = use.undoStep?.() ?? null;
+      if (emptiedToast.current) dismissNotification(emptiedToast.current.id);
+      const id = notify(groupGoneMessage(names), "warn", {
+        label: "Undo",
+        onClick: () => {
+          if (use.undoStep?.() !== step) return;
+          undo();
+        },
+      });
+      emptiedToast.current = { id, step };
     },
-    [undo],
+    [undo, use],
   );
 
   if (!group) return null;
@@ -277,8 +290,8 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
       >
         <header className={s.sheetHead}>
           <IconButton
-            label={step === "group" ? (phone ? "Back" : "Close") : "Back"}
-            icon={step === "group" && !phone ? <X size={18} /> : <ArrowLeft size={18} />}
+            label={step === "group" ? "Close" : "Back"}
+            icon={step === "group" ? <X size={18} /> : <ArrowLeft size={18} />}
             onClick={() => (step === "group" ? onClose() : setStep("group"))}
           />
           {renaming ? (

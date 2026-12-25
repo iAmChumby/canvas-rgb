@@ -106,7 +106,7 @@ describe("the editor under StrictMode", () => {
     api.previewEffect.mockResolvedValue(drawn());
     const { container } = render(
       <StrictMode>
-        <EffectEditor target={target()} narrow onClose={() => {}} onSaved={() => {}} />
+        <EffectEditor target={target()} onClose={() => {}} onSaved={() => {}} />
       </StrictMode>,
     );
     // StrictMode's first pass consumes the immediate first preview, so the remounted one
