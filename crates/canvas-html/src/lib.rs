@@ -152,6 +152,9 @@ pub struct HtmlEffect {
     /// Why the script keeps failing, once [`FAILED_AFTER_FRAMES`] failed frames in a row have
     /// happened; cleared by the next frame that finishes.
     failure: Option<String>,
+    /// The error that ended the script for good: nothing was left to run after it, so the empty
+    /// frames that follow finish without the script being well.
+    ended_by: Option<String>,
     /// The property values currently installed as globals.
     values: Props,
     /// Whether the script has run.
@@ -331,6 +334,7 @@ impl HtmlEffect {
             reported: Vec::new(),
             failing_frames: 0,
             failure: None,
+            ended_by: None,
             warnings,
             values: Props::new(),
             loaded: false,
@@ -628,6 +632,29 @@ impl HtmlEffect {
             Ok(None) => Ok(()),
             Ok(Some(message)) | Err(message) => Err(HtmlError::Script(message)),
         }
+    }
+
+    /// One more frame in a row that the script did not get through.
+    fn count_failed_frame(&mut self, why: String) {
+        self.failing_frames += 1;
+        if self.failing_frames >= FAILED_AFTER_FRAMES {
+            self.failure = Some(why);
+        }
+    }
+
+    /// Whether the script has asked for no other frame and no timer.
+    fn nothing_left_to_run(&self) -> bool {
+        // The queues are globals the script can replace, so reading them has a deadline too.
+        self.runtime.deadline.start(self.frame_budget_ms);
+        let queued = self.runtime.context.with(|ctx| {
+            let queued = queued_callbacks(&ctx.globals());
+            if queued.is_err() {
+                let _ = ctx.catch();
+            }
+            queued
+        });
+        self.runtime.deadline.clear();
+        matches!(queued, Ok(0))
     }
 
     /// Reports an error once per distinct message. At most `MAX_REPORTED` distinct messages
@@ -1055,20 +1082,23 @@ impl Effect for HtmlEffect {
             self.accumulator -= 1.0;
             frames += 1;
             match self.run_frame() {
-                Ok(()) => {
-                    self.failing_frames = 0;
-                    self.failure = None;
-                }
+                Ok(()) => match self.ended_by.clone() {
+                    Some(why) => self.count_failed_frame(why),
+                    None => {
+                        self.failing_frames = 0;
+                        self.failure = None;
+                    }
+                },
                 Err(e) => {
                     self.report(&e);
                     // A frame stopped for running past its deadline says how busy the PC was,
                     // not that the script is broken. A script error counts; the instance is
                     // failed only once frames keep failing in a row, never for one bad frame.
                     if !matches!(&e, HtmlError::Timeout(_)) {
-                        self.failing_frames += 1;
-                        if self.failing_frames >= FAILED_AFTER_FRAMES {
-                            self.failure = Some(e.to_string());
-                        }
+                        self.count_failed_frame(e.to_string());
+                    }
+                    if self.nothing_left_to_run() {
+                        self.ended_by = Some(e.to_string());
                     }
                     // Keep the last good frame; the accumulator is reset so a broken script
                     // does not spin.

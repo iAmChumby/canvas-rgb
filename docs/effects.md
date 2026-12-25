@@ -228,7 +228,8 @@ the script's error: its group still draws and its effect is still called, so the
 stays on the lights and in the live preview, while the scenes and status answers name the
 effect and why and the editor shows Failed with the reason instead of Running. A group is
 dark only when its effect could not be built or panicked. As soon as a frame finishes again,
-the effect is running again.
+the effect is running again. A script that an error ended for good, with no frame or timer left to
+run, is reported as failed after the same second.
 
 A single string has its own cap of 1 GB: a script that builds a longer one is stopped
 with "string too long" before the memory limit is reached.

@@ -2327,3 +2327,34 @@ fn a_frame_dropped_for_running_slow_is_not_a_failure() {
     assert_eq!(effect.failure(), None, "the next frame finishes and it keeps running");
     assert_eq!(px8(&canvas, 50, 50), [0, 255, 0], "the next frame painted");
 }
+
+#[test]
+fn a_script_that_an_error_ended_for_good_is_reported_failed() {
+    // Each asks for its next frame only after the line that fails, so nothing runs again.
+    for draw in [
+        "oops.nothing(); requestAnimationFrame(draw);",
+        "while (true) {} requestAnimationFrame(draw);",
+    ] {
+        let html = format!(
+            "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas>\
+             <script>function draw() {{ {draw} }} requestAnimationFrame(draw);</script>"
+        );
+        let mut effect = HtmlEffect::from_source("ended", &html, &Props::new()).expect("loads");
+        let mut canvas = Canvas::new(8, 8);
+        let mut updates = 0;
+        while effect.failure().is_none() {
+            effect.update(DT, &mut canvas, &Inputs::default());
+            updates += 1;
+            assert!(updates < 240, "{draw}: never reported failed");
+        }
+        assert!(updates >= 30, "{draw}: reported after only {updates} updates");
+    }
+    // One that finished its only frame is well.
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>requestAnimationFrame(function () {});</script>";
+    let mut effect = HtmlEffect::from_source("once", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(8, 8);
+    for _ in 0..120 {
+        effect.update(DT, &mut canvas, &Inputs::default());
+    }
+    assert_eq!(effect.failure(), None);
+}
