@@ -5722,6 +5722,7 @@ A list of DisplayStatus objects, with the fields below.
 | `info` | `DisplayInfo` | The display itself. |
 | `config` | `DisplayConfig` | How the display is set. |
 | `shown` | `DisplayValue or null` | The value shown on the display, when one has been written. |
+| `saved` | `boolean` | True when a config is stored for this display; left out by an older daemon. Optional. |
 
 ## Route index
 

@@ -53,3 +53,5 @@ loading, failed-read and empty states and keeps each state distinct.
 
 - [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): Peripherals, Displays, the status strip
   and Devices. A digit count of 0 is the daemon's unknown sentinel and reads as not connected.
+  `DisplayStatus.saved` says whether a config is stored, so a stored display that shows nothing
+  is not marked Unsaved; an older daemon without the field falls back to what the head shows.

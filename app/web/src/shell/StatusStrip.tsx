@@ -164,32 +164,28 @@ export function StatusStrip({
     [scenesAnswer, scenesError],
   );
   const list = problems(status, statusFault, faults);
-  // #580 R2, R14, C1, C2 with #920 A-057: the mark counts every note when a note is live, and
-  // says so when the counted notes are all hidden. A dismissed note never supplies the mark's
-  // words or colour while something else is wrong: the first entry that is not dismissed does,
-  // and a red (down) entry behind a dismissed one is named in words as well as colour. A new
-  // fault that is not dismissed keeps the count presentation it has today, same kind or not.
+  // #580 R2, R14, C1, C2 with #920 A-057. Three rules:
+  //  - the first entry that is not dismissed gives the words and the tone;
+  //  - the count shows as today when a live fault leads: a fault that is not dismissed, unless
+  //    a red (down) live entry sits behind a dismissed head entry, whose words win instead;
+  //  - the dismissed count shows only when nothing is live.
   // The popover still shows the whole list whenever the mark shows a count.
   const faultEntries = list.filter((p) => p.fault);
   const warnings = faultEntries.length;
-  const liveEntries = list.filter((p) => !p.dismissed);
-  const firstLive = liveEntries[0];
-  const hasLiveFault = faultEntries.some((p) => !p.dismissed);
-  const allDismissed = warnings > 0 && faultEntries.every((p) => p.dismissed) && liveEntries.length === 0;
+  const firstLive = list.find((p) => !p.dismissed);
+  const liveFaultLeads =
+    firstLive !== undefined &&
+    faultEntries.some((p) => !p.dismissed) &&
+    !(firstLive.tone === "down" && list[0]?.dismissed);
+  const allDismissed = firstLive === undefined && warnings > 0;
   const countText = `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`;
-  // The headline: a red live entry that a dismissed entry at the head would hide, else the
-  // count while a fault is live, else the first live entry's own words, else the dismissed
-  // count, else the first entry (still coming up) or all-clear.
-  const headlineRed = firstLive && firstLive.tone === "down" && list[0]?.dismissed ? firstLive : undefined;
-  const markText = headlineRed
-    ? headlineRed.text
-    : hasLiveFault
-      ? countText
-      : (firstLive?.text ?? (warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD)));
+  const markText = liveFaultLeads
+    ? countText
+    : (firstLive?.text ?? (allDismissed ? countText : ALL_GOOD));
   // The colour follows the same entry as the words: the first live one, or the dismissed note
   // when it is the only thing wrong.
   const tone: Tone = firstLive?.tone ?? list[0]?.tone ?? "ok";
-  const showCount = !headlineRed && (hasLiveFault || (warnings > 0 && liveEntries.length === 0));
+  const showCount = liveFaultLeads || allDismissed;
   // The words are always the full sentence; the container rules drop them when the strip is too
   // narrow, and the button's own label still carries them (#586 R4).
   // The accessible name is always the full sentence, including ", dismissed" (fix pass 2): the

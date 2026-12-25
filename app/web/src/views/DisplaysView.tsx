@@ -220,21 +220,6 @@ function previewValue(
   return value;
 }
 
-/**
- * The config a found display is listed with before anything is saved for it (the daemon's
- * `default_config`): CPU temperature, Celsius, one decimal, no blink. A card showing any other
- * config is showing a stored one, because the daemon sends this default only for a display with
- * no saved config.
- */
-function isDefaultConfig(config: DisplayConfig): boolean {
-  return (
-    config.source.kind === "cpu_temp" &&
-    config.unit === "celsius" &&
-    config.decimals === 1 &&
-    config.blink_above === null
-  );
-}
-
 /** What leaving the page asks of a card with an edit that is not saved. */
 interface CardEdit {
   save: () => Promise<SaveResult>;
@@ -297,12 +282,11 @@ function DisplayCard({
     [boardSensors, fans],
   );
 
-  // Whether a config is stored for this display (#920 A-053): the head is being written to, or
-  // the config on the card is not the default one a found display is listed with. Whether the
-  // head is being written to right now does not decide it: a saved display that is unplugged,
-  // held by the vendor app or reading no sensor shows nothing, and stayed "Unsaved" after a
-  // successful Save until the head happened to write again.
-  const stored = row.shown !== null || !isDefaultConfig(row.config);
+  // Whether a config is stored for this display (#920 A-053): the daemon says so in `saved`.
+  // A saved display that is unplugged, held by the vendor app or reading no sensor shows
+  // nothing, and stayed "Unsaved" after a successful Save until the head happened to write
+  // again. An older daemon sends no `saved`; then the head being written to is the only sign.
+  const stored = row.saved ?? row.shown !== null;
   // An edit is what leaving would lose; a display with nothing stored is "Unsaved" without one.
   const edited = JSON.stringify(draft) !== savedKey;
   const dirty = edited || !stored;
