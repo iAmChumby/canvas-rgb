@@ -618,13 +618,13 @@ pub(crate) struct SceneRunner {
     /// from these.
     last_sent: HashMap<DeviceId, Vec<Rgb8>>,
     fade: Option<Fade>,
-    last_light_preview_at: Option<Instant>,
-    /// The group preview's rate limit: when the last picture was built, and for which selection
+    light_preview_pace: PreviewPace,
+    /// The group preview's rate limit: when the next picture is due, and for which selection
     /// (a new selection gets its first picture at once).
-    last_group_frame_at: Option<Instant>,
+    group_frame_pace: PreviewPace,
     last_group_serial: Option<u64>,
     /// The main preview's rate limit (#837), kept exactly as the group preview's is.
-    last_preview_frame_at: Option<Instant>,
+    preview_frame_pace: PreviewPace,
     last_preview_serial: Option<u64>,
     /// How many tap pictures have been built, ever (either preview). The only place one is built
     /// bumps it, so a test reads "nothing is copied while no preview is asked for" off this number.
@@ -644,22 +644,58 @@ impl Default for SceneRunner {
     }
 }
 
+/// Rate limiter for preview outputs: at most [`LIGHT_PREVIEW_MAX_FPS`] a second.
+///
+/// Tracks the next deadline and advances it by one interval when a picture is built, with a
+/// small early tolerance (one eighth of an interval, about 8 ms) so a wake-up a little early at
+/// 15, 30 or 60 fps still lands on pace instead of slipping to the next tick. A gap longer than
+/// one interval restarts from `now` so a stalled loop never bursts to catch up.
+#[derive(Default)]
+struct PreviewPace {
+    next_at: Option<Instant>,
+}
+
+impl PreviewPace {
+    fn interval() -> Duration {
+        Duration::from_nanos(1_000_000_000 / u64::from(LIGHT_PREVIEW_MAX_FPS))
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        let Some(next_at) = self.next_at else {
+            return true;
+        };
+        let tolerance = Self::interval() / 8;
+        next_at.checked_sub(tolerance).is_none_or(|at| now >= at)
+    }
+
+    fn mark(&mut self, now: Instant) {
+        let interval = Self::interval();
+        self.next_at = Some(match self.next_at.and_then(|at| at.checked_add(interval)) {
+            Some(next) if now < next => next,
+            _ => now + interval,
+        });
+    }
+
+    fn reset(&mut self) {
+        self.next_at = None;
+    }
+}
+
 /// Whether a preview tap may build its next picture at `now`: at most
 /// [`LIGHT_PREVIEW_MAX_FPS`] a second, and a new selection (a new serial: a takeover, another
-/// group, a reconnected socket) gets its first picture at once. The caller stamps the time it
-/// built at, so a tap that builds nothing (a pattern, an absent group) is asked again next frame.
+/// group, a reconnected socket) gets its first picture at once. The caller marks the pace after
+/// it builds, so a tap that builds nothing (a pattern, an absent group) is asked again next frame.
 fn tap_due(
-    last_at: &mut Option<Instant>,
+    pace: &mut PreviewPace,
     last_serial: &mut Option<u64>,
     serial: u64,
     now: Instant,
 ) -> bool {
     if *last_serial != Some(serial) {
         *last_serial = Some(serial);
-        *last_at = None;
+        pace.reset();
     }
-    let interval = Duration::from_nanos(1_000_000_000 / u64::from(LIGHT_PREVIEW_MAX_FPS));
-    !last_at.is_some_and(|at| now.duration_since(at) < interval)
+    pace.due(now)
 }
 
 impl SceneRunner {
@@ -671,10 +707,10 @@ impl SceneRunner {
             device_index: HashMap::new(),
             last_sent: HashMap::new(),
             fade: None,
-            last_light_preview_at: None,
-            last_group_frame_at: None,
+            light_preview_pace: PreviewPace::default(),
+            group_frame_pace: PreviewPace::default(),
             last_group_serial: None,
-            last_preview_frame_at: None,
+            preview_frame_pace: PreviewPace::default(),
             last_preview_serial: None,
             group_frames_built: 0,
             works: Vec::new(),
@@ -906,14 +942,10 @@ impl SceneRunner {
         if !params.want_light_preview {
             return None;
         }
-        let interval = Duration::from_nanos(1_000_000_000 / u64::from(LIGHT_PREVIEW_MAX_FPS));
-        if self
-            .last_light_preview_at
-            .is_some_and(|at| params.now.duration_since(at) < interval)
-        {
+        if !self.light_preview_pace.due(params.now) {
             return None;
         }
-        self.last_light_preview_at = Some(params.now);
+        self.light_preview_pace.mark(params.now);
         let lights = self
             .groups
             .iter()
@@ -933,7 +965,7 @@ impl SceneRunner {
     fn group_frame(&mut self, params: &FrameParams, generation: u64) -> Option<GroupFrame> {
         let tap = params.group_preview?;
         if !tap_due(
-            &mut self.last_group_frame_at,
+            &mut self.group_frame_pace,
             &mut self.last_group_serial,
             tap.serial,
             params.now,
@@ -941,7 +973,7 @@ impl SceneRunner {
             return None;
         }
         let picture = Self::tap_picture(self.groups.get(tap.index)?, generation, tap.serial)?;
-        self.last_group_frame_at = Some(params.now);
+        self.group_frame_pace.mark(params.now);
         self.group_frames_built += 1;
         Some(picture)
     }
@@ -958,7 +990,7 @@ impl SceneRunner {
             return None;
         }
         if !tap_due(
-            &mut self.last_preview_frame_at,
+            &mut self.preview_frame_pace,
             &mut self.last_preview_serial,
             tap.serial,
             params.now,
@@ -966,7 +998,7 @@ impl SceneRunner {
             return None;
         }
         let picture = Self::tap_picture(group, generation, tap.serial)?;
-        self.last_preview_frame_at = Some(params.now);
+        self.preview_frame_pace.mark(params.now);
         self.group_frames_built += 1;
         Some(picture)
     }
@@ -4509,5 +4541,60 @@ mod group_preview_tests {
             .group_frame
             .expect("a picture");
         assert_eq!(second.generation, 2);
+    }
+
+    #[test]
+    fn preview_limiter_holds_15_fps_at_15_30_and_60_hz_with_jitter() {
+        let seconds = 5u64;
+        let expected = seconds * u64::from(LIGHT_PREVIEW_MAX_FPS);
+        let jitters_ms: [i64; 8] = [0, -4, 3, -5, 4, -2, 5, -3];
+
+        for source_fps in [15u64, 30, 60] {
+            for with_jitter in [false, true] {
+                let mut pace = PreviewPace::default();
+                let mut last_serial = None;
+                let t0 = Instant::now();
+                let ticks = seconds * source_fps;
+                let mut sent_after_start = 0u64;
+
+                // Prime frame at t=0.
+                assert!(tap_due(&mut pace, &mut last_serial, 1, t0));
+                pace.mark(t0);
+
+                for tick in 1..=ticks {
+                    let base_ns = tick * 1_000_000_000 / source_fps;
+                    let jitter_ns = if with_jitter {
+                        jitters_ms[(tick as usize) % jitters_ms.len()] * 1_000_000
+                    } else {
+                        0
+                    };
+                    let offset_ns = (base_ns as i128 + jitter_ns as i128).max(0) as u64;
+                    let now = t0 + Duration::from_nanos(offset_ns);
+                    if tap_due(&mut pace, &mut last_serial, 1, now) {
+                        pace.mark(now);
+                        sent_after_start += 1;
+                    }
+                }
+                assert!(
+                    sent_after_start <= expected,
+                    "source_fps={source_fps} jitter={with_jitter}: sent {sent_after_start} in {seconds}s, above cap {expected}"
+                );
+                assert_eq!(
+                    sent_after_start, expected,
+                    "source_fps={source_fps} jitter={with_jitter}: sent {sent_after_start} in {seconds}s, expected {expected} (15 fps)"
+                );
+
+                // After a 2-second pause, only one frame is emitted (no burst catch-up).
+                let after_pause = t0 + Duration::from_secs(seconds + 2);
+                assert!(tap_due(&mut pace, &mut last_serial, 1, after_pause));
+                pace.mark(after_pause);
+                assert!(!tap_due(
+                    &mut pace,
+                    &mut last_serial,
+                    1,
+                    after_pause + Duration::from_millis(16),
+                ));
+            }
+        }
     }
 }

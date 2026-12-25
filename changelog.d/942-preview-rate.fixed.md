@@ -1,0 +1,1 @@
+- Live previews now hold a steady 15 frames a second instead of slipping to 10 to 13 when frames arrive slightly early. (#942)
