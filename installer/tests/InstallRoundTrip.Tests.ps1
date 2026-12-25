@@ -182,6 +182,17 @@ function New-LocalCanvasData($Sb) {
 }
 
 try {
+    Test-Case 'A-173: setup.ps1 takes a folder with a trailing backslash and refuses a whole drive' {
+        $sb = New-RoundTripSandbox 'a173'
+        $r = Invoke-Sandbox $sb 'setup.ps1' ("-InstallDir '{0}\'" -f (Escape-PsSingle $sb.Install))
+        Assert-True ($r.Out -match 'SANDBOX STOP before build') "the folder is accepted:`n$($r.Out)"
+        Assert-True (-not $r.Out.Contains($sb.Install + '\ ')) "the plan names the folder without the backslash:`n$($r.Out)"
+        $r = Invoke-Sandbox $sb 'setup.ps1' "-InstallDir 'C:\'"
+        Assert-True ($r.Out -match 'is a whole drive') "a drive root is refused:`n$($r.Out)"
+        Assert-True ($r.Out -notmatch 'SANDBOX STOP') 'the refusal comes before anything else'
+        Assert-True ($r.Code -eq 1) "exit code $($r.Code)"
+    }
+
     # ---- A-172: setup.ps1 only prompts about SignalRGB when it is actually detected
     Test-Case 'A-172: setup.ps1 does not claim SignalRGB is installed or prompt when it is absent' {
         $sb = New-RoundTripSandbox 'a172-absent'
