@@ -1778,8 +1778,16 @@ async fn the_cli_drives_the_real_router_for_displays_peripherals_and_audio() {
     };
     assert_eq!(written["dpi-stage-1"], serde_json::json!({ "type": "number", "value": 1600.0 }));
 
-    // Displays: set, list, value, clear, delete.
+    // Displays: set, list, value, clear, delete. The API pre-configures the display (#913 keeps
+    // that); the command line then changes the saved config, as it may for a listed display.
     let display_id = "test-disp:1";
+    cli_api
+        .call(
+            "PUT",
+            "/api/v1/displays/test-disp%3A1",
+            Some(r#"{"device":"test-disp:1","source":{"kind":"api"},"unit":"celsius","decimals":1,"blink_above":null}"#),
+        )
+        .unwrap();
     let disp_args = canvas_daemon::cli::DisplaySetArgs {
         id: display_id.to_string(),
         source: Some("api".to_string()),
