@@ -83,7 +83,9 @@ export function FanCurveEditor({
     return () => ro.disconnect();
   }, []);
 
-  const height = Math.round(width * aspect);
+  // A usable minimum height (#933 A-055): a narrow column or a short window must not squash the
+  // plot to a strip where points cannot be told apart; the page pane scrolls instead.
+  const height = Math.max(Math.round(width * aspect), 240);
   const plotW = width - MARGIN.left - MARGIN.right;
   const plotH = height - MARGIN.top - MARGIN.bottom;
 
@@ -360,19 +362,61 @@ export function FanCurveEditor({
   const hotFloorY = yOf(hotFloor(header, floor));
   const hotLabel = `Don't exceed ${hotValue} °C${hot ? (hot.user_set ? " · set by you" : " · automatic") : ""}`;
   // The chart shows the figure only; the full words are on the handle (aria-valuetext) and in
-  // the controls above the chart. The label sits at the top, left of its line when it fits (a
-  // fan curve rises, so the top-left of any point is clear), else right of it, else against
-  // the plot's right edge: never past either edge.
+  // the controls above the chart. The label sits at the top beside its line, on whichever side
+  // the curve itself leaves clear (#933 A-045): a rising curve ends near the top, so neither
+  // side is assumed clear. A spot is clear when no drawn point (the point with its halo) and
+  // no part of the line runs through the figure's box; the spots tried are left of the line,
+  // right of it, then a row lower, and the last resort is against the plot's right edge.
   const hotShort = `${hotValue} °C`;
   const plotRight = MARGIN.left + plotW;
   const CHAR_W = 8.5; // 14 px var(--fm), a monospace face: about 0.6 em a character
-  const placeLabel = (x: number, text: string) => {
-    const w = text.length * CHAR_W;
-    if (x - 6 - w >= MARGIN.left) return { x: x - 6, anchor: "end" as const };
-    if (x + 6 + w <= plotRight) return { x: x + 6, anchor: "start" as const };
-    return { x: plotRight, anchor: "end" as const };
+  const hotLabelW = hotShort.length * CHAR_W;
+  const labelBox = (x: number, anchor: "start" | "end", y: number) => ({
+    x0: anchor === "end" ? x - hotLabelW : x,
+    x1: anchor === "end" ? x : x + hotLabelW,
+    y0: y - 13,
+    y1: y + 3,
+  });
+  /** Whether the segment (ax, ay)-(bx, by) meets the box (Liang-Barsky clipping). */
+  const segmentHitsBox = (ax: number, ay: number, bx: number, by: number, b: ReturnType<typeof labelBox>) => {
+    let t0 = 0;
+    let t1 = 1;
+    const clip = (p: number, q: number) => {
+      if (p === 0) return q >= 0;
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    };
+    const dx = bx - ax;
+    const dy = by - ay;
+    return (
+      clip(-dx, ax - (b.x0 - 2)) && clip(dx, b.x1 + 2 - ax) &&
+      clip(-dy, ay - (b.y0 - 2)) && clip(dy, b.y1 + 2 - ay) && t0 <= t1
+    );
   };
-  const hotPlace = placeLabel(hotLeft, hotShort);
+  const labelHitsCurve = (b: ReturnType<typeof labelBox>) => {
+    if (sorted.some((p) => {
+      const cx = xOf(p.temp_c);
+      const cy = yOf(p.percent);
+      return cx >= b.x0 - 9 && cx <= b.x1 + 9 && cy >= b.y0 - 9 && cy <= b.y1 + 9;
+    })) return true;
+    for (let i = 1; i < sorted.length; i++) {
+      const a = sorted[i - 1] as CurvePoint;
+      const c = sorted[i] as CurvePoint;
+      if (segmentHitsBox(xOf(a.temp_c), yOf(a.percent), xOf(c.temp_c), yOf(c.percent), b)) return true;
+    }
+    return false;
+  };
+  const hotTop = MARGIN.top + 16;
+  const labelSpots: { x: number; anchor: "start" | "end"; y: number }[] = [
+    ...(hotLeft - 6 - hotLabelW >= MARGIN.left ? [{ x: hotLeft - 6, anchor: "end" as const, y: hotTop }] : []),
+    ...(hotLeft + 6 + hotLabelW <= plotRight ? [{ x: hotLeft + 6, anchor: "start" as const, y: hotTop }] : []),
+    ...(hotLeft - 6 - hotLabelW >= MARGIN.left ? [{ x: hotLeft - 6, anchor: "end" as const, y: hotTop + 20 }] : []),
+    ...(hotLeft + 6 + hotLabelW <= plotRight ? [{ x: hotLeft + 6, anchor: "start" as const, y: hotTop + 20 }] : []),
+    { x: plotRight, anchor: "end" as const, y: hotTop },
+  ];
+  const hotPlace = labelSpots.find((s) => !labelHitsCurve(labelBox(s.x, s.anchor, s.y))) ?? labelSpots[labelSpots.length - 1]!;
   const ceilX = hot ? xOf(clamp(hot.ceiling_c, TEMP_MIN, TEMP_MAX)) : 0;
   // The ceiling's words read up its line, inside the hatch, so they fit at every chart width.
   const ceilLabelX = ceilX + 16 <= plotRight ? ceilX + 16 : ceilX - 6;
@@ -604,7 +648,7 @@ export function FanCurveEditor({
         {/* Drawn last, over the curve, with a halo; it never takes the pointer. */}
         <text
           x={hotPlace.x}
-          y={MARGIN.top + 16}
+          y={hotPlace.y}
           textAnchor={hotPlace.anchor}
           fill="var(--warn)"
           stroke="var(--panel)"

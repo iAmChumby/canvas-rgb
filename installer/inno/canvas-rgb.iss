@@ -599,6 +599,7 @@ begin
   WizardForm.PreparingLabel.Caption := 'Checking this PC...';
   Args := '-LogFile "' + Log + '"';
   if GetPawnIoPath <> '' then Args := Args + ' -PawnIoInstaller "' + GetPawnIoPath + '"';
+  if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
   if not RunPs(ExpandConstant('{tmp}\preflight.ps1'), Args, False, Code) or (Code <> 0) then
   begin
     Result := PrepFail('Setup found a problem before copying anything. Nothing was changed.' + #13#10 + #13#10 + LogTail(Log));
@@ -700,8 +701,6 @@ begin
     ' -LogFile "' + ExpandConstant('{tmp}\canvas-rgb-restart.log') + '"', ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
-// After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
-// user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
 // While this is held, the report below is not final and the tray does not settle it as failed
 // (#950). No sharing, so a second open fails; Windows drops the handle however Setup ends. Setup
 // goes on without it: the tray then reads the report as it stands.
@@ -714,6 +713,8 @@ begin
   end;
 end;
 
+// After the files are in {app}: the elevated machine-wide script, then the per-user script as the logged-in
+// user (ExecAsOriginalUser: HKCU and %APPDATA% belong to the person who started setup), then the daemon.
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;

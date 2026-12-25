@@ -681,9 +681,28 @@ or acts as if a step worked without checking that it did.
   (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
   scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
   carries defaults for a file that was not read, and a missing section means leave that part alone.
-  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
-  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
-  cannot carry it without that spine change.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), A-200: a damaged saved file that
+  was copied aside as `*.corrupt` logged once and left the person looking at reset settings with no
+  in-app notice. Fixed: `storage::quarantine` returns the bare copy name without recording on its
+  own, and only load paths that fall back to defaults (`storage::read_parsed_recorded` for the
+  store, `stacks::reload_with`, and `load_zone_sizes`, plus `storage::record_set_aside` from
+  `patterns::Patterns::quarantine` and `peripherals::keep_unusable_copy`) record the entry (one
+  per file, keyed by home path with no `canonicalize` syscall). Partial loads that drop bad
+  entries (`keep_aside_after_a_dropped_load`), `check_before_replace` (chain recovery records,
+  agent runs), and mid-run export/import reads raise no note. `faults::build_with_files` emits a
+  `FaultKind::SavedFileSetAside` note whose dismissal key hashes the file name and copy name
+  together (so a new copy later always shows even if an older one was dismissed). The status strip
+  counts it, the popover shows its full words and Dismiss / Show again buttons (keeping keyboard
+  focus on the replacement button in the same row), and `canvas-rgb status` prints it. Clean
+  starts, first runs, empty files and locked files raise no note. Tests:
+  `damaged_saved_files_raise_notes_that_can_be_dismissed`,
+  `a_dropped_pattern_entry_and_save_raise_no_set_aside_note`,
+  `a_dropped_stack_entry_and_save_raise_no_set_aside_note`,
+  `chain_recovery_records_and_mid_run_reads_raise_no_set_aside_note`,
+  `every_file_that_falls_back_to_defaults_raises_one_note` and
+  `clean_first_run_empty_and_locked_files_raise_no_set_aside_note` (`tests/faults.rs`),
+  `the_status_table_prints_notes_and_their_fix` (`cli/status.rs`), `statusFaults.test.ts` and
+  `StripFaultMark.test.tsx`.
 - [#945](https://github.com/iAmChumby/canvas-rgb/issues/945): what a playing stack needed was worked
   out when it started and trusted from then on. A deleted effect stayed on the lights, a skipped
   layer's mask kept the capture on, a layer shown later was read on a strip the old way, and a mask
@@ -704,3 +723,13 @@ or acts as if a step worked without checking that it did.
   **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
   in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
   uninstall paths, which start nothing from a half-copied folder).
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): ending a hung setup ended the recorded
+  process and took that for the whole setup. A child outlives its parent on Windows, so the setup
+  doing the work ran on beside the next one, and the result of the end was logged and ignored. The
+  probe now ends the whole tree (children created after their parent only), and what will not end
+  is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
+  every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
+  their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).

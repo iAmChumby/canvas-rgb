@@ -76,9 +76,12 @@ export function SceneStrip({
   onJumpToNew,
   onReorder,
   failure,
+  renaming = false,
 }: {
   scenes: Scene[];
   active: string | null;
+  /** The rename field is open: its key's bubble would cover the field, so it stays away. */
+  renaming?: boolean;
   /** The scenes are being read: three placeholder keys hold the strip's room. */
   loading?: boolean;
   /** The "+" key can make a scene. False while the scenes are read, and when they failed to read. */
@@ -210,7 +213,7 @@ export function SceneStrip({
               pending={scene.id === held}
               label={scene.name}
               // The key that moves it is named on the key itself: the bare arrows move focus.
-              title={`${scene.name} — Ctrl+← or Ctrl+→ moves it`}
+              title={renaming ? undefined : `${scene.name} — Ctrl+← or Ctrl+→ moves it`}
               dataScene={scene.id}
               onPointerDown={(event) => reorder.begin(scene, event)}
               onDragStart={reorder.refuse}
@@ -224,7 +227,7 @@ export function SceneStrip({
               }}
             >
               {/* The grip the group rows carry: the strip can be dragged, and says so at rest. */}
-              <span className={s.sceneGrip} data-scene-grip="" data-tip="Drag to reorder" aria-hidden="true">
+              <span className={s.sceneGrip} data-scene-grip="" data-tip={renaming ? undefined : "Drag to reorder"} aria-hidden="true">
                 <DotsSixVertical size={14} />
               </span>
               <span className="one-line">{scene.name}</span>
