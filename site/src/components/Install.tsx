@@ -50,7 +50,7 @@ export function Install() {
             <CopyButton text={CHECK} />
           </div>
           <p className="site-code-label">Expected SHA-256</p>
-          <pre>
+          <pre className="site-code-hash">
             <code>{SHA256}</code>
           </pre>
         </div>
