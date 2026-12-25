@@ -4422,6 +4422,7 @@ fn config_export_prints_json_when_asked() {
         config::config_export(&api, &name, true).unwrap(),
         Output::Json(serde_json::json!({ "file": name, "bytes": expected_bytes }))
     );
+    std::fs::remove_file(&file).unwrap();
     assert_eq!(
         config::config_export(&api, &name, false).unwrap(),
         Output::Text(format!("wrote {name}\n"))
