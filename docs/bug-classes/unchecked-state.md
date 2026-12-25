@@ -754,3 +754,17 @@ or acts as if a step worked without checking that it did.
   The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
   no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
   reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
+- [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): a failure that may pass was stored
+  like a permanent one, the editor-side twin of the read error taken for a missing file. A draft
+  whose load timed out once replayed its error for the rest of the session; a garbled thumbnail
+  body parsed to a fulfilled null that stayed in the session cache; and any failed effect read
+  set the schema to null ("missing") forever. Fixed: a load timeout is rebuilt on a later beat,
+  a few times at most with a pause between, while a script error still stands
+  (`crates/canvas-daemon/src/draft.rs`); a malformed thumbnail is forgotten like a failed request
+  (`app/web/src/lib/thumbs.ts`); and only a 404 marks an effect missing, through one helper
+  (`isEffectMissing` in `app/web/src/lib/errors.ts`, used by `useStackLoad`, `useStackEdits` and
+  `useMaskDrop`), so the next load, choice or service return asks again — with no loop inside one
+  load. Tests: `a_draft_that_timed_out_loading_is_built_again_on_a_later_beat` and
+  `a_draft_that_always_times_out_stops_being_rebuilt` (`crates/canvas-daemon/tests/stacks.rs`),
+  `thumbsRetry.test.ts`, `effectMissingRetry.test.tsx`. **The rule:** a failure that may pass is
+  never stored as a permanent one; only the answer that cannot change is kept.

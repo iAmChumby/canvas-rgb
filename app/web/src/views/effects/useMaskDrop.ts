@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api } from "@/lib/endpoints";
+import { isEffectMissing } from "@/lib/errors";
 import { closePopover } from "@/views/effects/popoverFocus";
 import {
   knownEffectIds,
@@ -136,8 +137,11 @@ export function useMaskDrop({
       const detail = await api.effect(effect);
       if (mounted.current) setSchemas((current) => ({ ...current, [effect]: detail.schema }));
       return { schema: detail.schema as PropertySchema | null, props: detail.props };
-    } catch {
-      if (mounted.current) setSchemas((current) => ({ ...current, [effect]: null }));
+    } catch (e) {
+      // Only a 404 brands the effect missing; a transient failure stays retryable (#921, A-127).
+      if (mounted.current && isEffectMissing(e)) {
+        setSchemas((current) => ({ ...current, [effect]: null }));
+      }
       return { schema: null, props: {} };
     }
   };
