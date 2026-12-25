@@ -9,7 +9,7 @@ use canvas_proto::api::{
     PresetsResponse, SetFavorite,
 };
 use canvas_proto::props::{Preset, Props, PropertySchema};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
@@ -147,8 +147,13 @@ pub async fn get_effect(
 /// The values in force for an effect: the saved ones, with the schema defaults filled in for
 /// anything the owner never set.
 fn current_props(store: &crate::storage::Store, schema: &PropertySchema) -> Props {
-    let mut props = store.effects.saved.get(&schema.id).cloned().unwrap_or_default();
-    // Fill in the schema defaults for anything the user never set.
+    printed_props(&store.effects.saved.get(&schema.id).cloned().unwrap_or_default(), schema)
+}
+
+/// The map `GET /effects/{id}` prints (`current_props`): the saved values, with the schema
+/// defaults filled in for anything the owner never set.
+fn printed_props(saved: &Props, schema: &PropertySchema) -> Props {
+    let mut props = saved.clone();
     for (key, def) in schema.defaults() {
         props.entry(key).or_insert(def);
     }
@@ -400,8 +405,7 @@ pub async fn put_effect(
     let schema = find_schema(&app.user_effects, &app.stacks, &app.patterns, &id)
         .ok_or_else(|| ApiFailure::not_found(format!("no effect with the id or name {id}")))?;
     check_settings_target(&schema)?;
-    check_preset_caps(&detail.props)?;
-    let props = fit_props_to_schema(&schema, detail.props, "the starting values");
+    let request_props = detail.props;
     let presets = detail.user_presets;
     let favorite = detail.favorite;
     let id = schema.id.clone();
@@ -409,6 +413,8 @@ pub async fn put_effect(
     crate::store_io::store_save(
         &app,
         move |store| {
+            let stored_saved = store.effects.saved.get(&id).cloned().unwrap_or_default();
+            let props = fit_whole_props(&checked_schema, &stored_saved, request_props)?;
             let stored = store.effects.presets.get(&id).cloned().unwrap_or_default();
             let presets = check_effect_presets(&checked_schema, &stored, presets)?;
             store.effects.saved.insert(id.clone(), props);
@@ -554,6 +560,28 @@ pub fn fit_props_to_schema(schema: &PropertySchema, props: Props, what: &str) ->
     fitted
 }
 
+/// The starting values a whole-document edit saves. An entry the same as the one `GET`
+/// prints now (the saved value, or the schema default filling in) passes as it is, caps
+/// and all: the printed map can hold more entries or bytes than the caps allow when the
+/// schema itself is wider, and a saved key the schema no longer knows stays saved while
+/// the request leaves it unchanged. Entries that differ take the defaults route's caps
+/// and fitting, counted on their own.
+fn fit_whole_props(schema: &PropertySchema, saved: &Props, request: Props) -> Result<Props, ApiFailure> {
+    let printed = printed_props(saved, schema);
+    let mut kept = Props::new();
+    let mut changed = Props::new();
+    for (key, value) in request {
+        if printed.get(&key) == Some(&value) {
+            kept.insert(key, value);
+        } else {
+            changed.insert(key, value);
+        }
+    }
+    check_preset_caps(&changed)?;
+    kept.extend(fit_props_to_schema(schema, changed, "the starting values"));
+    Ok(kept)
+}
+
 /// Whether a preset is the one `name` asks for, ignoring ASCII case: the one comparison every
 /// preset route makes. Create refuses a second case-variant of a name and activate matches
 /// ignoring case, so lookup, clash, rename and delete match the same way (#946).
@@ -618,37 +646,41 @@ fn check_effect_presets(
         touched.push(true);
     }
 
-    // Only what this request adds or changes takes the clash check. A stored case variant or
-    // built-in clash may still be edited under its own name. Names that collide ignoring case
-    // are refused unless the colliding group is exactly the group the file already holds,
-    // blamed on the last changed entry with that name, as a sequential create would blame
-    // the later request.
+    // Only what this request adds or changes takes the clash check. Fold each name to
+    // lowercase and compare counts per exact name within the fold: a request is refused
+    // only when it holds more of an exact name than the file does (a new variant, a merge
+    // into a surviving name, a duplicate), blamed on the last changed entry in the fold,
+    // or when a new name matches a built-in preset. Deleting members of a stored group
+    // and editing the rest holds no exact name more often than the file did, so it passes.
+    fn count_by(presets: &[Preset]) -> (HashMap<String, usize>, HashMap<String, usize>) {
+        let mut exact: HashMap<String, usize> = HashMap::new();
+        let mut folded: HashMap<String, usize> = HashMap::new();
+        for preset in presets {
+            *exact.entry(preset.name.clone()).or_default() += 1;
+            *folded.entry(preset.name.to_ascii_lowercase()).or_default() += 1;
+        }
+        (exact, folded)
+    }
+    let (stored_exact, _) = count_by(stored);
+    let (requested_exact, group_sizes) = count_by(&out);
+    let mut last_changed_in_group: HashMap<String, usize> = HashMap::new();
+    for (i, preset) in out.iter().enumerate() {
+        if touched[i] {
+            last_changed_in_group.insert(preset.name.to_ascii_lowercase(), i);
+        }
+    }
     for (i, preset) in out.iter().enumerate() {
         if !touched[i] {
             continue;
         }
         let taken_by_built_in = !stored.iter().any(|p| p.name == preset.name)
             && schema.presets.iter().any(|p| preset_named(p, &preset.name));
-        let group: Vec<&Preset> = out
-            .iter()
-            .filter(|p| preset_named(p, &preset.name))
-            .collect();
-        let last_changed_with_name = !out[i + 1..]
-            .iter()
-            .zip(&touched[i + 1..])
-            .any(|(other, was_touched)| *was_touched && preset_named(other, &preset.name));
-        let stored_group_same = {
-            let mut requested: Vec<&str> = group.iter().map(|p| p.name.as_str()).collect();
-            let mut held: Vec<&str> = stored
-                .iter()
-                .filter(|p| preset_named(p, &preset.name))
-                .map(|p| p.name.as_str())
-                .collect();
-            requested.sort_unstable();
-            held.sort_unstable();
-            requested == held
-        };
-        let collides = group.len() > 1 && !stored_group_same && last_changed_with_name;
+        let folded = preset.name.to_ascii_lowercase();
+        let more_than_stored = requested_exact.get(preset.name.as_str()).copied().unwrap_or(0)
+            > stored_exact.get(preset.name.as_str()).copied().unwrap_or(0);
+        let collides = group_sizes.get(&folded).copied().unwrap_or(0) > 1
+            && more_than_stored
+            && last_changed_in_group.get(&folded) == Some(&i);
         if taken_by_built_in || collides {
             return Err(ApiFailure::conflict(format!(
                 "{} is already a preset of this effect",

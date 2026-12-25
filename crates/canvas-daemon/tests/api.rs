@@ -6490,3 +6490,159 @@ async fn effects_edit_keeps_saved_rule_breaking_presets_editable() {
     assert_eq!(on_disk, in_memory, "memory and disk agree");
 }
 
+/// #912 round 2 (A-085): deleting one member of a stored three-entry case group while
+/// editing another is allowed: nothing is added, so nothing takes the clash check.
+#[tokio::test]
+async fn effects_edit_deleting_one_case_variant_while_editing_another() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let make = |name: &str, speed: f64| canvas_proto::props::Preset {
+        name: name.to_string(),
+        props: serde_json::from_value(serde_json::json!({ "speed": num(speed) })).expect("props"),
+    };
+    {
+        let mut store = app.store.write().await;
+        store.effects.presets.insert(
+            "aurora".into(),
+            vec![make("Mine", 10.0), make("mine", 20.0), make("MINE", 30.0)],
+        );
+        std::fs::write(home.path.join("effects.json"), serde_json::to_vec(&store.effects.clone()).expect("json"))
+            .expect("the legacy file is written");
+    }
+
+    let mut body = detail_body(&router, path).await;
+    let list = body["user_presets"].as_array_mut().unwrap();
+    list.remove(2);
+    list[0]["props"]["speed"]["value"] = serde_json::json!(11.0);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::OK, "delete one variant and edit another: {answer}");
+
+    let after = detail_body(&router, path).await;
+    assert_eq!(preset_names(&after), ["Mine", "mine"]);
+    assert_eq!(after["user_presets"][0]["props"]["speed"]["value"], 11.0);
+    assert_eq!(after["user_presets"][1]["props"]["speed"]["value"], 20.0);
+    let (in_memory, on_disk) = presets_in_memory_and_disk(&app, &home, "aurora").await;
+    assert_eq!(on_disk, in_memory, "memory and disk agree");
+}
+
+/// An app whose user effect `html:fancy` has either 65 number properties or one choice
+/// property whose default is over 8 KB, so a test can round-trip a document `GET` prints
+/// for a schema wider than the preset caps.
+fn build_with_wide_effect(big_default: bool) -> (axum::Router, Arc<App>, TempHome) {
+    use canvas_proto::props::{PropKind, PropertyDef};
+    let home = TempHome::new();
+    let store = canvas_daemon::storage::Store::at(&home.path);
+    let engine = Arc::new(FakeEngine::default());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        store,
+        engine,
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    );
+    let fake: canvas_daemon::user_effects::Builder = Arc::new(move |id: &str, _source: &str| {
+        let mut effect = common::FakeEffect::new(id);
+        effect.schema.properties = if big_default {
+            let big = "x".repeat(9000);
+            vec![PropertyDef {
+                key: "label".to_string(),
+                label: "Label".to_string(),
+                kind: PropKind::Choice { options: vec![big.clone()], default: big },
+            }]
+        } else {
+            (0..65)
+                .map(|i| PropertyDef {
+                    key: format!("k{i}"),
+                    label: format!("K{i}"),
+                    kind: PropKind::Number { min: 0.0, max: 10.0, step: 1.0, default: 1.0 },
+                })
+                .collect()
+        };
+        Ok(Box::new(effect) as Box<dyn canvas_proto::traits::Effect>)
+    });
+    app.user_effects = Arc::new(canvas_daemon::user_effects::UserEffects::new(fake));
+    let folder = home.path.join("effects");
+    std::fs::create_dir_all(&folder).expect("the effects folder is created");
+    std::fs::write(folder.join("fancy.html"), "wide").expect("the effect file is written");
+    app.user_effects.rescan(&folder);
+    app.effects_dir = folder;
+    let app = Arc::new(app);
+    (api::router(app.clone()), app, home)
+}
+
+/// #912 round 2 (A-085): the unchanged document of an effect with 65 properties saves
+/// back. `GET` fills every default in, so the caps must not count what the caller
+/// never set.
+#[tokio::test]
+async fn effects_edit_round_trips_a_document_with_65_properties() {
+    let (router, app, home) = build_with_wide_effect(false);
+    let path = "/api/v1/effects/html:fancy";
+    let body = detail_body(&router, path).await;
+    assert_eq!(body["props"].as_object().unwrap().len(), 65);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::OK, "round trip of the 65-property document: {answer}");
+    let saved = app.store.read().await.effects.saved.get("html:fancy").cloned().expect("saved values");
+    assert_eq!(saved.len(), 65);
+    let on_disk = canvas_daemon::storage::Store::load_from(&home.path).effects.saved.get("html:fancy").cloned();
+    assert_eq!(on_disk, Some(saved), "memory and disk agree");
+}
+
+/// #912 round 2 (A-085): the unchanged document of an effect whose one default is over
+/// 8 KB saves back, for the same reason.
+#[tokio::test]
+async fn effects_edit_round_trips_a_default_over_the_byte_cap() {
+    let (router, _app, _home) = build_with_wide_effect(true);
+    let path = "/api/v1/effects/html:fancy";
+    let body = detail_body(&router, path).await;
+    assert_eq!(body["props"]["label"]["value"].as_str().unwrap().len(), 9000);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::OK, "round trip of the over-cap default: {answer}");
+    let after = detail_body(&router, path).await;
+    assert_eq!(after["props"]["label"]["value"].as_str().unwrap().len(), 9000);
+}
+
+/// #912 round 2 (A-085): a saved starting value the schema no longer knows survives an
+/// unchanged round trip, as it did on main.
+#[tokio::test]
+async fn effects_edit_keeps_a_saved_value_the_schema_no_longer_knows() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    {
+        let mut store = app.store.write().await;
+        store
+            .effects
+            .saved
+            .insert("aurora".into(), serde_json::from_value(serde_json::json!({ "retired": num(7.0) })).expect("props"));
+        std::fs::write(home.path.join("effects.json"), serde_json::to_vec(&store.effects.clone()).expect("json"))
+            .expect("the legacy file is written");
+    }
+    let body = detail_body(&router, path).await;
+    assert_eq!(body["props"]["retired"]["value"], 7.0);
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::OK, "round trip with a retired key: {answer}");
+    let saved = app.store.read().await.effects.saved.get("aurora").cloned().expect("saved values");
+    assert_eq!(saved.get("retired"), Some(&serde_json::from_value(num(7.0)).expect("value")), "the retired key stays saved");
+    let on_disk = canvas_daemon::storage::Store::load_from(&home.path).effects.saved.get("aurora").cloned();
+    assert_eq!(on_disk, Some(saved), "memory and disk agree");
+}
+
+/// #912 round 2 (A-085): hand-adding 65 properties the document did not print is still
+/// refused with the caps sentence, and changes nothing.
+#[tokio::test]
+async fn effects_edit_still_refuses_65_hand_added_properties() {
+    let (router, app, home) = build();
+    let path = "/api/v1/effects/aurora";
+    let mut body = detail_body(&router, path).await;
+    let props = body["props"].as_object_mut().unwrap();
+    for i in 0..65 {
+        props.insert(format!("k{i}"), num(1.0));
+    }
+    let (status, answer) = send(&router, "PUT", path, body).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["message"], "a preset holds at most 64 properties");
+    assert!(!app.store.read().await.effects.saved.contains_key("aurora"), "nothing saved in memory");
+    assert!(!canvas_daemon::storage::Store::load_from(&home.path).effects.saved.contains_key("aurora"), "nothing saved on disk");
+}
+
