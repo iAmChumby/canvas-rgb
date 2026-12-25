@@ -72,6 +72,7 @@ jobs:
               # The editor's own files, the TypeScript types generated from the protocol crate,
               # the check scripts and the Playwright package they start with.
               - 'app/web/**'
+              - 'crates/canvas-daemon/stock-effects/**' # demoStock.test.ts compares the demo with them
               - 'crates/canvas-proto/**'
               # The editor's device-id scrub is tested against the Rust one (#576).
               - 'crates/canvas-diag/**'
