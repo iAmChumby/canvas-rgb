@@ -19,6 +19,8 @@
 //!    running, otherwise the new service on its next start ([`UpdateInstaller::resume_pending`]). That
 //!    means `setup-user.ps1` and then `canvas-rgb.exe --after-update`, both as the console user (the
 //!    same `WTSQueryUserToken` path the daemon launch uses), then deleting the staged file and the marker.
+//!    A setup past the wait limit is ended first, with everything it started; while any of it still
+//!    runs, no other install starts.
 //!
 //! Every OS touch sits behind a trait ([`ClientFileReader`], [`FsAcl`], [`SetupLauncher`],
 //! [`UserCommands`], [`ProcessProbe`]), so the suite runs the whole flow on fakes and never starts setup.
@@ -50,6 +52,8 @@ pub const MAX_SIGNATURE_BYTES: usize = 4096;
 pub const MARKER_FILE: &str = "update-pending.json";
 /// A marker older than this is stale: it is dropped, with the staged file it names.
 pub const MARKER_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often a resume checks the update folder again after the check refused it, while a marker is there.
+pub const FOLDER_CHECK_RETRIES: u32 = 6;
 const STAGED_PREFIX: &str = "canvas-rgb-setup-";
 const STAGED_SUFFIX: &str = ".exe";
 const TMP_PREFIX: &str = "tmp-";
@@ -128,13 +132,16 @@ pub trait UserCommands: Send {
     fn start(&mut self, command_line: &str, dir: &Path) -> io::Result<Box<dyn ChildProcess>>;
 }
 
-/// Whether the process that was started as `pid` at `created` still runs. A different creation time
-/// means the PID was reused, so it is not the process.
+/// One process: its PID and creation time (a `FILETIME`), against PID reuse.
+pub type ProcessId = (u32, u64);
+
 pub trait ProcessProbe: Send {
+    /// Whether the process that was started as `pid` at `created` still runs. A different creation time
+    /// means the PID was reused, so it is not the process.
     fn alive(&mut self, pid: u32, created: u64) -> bool;
-    /// Ends the process started as `pid` at `created`, only if it is that process (a reused PID is left
-    /// alone). `true` when it is gone afterwards.
-    fn terminate(&mut self, pid: u32, created: u64) -> bool;
+    /// Ends these processes and everything they started, each only if it is that process (a reused PID
+    /// is left alone). Returns those still running afterwards: empty when all are gone.
+    fn terminate(&mut self, roots: &[ProcessId]) -> Vec<ProcessId>;
 }
 
 // ---- configuration ----
@@ -211,6 +218,9 @@ pub struct PendingUpdate {
     /// folder). Empty in a marker from before it existed.
     #[serde(default)]
     pub tmp_dir: String,
+    /// Processes of a hung setup that could not be ended. While one runs, no other install starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub survivors: Vec<ProcessId>,
 }
 
 fn now_unix() -> u64 {
@@ -600,6 +610,7 @@ impl UpdateInstaller {
                 started_unix: now_unix(),
                 started_unix_ms: (self.cfg.now_unix_ms)(),
                 tmp_dir: tmp.path.to_string_lossy().into_owned(),
+                survivors: Vec::new(),
             }
         };
         if let Err(e) = self.write_marker(&updates, &pending) {
@@ -663,14 +674,19 @@ impl UpdateInstaller {
         }
         match self.read_marker(&marker) {
             Ok(pending) => {
-                if pending.setup_pid != 0 && lock(&self.probe).alive(pending.setup_pid, pending.setup_created) {
+                if pending.setup_pid != 0 && self.setup_alive(&pending) {
                     if !self.marker_is_overdue(&pending) {
                         return Err(Refusal::conflict(format!(
                             "an earlier update to {} is still running (setup pid {})",
                             pending.version, pending.setup_pid
                         )));
                     }
-                    self.end_stranded_setup(&pending);
+                    if !self.end_stranded_setup(updates, &pending) {
+                        return Err(Refusal::conflict(format!(
+                            "an earlier update to {} is hung and could not be ended (setup pid {}); restart the PC, then update again",
+                            pending.version, pending.setup_pid
+                        )));
+                    }
                 }
                 tracing::warn!(version = %pending.version, "a leftover update marker whose setup has ended is superseded by this install");
                 self.discard(updates, &pending);
@@ -706,16 +722,40 @@ impl UpdateInstaller {
         u128::from((self.cfg.now_unix_ms)().saturating_sub(started))
     }
 
-    /// Ends an overdue setup (PID and creation time verified by the probe). No job object ties setup to
-    /// the service: a setup that is running must survive the service being stopped.
-    fn end_stranded_setup(&self, pending: &PendingUpdate) {
-        let gone = lock(&self.probe).terminate(pending.setup_pid, pending.setup_created);
-        tracing::warn!(
+    /// The recorded setup, or a process of it that could not be ended earlier, is still running.
+    fn setup_alive(&self, pending: &PendingUpdate) -> bool {
+        let mut probe = lock(&self.probe);
+        probe.alive(pending.setup_pid, pending.setup_created)
+            || pending.survivors.iter().any(|&(pid, created)| probe.alive(pid, created))
+    }
+
+    /// Ends an overdue setup with everything it started (PID and creation time verified by the probe):
+    /// the recorded process is only Inno's loader, and ending it alone leaves the setup that does the
+    /// work running (#950). No job object ties setup to the service: a setup that is running must
+    /// survive the service being stopped, and a later service could not open the job again.
+    /// `false` when something would not end; the marker then records it.
+    fn end_stranded_setup(&self, updates: &Path, pending: &PendingUpdate) -> bool {
+        let mut roots = vec![(pending.setup_pid, pending.setup_created)];
+        roots.extend(&pending.survivors);
+        let survivors = lock(&self.probe).terminate(&roots);
+        if survivors.is_empty() {
+            tracing::warn!(
+                setup_pid = pending.setup_pid,
+                version = %pending.version,
+                "ended a setup that outlived the wait limit (hung, or stranded suspended), with what it started"
+            );
+            return true;
+        }
+        tracing::error!(
             setup_pid = pending.setup_pid,
             version = %pending.version,
-            gone,
-            "ended a setup process that outlived the wait limit (hung, or stranded suspended)"
+            ?survivors,
+            "a hung setup could not be ended; no other install starts while it runs"
         );
+        if let Err(e) = self.write_marker(updates, &PendingUpdate { survivors, ..pending.clone() }) {
+            tracing::error!(error = %e, "could not record what is left of the hung setup in the marker");
+        }
+        false
     }
 
     /// A fresh private folder (SYSTEM and Administrators only) for setup's `TMP` and `TEMP`.
@@ -911,25 +951,48 @@ impl UpdateInstaller {
     /// When nobody is logged on it tries again every `resume_retry` until the marker is stale
     /// ([`MARKER_MAX_AGE`]) or another install supersedes it. Blocking: run it on its own thread.
     pub fn resume_pending(self: &Arc<Self>) -> Option<Finish> {
+        let mut retries = FOLDER_CHECK_RETRIES;
         loop {
-            match self.resume_once() {
-                Some(Finish::NoUser) => std::thread::sleep(self.cfg.resume_retry),
-                other => return other,
+            match self.resume_attempt() {
+                Ok(Some(Finish::NoUser)) => std::thread::sleep(self.cfg.resume_retry),
+                Ok(other) => return other,
+                // The folder was refused while a marker may be in it. That can pass: setup is still
+                // writing and deleting in the home while the new service starts (#950).
+                Err(e) if retries > 0 => {
+                    retries -= 1;
+                    tracing::warn!(error = %e, retries, "the update folder was refused; checking it again");
+                    std::thread::sleep(self.cfg.resume_retry);
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "the update folder cannot be trusted; no pending update is resumed");
+                    return None;
+                }
             }
         }
     }
 
-    /// One attempt of [`Self::resume_pending`]. The install slot is held only during the attempt.
+    #[cfg(test)]
     pub(crate) fn resume_once(self: &Arc<Self>) -> Option<Finish> {
-        let _guard = BusyGuard::claim(&self.busy)?;
+        self.resume_attempt().unwrap_or(None)
+    }
+
+    /// One attempt of [`Self::resume_pending`]. The install slot is held only during the attempt.
+    /// `Err` is a refused update folder with a marker that may be there.
+    fn resume_attempt(self: &Arc<Self>) -> io::Result<Option<Finish>> {
+        let Some(_guard) = BusyGuard::claim(&self.busy) else { return Ok(None) };
         let updates = match self.secure_updates_dir(false) {
             Ok(Some(dir)) => dir,
-            Ok(None) => return None,
-            Err(e) => {
-                tracing::error!(error = %e, "the update folder cannot be trusted; no pending update is resumed");
-                return None;
+            Ok(None) => return Ok(None),
+            Err(e) if matches!(lock(&self.fs).exists(&self.marker_path()), Ok(false)) => {
+                tracing::error!(error = %e, "the update folder cannot be trusted; there is no pending update");
+                return Ok(None);
             }
+            Err(e) => return Err(e),
         };
+        Ok(self.resume_in(&updates))
+    }
+
+    fn resume_in(self: &Arc<Self>, updates: &Path) -> Option<Finish> {
         let marker = self.marker_path();
         if !matches!(lock(&self.fs).exists(&marker), Ok(true)) {
             return None;
@@ -941,30 +1004,37 @@ impl UpdateInstaller {
                 return None;
             }
         };
-        if self.marker_age_ms(&pending) > MARKER_MAX_AGE.as_millis() {
+        // A marker this old says nothing any more, unless its setup still runs: then it is ended below.
+        if self.marker_age_ms(&pending) > MARKER_MAX_AGE.as_millis() && !(pending.setup_pid != 0 && self.setup_alive(&pending)) {
             tracing::warn!(version = %pending.version, "dropping a stale update marker");
-            self.discard(&updates, &pending);
+            self.discard(updates, &pending);
             return None;
         }
         tracing::info!(version = %pending.version, setup_pid = pending.setup_pid, "a pending update was found; waiting for setup to end");
-        if pending.setup_pid != 0 && self.marker_is_overdue(&pending) && lock(&self.probe).alive(pending.setup_pid, pending.setup_created) {
-            self.end_stranded_setup(&pending);
-            self.discard(&updates, &pending);
+        // Ended or not running, the user steps still follow below, so the tray comes back.
+        if pending.setup_pid != 0
+            && self.marker_is_overdue(&pending)
+            && self.setup_alive(&pending)
+            && !self.end_stranded_setup(updates, &pending)
+        {
             return None;
         }
         if pending.setup_pid != 0 {
             let deadline = Instant::now() + self.cfg.setup_wait_limit;
-            while lock(&self.probe).alive(pending.setup_pid, pending.setup_created) {
+            while self.setup_alive(&pending) {
                 if Instant::now() >= deadline {
-                    tracing::error!(setup_pid = pending.setup_pid, "setup is still running after the wait limit; the update stays pending");
-                    return None;
+                    // It hung after it started this service: ended, so the user steps follow.
+                    if !self.end_stranded_setup(updates, &pending) {
+                        return None;
+                    }
+                    break;
                 }
                 std::thread::sleep(self.cfg.poll);
             }
         }
         let outcome = self.finish_user_steps(&pending);
         if outcome == Finish::Done {
-            self.discard(&updates, &pending);
+            self.discard(updates, &pending);
         }
         Some(outcome)
     }
@@ -1096,14 +1166,14 @@ impl UpdateInstaller {
 
 /// Windows implementations of the seams.
 pub mod win {
-    use super::{ClientFileReader, ProcessProbe, SetupLauncher, SetupProcess, UserCommands};
+    use super::{ClientFileReader, ProcessId, ProcessProbe, SetupLauncher, SetupProcess, UserCommands};
     use crate::process::ChildProcess;
     use std::ffi::c_void;
     use std::io::{self, Read};
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::ffi::OsString;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{
         GetTokenInformation, RevertToSelf, TokenImpersonationLevel, TokenUser, TOKEN_QUERY, TOKEN_USER,
@@ -1116,6 +1186,10 @@ pub mod win {
         CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
         STARTUPINFOW,
     };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use std::time::{Duration, Instant};
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -1454,29 +1528,168 @@ pub mod win {
                     // No such PID: gone. Any other failure is unknown, which counts as still running.
                     return io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER);
                 }
-                let same = creation_time(process).map(|t| t == created).unwrap_or(true);
+                // 0: a survivor whose creation time could not be read.
+                let same = created == 0 || creation_time(process).map(|t| t == created).unwrap_or(true);
                 let running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
                 CloseHandle(process);
                 same && running
             }
         }
 
-        fn terminate(&mut self, pid: u32, created: u64) -> bool {
-            // SAFETY: a plain open; the handle is closed on every path. The creation time is checked
-            // on the handle that is then terminated, so a reused PID is never ended.
-            unsafe {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE, 0, pid);
-                if process.is_null() {
-                    return io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER);
+        fn terminate(&mut self, roots: &[ProcessId]) -> Vec<ProcessId> {
+            end_tree(roots, &process_parents)
+        }
+    }
+
+    /// Lists `(pid, parent pid)` of every running process.
+    pub type ProcessList<'a> = &'a dyn Fn() -> io::Result<Vec<(u32, u32)>>;
+
+    /// [`ProcessProbe::terminate`] over a given process list, so a test can make the list fail.
+    pub fn end_tree(roots: &[ProcessId], list: ProcessList) -> Vec<ProcessId> {
+            let mut held: Vec<Held> = Vec::new();
+            let mut unseen: Vec<ProcessId> = Vec::new();
+            for &(pid, created) in roots {
+                match Held::open(pid) {
+                    // A creation time that was never read (0): the PID cannot be told from a reused
+                    // one, so it is never ended and counts as still running.
+                    Ok(Some(_)) if created == 0 => unseen.push((pid, created)),
+                    Ok(Some(process)) if process.created == created => held.push(process),
+                    // Gone, or the PID now names another process.
+                    Ok(_) => {}
+                    Err(_) => unseen.push((pid, created)),
                 }
-                let ours = creation_time(process).map(|t| t == created).unwrap_or(false);
-                let gone = if ours {
-                    TerminateProcess(process, 1) != 0 && WaitForSingleObject(process, 5000) != WAIT_TIMEOUT
-                } else {
-                    true
-                };
-                CloseHandle(process);
-                gone
+            }
+            let end = Instant::now() + Duration::from_secs(10);
+            let mut ended = 0;
+            let mut listed = true;
+            // Again until a look finds nothing new: a process can start another just before it ends.
+            for _ in 0..8 {
+                if adopt_descendants(&mut held, &mut unseen, list).is_err() {
+                    listed = false;
+                    break;
+                }
+                if held.len() == ended {
+                    break;
+                }
+                // Parents first (the order they were found in), so none starts a replacement. Every
+                // handle is already open, so no PID can be reused under us.
+                for process in &held[ended..] {
+                    // SAFETY: a live handle; failing on an ended process is harmless.
+                    unsafe { TerminateProcess(process.handle, 1) };
+                }
+                for process in &held[ended..] {
+                    let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+                    // SAFETY: a live handle.
+                    unsafe { WaitForSingleObject(process.handle, left) };
+                }
+                ended = held.len();
+            }
+            // Without the list, what was started is unknown, so nothing is reported gone. Before the
+            // first end that also leaves the tree whole for the next try.
+            // SAFETY: live handles.
+            let running = held.iter().filter(|p| !listed || unsafe { WaitForSingleObject(p.handle, 0) } == WAIT_TIMEOUT);
+            unseen.extend(running.map(|p| (p.pid, p.created)));
+            let pids: Vec<u32> = held.iter().map(|p| p.pid).collect();
+            drop_settled(&mut unseen, &pids, list().ok().as_deref());
+            unseen
+    }
+
+    /// An open process. While the handle is open its PID names no other process.
+    struct Held {
+        pid: u32,
+        created: u64,
+        handle: HANDLE,
+    }
+
+    impl Held {
+        /// `None` when no process has this PID. Without the right to end it, it is still held, to
+        /// be reported as running.
+        fn open(pid: u32) -> io::Result<Option<Self>> {
+            let query = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+            // SAFETY: plain opens; the handle is closed by `Drop`.
+            let mut handle = unsafe { OpenProcess(query | PROCESS_TERMINATE, 0, pid) };
+            if handle.is_null() {
+                handle = unsafe { OpenProcess(query, 0, pid) };
+            }
+            if handle.is_null() {
+                let error = io::Error::last_os_error();
+                return if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER) { Ok(None) } else { Err(error) };
+            }
+            let mut held = Self { pid, created: 0, handle };
+            held.created = creation_time(handle)?;
+            Ok(Some(held))
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // SAFETY: owned here and closed once.
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+
+    /// `(pid, parent pid)` of every running process. An error when the list cannot be had, or not all of it.
+    fn process_parents() -> io::Result<Vec<(u32, u32)>> {
+        let mut all = Vec::new();
+        // SAFETY: the snapshot handle is closed here; `entry` is sized as the calls require.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            // Read before anything else can set it: why the walk stopped.
+            let ended_with = io::Error::last_os_error().raw_os_error();
+            CloseHandle(snapshot);
+            whole_list(all, ended_with)
+        }
+    }
+
+    /// The list a walk of the snapshot gave, when the walk stopped for `ended_with`.
+    pub fn whole_list(all: Vec<(u32, u32)>, ended_with: Option<i32>) -> io::Result<Vec<(u32, u32)>> {
+        const ERROR_NO_MORE_FILES: i32 = 18;
+        if all.is_empty() || ended_with != Some(ERROR_NO_MORE_FILES) {
+            return Err(io::Error::other(format!("the process list is not whole: {} listed, stopped with {ended_with:?}", all.len())));
+        }
+        Ok(all)
+    }
+
+    /// Takes out of `unseen` each `(pid, 0)` a later look settled: the process was opened after all,
+    /// or a whole list no longer has it. Left in, it would read as running as soon as the number
+    /// names another process.
+    pub fn drop_settled(unseen: &mut Vec<ProcessId>, held: &[u32], listed: Option<&[(u32, u32)]>) {
+        unseen.retain(|&(pid, created)| {
+            created != 0 || !(held.contains(&pid) || listed.is_some_and(|all| all.iter().all(|&(p, _)| p != pid)))
+        });
+    }
+
+    /// Adds every descendant of a held process. A child is one only if it was created after its
+    /// parent: an older process that names the same parent PID belongs to an earlier owner of it.
+    /// Never this process.
+    fn adopt_descendants(held: &mut Vec<Held>, unseen: &mut Vec<ProcessId>, list: ProcessList) -> io::Result<()> {
+        loop {
+            let before = held.len();
+            for (pid, parent) in list()? {
+                if pid == std::process::id() || held.iter().any(|h| h.pid == pid) {
+                    continue;
+                }
+                let Some(born) = held.iter().find(|h| h.pid == parent).map(|h| h.created) else { continue };
+                match Held::open(pid) {
+                    // Listed again with the handle open: the PID was not reused between the two looks.
+                    Ok(Some(child)) if child.created >= born && list()?.contains(&(pid, parent)) => held.push(child),
+                    Ok(_) => {}
+                    Err(_) if !unseen.iter().any(|u| u.0 == pid) => unseen.push((pid, 0)),
+                    Err(_) => {}
+                }
+            }
+            if held.len() == before {
+                return Ok(());
             }
         }
     }

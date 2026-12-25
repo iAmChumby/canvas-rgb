@@ -3049,7 +3049,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr) auto;
   grid-template-areas:
-    "preview name fav"
+    "name name fav"
     "preview key fav";
   align-items: center;
   column-gap: var(--s3);
@@ -3062,7 +3062,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .rd-effects .rd-eff-head-text {
-  grid-area: name;
+  grid-area: key;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -3070,8 +3070,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   gap: var(--s2);
 }
 
-/* The effect's name and what it needs, on one line. */
+/* The effect's name and what it needs get their own row across the head (#933 A-278), so a very
+   long name wraps at the panel's full width instead of a word per line beside the picture. */
 .rd-effects .rd-eff-name-row {
+  grid-area: name;
   display: flex;
   align-items: center;
   flex-wrap: wrap;

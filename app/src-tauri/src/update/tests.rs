@@ -2784,3 +2784,125 @@ fn a_late_end_of_an_old_install_task_keeps_the_new_handle() {
     h.ctl.finish_install_task(new_seq);
     assert!(h.ctl.lock().install_task.is_none(), "the new task's own end clears it");
 }
+
+// ---- repairing a half-copied update (#950) ----
+
+/// Setup copied the new tray and then failed: the tray already is that version, so the same one
+/// has to be on offer again, or nothing can repair the folder.
+#[test]
+fn a_failed_report_offers_the_same_version_again_and_never_an_older_one() {
+    let cases = [
+        ("a failed setup", r#"{"version":"0.1.1","ok":false}"#, "0.1.1", UpdatePhase::Available),
+        ("a finished setup", r#"{"version":"0.1.1","ok":true}"#, "0.1.1", UpdatePhase::UpToDate),
+        ("a failed setup of another version", r#"{"version":"0.1.0","ok":false}"#, "0.1.1", UpdatePhase::UpToDate),
+        ("an older release", r#"{"version":"0.1.1","ok":false}"#, "0.1.0", UpdatePhase::UpToDate),
+    ];
+    for (label, report, announced, phase) in cases {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        std::fs::write(h.dir.path().join("update-result.json"), report).unwrap();
+        h.server.release(announced, &fixture_text("payload.bin.sig"), fixture("payload.bin"));
+        assert_eq!(h.check(true).phase, phase, "{label}");
+    }
+}
+
+/// The service refuses the version it already is, so the repair is the installer itself.
+#[test]
+fn a_repair_of_the_same_version_starts_the_installer_without_asking_the_service() {
+    let (asker, asked) = fake_service(ServiceAnswer::Refused("the version is already installed".into()));
+    let h = harness_with_service("0.1.1", "test.key.pub", Launch::Starts, Some(asker));
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":false}"#).unwrap();
+    good_release(&h);
+    h.check(true);
+    assert_eq!(h.install().phase, UpdatePhase::Installing);
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(h.seen.calls.lock().unwrap().len(), 1);
+}
+
+/// The repair of the running version was started and setup never ran it: the tray restarts (a
+/// reboot at the permission prompt, say) with only the old failed report. Running that version
+/// proves nothing here, so it is not "Updated" and the repair stays on offer.
+#[test]
+fn a_repair_that_never_ran_is_not_reported_as_updated() {
+    let started = || {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        let report = h.dir.path().join("update-result.json");
+        std::fs::write(&report, r#"{"version":"0.1.1","ok":false,"message":"half copied"}"#).unwrap();
+        // Written by an earlier run.
+        let file = std::fs::File::options().write(true).open(&report).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+        good_release(&h);
+        h.check(true);
+        assert_eq!(h.install().phase, UpdatePhase::Installing);
+        h
+    };
+    let failed = UpdatePhase::InstallFailed { message: "half copied".into() };
+
+    // The next tray start.
+    let h = started();
+    let again = after_update_controller(&h, "0.1.1");
+    again.reconcile_pending();
+    assert_eq!(again.state().phase, failed);
+    assert_eq!(again.state().updated_to, None);
+
+    // Setup ends with another code than a declined prompt, and writes nothing.
+    let h = started();
+    h.ctl.settle_after_installer(Some(1));
+    assert_eq!(h.ctl.state().phase, failed);
+    assert_eq!(h.ctl.state().updated_to, None);
+
+    // A finished repair says so itself.
+    let h = started();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    let done = after_update_controller(&h, "0.1.1");
+    done.reconcile_pending();
+    assert_eq!(done.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
+}
+
+/// The service's resume starts the tray while a repair is still running (#950): the report then
+/// says "did not finish" only because setup has not written its outcome. It is not an answer
+/// until setup, which holds `update-running.lock` open, has ended.
+#[test]
+fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
+    let started = || {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        state::save(
+            &h.dir.path().join("update.json"),
+            // Started a moment before setup wrote its report.
+            &state::Loaded::new(Stored { pending: Some(info("0.1.1")), pending_since_ms: Some(now_ms() - 1000), ..Stored::default() }),
+        )
+        .unwrap();
+        let report = h.dir.path().join("update-result.json");
+        std::fs::write(&report, r#"{"version":"0.1.1","ok":false,"message":"setup did not finish"}"#).unwrap();
+        // Setup's own handle on the lock.
+        let lock = std::fs::File::create(h.dir.path().join("update-running.lock")).unwrap();
+        let ctl = after_update_controller(&h, "0.1.1");
+        ctl.reconcile_pending();
+        assert_eq!(ctl.state().phase, UpdatePhase::Installing, "not settled while setup runs");
+        assert!(ctl.is_following());
+        assert!(ctl.failed_report().is_none(), "and no repair is offered");
+        assert!(ctl.follow_service_install(), "and it looks again");
+        assert!(state::load(&h.dir.path().join("update.json")).pending.is_some());
+        (h, ctl, lock)
+    };
+
+    // The repair finishes.
+    let (h, ctl, lock) = started();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::Idle);
+    assert_eq!(ctl.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
+
+    // Setup is killed: the file is still there, nobody holds it.
+    let (_h, ctl, lock) = started();
+    drop(lock);
+    assert!(!ctl.follow_service_install());
+    assert_eq!(ctl.state().phase, UpdatePhase::InstallFailed { message: "setup did not finish".into() });
+
+    // Setup never ends: the wait has the same bound as any other, and nothing is settled.
+    let (h, ctl, _lock) = started();
+    let ctl = ctl.with_clock(Box::new(|| now_ms() + 24 * 60 * 60 * 1000));
+    assert!(!ctl.follow_service_install());
+    assert!(matches!(ctl.state().phase, UpdatePhase::InstallFailed { ref message } if message.contains("cannot follow")));
+    assert!(state::load(&h.dir.path().join("update.json")).pending.is_some());
+}
