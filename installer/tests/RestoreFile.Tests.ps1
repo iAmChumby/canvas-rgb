@@ -128,7 +128,8 @@ try {
 
     Test-Case 'service create and recovery arguments match the brief' {
         $a = Get-ServiceCreateArgs -ServiceExePath 'C:\Program Files\canvas-rgb\canvas-rgb-svc.exe'
-        Assert-Equal ($a -join ' ') 'create canvas-rgb-svc binPath= "C:\Program Files\canvas-rgb\canvas-rgb-svc.exe" start= auto DisplayName= canvas-rgb fan and lighting service'
+        Assert-Equal ($a -join ' ') 'create canvas-rgb-svc binPath= \"C:\Program Files\canvas-rgb\canvas-rgb-svc.exe\" start= auto DisplayName= canvas-rgb fan and lighting service'
+        Assert-Equal ((Get-ServiceConfigArgs -ServiceExePath 'C:\Program Files\canvas-rgb\canvas-rgb-svc.exe') -join ' ') 'config canvas-rgb-svc binPath= \"C:\Program Files\canvas-rgb\canvas-rgb-svc.exe\" start= auto'
         Assert-Equal ((Get-ServiceRecoveryArgs) -join ' ') 'failure canvas-rgb-svc reset= 86400 actions= restart/5000/restart/5000/restart/60000'
         Assert-Equal ((Get-ServiceFailureFlagArgs) -join ' ') 'failureflag canvas-rgb-svc 1'
     }

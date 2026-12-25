@@ -323,8 +323,19 @@ function Initialize-ApiToken {
 function Get-ServiceCreateArgs {
     param([string]$ServiceExePath)
     $c = $script:CanvasConst
-    return @('create', $c.ServiceName, 'binPath=', ('"' + $ServiceExePath + '"'), 'start=', 'auto',
+    return @('create', $c.ServiceName, 'binPath=', ('\"' + $ServiceExePath + '\"'), 'start=', 'auto',
              'DisplayName=', $c.ServiceDisplayName)
+}
+
+# The update half of the same registration, with the same quoting: sc config rewrites the
+# stored path, so a service registered without quotes by an older build is repaired here.
+# The quotes are backslash-escaped because Windows PowerShell 5.1 does not escape embedded
+# quotes for a native program: plain quotes are stripped by the child's argv parser and
+# sc.exe would store the path unquoted.
+function Get-ServiceConfigArgs {
+    param([string]$ServiceExePath)
+    $c = $script:CanvasConst
+    return @('config', $c.ServiceName, 'binPath=', ('\"' + $ServiceExePath + '\"'), 'start=', 'auto')
 }
 
 # Restart after 5 s on the first two failures and after a minute on later ones, so a service that

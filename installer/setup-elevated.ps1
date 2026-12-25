@@ -140,7 +140,8 @@ try {
         & $sc @a | ForEach-Object { Say "  sc create: $_" }
         if ($LASTEXITCODE -ne 0) { throw "sc.exe create failed (exit $LASTEXITCODE)" }
     } else {
-        & $sc config $c.ServiceName binPath= ('"' + $svcExe + '"') start= auto | ForEach-Object { Say "  sc config: $_" }
+        $ca = Get-ServiceConfigArgs -ServiceExePath $svcExe
+        & $sc @ca | ForEach-Object { Say "  sc config: $_" }
         if ($LASTEXITCODE -ne 0) { throw "sc.exe config failed (exit $LASTEXITCODE)" }
     }
     Clear-ServiceHoldMarker
