@@ -630,7 +630,7 @@ impl Stacks {
     /// schema list use this).
     pub fn reload_with(&self, known: &KnownEffects) {
         let path = self.path();
-        let parsed: Option<StackFile> = match crate::storage::read_parsed(&path, STACKS_SCHEMA, "stacks.json") {
+        let parsed: Option<StackFile> = match crate::storage::read_parsed_recorded(&path, STACKS_SCHEMA, "stacks.json") {
             Ok(value) => value,
             Err(error) => {
                 self.unreadable.store(true, Ordering::SeqCst);
@@ -712,7 +712,7 @@ impl Stacks {
         }
         let path = self.path();
         match crate::storage::quarantine(&path) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dropped_on_load.store(false, Ordering::SeqCst);
                 tracing::warn!(
                     path = %path.display(),

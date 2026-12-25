@@ -1,6 +1,7 @@
 "use client";
 
 import type { EffectSummary } from "@/proto/EffectSummary";
+import type { FaultKind } from "@/proto/FaultKind";
 import type { LinkState } from "@/proto/LinkState";
 import type { Status } from "@/proto/Status";
 import type { DaemonFault } from "@/lib/errors";
@@ -25,7 +26,13 @@ export interface Problem {
   short?: string;
   /** #580: this entry is a hardware note. The strip counts every one, dismissed or not. */
   fault?: boolean;
-  /** The note's key, so the strip can offer to show a hidden note again. */
+  /** The fault kind, so the popover shows the full words and Dismiss for notes with no page (#909). */
+  kind?: FaultKind;
+  /** Why, when the daemon supplied it. */
+  cause?: string | null;
+  /** What to do about it, when the daemon supplied it. */
+  fix?: string;
+  /** The note's key, so the strip can offer to dismiss or show a hidden note again. */
   key?: string;
   /** True when this note was hidden by the owner. */
   dismissed?: boolean;
@@ -132,8 +139,16 @@ export function problems(
       out.push({
         tone: fault.kind === "open_rgb_down" ? "down" : "warn",
         text: fault.affected,
-        short: fault.kind === "open_rgb_down" ? "OpenRGB" : "Fan chip",
+        short:
+          fault.kind === "open_rgb_down"
+            ? "OpenRGB"
+            : fault.kind === "saved_file_set_aside"
+              ? "Saved file"
+              : "Fan chip",
         fault: true,
+        kind: fault.kind,
+        cause: fault.cause,
+        fix: fault.fix,
         key: fault.key,
         dismissed: fault.dismissed,
       });

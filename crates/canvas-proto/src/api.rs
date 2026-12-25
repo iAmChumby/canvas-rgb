@@ -353,8 +353,8 @@ pub enum Power {
     Paused,
 }
 
-/// What a hardware note is about (#580). SignalRGB stays a [`Conflict`]; a controller in a mode
-/// with no settings stays on the Peripherals page.
+/// What a note in `Status.faults` is about (#580, #909). SignalRGB stays a [`Conflict`]; a
+/// controller in a mode with no settings stays on the Peripherals page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
@@ -363,6 +363,8 @@ pub enum FaultKind {
     FanChip,
     /// OpenRGB is down, so the lights reached through it are not available.
     OpenRgbDown,
+    /// A saved file could not be understood, so a copy was kept beside it and defaults were used.
+    SavedFileSetAside,
 }
 
 /// One hardware note in plain words (#580): what is affected, the cause, the fix and when to
@@ -591,7 +593,8 @@ pub struct Status {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub safe_start: Option<SafeStart>,
-    /// Hardware notes (#580), dismissed ones included. Empty from an older daemon.
+    /// Active notes (#580, #909): fan chip, OpenRGB, or saved files set aside at load, dismissed
+    /// ones included. Empty from an older daemon.
     #[serde(default)]
     pub faults: Vec<Fault>,
 }
