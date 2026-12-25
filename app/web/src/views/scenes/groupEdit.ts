@@ -73,11 +73,16 @@ export function groupOrderMoved(ids: string[], groupId: string, delta: number): 
   return order;
 }
 
-/** What the toast says when a move emptied groups of the scene it went to. */
-export function moveEmptiedMessage(names: string[]): string {
+/**
+ * What the toast says when a move emptied groups of the scene it went to (#936 A-034).
+ * The scene is named: those are its groups, not the source scene's, and on a fresh
+ * install both scenes' groups can share a name.
+ */
+export function moveEmptiedMessage(names: string[], sceneName?: string): string {
   if (names.length === 0) return "";
-  if (names.length === 1) return `${names[0]} had no lights left and was removed.`;
-  return `${names.length} groups had no lights left and were removed.`;
+  const where = sceneName ? `In ${sceneName}, ` : "";
+  if (names.length === 1) return `${where}${names[0]} had no devices left and was removed.`;
+  return `${where}${names.length} groups had no devices left and were removed.`;
 }
 
 /**
@@ -100,20 +105,24 @@ export function moveOutcomeLine(answer: GroupMoved, options: { away: number }): 
   const adds = landed?.members.length ?? 0;
   parts.push(`Adds ${adds} ${adds === 1 ? "device" : "devices"}.`);
 
+  // The groups taken from and emptied are the target scene's (#936 A-034): name that
+  // scene, so its groups are never read as the group being copied or moved.
+  const inTarget = target ? ` in ${target.name}` : "";
+
   const takes = answer.taken.reduce((n, t) => n + t.lights.length, 0);
   if (takes > 0) {
     if (answer.taken.length > 1) {
-      parts.push(`Takes ${takes} devices from ${answer.taken.length} groups.`);
+      parts.push(`Takes ${takes} devices from ${answer.taken.length} groups${inTarget}.`);
     } else {
       const from = answer.taken[0]?.group_name ?? "the group";
-      parts.push(`Takes ${takes} ${takes === 1 ? "device" : "devices"} from ${from}.`);
+      parts.push(`Takes ${takes} ${takes === 1 ? "device" : "devices"} from ${from}${inTarget}.`);
     }
   }
 
   if (answer.emptied.length === 1) {
-    parts.push(`${answer.emptied[0]} has no devices left and is removed.`);
+    parts.push(`${target ? `In ${target.name}, ` : ""}${answer.emptied[0]} has no devices left and is removed.`);
   } else if (answer.emptied.length > 1) {
-    parts.push(`${answer.emptied.length} groups have no devices left and are removed.`);
+    parts.push(`${target ? `In ${target.name}, ` : ""}${answer.emptied.length} groups have no devices left and are removed.`);
   }
 
   // A move may leave the source with no group: a scene with no groups is valid. A copy leaves

@@ -31,7 +31,7 @@ import { fillDefaults } from "@/lib/presetMatch";
 import { effectNameOf } from "@/lib/status";
 import { useSnap } from "@/lib/store";
 import { AddDevices } from "@/views/scenes/AddDevices";
-import { EffectPicker, isPatternEffect, useEffectDetail } from "@/views/scenes/EffectPicker";
+import { EffectPicker, isPatternEffect, isStackEffect, useEffectDetail } from "@/views/scenes/EffectPicker";
 import { GroupStage } from "@/views/scenes/GroupStage";
 import { LedRun, runLabel } from "@/views/scenes/LedRun";
 import { MemberList } from "@/views/scenes/MemberList";
@@ -171,6 +171,9 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
   // A pattern plays the whole pattern on every device: the group's stored mode is kept, but it is
   // not shown, because there is nothing it could change.
   const pattern = effectId !== null && isPatternEffect(effectId);
+  // A stack's values live in the stack builder: the daemon refuses group props for one
+  // (#936 A-036), so its controls and presets are hidden here as a pattern's are.
+  const stack = effectId !== null && isStackEffect(effectId);
   /** The count that asks for the effect's detail again: its presets change under the sheet. */
   const [reload, setReload] = useState(0);
   const effect = useEffectDetail(effectId, reload);
@@ -522,7 +525,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
                 </div>
 
                 {/* A pattern has no settings and no presets (0.16.0): only a canvas effect has them. */}
-                {effectId && effect && !pattern && (
+                {effectId && effect && !pattern && !stack && (
                   <section className={s.sheetBlock}>
                     <h3 className={s.sheetBlockTitle}>The effect</h3>
                     <PropertyControls
@@ -533,7 +536,24 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
                   </section>
                 )}
 
-                {effectId && effect && !pattern && (
+                {effectId && stack && (
+                  <section className={s.sheetBlock}>
+                    <h3 className={s.sheetBlockTitle}>The effect</h3>
+                    <p className="dim">
+                      This group plays a stack. Its values are changed in the stack builder.
+                    </p>
+                    <ButtonLink
+                      href={`/effects/?effect=${encodeURIComponent(effectId)}&group=${encodeURIComponent(groupId)}`}
+                      variant="ghost"
+                      size="sm"
+                      icon={<Sparkle size={16} />}
+                    >
+                      Open the stack builder
+                    </ButtonLink>
+                  </section>
+                )}
+
+                {effectId && effect && !pattern && !stack && (
                   <Presets
                     effectId={effectId}
                     builtIn={effect.schema.presets}
@@ -601,7 +621,11 @@ function Presets({
   const [name, setName] = useState("");
   const [error, setError] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
-  const presets = [...builtIn, ...user];
+  // Tagged by source so a built-in and a user preset of the same name keep distinct keys (#936 A-120).
+  const presets = [
+    ...builtIn.map((p) => ({ preset: p, mine: false })),
+    ...user.map((p) => ({ preset: p, mine: true })),
+  ];
 
   const save = useCallback(async () => {
     const clean = name.trim();
@@ -634,8 +658,12 @@ function Presets({
         )}
       </div>
       <div className={s.presetRow} role="group" aria-label="The presets of this effect">
-        {presets.map((preset) => (
-          <Chip key={preset.name} label={`Use the preset ${preset.name}`} onClick={() => onApply(preset)}>
+        {presets.map(({ preset, mine }) => (
+          <Chip
+            key={`${mine ? "user" : "builtin"}:${preset.name}`}
+            label={`Use the preset ${preset.name}`}
+            onClick={() => onApply(preset)}
+          >
             <span className="one-line">{preset.name}</span>
           </Chip>
         ))}

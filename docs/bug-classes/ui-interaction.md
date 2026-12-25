@@ -42,3 +42,49 @@ elements with `pointer-events: none`, so a press on such an element lands on wha
   the same headless `selectstart` evidence as #105 (UNKNOWN per control until one real
   press-drag); the stage's own `user-select: none` stays as the second guard for the empty-desk
   marquee.
+
+- [#930](https://github.com/iAmChumby/canvas-rgb/issues/930): keyboard focus was dropped by
+  the controls themselves. A pending control was disabled, dropping focus to the page top; a
+  radio group could have no tab stop at all; a blocked checkbox drew the partly-ticked minus
+  while `aria-checked` said unticked.
+- **Class fix:** done (#930, #932). Pending never disables: `Chip` refuses presses through
+  `aria-disabled` and a guarded click (its keys still reach their handlers, so the scene
+  strip's Ctrl+Arrow reorder works while a switch is in flight), as `Button` already does for
+  busy; the pressed look also excludes `aria-disabled`. A radio group always has one tab stop
+  (checked-and-enabled, else first enabled, else none) and its arrows start from the focused
+  choice. The tick glyph is one shared component (`TickGlyph` in `Checkbox.tsx`, used by the
+  phone fan card too) and matches `aria-checked`. A per-second countdown is not a live region,
+  a drag readout announces only the settled value, and an expand key names its panel with
+  `aria-controls` (#930, #932). Siblings checked: `InspectorSection` and `Select` already
+  carry `aria-controls`, and `ColorField`'s anchor gets one from `Popover` while open; the
+  other `aria-live` spans announce discrete status changes, not per-tick counters or
+  per-drag floods.
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): a drag surface that captured every
+  pointer let a second finger fight the first over the value, and a drag the browser interrupted
+  (pointercancel or lost capture) stranded the live-changed value uncommitted. The class rule,
+  already on the AngleDial, the Slider and the rail handle, now covers the HueRing and the color
+  picker's square and strip: one owner pointer per surface, freed by up, cancel or lost capture,
+  and the HueRing saves the last shown angle when its drag is interrupted. The disabled HueRing
+  also leaves the tab order, as the dial and slider already did. Covered by
+  `app/web/src/components/__tests__/TypedValues931.test.tsx`, driving real pointer events
+  (down, move, a second pointer, cancel) through the controls.
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): an Escape that cancels a lifted
+  strip drag cleared the press but not the flag that swallows the release's click, and the
+  flag-clearing key listener was registered after the Escape handler, so it cleared the mark
+  in the same key dispatch. The class rule now covers both reorder strips (scenes and pattern
+  frames): Escape ends a lifted drag by marking the following click canceled, the clear runs
+  first, and the next press clears the mark again. The group and member grips were checked:
+  neither has a click handler, so their canceled releases do nothing; the stack builder's
+  drag session already swallows a canceled release as a click.
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): a keyboard resize that passed the
+  arrow's own sign to the resize helper moved the near edge outward for Left and Up, so every
+  Shift+Arrow grew the rectangle. The desk keys now resize from the far (right and bottom)
+  edges: Right and Down grow them, Left and Up shrink the same edges, inside the desk and down
+  to the smallest area.
+- [#931](https://github.com/iAmChumby/canvas-rgb/issues/931): a preview-only state was restored
+  only on unmount, and re-picking the playing effect rewrote its props from the effect
+  detail's starting values. Both put a look or a no-op in as a saved choice. The effect picker
+  now restores the group's own effect on `pagehide` and on the page becoming hidden (the
+  shell's close answer dispatches `pagehide` for its last calls, and hiding to the tray is
+  that same path) unless the owner chose, and picking the effect already playing keeps its
+  tuned props with no undo step.

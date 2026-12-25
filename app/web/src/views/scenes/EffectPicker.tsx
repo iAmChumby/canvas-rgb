@@ -358,6 +358,32 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
     [],
   );
 
+  /**
+   * The window going away runs no unmount: the shell destroys it, dispatching `pagehide` for
+   * the page's last calls (`lib/windowClose.ts`), and hiding it to the tray is the same path
+   * (the shell hides the window after that answer, then destroys it unless it is shown again).
+   * A preview is a real saved write, so a window that goes while the pointer rests on another
+   * effect would leave that preview as the group's effect. Put the group's own effect back on
+   * `pagehide`, and on the page becoming hidden, unless the owner chose: the preview is then
+   * the choice and it stays.
+   */
+  useEffect(() => {
+    const leave = () => {
+      // A detail still on its way belongs to the preview that is going: it writes nothing.
+      generation.current += 1;
+      if (!chosen.current) restoreRef.current();
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") leave();
+    };
+    window.addEventListener("pagehide", leave);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, []);
+
   /** The owner chose: the effect stays, and the change is an ordinary one. */
   const choose = useCallback(
     (target: string) => {
@@ -368,18 +394,28 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
       // there before the preview, and not the preview itself.
       restore();
       if (target === OFF) {
-        edit((d) => setPlays(d, groupId, { type: "off" }), "Play nothing");
+        // Already playing nothing: nothing changed, so no undo step for it.
+        if (original?.type !== "off") {
+          edit((d) => setPlays(d, groupId, { type: "off" }), "Play nothing");
+        }
       } else {
-        const detail = details.get(target);
-        const props = detail?.props ?? {};
-        edit(
-          (d) => setPlays(d, groupId, { type: "effect", effect: target, props }),
-          `Play ${detail?.schema.name ?? target}`,
-        );
+        // Picking the effect already playing keeps its tuned settings (#931 A-220), and
+        // changes nothing: the restore above has put them back if a preview replaced them,
+        // so there is no undo step either. (Choosing a different effect before its detail
+        // has loaded still writes no props: that is a different fault, left as it was.)
+        const same = original?.type === "effect" && original.effect === target;
+        if (!same) {
+          const detail = details.get(target);
+          const props = detail?.props ?? {};
+          edit(
+            (d) => setPlays(d, groupId, { type: "effect", effect: target, props }),
+            `Play ${detail?.schema.name ?? target}`,
+          );
+        }
       }
       onClose();
     },
-    [edit, groupId, onClose, restore, waitsForStacks],
+    [edit, groupId, onClose, original, restore, waitsForStacks],
   );
 
   const onHighlight = useCallback(

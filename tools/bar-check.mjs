@@ -707,6 +707,29 @@ const keysAt = (page) => page.evaluate(() =>
     [...document.querySelectorAll(".strip-inner .rd-actions button")]
       .find((b) => b.offsetWidth > 0 && (b.getAttribute("aria-label") ?? "").startsWith(word))?.getBoundingClientRect().left ?? null));
 
+/** Keeps the last presses and scrolls of the page, for the report on a state that could not be driven. */
+const RECORD_PRESSES = () => {
+  const log = (window.__presses = []);
+  for (const type of ["pointerdown", "pointerup", "click", "scroll"]) {
+    addEventListener(type, (event) => {
+      const el = event.target instanceof Element ? event.target : null;
+      const at = Math.round(performance.now());
+      if (type === "scroll" && log.at(-1)?.startsWith("scroll")) log.pop();
+      log.push(type === "scroll" ? `scroll @${at}` : `${type} ${(el?.closest("button") ?? el)?.getAttribute("aria-label") ?? el?.tagName} @${at}`);
+      if (log.length > 12) log.shift();
+    }, true);
+  }
+};
+
+/** What the page held when a state could not be driven: a rare miss in CI explains itself. */
+const PAGE_AT_MISS = () => ({
+  now: Math.round(performance.now()),
+  presses: window.__presses ?? [],
+  undoKeys: [...document.querySelectorAll('button[aria-label^="Undo"]')].map((b) => b.getAttribute("aria-label")),
+  open: [...document.querySelectorAll('button[aria-expanded="true"]')].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim()),
+  says: [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.textContent.trim().slice(0, 80)).filter(Boolean),
+});
+
 /** Back to the top: the bar is measured where it starts. */
 const scrollHome = (page) => page.evaluate(() => {
   for (const el of [document.scrollingElement, document.querySelector(".content")]) el?.scrollTo(0, 0);
@@ -717,6 +740,26 @@ const scrollBottom = (page) => page.evaluate(() => {
   const el = document.scrollingElement ?? document.documentElement;
   el.scrollTo(0, el.scrollHeight);
 });
+
+/**
+ * Waits until an element has stood still for a quarter of a second. A panel that opens scrolls the
+ * page to show itself, and on a slow runner that scroll moved a key between the press and the
+ * release: the click then belongs to neither place. Playwright's own wait covers two frames only.
+ */
+const standsStill = (locator) => locator.evaluate((el) => new Promise((resolve, reject) => {
+  const giveUp = performance.now() + 5000;
+  let last = "";
+  let since = performance.now();
+  const look = () => {
+    const now = performance.now();
+    const { x, y } = el.getBoundingClientRect();
+    if (`${x},${y}` !== last) [last, since] = [`${x},${y}`, now];
+    if (now - since >= 250) resolve();
+    else if (now > giveUp) reject(new Error("the element never stood still"));
+    else requestAnimationFrame(look);
+  };
+  look();
+}), undefined, { timeout: 5000 });
 
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
@@ -731,7 +774,9 @@ export async function driveState(page, state) {
   }
   if (state.name === "devices" && state.state === "undo") {
     await page.getByRole("button", { name: "Details for Front fan", exact: true }).click({ timeout: 5000 });
-    await page.getByRole("button", { name: "Move the start on one LED" }).click({ timeout: 5000 });
+    const step = page.getByRole("button", { name: "Move the start on one LED" });
+    await standsStill(step);
+    await step.click({ timeout: 5000 });
     // From 1180 px the keys are in the bar; narrower, above the list.
     const home = page.viewportSize().width >= 1180 ? ".strip-inner" : ".rd-devices";
     await page.locator(`${home} button[aria-label^="Undo LED 1"]`).waitFor({ timeout: 5000 });
@@ -840,6 +885,7 @@ async function main() {
           localStorage.setItem("canvas-rgb.demo-onboarded", "1");
         } catch { /* storage blocked */ }
       }, scheme);
+      await ctx.addInitScript(RECORD_PRESSES);
       const page = await ctx.newPage();
       for (const state of CHECK_STATES) {
         let url = state.url;
@@ -868,7 +914,9 @@ async function main() {
           }
           await driveState(page, state);
         } catch (e) {
-          note(await page.evaluate(MEASURE), state, size, scheme, [`${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 120)}`]);
+          note(await page.evaluate(MEASURE), state, size, scheme, [
+            `${state.name}/${state.state}: state could not be driven: ${String(e).slice(0, 400)}\n         the page: ${JSON.stringify(await page.evaluate(PAGE_AT_MISS))}`,
+          ]);
           continue;
         }
         await page.waitForTimeout(350);

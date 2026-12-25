@@ -91,3 +91,18 @@ APIs, so the tests pass.
   an edit made while an update installs is still lost. Every leave question has a way out with the daemon down
   (`windowCloseDaemonDown.test.tsx`). Rule: a page event is no guard for a window the
   shell destroys; hold the close in the shell.
+- [#946](https://github.com/iAmChumby/canvas-rgb/issues/946): first-run setup read SignalRGB's
+  LED counts from values named `0` to `63` under each device key, and read whatever type a
+  value held as UTF-16 text (`find_in_registry` in `crates/canvas-daemon/src/first_run.rs`).
+  The installed SignalRGB names its device values descriptively, so the named values were
+  never read, and a binary value's bytes were scanned as if they were text. Fixed: values are
+  enumerated by position with `RegEnumValueW`, and only `REG_SZ`, `REG_EXPAND_SZ` and
+  `REG_MULTI_SZ` are decoded and scanned. Test:
+  `registry_counts_come_from_named_string_values_only` — a temporary key under
+  `HKCU\Software\Classes\canvas-rgb-test-…`, deleted by the test, holds a named string value
+  and a binary value whose bytes would give a count of 999 if read as text. The same issue
+  fixed the log reader beside it: one byte that is not valid UTF-8 dropped the whole log, so
+  the log is now decoded lossily and the valid lines still count
+  (`a_log_with_one_bad_byte_still_gives_its_counts`). Rule: enumerate a key's values by
+  position unless the owner documents names, and check a value's type before decoding it as
+  text.

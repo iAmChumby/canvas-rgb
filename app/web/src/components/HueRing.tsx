@@ -36,6 +36,10 @@ export function HueRing({
   onCommit?: (deg: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // The one pointer that owns the drag: a second finger can neither move nor commit it.
+  const owner = useRef<number | null>(null);
+  /** The last angle the drag showed, so an interrupted drag saves that, not event coordinates. */
+  const dragged = useRef<number | null>(null);
   const hue = ((value % 360) + 360) % 360;
 
   const angleAt = (e: PointerEvent<HTMLDivElement>): number => {
@@ -51,19 +55,37 @@ export function HueRing({
     // A disabled ring keeps the old press, so a click on it still blurs a focused field.
     if (disabled) return;
     cancelPress(e, { focus: true });
+    if (owner.current !== null) return;
+    owner.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
-    onChange(angleAt(e));
+    dragged.current = angleAt(e);
+    onChange(dragged.current);
   };
   const onMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) onChange(angleAt(e));
+    if (disabled || e.pointerId !== owner.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      dragged.current = angleAt(e);
+      onChange(dragged.current);
+    }
+  };
+  /**
+   * Ends the owner's drag and saves the colour it shows. A drag the browser interrupts
+   * (pointercancel, lost capture) saves the last shown angle too: the live change already
+   * reached the caller, so stranding it uncommitted would lose a colour the person saw.
+   */
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== owner.current) return;
+    const at = dragged.current ?? angleAt(e);
+    owner.current = null;
+    dragged.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (!disabled) onCommit?.(at);
   };
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-      onCommit?.(angleAt(e));
-    }
+    // A normal release saves where the pointer lifted, as before.
+    if (e.pointerId === owner.current) dragged.current = angleAt(e);
+    endDrag(e);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
@@ -96,7 +118,7 @@ export function HueRing({
       ref={ref}
       className="hue-ring"
       role="slider"
-      tabIndex={0}
+      tabIndex={disabled ? -1 : 0}
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={360}
@@ -107,6 +129,8 @@ export function HueRing({
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onKeyDown={onKey}
     >
       <svg viewBox="0 0 100 100" aria-hidden="true">

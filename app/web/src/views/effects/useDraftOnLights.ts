@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
+import { useServiceReturn } from "@/lib/store";
 import type { StackSession } from "@/views/effects/stackDraft";
 import type { DraftStatus } from "@/proto/DraftStatus";
 import type { Stack } from "@/proto/Stack";
@@ -41,6 +42,7 @@ export function useDraftOnLights({
     heartbeatMs.current = answer.heartbeat_ms || HEARTBEAT_FALLBACK_MS;
     leaseMs.current = answer.lease_ms || LEASE_FALLBACK_MS;
     lastBeatAt.current = Date.now();
+    restoreStarted.current = false;
   }
 
   async function beat() {
@@ -65,6 +67,12 @@ export function useDraftOnLights({
       setDraftState("expiring");
     }
   }
+
+  // The service answering again beats at once (#928): a draft whose lease ran out in the outage
+  // goes back on the lights instead of staying in its restoring or restore-error state.
+  useServiceReturn(() => {
+    if (draftOn.current) void beat();
+  });
 
   // The 5 s beat while a draft runs (D95.4.5). The interval reads the answer's own timing and
   // the draft from refs, so a render never resets the beat.

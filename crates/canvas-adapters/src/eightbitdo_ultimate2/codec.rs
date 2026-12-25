@@ -1009,7 +1009,7 @@ pub fn decode_dinput(report: &[u8]) -> Result<DInputReport, String> {
         buttons: report[8],
         buttons2: report[9],
         buttons3: report[10],
-        battery: (report.len() > 14).then(|| report[14] & 0x7F),
+        battery: (report.len() > 14).then(|| (report[14] & 0x7F).min(100)),
         charging: report.len() > 14 && report[14] & 0x80 != 0,
     })
 }
@@ -1633,6 +1633,15 @@ mod tests {
         assert!(!d.charging);
         // Too short for the fields it names is an error.
         assert!(decode_dinput(&[0x04, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn a_dinput_battery_reading_above_full_is_capped_at_100() {
+        let mut report = vec![0u8; 15];
+        report[14] = 0x80 | 127;
+        let d = decode_dinput(&report).unwrap();
+        assert_eq!(d.battery, Some(100));
+        assert!(d.charging);
     }
 
     // ---------------------------------------------------------------------------- the image CRC

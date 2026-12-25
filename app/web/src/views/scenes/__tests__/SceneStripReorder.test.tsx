@@ -179,6 +179,25 @@ describe("the scene strip's order", () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
+  it("Escape during a lifted drag swallows the release's click, and the next click works (#931 A-230)", () => {
+    const { keys, onReorder, onSet } = setup();
+    // Press the non-playing Evening key and drag a little, still over it.
+    fireEvent.pointerDown(keys[1]!, { pointerType: "mouse", clientX: 120, clientY: 20, button: 0 });
+    fireEvent.pointerMove(window, { pointerType: "mouse", clientX: 150, clientY: 20, buttons: 1 });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 150, clientY: 20 });
+    // The click the browser sends at the end of that press must not switch scenes.
+    fireEvent.click(keys[1]!);
+    expect(onReorder).not.toHaveBeenCalled();
+    expect(onSet).not.toHaveBeenCalled();
+    // The next ordinary click (which starts with a pointerdown) chooses the scene.
+    fireEvent.pointerDown(keys[1]!, { pointerType: "mouse", clientX: 150, clientY: 20, button: 0 });
+    fireEvent.pointerUp(window, { pointerType: "mouse", clientX: 150, clientY: 20 });
+    fireEvent.click(keys[1]!);
+    expect(onSet).toHaveBeenCalledTimes(1);
+    expect(onSet).toHaveBeenCalledWith("b");
+  });
+
   it("Ctrl+Arrow moves the key one place, and the page is told where it is", () => {
     const { keys, onReorder } = setup();
     fireEvent.keyDown(keys[1]!, { key: "ArrowLeft", ctrlKey: true });
@@ -230,7 +249,7 @@ describe("the scene strip's order", () => {
     expect(onSet).toHaveBeenCalledWith("b");
     // The press is echoed at once: the key says it is working.
     expect(keys[1]!.getAttribute("aria-busy")).toBe("true");
-    expect(keys[1]!.disabled).toBe(true);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBe("true");
     // A second press while the first is on its way is held, not re-sent.
     fireEvent.click(keys[1]!);
     expect(onSet).toHaveBeenCalledTimes(1);
@@ -239,14 +258,14 @@ describe("the scene strip's order", () => {
       <SceneStrip scenes={SCENES} active="b" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
     );
     expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
-    expect(keys[1]!.disabled).toBe(false);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBeNull();
     // The press is over. Another scene becoming active later (a new scene, another window)
     // must not bring it back.
     view.rerender(
       <SceneStrip scenes={SCENES} active="c" onSet={onSet} onNew={vi.fn()} onReorder={vi.fn()} />,
     );
     expect(keys[1]!.getAttribute("aria-busy")).toBeNull();
-    expect(keys[1]!.disabled).toBe(false);
+    expect(keys[1]!.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("a refused switch lets the key go when the page shows the reason (#739)", () => {
@@ -255,7 +274,7 @@ describe("the scene strip's order", () => {
     );
     const key = view.container.querySelectorAll<HTMLButtonElement>("button[data-scene]")[1]!;
     fireEvent.click(key);
-    expect(key.disabled).toBe(true);
+    expect(key.getAttribute("aria-disabled")).toBe("true");
     view.rerender(
       <SceneStrip
         scenes={SCENES}
@@ -265,7 +284,7 @@ describe("the scene strip's order", () => {
         failure={new Error("the scene could not be changed")}
       />,
     );
-    expect(key.disabled).toBe(false);
+    expect(key.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("every key keeps the shared tab-key class", () => {
