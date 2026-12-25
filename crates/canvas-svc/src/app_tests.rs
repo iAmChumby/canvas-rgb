@@ -57,6 +57,33 @@ fn deps(openrgb: &FakeProcesses, daemon: &FakeProcesses, install: &Path) -> Deps
     }
 }
 
+/// A-151: after a long gap (a sleep whose time `Instant` counts, because Windows
+/// `QueryPerformanceCounter` counts suspended time) the 1 s service ticker must
+/// not burst through every missed tick: one late tick, then the next tick a
+/// second later.
+#[tokio::test(start_paused = true)]
+async fn after_a_long_gap_the_service_ticker_runs_one_late_tick_not_a_burst() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let mut ticker = crate::app::main_ticker();
+    ticker.tick().await;
+    tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+    // The one late tick is ready now.
+    ticker.tick().await;
+    // The next tick is not ready at the same instant: no burst of missed ticks.
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(&waker);
+    {
+        let mut next = Box::pin(ticker.tick());
+        assert!(matches!(next.as_mut().poll(&mut cx), Poll::Pending), "the ticker bursts missed ticks after a long gap");
+    }
+    // One second of virtual time later it is ready.
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    let mut next = Box::pin(ticker.tick());
+    assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(_)), "the ticker did not tick again after 1 s");
+}
+
 #[test]
 fn the_secure_step_runs_first_and_its_failure_is_recorded() {
     let dir = tempfile::tempdir().unwrap();
