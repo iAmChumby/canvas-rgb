@@ -17,7 +17,7 @@ uses.
   renders each effect at the two ends of every numeric, angle and choice control with the same
   seed, keeps one fingerprint per frame, and fails naming the effect and the control when the
   frames are identical. The capture effects get the crate's own input, and the screen changes
-  color and the spectrum falls partway through so Smoothing, Decay and Peak Hold have something
+  color and the spectrum falls partway through so Smoothing, Decay and Peak Decay have something
   to act on. It drives 31 controls over the 12 effects and found no other dead control; on the
   pre-#383 code it fails only on Rain's Trail Length. The exception list (`KNOWN_DEAD`) is empty,
   and the test fails on an entry that names no control. A color control has no two ends and no
