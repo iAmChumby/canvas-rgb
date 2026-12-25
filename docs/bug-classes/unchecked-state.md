@@ -236,7 +236,19 @@ or acts as if a step worked without checking that it did.
   program holds it, as with the X6's `not_opened`); a short write stays `Protocol` (a length
   error); and a refused ROYUAN per-key page or live frame (`send_picture_report`) keeps the
   connection on purpose, because falling back to the whole-board color is what recovers the
-  board (#312), and the color write that follows reports `Io`.
+  board (#312), and the color write that follows reports `Io`. One more instance of the same
+  rule: the X6's pre-write DPI refresh (`refresh_dpi`) mapped every failure to a `Protocol`
+  refusal, so a transport failure there never reopened the device; it now maps
+  `ReadFailure::Transport` to `Io` and keeps the refusal for refused or malformed replies.
+  Tests: `a_transport_failure_in_the_pre_write_dpi_read_is_an_io_failure` and
+  `a_refused_pre_write_dpi_read_stays_a_refusal`. The same write path judged a DPI change
+  against the cached frame before refreshing it, so turning off the stage the app last saw
+  active stayed refused after the mouse's own button moved on; it now refreshes first
+  (`a_dpi_write_after_the_button_moved_off_the_cached_active_stage_succeeds`).
+- [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): the 8BitDo DInput battery byte
+  carries 0 to 127 in its low seven bits, and the value was shown as-is, over 100% included.
+  `decode_dinput` now caps any reading at 100 at the decode, the one place a DInput percent
+  enters the app. Test: `a_dinput_battery_reading_above_full_is_capped_at_100`.
 - [#626](https://github.com/iAmChumby/canvas-rgb/issues/626): a read error taken for a missing
   file, then overwritten. `paths::read_optional` mapped every read error to `None`, so the
   daemon started from defaults and the next save wrote over `config.toml`, `zones.json`,
