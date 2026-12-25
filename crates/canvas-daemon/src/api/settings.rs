@@ -435,7 +435,7 @@ pub async fn config_import(
     // The body is read as bytes, so an oversized backup is answered with the API's own error
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
-    let mut bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
+    let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
         let (message, hint) = if names_a_backup(&bytes) {
             (
                 "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",

@@ -327,7 +327,8 @@ fn repaired_bound_percent(points: &[CurvePoint], bound: f32) -> u8 {
 ///   as usual), becomes `Fixed { percent: 100 }`. The points are never re-sorted.
 /// - Otherwise each out-of-range temperature clamps to its bound, points landing on one bound
 ///   merge into one at [`repaired_bound_percent`], and points already in range stay as they
-///   are. One point left becomes `Fixed` at that point's percent.
+///   are. One point left becomes a flat curve at that point's percent: the header still follows
+///   its own sensor, whose overheating protection a fixed speed would lose.
 pub fn repaired_fan_mode(mode: &FanMode) -> Option<FanMode> {
     let FanMode::Curve { source, points } = mode else { return None };
     if points.iter().all(|p| curve_temp_ok(p.temp_c)) {
@@ -357,7 +358,11 @@ pub fn repaired_fan_mode(mode: &FanMode) -> Option<FanMode> {
     }
     match merged.len() {
         0 => Some(FanMode::Fixed { percent: 100 }),
-        1 => Some(FanMode::Fixed { percent: merged[0].percent }),
+        1 => {
+            let percent = merged[0].percent;
+            let points = [CURVE_TEMP_MIN_C, CURVE_TEMP_MAX_C].map(|temp_c| CurvePoint { temp_c, percent });
+            Some(FanMode::Curve { source: source.clone(), points: points.to_vec() })
+        }
         _ => Some(FanMode::Curve { source: source.clone(), points: merged }),
     }
 }
@@ -702,12 +707,11 @@ mod tests {
         let repaired = repaired_fan_mode(&c(&[(-50.0, 30), (200.0, 80)])).unwrap();
         assert_eq!(repaired, c(&[(-40.0, 32), (150.0, 80)]));
         assert!(validate_mode("sys_fan1", &repaired, 20).is_ok());
-        // One point left is a fixed speed at that point's percent.
-        assert_eq!(repaired_fan_mode(&c(&[(200.0, 100)])), Some(FanMode::Fixed { percent: 100 }));
-        assert_eq!(
-            repaired_fan_mode(&c(&[(-100.0, 30), (-50.0, 100)])),
-            Some(FanMode::Fixed { percent: 100 })
-        );
+        // One point left is a flat curve at that point's percent, on the same sensor.
+        let flat = repaired_fan_mode(&c(&[(200.0, 30), (300.0, 40)])).unwrap();
+        assert_eq!(flat, c(&[(-40.0, 40), (150.0, 40)]));
+        assert!(validate_mode("sys_fan1", &flat, 20).is_ok());
+        assert_eq!(repaired_fan_mode(&c(&[(200.0, 100)])), Some(c(&[(-40.0, 100), (150.0, 100)])));
     }
 
     #[test]
