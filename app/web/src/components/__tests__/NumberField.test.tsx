@@ -60,6 +60,22 @@ describe("NumberField", () => {
     }
   });
 
+  it("cancels on a blank draft: clearing the box never commits the minimum (#931)", () => {
+    const onCommit = setup({ min: 10, max: 100, value: 30 });
+    const input = field();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input.value).toBe("30");
+
+    input.focus();
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input.value).toBe("30");
+  });
+
   it("still steps with the arrow keys, and a draft is never what a step commits", () => {
     const onCommit = setup();
     const input = field();

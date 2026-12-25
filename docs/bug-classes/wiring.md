@@ -230,6 +230,28 @@ The same shape with a guard instead of a control: the piece exists and a screen 
   setup still drops its answers on Back and the command palette (its answers cannot be saved partway,
   so the prompt's Save has nothing to do there).
 
+**A ninth mechanism, same cause: one comparison written twice, so a name finds its thing in one
+route and not in another.**
+
+Creating a preset refused a second name that differed only in ASCII case, and activating one
+matched ignoring case, but renaming and deleting compared exactly. A preset saved as `Night`
+was answered `no preset named night` on rename: every route compared the name its own way, so
+the routes disagreed about which preset the name meant.
+
+- [#946](https://github.com/iAmChumby/canvas-rgb/issues/946): one lookup
+  (`preset_named` and `preset_index` in `crates/canvas-daemon/src/api/effects.rs`) now serves
+  the clash check, activation, rename and delete. The comparison stays ASCII-only, as create
+  and activate already were, so a saved file whose name differs from another only in a
+  non-ASCII letter still lists and opens. Test:
+  `a_preset_can_be_renamed_and_deleted_under_a_different_case` drives awkward names (a space,
+  capitals, accents, Japanese, `#`, `%`, `?`) through create, rename and delete.
+  **Sibling search:** fan profiles compare exactly on create as well as on lookup
+  (`crates/canvas-svc/src/fans.rs`, `put_profile`), so they have no create-versus-lookup
+  mismatch; every other name lookup in `crates/canvas-daemon/src/api` already ignored case.
+- **The rule:** a name comparison that decides whether two names are the same thing is one
+  function, used by the create route, the lookup routes and the rename and delete routes.
+  When a route compares a name exactly, check that the route that creates the thing does too.
+
 ## A test that CI never runs on the change that breaks it (#689, #693)
 
 The same mistake in CI's wiring: a job's tests read a file that the job's path filter does not
