@@ -731,31 +731,36 @@ export function DevicesView() {
   // The list is on screen but the last read failed: the rows stay and the page says they may be
   // old. Under 1180 the note stands at the screen's foot, so it takes no room while empty and
   // moves no row when it fills.
-  const stale = (
-        <StaleNotice
-          className={narrow ? s.staleFoot : undefined}
-          area="devices"
-          message="The list may be out of date: the last read failed."
-          error={devices !== null ? devicesError : null}
-          everyMs={SLOW_POLL_MS}
-          onRetry={() => void retryDevices()}
-          direct
-        />
-  );
-
-  // The lights list failed (#920 A-213): the rows stay, Blink goes, and the page says so beside
-  // the devices note, in its own reserved row, with a Try again that reads the lights again.
-  const lightsStale = (
-        <StaleNotice
-          className={narrow ? s.staleFoot : s.lightsStale}
-          area="lights"
-          message="The lights could not be read, so Blink is not shown."
-          error={lightsError}
-          everyMs={SLOW_POLL_MS}
-          onRetry={() => void retryLights()}
-          direct
-        />
-  );
+  // When only the lights list failed (#920 A-213), the same line says so, and why Blink is gone.
+  const staleSlot = narrow ? s.staleFoot : undefined;
+  const stale =
+    lightsError !== null && !devicesError ? (
+      <StaleNotice
+        key="lights"
+        className={staleSlot}
+        area="lights"
+        message={
+          lights === null
+            ? "The lights could not be read, so Blink is not shown."
+            : "The lights may be out of date: the last read failed."
+        }
+        error={lightsError}
+        everyMs={SLOW_POLL_MS}
+        onRetry={() => void retryLights()}
+        direct
+      />
+    ) : (
+      <StaleNotice
+        key="devices"
+        className={staleSlot}
+        area="devices"
+        message="The list may be out of date: the last read failed."
+        error={devices !== null ? devicesError : null}
+        everyMs={SLOW_POLL_MS}
+        onRetry={() => void retryDevices()}
+        direct
+      />
+    );
 
   return (
     <div className="rd-page rd-devices">
@@ -785,12 +790,7 @@ export function DevicesView() {
 
       {pageKeys && (narrow ? <div className={s.pageKeys}>{pageKeys}</div> : <PageActions>{pageKeys}</PageActions>)}
 
-      {!narrow && (
-        <>
-          {stale}
-          {lightsStale}
-        </>
-      )}
+      {!narrow && stale}
       {openrgb === "down" && openrgbFault && !openrgbFault.dismissed && (
         <FaultNote
           parts={openrgbFault}
@@ -1129,12 +1129,7 @@ export function DevicesView() {
           })}
         </div>
       </LoadFrame>
-      {narrow && (
-        <>
-          {stale}
-          {lightsStale}
-        </>
-      )}
+      {narrow && stale}
       {setupChain && <ChainOverlay chain={setupChain} onClose={closeSetup} />}
     </div>
   );

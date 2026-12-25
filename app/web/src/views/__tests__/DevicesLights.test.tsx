@@ -92,6 +92,31 @@ describe("when the lights could not be read (#920 A-213)", () => {
     await waitFor(() => expect(screen.queryByText(/The lights could not be read, so Blink is not shown/)).toBeNull());
   });
 
+  it("keeps Blink and says the lights may be old when a later read failed", async () => {
+    const light: LightView = {
+      light: { id: "fake:strip-1#z0", device_id: device.id, zone_index: 0, leds: { start: 0, count: 10 }, name: "Strip", arrangement: "strip", reversed: false },
+      led_count: 10,
+      connected: true,
+      label: "Strip · Strip",
+    };
+    patchSnap({
+      devices: [device],
+      devicesTotal: 1,
+      devicesError: null,
+      lights: [light],
+      lightsError: "the lights could not be read",
+      chains: [],
+      status: null,
+      statusError: null,
+      pending: [],
+    });
+    render(<DevicesView />);
+    await screen.findAllByTestId("device-card");
+    expect(screen.getByText(/The lights may be out of date/)).toBeTruthy();
+    expect(screen.queryByText(/Blink is not shown/)).toBeNull();
+    expect(screen.getAllByRole("button", { name: /Blink/ }).length).toBeGreaterThan(0);
+  });
+
   it("says nothing about the lights when they were read", async () => {
     patchSnap({
       devices: [device],

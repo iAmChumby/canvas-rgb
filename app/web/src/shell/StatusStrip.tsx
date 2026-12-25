@@ -164,28 +164,20 @@ export function StatusStrip({
     [scenesAnswer, scenesError],
   );
   const list = problems(status, statusFault, faults);
-  // #580 R2, R14, C1, C2 with #920 A-057. Three rules:
-  //  - the first entry that is not dismissed gives the words and the tone;
-  //  - the count shows as today when a live fault leads: a fault that is not dismissed, unless
-  //    a red (down) live entry sits behind a dismissed head entry, whose words win instead;
-  //  - the dismissed count shows only when nothing is live.
-  // The popover still shows the whole list whenever the mark shows a count.
+  // #580 R2, R14, C1, C2: the mark counts every note, dismissed or not, and says so when the
+  // counted notes are all hidden. The popover shows the whole list whenever the mark shows a count.
+  // Notes that are all dismissed never hide something else that is wrong (#920 A-057): the first
+  // entry that is not dismissed then gives the words, and it always gives the tone.
   const faultEntries = list.filter((p) => p.fault);
   const warnings = faultEntries.length;
-  const firstLive = list.find((p) => !p.dismissed);
-  const liveFaultLeads =
-    firstLive !== undefined &&
-    faultEntries.some((p) => !p.dismissed) &&
-    !(firstLive.tone === "down" && list[0]?.dismissed);
-  const allDismissed = firstLive === undefined && warnings > 0;
-  const countText = `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`;
-  const markText = liveFaultLeads
-    ? countText
-    : (firstLive?.text ?? (allDismissed ? countText : ALL_GOOD));
-  // The colour follows the same entry as the words: the first live one, or the dismissed note
-  // when it is the only thing wrong.
-  const tone: Tone = firstLive?.tone ?? list[0]?.tone ?? "ok";
-  const showCount = liveFaultLeads || allDismissed;
+  const live = list.find((p) => !p.dismissed);
+  const tone: Tone = (live ?? list[0])?.tone ?? "ok";
+  const everyNoteDismissed = faultEntries.every((p) => p.dismissed);
+  const allDismissed = warnings > 0 && !live;
+  const showCount = warnings > 0 && !(everyNoteDismissed && live);
+  const markText = showCount
+    ? `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`
+    : (live?.text ?? ALL_GOOD);
   // The words are always the full sentence; the container rules drop them when the strip is too
   // narrow, and the button's own label still carries them (#586 R4).
   // The accessible name is always the full sentence, including ", dismissed" (fix pass 2): the

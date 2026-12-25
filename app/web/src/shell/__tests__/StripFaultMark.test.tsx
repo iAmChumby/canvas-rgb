@@ -208,7 +208,7 @@ describe("a dismissed note does not hide a live problem (#920 A-057)", () => {
     const red: Fault = { kind: "open_rgb_down", key: "2222222222222222", affected: "OpenRGB is not connected", fix: "Start OpenRGB.", dismissed: false };
     patchSnap({ status: status({ faults: [fault("1111111111111111", true), red] }) });
     openStrip();
-    expect(mark().textContent).toBe("OpenRGB is not connected");
+    expect(mark().textContent).toBe("2 warnings");
     expect(mark().getAttribute("data-tone")).toBe("down");
   });
 
