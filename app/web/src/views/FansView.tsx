@@ -753,6 +753,19 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const current = (): Record<string, FanMode> =>
     Object.fromEntries(fans.headers.map((h) => [h.id, h.mode]));
+  // With no header reported (no chip found, or neither a board chip nor a graphics card answers)
+  // there is nothing the page can save, so Save stays off instead of answering "Saved" for nothing.
+  const noHeaders = fans.headers.length === 0;
+
+  /**
+   * The active profile's headers for a copy under another name (Duplicate, Rename): the modes on
+   * screen over the saved entries, which also hold the headers the chip does not report now. The
+   * service only keeps those for a save under the same name, so a copy has to carry them (#910).
+   */
+  const everyHeader = async (): Promise<Record<string, FanMode>> => ({
+    ...((await api.savedFanProfile(fans.active_profile)).headers as Record<string, FanMode>),
+    ...current(),
+  });
 
   const snapshotOf = (): string => `${fans.active_profile}\n${JSON.stringify(current())}`;
   const isSaved = savedSnapshot !== null && savedSnapshot === snapshotOf();
@@ -773,6 +786,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
    * next Save names, and the headers on screen, which are this window's, are left alone.
    */
   const saveProfile = async () => {
+    if (noHeaders) return;
     const name = fans.active_profile;
     setErr(null);
     setSaveErr(null);
@@ -848,6 +862,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         size="sm"
         icon={<FloppyDisk size={14} />}
         aria-label={`Save ${fans.active_profile}`}
+        disabled={noHeaders}
+        title={noHeaders ? "No fan headers are reported, so there is nothing to save." : undefined}
         onClick={() => void saveProfile()}
       >
         {/* "Save" says what the key does; the profile selected beside it says which one. */}
@@ -877,12 +893,10 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
             size="sm"
             icon={<CopySimple size={14} />}
             onClick={() =>
-              void run(() =>
-                api.putFanProfile(nextName(fans.active_profile), {
-                  name: nextName(fans.active_profile),
-                  headers: current(),
-                }),
-              )
+              void run(async () => {
+                const name = nextName(fans.active_profile);
+                await api.putFanProfile(name, { name, headers: await everyHeader() });
+              })
             }
           >
             Duplicate
@@ -892,24 +906,39 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
               label="New profile name"
               placeholder="New name"
               value=""
-              onCommit={(name) =>
+              onCommit={(name) => {
+                const old = fans.active_profile;
+                // Issue #910: a rename is a write under the new name then a delete of the old one.
+                // A name another profile already has would overwrite that profile and then delete
+                // this one, losing both; refuse it before anything is sent.
+                if (name !== old && fans.profiles.includes(name)) {
+                  setSaveErr(null);
+                  setErr(`${name} is already a fan profile. Pick another name.`);
+                  return;
+                }
                 void run(async () => {
-                  const old = fans.active_profile;
                   // A new name is a new document, so it checks no revision; a write under the
                   // name this window has saved before names the revision it saved at.
                   const saved = await api.putFanProfile(
                     name,
-                    { name, headers: current() },
+                    { name, headers: await everyHeader() },
                     name === old ? revs.current.get(old) : undefined,
                   );
                   remember(saved);
-                  await api.switchFanProfile(name);
+                  try {
+                    await api.switchFanProfile(name);
+                  } catch (e) {
+                    // The rename did not happen: take the new name back, so the same rename can be
+                    // tried again. The service refuses this if it did switch after all.
+                    if (old !== name) await api.deleteFanProfile(name).then(() => revs.current.delete(name), () => {});
+                    throw e;
+                  }
                   if (old !== name) {
                     await api.deleteFanProfile(old);
                     revs.current.delete(old);
                   }
-                })
-              }
+                });
+              }}
             />
           </Field>
           {confirming ? (

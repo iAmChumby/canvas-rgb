@@ -244,7 +244,7 @@ const fn gpu_channel(id: &'static str, label: &'static str) -> Channel {
     Channel { id, label, rpm_reg: 0, pwm_read_reg: Some(0), pwm_write_reg: Some(0), mode_reg: 0, mode_bit: Some(0) }
 }
 
-const GPU_CHANNELS: [Channel; MAX_GPU_FANS] = [
+pub(crate) const GPU_CHANNELS: [Channel; MAX_GPU_FANS] = [
     gpu_channel("gpu_fan1", "GPU fan 1"),
     gpu_channel("gpu_fan2", "GPU fan 2"),
     gpu_channel("gpu_fan3", "GPU fan 3"),

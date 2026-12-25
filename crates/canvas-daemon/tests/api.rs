@@ -1,4 +1,4 @@
-﻿//! The API's behaviour, tested against the in-test fakes.
+//! The API's behaviour, tested against the in-test fakes.
 //!
 //! These tests never touch the real hardware and never call the real engine, effects or
 //! adapters: the daemon's state is built from the fakes in `common`.
@@ -4807,6 +4807,8 @@ struct ModelService {
     refuse_push: std::sync::Mutex<Option<String>>,
     /// The service takes every whole-config push and its answer is lost.
     lose_push_answer: std::sync::Mutex<bool>,
+    /// Headers the fake chip does not report now: `PutProfile` keeps their stored entries (#910).
+    absent: std::sync::Mutex<Vec<String>>,
 }
 
 impl ModelService {
@@ -4819,6 +4821,7 @@ impl ModelService {
             release: std::sync::Mutex::new(None),
             refuse_push: std::sync::Mutex::new(None),
             lose_push_answer: std::sync::Mutex::new(false),
+            absent: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -4876,8 +4879,17 @@ impl canvas_daemon::pipe_client::PipeLink for ModelService {
             }
             PipeRequest::PutProfile { profile } => {
                 let mut config = self.config.lock().unwrap();
+                let absent = self.absent.lock().unwrap();
                 match config.profiles.iter_mut().find(|p| p.name == profile.name) {
-                    Some(existing) => *existing = profile.clone(),
+                    Some(existing) => {
+                        let mut merged = profile.clone();
+                        for (id, mode) in &existing.headers {
+                            if absent.contains(id) {
+                                merged.headers.insert(id.clone(), mode.clone());
+                            }
+                        }
+                        *existing = merged;
+                    }
                     None => config.profiles.push(profile.clone()),
                 }
                 Ok(PipeResponse::Ok)
@@ -5731,6 +5743,45 @@ async fn a_fan_profile_save_from_an_older_rev_is_stale_and_carries_the_saved_pro
         .expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["rev"], 2);
+}
+
+/// Issue #910: the service keeps the stored entries of headers it does not report now. The
+/// daemon's answer, its copy and its whole-config push must keep what the service saved rather
+/// than overwrite it with the headers the page sent.
+#[tokio::test]
+async fn issue910_a_profile_save_keeps_the_unreported_headers_the_service_kept() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let absent_mode = canvas_proto::fans::FanMode::Curve {
+        source: canvas_proto::fans::TempSource::Gpu,
+        points: vec![
+            canvas_proto::fans::CurvePoint { temp_c: 30.0, percent: 30 },
+            canvas_proto::fans::CurvePoint { temp_c: 70.0, percent: 80 },
+        ],
+    };
+    {
+        let mut config = service.config.lock().unwrap();
+        let quiet = config.profiles.iter_mut().find(|p| p.name == "Quiet").expect("Quiet is in the fake service");
+        quiet.rev = 3;
+        quiet.headers = std::collections::BTreeMap::from([("gpu_fan1".into(), absent_mode.clone())]);
+    }
+    *service.absent.lock().unwrap() = vec!["gpu_fan1".into()];
+
+    let body = r#"{"name":"Quiet","headers":{"cpu_fan":{"mode":"fixed","percent":40}}}"#;
+    let response = router
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Quiet", body))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json(response).await;
+    assert_eq!(saved["rev"], 4, "{saved}");
+    assert_eq!(saved["headers"]["cpu_fan"]["percent"], 40, "{saved}");
+    assert_eq!(saved["headers"]["gpu_fan1"], serde_json::to_value(&absent_mode).unwrap(), "{saved}");
+    let held = app.fans_last.read().await.clone().expect("the daemon's copy is saved");
+    let copy = held.profiles.iter().find(|p| p.name == "Quiet").expect("Quiet is in the copy");
+    assert_eq!(copy.headers.get("gpu_fan1"), Some(&absent_mode), "the daemon's copy keeps the unreported header");
+    let service_held = service.config.lock().unwrap().clone();
+    let held_profile = service_held.profiles.iter().find(|p| p.name == "Quiet").expect("Quiet is in the service");
+    assert_eq!(held_profile.headers.get("gpu_fan1"), Some(&absent_mode), "the whole-config push kept it too");
 }
 
 /// Two editor windows read the settings, then both save. The second is refused with `stale` and
