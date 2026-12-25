@@ -484,6 +484,10 @@ struct GpuSim {
     fail_count: bool,
     /// When set, `set_default` returns `Ok(())` without leaving manual mode (unconfirmed handback).
     drop_set_default: bool,
+    /// How many `policy_manual` reads still show the old mode after a `set_default` (#923).
+    policy_lag_reads: u32,
+    policy_lag: u32,
+    fail_policy: bool,
     /// The slowdown threshold NVML reports, in °C (issue #130: the GPU's rated maximum).
     slowdown_threshold_c: Option<f32>,
     /// Every `set_speed` call as (fan, percent), including failed ones.
@@ -508,7 +512,7 @@ impl FakeGpuFans {
     /// `count` fans, all on auto with the 30% idle target.
     pub fn new(count: usize) -> Self {
         let fans = (0..count).map(|_| GpuFan { target: 30, manual: false }).collect();
-        let sim = GpuSim { fans, fail_set_speed: false, fail_count: false, drop_set_default: false, slowdown_threshold_c: None, speed_calls: Vec::new(), default_calls: Vec::new() };
+        let sim = GpuSim { fans, fail_set_speed: false, fail_count: false, drop_set_default: false, policy_lag_reads: 0, policy_lag: 0, fail_policy: false, slowdown_threshold_c: None, speed_calls: Vec::new(), default_calls: Vec::new() };
         Self { sim: Arc::new(Mutex::new(sim)) }
     }
 
@@ -520,6 +524,16 @@ impl FakeGpuFans {
     /// Makes `count` fail.
     pub fn set_fail_count(&self, fail: bool) {
         gpu_lock(&self.sim).fail_count = fail;
+    }
+
+    /// After each `set_default`, this many reads still report manual control.
+    pub fn set_policy_lag_reads(&self, reads: u32) {
+        gpu_lock(&self.sim).policy_lag_reads = reads;
+    }
+
+    /// Makes every read of the fan's control policy fail.
+    pub fn set_fail_policy(&self, fail: bool) {
+        gpu_lock(&self.sim).fail_policy = fail;
     }
 
     /// Makes `set_default` report `Ok(())` while leaving the fan in manual mode.
@@ -585,7 +599,14 @@ impl GpuFanApi for FakeGpuFans {
     }
 
     fn policy_manual(&mut self, fan: u32) -> io::Result<bool> {
-        let sim = gpu_lock(&self.sim);
+        let mut sim = gpu_lock(&self.sim);
+        if sim.fail_policy {
+            return Err(io::Error::other("fake NVML policy read failure"));
+        }
+        if sim.policy_lag > 0 {
+            sim.policy_lag -= 1;
+            return Ok(true);
+        }
         sim.fans.get(fan as usize).map(|f| f.manual).ok_or_else(|| no_fan(fan))
     }
 
@@ -607,6 +628,7 @@ impl GpuFanApi for FakeGpuFans {
         if sim.drop_set_default {
             return Ok(());
         }
+        sim.policy_lag = sim.policy_lag_reads;
         let f = sim.fans.get_mut(fan as usize).ok_or_else(|| no_fan(fan))?;
         f.target = 30;
         f.manual = false;
