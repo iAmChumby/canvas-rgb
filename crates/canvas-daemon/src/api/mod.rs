@@ -259,6 +259,65 @@ pub fn strict_object_keys(
     Ok(())
 }
 
+/// [`strict_object_keys`] for a body that may echo a saved entry whole (#913, #1071 review):
+/// a field outside `allowed` is accepted only when the saved entry holds that key in its
+/// `extra` — a field a later version wrote and this build kept. Such a key is removed from
+/// the body here, so the body's value is never trusted as new data; the save's own merge
+/// puts the saved value back. Any other unknown field is refused by name, as before.
+pub fn strict_object_keys_saved(
+    body: &mut serde_json::Value,
+    what: &str,
+    allowed: &[&str],
+    saved: &serde_json::Map<String, serde_json::Value>,
+) -> ApiResult<()> {
+    let serde_json::Value::Object(map) = body else {
+        return Err(ApiFailure::validation(format!(
+            "the {what} body must be a JSON object"
+        )));
+    };
+    let mut echoed: Vec<String> = Vec::new();
+    for key in map.keys() {
+        if allowed.contains(&key.as_str()) {
+            continue;
+        }
+        if saved.contains_key(key) {
+            echoed.push(key.clone());
+        } else {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    for key in echoed {
+        map.remove(&key);
+    }
+    Ok(())
+}
+
+/// The same rule for a nested saved type already parsed out of a body (a scene inside a
+/// scenes write, a preset inside an effect write): a key in `extra` the saved entry does
+/// not hold is refused by name, and a key it does hold takes the saved value, whatever the
+/// body said. Keys the saved entry holds but the body left out are the save's merge to add.
+pub fn reconcile_saved_extra(
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+    saved: &serde_json::Map<String, serde_json::Value>,
+    what: &str,
+) -> ApiResult<()> {
+    for key in extra.keys() {
+        if !saved.contains_key(key) {
+            return Err(ApiFailure::validation(format!(
+                "unknown field `{key}` in the {what} body"
+            )));
+        }
+    }
+    for (key, value) in extra.iter_mut() {
+        if let Some(kept) = saved.get(key) {
+            *value = kept.clone();
+        }
+    }
+    Ok(())
+}
+
 /// An API error with its HTTP status.
 #[derive(Debug)]
 pub struct ApiFailure {

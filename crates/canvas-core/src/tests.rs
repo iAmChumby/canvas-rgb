@@ -308,6 +308,7 @@ fn a_consumer_that_arrives_between_the_park_decision_and_the_wait_is_not_slept_t
         kind: None,
         copies: None,
         first_led: None,
+        extra: Default::default(),
     };
     engine.set_scene(
         vec![light],
@@ -450,6 +451,7 @@ mod scene {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 
@@ -467,6 +469,7 @@ mod scene {
             kind: None,
             copies: None,
             first_led: None,
+            extra: Default::default(),
         }
     }
 

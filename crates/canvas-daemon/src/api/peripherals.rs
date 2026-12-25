@@ -176,11 +176,26 @@ pub async fn patch_peripheral(
 pub async fn put_peripheral_access(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(mut body): Json<serde_json::Value>,
 ) -> ApiResult<Json<PeripheralAccess>> {
     // `PeripheralAccess` is also the shape saved in `peripherals.json`, so it stays
-    // lenient for files; the route refuses an unknown field by name (#913 A-256).
-    crate::api::strict_object_keys(&body, "peripheral access", &["reads", "writes"])?;
+    // lenient for files; the route refuses an unknown field by name (#913 A-256). A
+    // field the saved entry holds in `extra` may be echoed back whole (#1071 review):
+    // stripped here, merged back by `PeripheralsFile::set`'s call below.
+    let saved_extra = app
+        .store
+        .read()
+        .await
+        .peripherals
+        .access(&DeviceId(id.clone()))
+        .extra
+        .clone();
+    crate::api::strict_object_keys_saved(
+        &mut body,
+        "peripheral access",
+        &["reads", "writes"],
+        &saved_extra,
+    )?;
     let access: PeripheralAccess = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the peripheral access does not parse: {e}")))?;
     if access.writes && !access.reads {

@@ -243,8 +243,18 @@ pub async fn put_draft(
     if !value.is_object() {
         return Err(ApiFailure::validation("the body must be a JSON object"));
     }
-    let request: DraftRequest = serde_json::from_value(value)
+    let mut request: DraftRequest = serde_json::from_value(value)
         .map_err(|e| ApiFailure::validation(format!("the body is not a draft request: {e}")))?;
+    // A stack echoed whole from a GET: a field the saved stack holds in `extra` takes
+    // the saved value, any other unknown field is refused by name (#1071 review).
+    if let Some(stack) = &mut request.stack {
+        let saved_extra = app
+            .stacks
+            .get(&stack.id)
+            .map(|saved| saved.extra)
+            .unwrap_or_default();
+        crate::api::reconcile_saved_extra(&mut stack.extra, &saved_extra, "stack")?;
+    }
     let set = usize::from(!request.html.is_empty())
         + usize::from(request.stack.is_some())
         + usize::from(request.pattern.is_some());

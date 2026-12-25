@@ -646,7 +646,16 @@ fn check_effect_presets(
     let mut out = Vec::with_capacity(request.len());
     let mut touched = Vec::with_capacity(request.len());
 
-    for preset in request {
+    for mut preset in request {
+        // Echoed whole from a GET: a field the saved preset of this name holds in
+        // `extra` takes the saved value, and any other unknown field is refused by
+        // name (#1071 review). A preset with no saved namesake holds no kept fields.
+        let saved_extra = stored
+            .iter()
+            .find(|p| p.name == preset.name)
+            .map(|p| p.extra.clone())
+            .unwrap_or_default();
+        crate::api::reconcile_saved_extra(&mut preset.extra, &saved_extra, "preset")?;
         if let Some(pos) = remaining.iter().position(|p| p == &preset) {
             remaining.remove(pos);
             out.push(preset);

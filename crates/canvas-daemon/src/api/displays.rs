@@ -81,14 +81,27 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
 pub async fn put_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Json(body): Json<serde_json::Value>,
+    Json(mut body): Json<serde_json::Value>,
 ) -> ApiResult<Json<DisplayConfig>> {
     // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
-    // for files; the route refuses an unknown field by name (#913 A-256).
-    crate::api::strict_object_keys(
-        &body,
+    // for files; the route refuses an unknown field by name (#913 A-256). A field the
+    // saved config holds in `extra` may be echoed back whole (#1071 review): stripped
+    // here, merged back in `put_the_display`.
+    let saved_extra = {
+        let store = app.store.read().await;
+        store
+            .displays
+            .displays
+            .iter()
+            .find(|config| config.device.0 == id)
+            .map(|config| config.extra.clone())
+            .unwrap_or_default()
+    };
+    crate::api::strict_object_keys_saved(
+        &mut body,
         "display",
         &["device", "source", "unit", "decimals", "blink_above"],
+        &saved_extra,
     )?;
     let config: DisplayConfig = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
