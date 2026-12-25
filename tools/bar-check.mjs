@@ -741,6 +741,26 @@ const scrollBottom = (page) => page.evaluate(() => {
   el.scrollTo(0, el.scrollHeight);
 });
 
+/**
+ * Waits until an element has stood still for a quarter of a second. A panel that opens scrolls the
+ * page to show itself, and on a slow runner that scroll moved a key between the press and the
+ * release: the click then belongs to neither place. Playwright's own wait covers two frames only.
+ */
+const standsStill = (locator) => locator.evaluate((el) => new Promise((resolve, reject) => {
+  const giveUp = performance.now() + 5000;
+  let last = "";
+  let since = performance.now();
+  const look = () => {
+    const now = performance.now();
+    const { x, y } = el.getBoundingClientRect();
+    if (`${x},${y}` !== last) [last, since] = [`${x},${y}`, now];
+    if (now - since >= 250) resolve();
+    else if (now > giveUp) reject(new Error("the element never stood still"));
+    else requestAnimationFrame(look);
+  };
+  look();
+}), undefined, { timeout: 5000 });
+
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
   await page.getByRole("switch", { name: "Change settings on this peripheral" }).click({ timeout: 5000 });
@@ -754,7 +774,9 @@ export async function driveState(page, state) {
   }
   if (state.name === "devices" && state.state === "undo") {
     await page.getByRole("button", { name: "Details for Front fan", exact: true }).click({ timeout: 5000 });
-    await page.getByRole("button", { name: "Move the start on one LED" }).click({ timeout: 5000 });
+    const step = page.getByRole("button", { name: "Move the start on one LED" });
+    await standsStill(step);
+    await step.click({ timeout: 5000 });
     // From 1180 px the keys are in the bar; narrower, above the list.
     const home = page.viewportSize().width >= 1180 ? ".strip-inner" : ".rd-devices";
     await page.locator(`${home} button[aria-label^="Undo LED 1"]`).waitFor({ timeout: 5000 });
