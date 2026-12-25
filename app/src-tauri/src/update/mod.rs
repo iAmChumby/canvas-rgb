@@ -980,11 +980,11 @@ impl Controller {
         let checked_at = OffsetDateTime::now_utc();
         let now = state::rfc3339(checked_at);
         self.change(|i| {
-            i.checked_this_run = true;
             // The look for a remembered offer after a restart, before the day's check is due. The
             // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
             // forgets nothing and leaves the day's check where it was.
-            let early = !manual && !state::auto_check_due(&i.stored, checked_at);
+            let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
+            i.checked_this_run = true;
             match outcome {
             Ok(None) => {
                 i.stored.last_check = Some(now.clone());
