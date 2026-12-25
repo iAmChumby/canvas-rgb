@@ -249,9 +249,18 @@ version; 409 an install already runs; 403/500 for any other refusal, such as a s
 ends the update with the service's message and starts nothing. A request that went out without a clear answer (a
 timeout, a reset, a 502 from the daemon, a reply lost because setup stopped the daemon) leaves `pending` set and
 shows "canvas-rgb may be installing the update; it restarts on its own": the tray never starts a second setup.
+After setup ends, the service runs `setup-user.ps1` as the console user; if that step exits non-zero, does
+not finish in time or cannot be started, the service rewrites `update-result.json` to not-ok with its
+own failure message before it starts the tray, so the tray reports the failure instead of "Updated".
+Every tray version reads that file the same way. A `--after-update` start settles a pending update without
+waiting for a report: every launcher that passes the argument does so only once setup has written its last
+report or has ended, so a missing report then means setup ended without finishing.
 When the tray starts with `--after-update` and nothing is pending (the update came from the command line), an ok
 `update-result.json` for the running version is recorded as "Updated to X" unless that version was already
-recorded. The same path is a command:
+recorded, and a not-ok one for the running version or a newer one is shown as the failed install it was,
+with its message, unless that very report file was already shown (a later failed attempt at the same
+version writes a new file and is shown again). A not-ok report is not settled while setup still runs:
+the tray follows it and settles it when setup ends. The same path is a command:
 `canvas-rgb update --file <installer> --sig <installer.sig>` prints the version the service started and exits
 non-zero on any refusal.
 
