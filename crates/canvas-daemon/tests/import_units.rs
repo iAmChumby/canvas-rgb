@@ -3,7 +3,7 @@
 //! These tests drive the routes against the in-test fakes, with a temporary home and a held
 //! disk write (no clock waits).
 
-use crate::common;
+mod common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

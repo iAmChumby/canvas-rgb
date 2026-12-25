@@ -648,13 +648,24 @@ async fn take_the_files(
         if !app.quitting() && !zones.is_empty() {
             let holds = app.zone_holds.read().await.clone();
             let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
-            let discovered = {
-                let mut adapter = app.adapter.lock().await;
-                crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await
-            };
-            match discovered {
-                Ok(list) => *app.devices.write().await = list,
-                Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+            // One re-read, bounded: waiting for the adapter lock is at most the supervisor's
+            // rescan budget (5 s), and a stalled OpenRGB reply fails at the adapter's own 5 s
+            // reply timeout. A busy link leaves the imported sizes to the next refresh.
+            let locked = tokio::time::timeout(
+                crate::openrgb_supervisor::RESCAN_BUDGET,
+                app.adapter.lock(),
+            )
+            .await;
+            match locked {
+                Ok(mut adapter) => {
+                    match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
+                        Ok(list) => *app.devices.write().await = list,
+                        Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+                    }
+                }
+                Err(_) => tracing::warn!(
+                    "the adapter was busy after the config import; the imported sizes apply on the next refresh"
+                ),
             }
         }
         // The stacks are read again from the file the import wrote, so the library shows them at
