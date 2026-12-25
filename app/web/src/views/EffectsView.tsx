@@ -1417,20 +1417,22 @@ export function EffectsView() {
                   </div>
                 )}
               </div>
-              <div className="rd-eff-head-text">
-                <div className="rd-eff-name-row">
-                  <h2 className="effect-title">{detail.schema.name}</h2>
-                  <div className="row-wrap">
-                    {detail.schema.needs.screen && <Chip icon={<MonitorPlay size={14} />}>Screen capture</Chip>}
-                    {detail.schema.needs.audio && <Chip icon={<Waveform size={14} />}>Audio input</Chip>}
-                    {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
-                    {isStack && <Chip className="chip-stack">Stack</Chip>}
-                    {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
-                    <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
-                      {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
-                    </StateDot>
-                  </div>
+              {/* The name gets its own row across the head (#933 A-278): beside the picture a very
+                  long name was squeezed to about a word per line, pushing Play far down. */}
+              <div className="rd-eff-name-row">
+                <h2 className="effect-title">{detail.schema.name}</h2>
+                <div className="row-wrap">
+                  {detail.schema.needs.screen && <Chip icon={<MonitorPlay size={14} />}>Screen capture</Chip>}
+                  {detail.schema.needs.audio && <Chip icon={<Waveform size={14} />}>Audio input</Chip>}
+                  {selectedId?.startsWith("html:") && <Chip html>HTML effect</Chip>}
+                  {isStack && <Chip className="chip-stack">Stack</Chip>}
+                  {isPattern && <Chip className="chip-pattern">Pattern</Chip>}
+                  <StateDot tone={running && !outputPaused ? "ok" : "mute"}>
+                    {running ? (outputPaused ? "Paused" : "Running") : "Idle"}
+                  </StateDot>
                 </div>
+              </div>
+              <div className="rd-eff-head-text">
                 <PlayOn
                   effect={detail.schema.id}
                   groups={groups}
@@ -1614,33 +1616,23 @@ export function EffectsView() {
                   A color for every LED of one device. Every device of its kind plays it whole,
                   and one built for another count or shape is fitted and says so.
                 </p>
-                <p className="dim rd-eff-desc">
+                {/* Not clamped (#933 A-110): the sentence ends mid-word under the two-line class,
+                    with no way to read the rest. Edit pattern is in the head, once. */}
+                <p className="dim" style={{ margin: 0 }}>
                   Group brightness and the master controls apply as they do to any effect; there
                   are no settings of the pattern&apos;s own.
                 </p>
-                <div className="row-wrap">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    busy={held}
-                    onClick={() => openPattern(detail.schema.id)}
-                    icon={<PencilSimple size={14} />}
-                  >
-                    Edit pattern
-                  </Button>
-                </div>
               </div>
             ) : isStack ? (
               <div className="stack" style={{ gap: 10 }}>
-                <p className="dim" style={{ margin: 0 }}>
-                  {detail.schema.description}
-                </p>
+                {/* The layer list is shown once, here (#933 A-280): the head already carries the
+                    description line, so printing it again above the chips named the layers twice. */}
                 <div className="row-wrap">
                   {stackLayerNames(detail.schema).map((name) => (
                     <Chip key={name}>{name}</Chip>
                   ))}
                 </div>
-                <p className="dim rd-eff-desc">
+                <p className="dim" style={{ margin: 0 }}>
                   A stack keeps its layers, blends and areas in its own builder; the values have
                   no controls here.
                 </p>
@@ -1829,9 +1821,11 @@ export function EffectsView() {
         }
       />
       <BarContextMirror className="fig">
-        {effects === null || listStale
-          ? "Effects could not be read"
-          : `${countShown} ${effectWord(countShown)}`}
+        {effects === null && !effectsError
+          ? "Loading the effects"
+          : effects === null || listStale
+            ? "Effects could not be read"
+            : `${countShown} ${effectWord(countShown)}`}
       </BarContextMirror>
       <PageActions>
         {groupHref && (

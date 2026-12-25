@@ -694,3 +694,23 @@ or acts as if a step worked without checking that it did.
   built. Tests: `crates/canvas-daemon/tests/stack_follow.rs`, all red on the old code. **Not
   covered:** a file edited or removed in the effects folder by hand reaches a playing stack at its
   next start, as it does for an effect a group plays directly.
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): a failed service update started the
+  service without asking how far setup got, so a copy that broke half way ran old and new programs
+  together. Every unfinished install now asks one function, `Get-InstallRestartDecision`
+  (`installer/lib.ps1`), and a mix of files is also kept from starting with Windows. In the service,
+  `check_tree` (`crates/canvas-svc/src/secure.rs`) read "listed" as "still there": a setup temp file
+  deleted under the walk distrusted the whole home. An entry that is gone is now skipped; every
+  other failure still refuses, and a resume with a pending update tries a refused folder again.
+  **Sibling search:** every start of the service after an install (`restart-canvas.ps1`, the catch
+  in `setup-elevated.ps1`, whose own script-install copy had the same half-copied case, and the
+  uninstall paths, which start nothing from a half-copied folder).
+- [#950](https://github.com/iAmChumby/canvas-rgb/issues/950): ending a hung setup ended the recorded
+  process and took that for the whole setup. A child outlives its parent on Windows, so the setup
+  doing the work ran on beside the next one, and the result of the end was logged and ignored. The
+  probe now ends the whole tree (children created after their parent only), and what will not end
+  is kept in the marker and refuses the next install (`update_install.rs`). **Sibling search:**
+  every `TerminateProcess` in the service: the daemon and the user-step kills end one process of
+  their own by design.
+  The same rule in review: "cannot tell" is never "gone" (an unreadable process list, a survivor with
+  no creation time), no marker is dropped by age before its setup is asked about, and a by-hand setup
+  reads the marker before it copies (`Get-RunningUpdateRefusal`, `installer/lib.ps1`).
