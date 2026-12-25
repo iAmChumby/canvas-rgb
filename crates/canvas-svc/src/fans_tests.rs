@@ -3555,6 +3555,68 @@ fn issue923_f5_leaving_hold_with_unconfirmed_map_schedules_stuck_retry() {
     assert!(header(&fans.status(), "sys_fan1").on_bios);
 }
 
+/// A fan safe start could not release follows the profile again when safe start ends: no later
+/// retry may hand it to the motherboard while the status shows the profile's mode.
+#[test]
+fn issue923_leaving_hold_keeps_driving_a_fan_the_hold_could_not_release() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap())),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        confirmed(),
+    );
+    fans.startup(t0);
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
+    assert!(chip.manual(SYS_FAN1));
+
+    chip.set_drop_mode_writes(true);
+    fans.enter_hold(t0 + Duration::from_secs(1));
+    assert!(chip.manual(SYS_FAN1), "the release failed");
+    fans.leave_hold(t0 + Duration::from_secs(2));
+    chip.set_drop_mode_writes(false);
+    for s in 3..=40 {
+        fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(chip.manual(SYS_FAN1), "the profile drives sys_fan1 again");
+    let status = fans.status();
+    assert!(!header(&status, "sys_fan1").on_bios);
+    assert_eq!(header(&status, "sys_fan1").pwm_percent, Some(60));
+}
+
+/// The driver may show the new mode a moment after it took the call, or never answer the read:
+/// both are a hand-back that worked.
+#[test]
+fn issue923_a_late_or_missing_mode_read_is_no_failed_handback() {
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let mut chip = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
+    gpu.set_policy_lag_reads(3);
+    assert_eq!(FanController::restore_chip_only(&mut chip).unwrap(), 1);
+    gpu.set_policy_lag_reads(0);
+    gpu.set_fail_policy(true);
+    assert_eq!(FanController::restore_chip_only(&mut chip).unwrap(), 1);
+}
+
+/// A damaged record does not block an uninstall when every motherboard header was handed back.
+#[test]
+fn issue923_a_damaged_record_blocks_the_restore_only_without_the_board_chip() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = paths::bios_state_path(dir.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"{ cut").unwrap();
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let mut gpu_only = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu)));
+    assert!(FanController::restore_from_file(dir.path(), &mut gpu_only).is_err());
+    assert!(path.exists());
+    let mut board = Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap();
+    assert!(FanController::restore_from_file(dir.path(), &mut board).is_ok());
+    assert!(!path.exists());
+}
+
 #[test]
 fn issue923_handback_stays_stuck_until_read_confirms_bios() {
     let t0 = Instant::now();

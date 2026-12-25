@@ -919,13 +919,18 @@ impl FanController {
     /// Turns the hold off and applies the saved profile, which every writer path has kept
     /// current while it was on (#577 section 4). Any header still stuck (for example when the
     /// channel map is unconfirmed, so `apply_profile` does nothing) is scheduled to retry (#923).
+    /// A header the profile drives again is no longer waiting for BIOS: a retry must not release it.
     pub fn leave_hold(&mut self, now: Instant) {
         self.hold = false;
         self.fans_on_bios = None;
         self.hold_retry_at = None;
         self.hold_retries = 0;
         self.apply_profile(now);
-        for &ch in &self.stuck {
+        for ch in self.stuck.iter().copied().collect::<Vec<_>>() {
+            if self.driven(ch) {
+                self.stuck.remove(&ch);
+                continue;
+            }
             if let Some(slot) = self.slots.get_mut(ch) {
                 if slot.stuck_retry_at.is_none() {
                     slot.stuck_retries = 0;
@@ -937,6 +942,18 @@ impl FanController {
 
     pub fn hold_active(&self) -> bool {
         self.hold
+    }
+
+    /// Whether `tick` drives this header with a fixed duty or a curve.
+    fn driven(&self, ch: usize) -> bool {
+        self.writes_allowed
+            && self.slots.get(ch).is_some_and(|slot| slot.manual_since.is_some() && !slot.handed_back)
+            && !matches!(self.desired(ch), FanMode::Bios)
+            && self
+                .chip
+                .as_ref()
+                .and_then(|c| c.channels().get(ch))
+                .is_some_and(|spec| self.header_available(spec.id))
     }
 
     pub fn fans_on_bios(&self) -> Option<bool> {
@@ -1076,8 +1093,15 @@ impl FanController {
     pub fn restore_from_file(home: &std::path::Path, chip: &mut dyn FanChip) -> io::Result<usize> {
         let count = Self::restore_chip_only(chip)?;
         let path = paths::bios_state_path(home);
-        let saved = store::load_bios_state(&path)
-            .map_err(|e| io::Error::other(format!("could not read bios-state.json (kept it): {e}")))?;
+        let saved = match store::load_bios_state(&path) {
+            Ok(saved) => saved,
+            // Every motherboard header was just handed back, so a damaged record hides nothing.
+            Err(e) if chip.channels().iter().any(|c| c.controllable() && !is_gpu_header(c.id)) => {
+                tracing::warn!(error = %e, "bios-state.json is damaged; every header was handed back, removing it");
+                BiosState::default()
+            }
+            Err(e) => return Err(io::Error::other(format!("could not read bios-state.json (kept it): {e}"))),
+        };
         let (missing_board, missing_gpu) = missing_saved_headers(&saved, chip);
         if !missing_gpu.is_empty() {
             tracing::warn!(headers = ?missing_gpu, "saved graphics-card header(s) absent from the opened chip; dropping them");
@@ -1424,7 +1448,7 @@ impl FanController {
 
     /// Hands a header back to BIOS for safety and makes the handback sticky. If the chip does
     /// not confirm BIOS control via a read, the header stays marked stuck, stays in
-    /// `bios-state.json`, and is retried on a bounded schedule (#923).
+    /// `bios-state.json`, and is retried for as long as it is stuck (#923).
     fn hand_back(&mut self, ch: usize, reason: String, now: Instant) {
         let Some(chip) = self.chip.as_mut() else { return };
         let Some(id) = chip.channels().get(ch).map(|s| s.id) else { return };
@@ -2105,14 +2129,32 @@ impl FanController {
     }
 }
 
+/// How often a hand-back is read again while the chip still reports manual control, and the wait
+/// between two reads: a graphics driver may show the change a moment after it took the call.
+const HANDBACK_READS: u32 = 5;
+const HANDBACK_READ_WAIT: Duration = Duration::from_millis(20);
+
 /// Returns a header to BIOS control and confirms with a read that manual mode is clear (#923).
+/// A chip that took the call but cannot be read is believed: a card that never answers the read
+/// must not keep its fan "stuck" and block an uninstall.
 fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
     chip.set_manual(ch, false).map_err(|e| e.to_string())?;
-    match chip.read_manual(ch) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err("chip still reports manual control after handback".into()),
-        Err(e) => Err(format!("manual readback: {e}")),
+    for read in 1..=HANDBACK_READS {
+        match chip.read_manual(ch) {
+            Ok(false) => return Ok(()),
+            Ok(true) if read < HANDBACK_READS => std::thread::sleep(HANDBACK_READ_WAIT),
+            Ok(true) => break,
+            Err(e) => {
+                tracing::warn!(channel = ch, error = %e, "handed back, but the control mode could not be read");
+                return Ok(());
+            }
+        }
     }
+    Err("chip still reports manual control after handback".into())
+}
+
+fn is_gpu_header(id: &str) -> bool {
+    crate::gpu_fans::GPU_CHANNELS.iter().any(|c| c.id == id)
 }
 
 /// Splits saved header ids not present on `chip` into `(missing_board, missing_gpu)`.
@@ -2125,7 +2167,7 @@ fn missing_saved_headers(saved: &BiosState, chip: &dyn FanChip) -> (Vec<String>,
         if chip.channels().iter().any(|c| c.id == id.as_str()) {
             continue;
         }
-        if crate::gpu_fans::GPU_CHANNELS.iter().any(|c| c.id == id.as_str()) {
+        if is_gpu_header(id) {
             gpu.push(id.clone());
         } else {
             board.push(id.clone());
