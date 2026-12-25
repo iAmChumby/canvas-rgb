@@ -84,6 +84,12 @@ impl Patterns {
         self.home.join(PATTERNS_FILE)
     }
 
+    /// True when `patterns.json` exists but could not be read at load (#626, #909 A-199): an
+    /// export refuses rather than carry the empty default as the real patterns.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable.load(Ordering::SeqCst)
+    }
+
     /// Reads `patterns.json`. A missing file is no patterns; a file that does not parse is
     /// quarantined and the store starts empty; a pattern that breaks a rule is dropped with the
     /// reason logged, and the rest load.
@@ -213,9 +219,13 @@ impl Patterns {
     /// every other file. A copy that cannot be made marks the store unreadable, so no later save
     /// writes over the file.
     fn quarantine(&self, path: &Path) {
-        if let Err(error) = crate::storage::quarantine(path) {
-            self.unreadable.store(true, Ordering::SeqCst);
-            tracing::error!(error = %error, "patterns.json could not be copied aside; it is left as it is and not written over");
+        match crate::storage::quarantine(path) {
+            Ok(Some(copy)) => crate::storage::record_set_aside(path, &copy),
+            Ok(None) => {}
+            Err(error) => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::error!(error = %error, "patterns.json could not be copied aside; it is left as it is and not written over");
+            }
         }
     }
 
@@ -396,7 +406,7 @@ impl Patterns {
         }
         let path = self.path();
         match crate::storage::quarantine(&path) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dropped_on_load.store(false, Ordering::SeqCst);
                 tracing::warn!(
                     path = %path.display(),

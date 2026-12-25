@@ -8,6 +8,9 @@ import { useDocumentVisible } from "@/lib/motion";
 import { useMotionOff } from "@/components/Motion";
 import { CanvasSkeleton } from "@/components/Skeleton";
 import { ThumbFailed, ThumbPending, useThumbWaitWord } from "@/components/ThumbState";
+import { PatternTile } from "@/views/effects/PatternTile";
+import { useSnap } from "@/lib/store";
+import { DotsNine } from "@phosphor-icons/react";
 import s from "@/components/ThumbState.module.css";
 
 export type ThumbSize = "sm" | "md" | "lg";
@@ -55,6 +58,9 @@ export function Thumb({
   const [awake, setAwake] = useState(false);
   const docVisible = useDocumentVisible();
   const reduced = useMotionOff();
+  // A pattern has no canvas picture, so no site that hands Thumb a pattern id draws the failed
+  // face (#936 A-010 sibling fix): the tile draws the pattern's own dots instead.
+  const patterns = useSnap((st) => st.patterns);
   const animate = inView && docVisible && !reduced && thumb !== null && (awake || live);
   // The wait's own face appears on the same delay as every other placeholder in the editor:
   // a fast answer never flashes it.
@@ -125,6 +131,17 @@ export function Thumb({
     }, 1000 / FPS);
     return () => clearInterval(timer);
   }, [thumb, still, animate]);
+
+  if (id.startsWith("pattern:")) {
+    const doc = patterns?.find((p) => p.id === id);
+    return doc ? (
+      <PatternTile pattern={doc} size={size} />
+    ) : (
+      <span className={`thumb thumb-${size}`} role="img" aria-label={label}>
+        <DotsNine size={18} />
+      </span>
+    );
+  }
 
   return (
     <span

@@ -44,6 +44,14 @@ connected: boolean,
  */
 battery?: number | null, 
 /**
- * True while the device charges, false while it does not; `None` with no battery.
+ * True while the device charges, false while it does not. Present whenever a battery
+ * report is known, even when the level is not (`battery` absent): the page shows
+ * "Charging" with no number then.
  */
-charging?: boolean, };
+charging?: boolean, 
+/**
+ * Bumped by the hub whenever the kept settings of this device change, a DPI button
+ * press included (#937): an open page reloads the device's detail when it moves, so
+ * the kept values it serves follow the device by themselves. Older clients ignore it.
+ */
+settings_rev: number, };

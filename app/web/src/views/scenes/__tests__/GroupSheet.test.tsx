@@ -318,7 +318,36 @@ function lastPlays(): { type: string; effect?: string } | null {
     : { type: "off" };
 }
 
+/** The same scene with the first group playing a stack (#936 A-036). */
+function stackAnswer(): ScenesResponse {
+  const s = scene();
+  const first = s.groups[0];
+  if (first) first.plays = { type: "effect", effect: "stack:Twice", props: {} };
+  return {
+    active: s.id,
+    scenes: [s],
+    group_states: s.groups.map((g) => ({ id: g.id, failed: null, fits: [] })),
+  };
+}
+
 describe("the open group", () => {
+  it("a stack group shows no effect controls or presets, and points to the stack builder (#936 A-036)", async () => {
+    serve(stackAnswer());
+    patchSnap({
+      effects: [
+        ...EFFECTS,
+        { id: "stack:Twice", name: "Twice", description: "", needs: { screen: false, audio: false }, favorite: false, kind: "canvas" } as EffectSummary,
+      ],
+    });
+    open("g-one");
+    await screen.findByRole("dialog");
+    expect(screen.queryByRole("slider", { name: "Speed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use the preset Slow dusk" })).toBeNull();
+    const link = await screen.findByRole("link", { name: /stack builder/i });
+    expect(link.getAttribute("href")).toContain(encodeURIComponent("stack:Twice"));
+  });
+
+
   it("changing a control calls setProps for this group only", async () => {
     open("g-one");
     const slider = await screen.findByRole("slider", { name: "Speed" });

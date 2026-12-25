@@ -230,6 +230,17 @@ The list (`GET /peripherals`) carries the battery of an open pad: `Peripheral::b
 `crates/canvas-daemon/src/peripherals.rs` reads one gamepad report from the already-open collection
 and takes byte 14. Nothing is sent and nothing is opened for it.
 
+The X6 mouse's battery reaches the same field the same way (#937): the hub's passive battery
+read consumes the mouse's status events. The level shows only once the mouse reports it as a
+percent — a level byte above 10, capped at 100, or 100 from the fully-charged state until the
+next report says otherwise. An ambiguous byte (10 or below: `0x0a` is the only byte ever heard
+from the real mouse, both charging and discharging, and its unit is unknown) makes the level
+unknown again, so an old level is never shown as current; the charging state is kept, and the
+page shows "Charging" with no number. A DPI-button press seen on that read puts the reported
+active stage into the kept values for display (and bumps `settings_rev`, which an open page
+follows) and marks the cached DPI frame stale, so a write still re-reads the DPI report first
+and the next read shows the mouse's own active stage.
+
 **What Bluetooth cannot do.** Windows lists one gamepad collection and nothing on a vendor page,
 so there is no channel for the profile image. The profiles, the button map, the stick and trigger
 ranges, the vibration strengths and the paddle mapping can be read and changed only through the
@@ -498,8 +509,11 @@ table for another board.
   out in a rolling hour and 24 in a rolling day (about 8.8k a year, against a flash rated near 100k erase
   cycles per sector), and an attempt counts from before its first page, so a keyboard that refuses every
   page is bounded the same way; past the caps a still keeps the whole-board color until a slot frees.
-  An attempt is saved to the file, durably, *before* page 0 goes out: a write that fails stops every upload
-  for the rest of the run, because an attempt that is not on the disk must never reach the flash. The saved
+  An attempt is saved to the file, durably, *before* page 0 goes out: a write that fails stops uploads
+  until a save lands (the save is retried at most once a second), because an attempt that is not on the
+  disk must never reach the flash. Entering light mode 13 is refused the same way: an entry whose stamp
+  cannot be saved is not counted and no mode report goes out, so the board stays in direct mode until the
+  file can be written again. The saved
   hash is cleared before page 0 and set again once page 6 lands, so a crash half way through the pages never
   shows the old picture on the next start. The attempts (wall-clock Unix milliseconds) and the hash are kept
   in `royuan-stills.json` under the daemon's user directory, so a restart neither resets the caps nor

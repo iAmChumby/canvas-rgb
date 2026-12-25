@@ -534,7 +534,7 @@ async fn console_stop() -> StopReason {
 /// Reads the zone sizes from `zones.json`.
 fn load_zone_sizes() -> std::collections::BTreeMap<String, std::collections::BTreeMap<u32, u32>> {
     let path = canvas_daemon::paths::zones_file();
-    match canvas_daemon::storage::read_parsed::<canvas_proto::config::ZonesFile>(
+    match canvas_daemon::storage::read_parsed_recorded::<canvas_proto::config::ZonesFile>(
         &path,
         canvas_proto::config::ZONES_SCHEMA,
         "zones.json",
@@ -742,13 +742,7 @@ fn spawn_power_watcher(app: Arc<App>) {
     // The events come over a std channel that blocks in `recv`. It runs on a blocking
     // thread: a runtime worker parked in `recv` could never be released at quit.
     let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let mut watcher = canvas_daemon::power::PowerWatcher::new();
-        while let Ok(event) = rx.recv() {
-            let action = handle.block_on(canvas_daemon::power::handle(&app, &mut watcher, event));
-            tracing::info!(?event, ?action, "a power event was handled");
-        }
-    });
+    tokio::task::spawn_blocking(move || canvas_daemon::power::serve(app, rx, handle));
 }
 
 /// Runs the first run once the devices are there.

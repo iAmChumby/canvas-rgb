@@ -685,6 +685,12 @@ pub struct App {
     /// A seam in a scene PUT, for the tests (#497): the PUT stops between validation and the
     /// write so a test can put a light delete in that gap. `None` in the daemon.
     scene_put_seam: Mutex<Option<Arc<crate::api::scenes::ScenePutSeam>>>,
+    /// A seam for the chain rollback's store reload tests: while set, the next reload after a
+    /// rollback fails. The daemon never sets it.
+    store_reload_failure: AtomicBool,
+    /// A seam for the chain rollback tests: while set, marking the intent `files_restored` after
+    /// the files were put back fails. The daemon never sets it.
+    intent_mark_failure: AtomicBool,
     /// The input source the lights' engine was last given. An engine made later (the stack
     /// preview) starts from the same one (D95.4.4).
     pub input_source: Mutex<Option<Arc<dyn canvas_proto::traits::InputSource>>>,
@@ -805,6 +811,8 @@ impl App {
             draft: Default::default(),
             import_seam: Mutex::new(None),
             scene_put_seam: Mutex::new(None),
+            store_reload_failure: AtomicBool::new(false),
+            intent_mark_failure: AtomicBool::new(false),
             input_source: Mutex::new(None),
             preview_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
             draft_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
@@ -1023,6 +1031,28 @@ impl App {
         self.scene_put_seam.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Makes the next store reload after a chain rollback fail (tests only). The daemon never
+    /// sets one.
+    pub fn fail_next_store_reload(&self) {
+        self.store_reload_failure.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes one forced store reload failure, if a test set one.
+    pub(crate) fn take_store_reload_failure(&self) -> bool {
+        self.store_reload_failure.swap(false, Ordering::SeqCst)
+    }
+
+    /// Makes the next `files_restored` intent mark after a chain rollback fail (tests only). The
+    /// daemon never sets one.
+    pub fn fail_next_intent_mark(&self) {
+        self.intent_mark_failure.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes one forced intent mark failure, if a test set one.
+    pub(crate) fn take_intent_mark_failure(&self) -> bool {
+        self.intent_mark_failure.swap(false, Ordering::SeqCst)
+    }
+
     /// The input source reaches both engines at the same call sites. The daemon's startup
     /// gives both engines the daemon's own capture (see [`App::capture_source`]), so an
     /// effect that needs the screen or the audio reads a live source from its first
@@ -1192,7 +1222,13 @@ impl App {
         // #580: the notes are derived from the current state on every read. A dismissed fault
         // stays in the list so the strip still counts it; only the page notes hide it.
         let fans = self.fans.read().await;
-        let faults = crate::faults::build(openrgb, fans.as_ref(), &store.config.dismissed_faults);
+        let set_aside = crate::storage::set_aside_in(&store.home);
+        let faults = crate::faults::build_with_files(
+            openrgb,
+            fans.as_ref(),
+            &set_aside,
+            &store.config.dismissed_faults,
+        );
         drop(fans);
         let conflicts = self.conflicts.read().await.clone();
         drop(store);
@@ -1244,11 +1280,13 @@ pub struct DeviceSink {
     tx: tokio::sync::watch::Sender<Vec<canvas_proto::Rgb8>>,
     /// While this is active the engine's frames are dropped (the identify override).
     gate: Option<Arc<crate::identify::IdentifyGate>>,
+    /// Told of every frame handed over, so a sleep can wait for it (#947).
+    sent: Option<Arc<crate::last_frame::LastFrame>>,
 }
 
 impl DeviceSink {
     pub fn new(id: DeviceId, tx: tokio::sync::watch::Sender<Vec<canvas_proto::Rgb8>>) -> Self {
-        Self { id, tx, gate: None }
+        Self { id, tx, gate: None, sent: None }
     }
 
     /// A sink that obeys the identify override and lets its ticker reach the same writer.
@@ -1258,7 +1296,13 @@ impl DeviceSink {
         gate: Arc<crate::identify::IdentifyGate>,
     ) -> Self {
         gate.register(id.clone(), tx.clone());
-        Self { id, tx, gate: Some(gate) }
+        Self { id, tx, gate: Some(gate), sent: None }
+    }
+
+    /// Notes every frame in `sent` until the device's writer is done with it.
+    pub fn tracking(mut self, sent: Arc<crate::last_frame::LastFrame>) -> Self {
+        self.sent = Some(sent);
+        self
     }
 }
 
@@ -1282,7 +1326,12 @@ impl FrameSink for DeviceSink {
         // The newest frame wins. The writer takes the frame that is there when it is ready:
         // a frame that arrives while the device is behind replaces the older one instead of
         // being dropped, and the engine never blocks.
-        self.tx.send_replace(colors);
+        match &self.sent {
+            Some(sent) => sent.send(&self.id, &self.tx, colors),
+            None => {
+                self.tx.send_replace(colors);
+            }
+        }
     }
 }
 

@@ -630,7 +630,7 @@ impl Stacks {
     /// schema list use this).
     pub fn reload_with(&self, known: &KnownEffects) {
         let path = self.path();
-        let parsed: Option<StackFile> = match crate::storage::read_parsed(&path, STACKS_SCHEMA, "stacks.json") {
+        let parsed: Option<StackFile> = match crate::storage::read_parsed_recorded(&path, STACKS_SCHEMA, "stacks.json") {
             Ok(value) => value,
             Err(error) => {
                 self.unreadable.store(true, Ordering::SeqCst);
@@ -712,7 +712,7 @@ impl Stacks {
         }
         let path = self.path();
         match crate::storage::quarantine(&path) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dropped_on_load.store(false, Ordering::SeqCst);
                 tracing::warn!(
                     path = %path.display(),
@@ -929,6 +929,12 @@ impl Stacks {
     /// The clock a stack's hold is measured on.
     pub fn clock(&self) -> Clock {
         Arc::clone(&self.clock)
+    }
+
+    /// True when `stacks.json` exists but could not be read at load (#626, #909 A-199): an export
+    /// refuses rather than carry the empty default as the real stacks.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable.load(Ordering::SeqCst)
     }
 
     /// The live map a build of `stack` uses: the running one when its structure is unchanged, so

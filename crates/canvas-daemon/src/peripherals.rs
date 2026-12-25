@@ -269,10 +269,19 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
     }
 
     /// The battery and whether it charges, from the device's own input reports, when the
-    /// device is open (#566). Passive: nothing is sent to the device. The default is `None`:
-    /// an adapter whose battery does not travel in its input reports (the X6 asks for it with a
-    /// feature request) keeps it, so listing the devices never sends anything.
-    async fn battery(&mut self) -> Option<(u8, bool)> {
+    /// device is open (#566, #937). Passive: nothing is sent to the device. The outer `None`
+    /// means no report is known; the inner `None` means a report is known but carries no
+    /// trusted level (the mouse's ambiguous byte), so "Charging" can show with no number.
+    /// The default is `None`: an adapter whose battery travels in no input report keeps it,
+    /// so listing the devices never sends anything.
+    async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
+        None
+    }
+
+    /// The active DPI stage the device's own button last reported, when it reports one in a
+    /// status event (#937). Display only: the hub may put it in the kept values, but a write
+    /// never puts it in a frame. The default is `None`.
+    fn dpi_stage_from_event(&self) -> Option<u8> {
         None
     }
 
@@ -312,6 +321,20 @@ impl Peripheral for canvas_adapters::attack_shark_x6::AttackSharkX6 {
         AttackSharkX6::set_read_sink(self, sink);
     }
 
+    /// The battery the mouse last reported in a status event (#937), read passively from the
+    /// status collection exactly as the controller's is read from its reports: nothing is
+    /// sent. A mouse that has reported no level shows none.
+    async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
+        if !self.is_connected() {
+            return None;
+        }
+        AttackSharkX6::battery(self, BATTERY_READ_MS).await
+    }
+
+    fn dpi_stage_from_event(&self) -> Option<u8> {
+        AttackSharkX6::dpi_stage_from_event(self)
+    }
+
     /// No (#567). The background read lands on an idle mouse, and the person coming back can
     /// wake it in the middle of the burst of feature requests. On 2026-11-26 such a read got the
     /// previous report's frame back for each request, and the receiver was replugged 81 s later
@@ -339,14 +362,14 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
     /// finds it. Whether the cable sends it
     /// unprompted too is UNKNOWN: if it sends only on change, a list may show no battery. In the
     /// XInput personality there is no percent.
-    async fn battery(&mut self) -> Option<(u8, bool)> {
+    async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
         if !self.is_connected() {
             return None;
         }
         let events = self.read_events(BATTERY_READ_MS).await.ok()?;
         events.into_iter().rev().find_map(|event| match event {
             canvas_proto::peripheral::PeripheralEvent::Battery { level: Some(level), charging } => {
-                Some((level, charging))
+                Some((Some(level), charging))
             }
             _ => None,
         })
@@ -398,7 +421,10 @@ pub struct PeripheralHub {
     idle: Arc<dyn InputIdle>,
     /// The last battery each open device reported (#566), served while a device read holds the
     /// adapters so the list never waits.
-    batteries: std::sync::Mutex<BTreeMap<DeviceId, (u8, bool)>>,
+    batteries: std::sync::Mutex<BTreeMap<DeviceId, (Option<u8>, bool)>>,
+    /// Per device, bumped whenever its kept settings change (#937): served as
+    /// `PeripheralInfo::settings_rev`, so an open page reloads the detail when they move.
+    settings_revs: std::sync::Mutex<BTreeMap<DeviceId, u32>>,
 }
 
 /// The values kept for one device, and the adapter that read them.
@@ -642,6 +668,7 @@ impl PeripheralHub {
             kept_writer: Arc::new(tokio::sync::Mutex::new(())),
             idle,
             batteries: std::sync::Mutex::new(BTreeMap::new()),
+            settings_revs: std::sync::Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -667,6 +694,47 @@ impl PeripheralHub {
             .unwrap_or_else(|e| e.into_inner())
             .get(device)
             .map(|k| (k.props.clone(), k.read_at_ms))
+    }
+
+    /// The current `settings_rev` of this device (0 until its kept settings change).
+    pub fn settings_rev(&self, device: &DeviceId) -> u32 {
+        self.settings_revs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Bumps this device's `settings_rev` by one: its kept settings changed.
+    fn bump_settings_rev(&self, device: &DeviceId) {
+        let mut revs = self.settings_revs.lock().unwrap_or_else(|e| e.into_inner());
+        let rev = revs.entry(device.clone()).or_insert(0);
+        *rev = rev.wrapping_add(1);
+    }
+
+    /// Puts the DPI stage the button last reported into the kept values, for display only
+    /// (#937): the kept `dpi-active-stage` moves and the rev bumps, so a plain GET then
+    /// serves the stage from the event. A stage that already matches changes nothing, and
+    /// a device with nothing kept stays that way. Returns true when kept values changed.
+    fn note_dpi_stage_from_event(&self, device: &DeviceId, stage: Option<u8>) -> bool {
+        let Some(stage) = stage else { return false };
+        let value = canvas_proto::props::PropValue::Choice(stage.to_string());
+        let changed = {
+            let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+            match reads.get_mut(device) {
+                Some(kept) if kept.props.get("dpi-active-stage") == Some(&value) => false,
+                Some(kept) => {
+                    kept.props.insert("dpi-active-stage".to_string(), value);
+                    true
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.bump_settings_rev(device);
+        }
+        changed
     }
 
     /// The stage of the read of this device that is running now, [`ReadProgress::IDLE`] when none
@@ -749,16 +817,21 @@ impl PeripheralHub {
     /// is answered at once with each device's last battery reading.
     pub async fn with_batteries(&self, mut found: Vec<PeripheralInfo>) -> Vec<PeripheralInfo> {
         let Ok(mut adapters) = self.adapters.try_lock() else {
+            for info in found.iter_mut() {
+                info.settings_rev = self.settings_rev(&info.id);
+            }
             let last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
             for info in found.iter_mut() {
                 if let Some(&(level, charging)) = last.get(&info.id) {
-                    info.battery = Some(level);
+                    info.battery = level;
                     info.charging = Some(charging);
                 }
             }
             return found;
         };
+        let mut dpi_changed = false;
         for info in found.iter_mut() {
+            info.settings_rev = self.settings_rev(&info.id);
             if let Ok((index, _)) = owner_of(&mut adapters, &info.id).await {
                 // The adapter's own state, not the cached list's: the list is up to
                 // `DISCOVERY_CACHE` old.
@@ -766,19 +839,31 @@ impl PeripheralHub {
                     self.batteries.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
                     continue;
                 }
+                // `battery()` consumes the status events, so the DPI stage it just saw is
+                // readable only afterwards.
                 let reading = adapters[index].battery().await;
-                let mut last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
-                match reading {
-                    Some((level, charging)) => {
-                        info.battery = Some(level);
-                        info.charging = Some(charging);
-                        last.insert(info.id.clone(), (level, charging));
-                    }
-                    None => {
-                        last.remove(&info.id);
+                let stage = adapters[index].dpi_stage_from_event();
+                {
+                    let mut last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
+                    match reading {
+                        Some((level, charging)) => {
+                            info.battery = level;
+                            info.charging = Some(charging);
+                            last.insert(info.id.clone(), (level, charging));
+                        }
+                        None => {
+                            last.remove(&info.id);
+                        }
                     }
                 }
+                if self.note_dpi_stage_from_event(&info.id, stage) {
+                    dpi_changed = true;
+                    info.settings_rev = self.settings_rev(&info.id);
+                }
             }
+        }
+        if dpi_changed {
+            self.save_kept().await;
         }
         found
     }
@@ -890,6 +975,7 @@ impl PeripheralHub {
                         started_seq: seq,
                     },
                 );
+                self.bump_settings_rev(device);
                 self.clear_backoff(device);
                 // The values survive a restart now (#127).
                 self.save_kept().await;
@@ -956,6 +1042,7 @@ impl PeripheralHub {
     async fn forget_read(&self, device: &DeviceId) {
         let removed = self.reads.lock().unwrap_or_else(|e| e.into_inner()).remove(device).is_some();
         if removed {
+            self.bump_settings_rev(device);
             self.save_kept().await;
         }
     }
@@ -1131,6 +1218,7 @@ impl PeripheralHub {
                     }
                 };
                 if merged {
+                    self.bump_settings_rev(device);
                     self.save_kept().await;
                 }
             }
@@ -1279,13 +1367,21 @@ fn device_failure(error: &AdapterError) -> bool {
 /// replaces it. A failed copy is an error, so the hub has no path to save to and never writes
 /// over the file (#909).
 fn keep_unusable_copy(path: &Path) -> std::io::Result<()> {
-    crate::storage::quarantine(path).inspect_err(|error| {
-        tracing::warn!(
-            path = %path.display(),
-            error = %error,
-            "could not keep a copy of the unusable kept peripheral values"
-        );
-    })
+    match crate::storage::quarantine(path) {
+        Ok(Some(copy)) => {
+            crate::storage::record_set_aside(path, &copy);
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "could not keep a copy of the unusable kept peripheral values"
+            );
+            Err(error)
+        }
+    }
 }
 
 /// Reads the kept values file. A missing or empty file has nothing kept. One that does not
@@ -1441,11 +1537,29 @@ mod tests {
         id: DeviceId,
         connected: StdMutex<bool>,
         sink: StdMutex<Option<ReadSink>>,
+        battery: Option<(Option<u8>, bool)>,
+        dpi_stage: Option<u8>,
     }
 
     impl HeldPeripheral {
         fn new(id: DeviceId) -> Self {
-            Self { id, connected: StdMutex::new(false), sink: StdMutex::new(None) }
+            Self {
+                id,
+                connected: StdMutex::new(false),
+                sink: StdMutex::new(None),
+                battery: Some((Some(77), false)),
+                dpi_stage: None,
+            }
+        }
+
+        fn with_battery(mut self, battery: Option<(Option<u8>, bool)>) -> Self {
+            self.battery = battery;
+            self
+        }
+
+        fn with_dpi_stage(mut self, stage: Option<u8>) -> Self {
+            self.dpi_stage = stage;
+            self
         }
     }
 
@@ -1473,6 +1587,7 @@ mod tests {
             Ok(vec![PeripheralInfo {
                 battery: None,
                 charging: None,
+                settings_rev: 0,
                 id: self.id.clone(),
                 name: "Held Mouse".into(),
                 vendor: "fake".into(),
@@ -1536,8 +1651,12 @@ mod tests {
             *self.sink.lock().unwrap() = sink;
         }
 
-        async fn battery(&mut self) -> Option<(u8, bool)> {
-            Some((77, false))
+        async fn battery(&mut self) -> Option<(Option<u8>, bool)> {
+            self.battery
+        }
+
+        fn dpi_stage_from_event(&self) -> Option<u8> {
+            self.dpi_stage
         }
     }
 
@@ -1556,6 +1675,57 @@ mod tests {
             .await
             .expect("the list does not wait for the device read");
         assert_eq!(during[0].battery, Some(77), "the last reading is served");
+        assert_eq!(during[0].settings_rev, 0, "the rev is served on the fallback path too");
+    }
+
+    /// #937 F1: a DPI press the button reported moves the kept active stage (display only)
+    /// and bumps `settings_rev` once, so a plain GET serves the new stage and an open page
+    /// reloads. A second list with the same stage bumps nothing.
+    #[tokio::test]
+    async fn a_dpi_press_moves_the_kept_stage_and_bumps_the_rev_once() {
+        let id = DeviceId("held:dpi".into());
+        let fake = HeldPeripheral::new(id.clone()).with_dpi_stage(Some(4));
+        let hub = PeripheralHub::new(vec![Box::new(fake)]);
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        let mut props = Props::new();
+        props.insert(
+            "dpi-active-stage".into(),
+            canvas_proto::props::PropValue::Choice("2".into()),
+        );
+        hub.reads.lock().unwrap().insert(
+            id.clone(),
+            Kept { adapter: "held".into(), props, read_at_ms: 1, started_seq: 0 },
+        );
+        let found = hub.discover().await;
+        let rev_before = found[0].settings_rev;
+        let out = hub.with_batteries(found).await;
+        assert_eq!(
+            hub.kept(&id).unwrap().get("dpi-active-stage"),
+            Some(&canvas_proto::props::PropValue::Choice("4".into())),
+            "the kept stage follows the button"
+        );
+        assert_eq!(out[0].settings_rev, rev_before + 1, "the rev bumps when kept values move");
+        let again = hub.with_batteries(out.clone()).await;
+        assert_eq!(again[0].settings_rev, rev_before + 1, "an unchanged stage bumps nothing");
+    }
+
+    /// #937 F2: a charging report with no trusted level serves `charging` with no level, on
+    /// the live path and on the cached fallback path alike.
+    #[tokio::test]
+    async fn a_charging_report_with_no_level_is_served_without_a_number() {
+        let id = DeviceId("held:charging".into());
+        let fake = HeldPeripheral::new(id.clone()).with_battery(Some((None, true)));
+        let hub = PeripheralHub::new(vec![Box::new(fake)]);
+        hub.apply(&id, PeripheralAccess { reads: true, writes: false }).await.unwrap();
+        let found = hub.discover().await;
+        let out = hub.with_batteries(found.clone()).await;
+        assert_eq!(out[0].battery, None, "no trusted level is shown as a number");
+        assert_eq!(out[0].charging, Some(true), "the charging state is kept");
+
+        let _read = hub.adapters.lock().await;
+        let during = hub.with_batteries(found).await;
+        assert_eq!(during[0].battery, None);
+        assert_eq!(during[0].charging, Some(true), "the cached reading keeps charging");
     }
 
     /// The check of the flag and the write of the stage are one step: a report that arrives after

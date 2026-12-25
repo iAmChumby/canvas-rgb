@@ -253,7 +253,11 @@ pub async fn delete_light(
     // they were, so this removal can be undone by hand. Without it, nothing is removed. It copies
     // files, so it runs on a blocking thread with no store guard held.
     let snapshot = tokio::task::spawn_blocking(move || {
-        crate::storage::snapshot(&home, "before-removing-a-light")
+        crate::storage::snapshot_required(
+            &home,
+            "before-removing-a-light",
+            &[canvas_proto::scene::LIGHTS_FILE, canvas_proto::scene::SCENES_FILE],
+        )
     })
     .await
     .map_err(|e| ApiFailure::service_unavailable(format!("the light was not removed: {e}")))?;

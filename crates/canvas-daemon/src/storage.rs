@@ -654,10 +654,30 @@ pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     schema_version: u32,
     expected: &str,
 ) -> Result<Option<T>, StorageError> {
+    read_parsed_inner(path, schema_version, expected, false)
+}
+
+/// [`read_parsed`] for a startup load path that falls back to defaults when a damaged file is
+/// copied aside: records the bare file name and copy name so the app raises a dismissible note
+/// (#909 A-200). Do not call this from mid-run export/import reads.
+pub fn read_parsed_recorded<T: DeserializeOwned + SchemaVersioned>(
+    path: &Path,
+    schema_version: u32,
+    expected: &str,
+) -> Result<Option<T>, StorageError> {
+    read_parsed_inner(path, schema_version, expected, true)
+}
+
+fn read_parsed_inner<T: DeserializeOwned + SchemaVersioned>(
+    path: &Path,
+    schema_version: u32,
+    expected: &str,
+    record: bool,
+) -> Result<Option<T>, StorageError> {
     let Some(bytes) = paths::read_checked(path)? else {
         return Ok(None);
     };
-    match parse_bytes(path, &bytes, schema_version, expected)? {
+    match parse_bytes(path, &bytes, schema_version, expected, record)? {
         ParsedBytes::Parsed(value) => Ok(Some(value)),
         ParsedBytes::Empty | ParsedBytes::Damaged => Ok(None),
     }
@@ -683,6 +703,7 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
     bytes: &[u8],
     schema_version: u32,
     expected: &str,
+    record: bool,
 ) -> Result<ParsedBytes<T>, StorageError> {
     let bytes = without_bom(bytes);
     if is_blank(bytes) {
@@ -706,7 +727,11 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
                     expected = schema_version,
                     "schema version mismatch; starting from defaults"
                 );
-                quarantine(path)?;
+                if let Some(copy) = quarantine(path)? {
+                    if record {
+                        record_set_aside(path, &copy);
+                    }
+                }
                 Ok(ParsedBytes::Damaged)
             } else {
                 Ok(ParsedBytes::Parsed(value))
@@ -714,7 +739,11 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
         }
         Err(e) => {
             tracing::error!(path = %path.display(), error = %e, "{expected} did not parse; starting from defaults");
-            quarantine(path)?;
+            if let Some(copy) = quarantine(path)? {
+                if record {
+                    record_set_aside(path, &copy);
+                }
+            }
             Ok(ParsedBytes::Damaged)
         }
     }
@@ -753,7 +782,7 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
             return Loaded::Unreadable;
         }
     };
-    match parse_bytes(path, &bytes, schema_version, expected) {
+    match parse_bytes(path, &bytes, schema_version, expected, true) {
         Ok(ParsedBytes::Parsed(value)) => Loaded::Parsed(value),
         Ok(ParsedBytes::Empty) => Loaded::Empty,
         Ok(ParsedBytes::Damaged) => Loaded::Quarantined,
@@ -814,7 +843,7 @@ fn read_or_block<T: DeserializeOwned + SchemaVersioned>(
     name: &'static str,
     blocked: &mut BTreeSet<&'static str>,
 ) -> Option<T> {
-    match read_parsed(path, schema_version, name) {
+    match read_parsed_recorded(path, schema_version, name) {
         Ok(value) => value,
         Err(e) => {
             tracing::error!(
@@ -916,14 +945,63 @@ fn version_of<T: SchemaVersioned>(value: &T) -> u32 {
     value.schema_version()
 }
 
+/// One file set aside in this run because it could not be read as expected (#909 A-200).
+/// Only bare file names are kept, never a full path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAsideFile {
+    /// The original file name, e.g. `"config.toml"`.
+    pub file: String,
+    /// The copy kept beside it, e.g. `"config.toml.20261224-235000.corrupt"`.
+    pub copy: String,
+}
+
+static SET_ASIDE: std::sync::OnceLock<
+    std::sync::Mutex<BTreeMap<PathBuf, BTreeMap<String, SetAsideFile>>>,
+> = std::sync::OnceLock::new();
+
+/// Records that a saved file could not be read at load and was copied aside before defaults took
+/// its place (#909 A-200). Call only from those load paths — never from `check_before_replace`,
+/// `keep_aside_after_a_dropped_load`, exports, or imports.
+pub fn record_set_aside(path: &Path, copy: &str) {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let file = file_name(path);
+    let mut map = SET_ASIDE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    map.entry(dir.to_path_buf()).or_default().insert(
+        file.clone(),
+        SetAsideFile {
+            file,
+            copy: copy.to_string(),
+        },
+    );
+}
+
+/// Every file directly in `home` recorded as set aside at load in this run, ordered by file name.
+/// One entry per file. Uses `home` directly with no filesystem syscall.
+pub fn set_aside_in(home: &Path) -> Vec<SetAsideFile> {
+    let Some(lock) = SET_ASIDE.get() else {
+        return Vec::new();
+    };
+    let map = lock.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(home)
+        .map(|entries| entries.values().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// Copies a file that would not parse aside as `<name>.<stamp>.corrupt`, so it is not lost when
 /// the next save replaces the original. The original is never renamed or deleted here: a failed
 /// save after a partly damaged load must leave it in place (#909 A-027). An identical copy
 /// already beside it is reused, so restarts with the file still unfixed never make more copies; a
 /// different set of bytes takes a new name (`.corrupt`, then `-1`, `-2`, ... before `.corrupt`).
-pub fn quarantine(path: &Path) -> std::io::Result<()> {
+///
+/// Returns the bare copy file name when a copy was reused or written, or `Ok(None)` when `path`
+/// does not exist. Does NOT raise a user note on its own: callers that actually fall back to
+/// defaults at load pass the returned copy name to [`record_set_aside`].
+pub fn quarantine(path: &Path) -> std::io::Result<Option<String>> {
     let Some(bytes) = paths::read_checked(path)? else {
-        return Ok(());
+        return Ok(None);
     };
     let name = file_name(path);
     let stamp = timestamp();
@@ -934,19 +1012,20 @@ pub fn quarantine(path: &Path) -> std::io::Result<()> {
             if entry_name.starts_with(&format!("{name}.")) && entry_name.ends_with(".corrupt")
                 && std::fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
             {
-                return Ok(());
+                return Ok(Some(entry_name));
             }
         }
     }
     for attempt in 0..100u32 {
-        let target = path.with_file_name(if attempt == 0 {
+        let copy_name = if attempt == 0 {
             format!("{name}.{stamp}.corrupt")
         } else {
             format!("{name}.{stamp}-{attempt}.corrupt")
-        });
+        };
+        let target = path.with_file_name(&copy_name);
         if target.exists() {
             if std::fs::read(&target).is_ok_and(|kept| kept == bytes) {
-                return Ok(());
+                return Ok(Some(copy_name));
             }
             continue;
         }
@@ -955,7 +1034,7 @@ pub fn quarantine(path: &Path) -> std::io::Result<()> {
             path = %path.display(), copy = %target.display(),
             "the damaged file was copied aside before it is replaced"
         );
-        return Ok(());
+        return Ok(Some(copy_name));
     }
     Err(std::io::Error::other(format!("no free .corrupt name beside {name}")))
 }
@@ -1004,7 +1083,7 @@ pub fn check_before_replace(
         return Ok(());
     }
     tracing::error!(path = %path.display(), "{expected} did not parse; its copy is kept aside before it is replaced");
-    quarantine(path)
+    quarantine(path).map(|_| ())
 }
 
 pub fn timestamp() -> String {
@@ -1048,13 +1127,25 @@ pub const IMPORT_FILES: [&str; 9] = [
     FANS_LAST_FILE,
 ];
 
-/// The daemon's whole user directory, as a snapshot folder under `backups\`.
-///
-/// Every file on [`SNAPSHOT_KEEP`] is required: a copy that fails removes the folder it was making
-/// and returns the error, so a caller that needs the snapshot refuses before it changes anything.
+/// Copies the user directory into a snapshot folder under `backups\`, requiring only the files
+/// in `required`: a file that cannot be read is skipped, logged once and recorded in
+/// [`SNAPSHOT_SKIPS_FILE`], so one locked or oversized old file never stops an action that does
+/// not write it (#909 A-198). A required file that cannot be read or copied refuses the
+/// snapshot, with the file named, so an action that needs it refuses before changing anything.
 /// The copies go through [`write_atomic`], so the writer gate sees them too.
+pub fn snapshot_required(
+    home: &Path,
+    label: &str,
+    required: &[&str],
+) -> std::io::Result<PathBuf> {
+    snapshot_at(home, label, &timestamp(), required)
+}
+
+/// The best-effort snapshot the daemon takes at start: copies every readable file on
+/// [`SNAPSHOT_KEEP`], skips and records any that cannot be read, and refuses nothing but a
+/// folder it could not create (#909 A-198).
 pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
-    snapshot_at(home, label, &timestamp(), &SNAPSHOT_KEEP)
+    snapshot_at(home, label, &timestamp(), &[])
 }
 
 /// The snapshot before a config import: required for exactly the files the import writes, best
@@ -1064,8 +1155,8 @@ pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
 /// named. A file the import does not write that cannot be read is skipped, logged once, and
 /// recorded in [`SNAPSHOT_SKIPS_FILE`], so the import is not refused by a file it was never going
 /// to touch (#635's left-alone state, or a file another program holds).
-pub fn snapshot_for_import(home: &Path) -> std::io::Result<PathBuf> {
-    snapshot_at(home, "pre-import", &timestamp(), &IMPORT_FILES)
+pub fn snapshot_for_import(home: &Path, required: &[&str]) -> std::io::Result<PathBuf> {
+    snapshot_at(home, "pre-import", &timestamp(), required)
 }
 
 /// [`snapshot`] with the moment and the required files passed in, so a test drives both.
@@ -1097,7 +1188,7 @@ fn snapshot_at(
                 tracing::warn!(
                     file = name,
                     error = %e,
-                    "a file the import does not write is not in its snapshot; it is left as it is"
+                    "a file the snapshot does not need is not in it; it is left as it is"
                 );
                 skipped.insert(name.to_string(), e.to_string());
             }
@@ -1204,19 +1295,39 @@ fn is_own_leftover(light: &Light) -> bool {
 
 /// True when the owner has not changed the light: every owner field is at its default.
 ///
-/// The fields the owner can change are the ones the patch route takes (`api/lights.rs`:
-/// `name`, `arrangement`, `reversed` and `first_led`) and the `kind` its patch type carries. The app
-/// sets `leds` on a light of its own (a chain part, a placed slice) and never sets
-/// `copies` at all, so a light that carries either was not left as the app made it.
-fn is_untouched(light: &Light) -> bool {
-    light.name.is_none()
-        && light.leds.is_none()
-        && light.kind.is_none()
-        && !light.reversed
+/// The fields the owner can change are every field in the light edit route's patch
+/// (`canvas_proto::api::LightPatch`: `name`, `arrangement`, `reversed`, `kind` and `first_led`).
+/// `leds` and `copies` are app-set: the app gives `leds` to a light of its own (a chain part, a
+/// placed slice) and never sets `copies` on a whole-zone light, so a light carrying either was
+/// not left as the app made it. The destructuring of [`Light`] has no `..`, so a new field fails
+/// to compile here until it is treated as an owner change or listed as app-set.
+fn is_untouched_with(light: &Light, default_arrangement: Arrangement) -> bool {
+    let Light {
+        id: _,
+        device_id: _,
+        zone_index: _,
+        leds,
+        name,
+        arrangement,
+        reversed,
+        kind,
+        copies,
+        first_led,
+    } = light;
+    name.is_none()
+        && *arrangement == default_arrangement
+        && !*reversed
+        && kind.is_none()
         // An owner-chosen first LED is a change; a stored 0 is LED 0, the way every light began.
-        && matches!(light.first_led, None | Some(0))
-        && light.copies.is_none()
-        && light.arrangement == LEFTOVER_ARRANGEMENT
+        && matches!(*first_led, None | Some(0))
+        && leds.is_none()
+        && copies.is_none()
+}
+
+/// [`is_untouched_with`] for a leftover whose device is never discovered, so its zone kind is
+/// unknown and the app's linear-zone arrangement is the one an untouched leftover has.
+fn is_untouched(light: &Light) -> bool {
+    is_untouched_with(light, LEFTOVER_ARRANGEMENT)
 }
 
 /// Everything the daemon keeps, loaded once and written back individually.
@@ -1242,6 +1353,11 @@ pub struct Store {
     /// save refuses rather than write a default over it (#626). The block is set only at load, so
     /// it stays until the daemon restarts.
     pub blocked: BTreeSet<&'static str>,
+    /// Set when a chain rollback put `lights.json`, `scenes.json` and `zones.json` back but the
+    /// store could not be reloaded from them: memory still holds the interrupted commit's copies
+    /// and no save may write them over. Cleared when a later reload works; a fresh start loads
+    /// the restored files, so it is false then.
+    pub recovery_stale: bool,
     /// A failed save of `lights.json` after new lights were found is logged once (while the
     /// migration is pending every list would otherwise repeat it); a success clears it.
     pub lights_save_warned: bool,
@@ -1324,6 +1440,7 @@ impl Default for Store {
             lights_blocked: false,
             scenes_blocked: false,
             blocked: BTreeSet::new(),
+            recovery_stale: false,
             lights_save_warned: false,
             zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
             effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
@@ -1422,6 +1539,7 @@ impl Store {
             lights_blocked: false,
             scenes_blocked: false,
             blocked,
+            recovery_stale: false,
             lights_save_warned: false,
             zones: zones_value.unwrap_or_else(|| Store::default().zones),
             effects: effects_value.unwrap_or_else(|| Store::default().effects),
@@ -1489,7 +1607,7 @@ impl Store {
         // is made here, or nothing is removed.
         let writes_lights = !orphans.is_empty() && !self.lights_blocked;
         let recoverable = if writes_lights {
-            match snapshot(&self.home, "before-removing-leftover-lights") {
+            match snapshot_required(&self.home, "before-removing-leftover-lights", &[LIGHTS_FILE, SCENES_FILE]) {
                 Ok(_) => true,
                 Err(e) => {
                     // Nothing is removed and nothing is written: the owner's files stay byte for
@@ -1597,11 +1715,11 @@ impl Store {
     /// The lights and scenes a migration makes: the lights already held, plus the ones the
     /// layouts (or, on a first run, the devices) bring.
     ///
-    /// A migrated light replaces a held one of the same id (in the held one's place). While the
-    /// migration is pending a held light is a placeholder: `lights.json` as `sync_lights` left it,
-    /// with a default arrangement and no label, so the layout's label, arrangement and `reversed`
-    /// win. No edit can exist before the files are written: the scene routes refuse while the
-    /// migration is pending, and so do `save_lights` and `save_scenes`.
+    /// A held light keeps its own settings (#909 A-030): with no layouts file it is always kept
+    /// and only missing lights are added, so a damaged `scenes.json` never resets a light's name,
+    /// shape or direction. With an old layouts file a migrated light replaces a held one of the
+    /// same id only when the held light is an untouched placeholder (`sync_lights` left it with
+    /// no label and no owner change); a light the owner named or changed stays.
     ///
     /// An import with lights and no scenes also comes through here (bundle → migration): the
     /// bundle's lights are what it holds, so a split light's label, slice and `reversed` flag are
@@ -1613,9 +1731,27 @@ impl Store {
     ) -> (LightsFile, ScenesFile) {
         let (migrated, scenes) = crate::scene_migration::migrate(layouts, devices);
         let mut lights = held.clone();
+        let default_arrangement = |light: &Light| {
+            devices
+                .iter()
+                .find(|device| device.id == light.device_id)
+                .and_then(|device| {
+                    device
+                        .zones
+                        .iter()
+                        .find(|zone| zone.index == light.zone_index)
+                        .map(|zone| crate::scenes::default_arrangement(device, zone))
+                })
+                .unwrap_or(LEFTOVER_ARRANGEMENT)
+        };
+        let placeholder = |light: &Light| is_untouched_with(light, default_arrangement(light));
         for light in migrated.lights {
             match lights.lights.iter_mut().find(|l| l.id == light.id) {
-                Some(held) => *held = light,
+                Some(held) => {
+                    if layouts.is_some() && placeholder(held) {
+                        *held = light;
+                    }
+                }
                 None => lights.lights.push(light),
             }
         }
@@ -1718,7 +1854,7 @@ impl Store {
             pending.snapshotted = true;
             crate::logging::warn_if_err(
                 "the snapshot before the scenes migration could not be taken; it goes on without one",
-                snapshot(&self.home, "before-scenes"),
+                snapshot_required(&self.home, "before-scenes", &[LIGHTS_FILE, SCENES_FILE]),
             );
         }
         let layouts = pending.layouts.clone();
@@ -1818,13 +1954,26 @@ impl Store {
         new_lights.len()
     }
 
-    /// Refuses a file that exists but could not be read at load: its in-memory value is a
-    /// default, and writing it would replace data that is still on disk. `pub(crate)` so a route
-    /// that writes a store file itself (a zone resize, the first run's sizing) checks here first.
+    /// Refuses a file that could not be read at load: its in-memory value is a default, and
+    /// writing it would replace data that is still on disk. Also refuses while a chain rollback
+    /// left memory stale. `pub(crate)` so a route that writes a store file itself (a zone resize,
+    /// the first run's sizing) checks here first.
     pub(crate) fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
         if self.blocked.contains(name) {
             return Err(std::io::Error::other(format!(
                 "{name} exists but could not be read at start, so it is not written over"
+            )));
+        }
+        self.refuse_recovery_stale(name)
+    }
+
+    /// Refuses every save while a chain rollback has put the files back but the store could not
+    /// be reloaded from them: memory still holds the interrupted commit's copies, and writing it
+    /// would put them over the restored files (#909 review r969-980 point 6).
+    fn refuse_recovery_stale(&self, name: &str) -> std::io::Result<()> {
+        if self.recovery_stale {
+            return Err(std::io::Error::other(format!(
+                "{name} was put back after an unfinished chain setup, but canvas-rgb could not reload it yet, so it is not written over"
             )));
         }
         Ok(())
@@ -1883,6 +2032,7 @@ impl Store {
                 "{name} (or the scenes it belongs with) could not be read at start, so it is not written"
             )));
         }
+        self.refuse_recovery_stale(name)?;
         if self.scenes_pending.is_some() {
             return Err(std::io::Error::other(format!(
                 "{name} waits for the first device list before it is written"
@@ -2253,15 +2403,15 @@ fn unreadable_for_import(name: &str, error: std::io::Error) -> ImportError {
 /// `scenes_blocked`, `blocked`): the store promises never to write over such a file, and the
 /// import writes them all. The check reads nothing and moves nothing; it only asks whether each
 /// file can be read.
-fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
-    for name in IMPORT_FILES {
-        match paths::read_checked(&home.join(name)) {
+fn refuse_unreadable_files(home: &Path, names: &[&str]) -> Result<(), ImportError> {
+    for name in names {
+        match paths::read_checked(&home.join(*name)) {
             Err(e) => return Err(unreadable_for_import(name, e)),
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either. One whose copy is already beside it as `*.corrupt` was handled by
             // the load (defaults in use, damaged bytes kept), so the import may replace it.
-            Ok(Some(text)) if name == LIGHTS_FILE || name == SCENES_FILE => {
+            Ok(Some(text)) if *name == LIGHTS_FILE || *name == SCENES_FILE => {
                 let body = without_bom(&text);
                 // An empty file (or one holding only a byte-order mark or whitespace) is not
                 // damaged: the load starts from defaults without moving anything aside, so the
@@ -2269,12 +2419,12 @@ fn refuse_unreadable_files(home: &Path) -> Result<(), ImportError> {
                 if is_blank(body) {
                     continue;
                 }
-                let parses = if name == LIGHTS_FILE {
+                let parses = if *name == LIGHTS_FILE {
                     serde_json::from_slice::<LightsFile>(body).is_ok()
                 } else {
                     serde_json::from_slice::<ScenesFile>(body).is_ok()
                 };
-                if !parses && !has_copy_aside(&home.join(name), &text) {
+                if !parses && !has_copy_aside(&home.join(*name), &text) {
                     return Err(ImportError::Blocked(format!("{name} is there but could not be read as a {name}")));
                 }
             }
@@ -2339,15 +2489,23 @@ pub fn import_bundle_with_saved(
     stacks: &[canvas_proto::stack::Stack],
     patterns: &[canvas_proto::pattern::Pattern],
 ) -> Result<(), ImportError> {
-    // The store never writes over a scenes file it could not read at load (`lights_blocked`,
-    // `scenes_blocked`); an import must not either. It refuses here, before the snapshot and
-    // before the first write, so a machine with a locked or unreadable file is left as it was
-    // instead of half imported (§ review 323 B1).
-    refuse_unreadable_files(home)?;
+    // A bundle carries no hardware map or scenes when both of its files could not be read on the
+    // exporting machine: this machine's lights and scenes are then left alone (#909 A-199). A
+    // 0.13 bundle with layouts, or one with lights or scenes, writes them as before.
+    let leaves_hardware_alone =
+        bundle.lights.is_none() && bundle.scenes.is_none() && bundle.layouts.layouts.is_empty();
+    let required: Vec<&str> = IMPORT_FILES
+        .iter()
+        .copied()
+        .filter(|name| {
+            !leaves_hardware_alone || (*name != LIGHTS_FILE && *name != SCENES_FILE)
+        })
+        .collect();
+    refuse_unreadable_files(home, &required)?;
     validate_bundle_rated(bundle, devices, rated_cpu_max_c, rated_gpu_max_c)?;
     // The snapshot is required: without a complete copy of what is there now, an import that goes
     // wrong could not be recovered, so it refuses before writing anything (G10, #632).
-    snapshot_for_import(home).map_err(|e| {
+    snapshot_for_import(home, &required).map_err(|e| {
         tracing::warn!(error = %e, "the pre-import snapshot could not be written");
         // The answer names the file, and leaves its path and the OS error to the log (#801).
         let text = e.to_string();
@@ -2431,10 +2589,17 @@ pub fn import_bundle_with_saved(
     let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone() };
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
-    // or a reported error leaves every one of them as it was.
-    write_set(&import_files(
+    // or a reported error leaves every one of them as it was. With no lights or scenes in the
+    // bundle, this machine's lights and scenes files are left as they are (#909 A-199).
+    let mut files = import_files(
         home, &config, &zones, &effects, &displays, &lights, &scenes, stacks, patterns, &fans,
-    )?)?;
+    )?;
+    if leaves_hardware_alone {
+        files.retain(|(path, _)| {
+            path != &home.join(LIGHTS_FILE) && path != &home.join(SCENES_FILE)
+        });
+    }
+    write_set(&files)?;
     Ok(())
 }
 
@@ -3486,6 +3651,43 @@ power = "running"
 
     /// Verify round (review 323): a scenes file that is there but does not parse is one the load
     /// could not move aside; the store holds it as blocked, so the import refuses it too.
+    /// #909 A-199: a bundle with neither lights nor scenes (an export from a machine where both
+    /// files could not be read) leaves this machine's lights and scenes alone instead of writing
+    /// an empty lights file and a default scene over them.
+    #[test]
+    fn an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone() {
+        let dir = temp_home("import-no-hardware");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let mut scenes = crate::scenes::default_scenes(&lights);
+        scenes.scenes[0].name = "Mine".into();
+        write_json(&dir.join(LIGHTS_FILE), &lights).unwrap();
+        write_json(&dir.join(SCENES_FILE), &scenes).unwrap();
+        let lights_before = std::fs::read(dir.join(LIGHTS_FILE)).unwrap();
+        let scenes_before = std::fs::read(dir.join(SCENES_FILE)).unwrap();
+
+        let bundle = ExportBundle {
+            schema_version: EXPORT_SCHEMA,
+            exported_at: "2026-11-05T00:00:00Z".into(),
+            app_version: "0.24.0".into(),
+            settings: Settings { brightness: 7, ..Settings::default() },
+            layouts: LayoutsFile { schema_version: LAYOUTS_SCHEMA, active: String::new(), layouts: Vec::new() },
+            zones: ZonesFile { schema_version: ZONES_SCHEMA, sizes: BTreeMap::new() },
+            effects: EffectsFile { schema_version: EFFECTS_SCHEMA, ..Default::default() },
+            fans: canvas_proto::config::FansFile::default(),
+            displays: Vec::new(),
+            stacks: Vec::new(),
+            patterns: Vec::new(),
+            lights: None,
+            scenes: None,
+        };
+        import_bundle(&dir, &bundle, &[bundle_board()]).unwrap();
+        assert_eq!(std::fs::read(dir.join(LIGHTS_FILE)).unwrap(), lights_before, "lights.json is left alone");
+        assert_eq!(std::fs::read(dir.join(SCENES_FILE)).unwrap(), scenes_before, "scenes.json is left alone");
+        assert_eq!(Store::load_from(&dir).config.settings.brightness, 7, "the rest imported");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_import_refuses_a_scenes_file_that_does_not_parse() {
         for name in [SCENES_FILE, LIGHTS_FILE] {
@@ -4043,6 +4245,47 @@ power = "running"
                 "{name} is byte for byte what it was"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #909 A-198: a snapshot needs only the files the action writes, and the startup snapshot is
+    /// best effort: a locked file the action never touches is skipped and recorded, not a refusal.
+    #[cfg(windows)]
+    #[test]
+    fn a_snapshot_needs_only_the_files_the_action_writes_and_startup_is_best_effort() {
+        let dir = temp_home("snapshot-needed");
+        std::fs::write(dir.join(LIGHTS_FILE), br#"{"schema_version":1,"lights":[]}"#).unwrap();
+        std::fs::write(dir.join(SCENES_FILE), br#"{"schema_version":1,"active":"s","scenes":[]}"#).unwrap();
+        std::fs::write(dir.join("layouts.json"), br#"{"schema_version":1}"#).unwrap();
+        let layouts = hold_exclusively(&dir.join("layouts.json"));
+
+        let snap = snapshot_required(&dir, "before-removing-a-light", &[LIGHTS_FILE, SCENES_FILE])
+            .expect("a locked layouts.json is not needed by a light delete");
+        assert!(snap.join(LIGHTS_FILE).exists());
+        assert!(snap.join(SCENES_FILE).exists());
+        assert!(!snap.join("layouts.json").exists());
+        let skips: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(snap.join(SNAPSHOT_SKIPS_FILE)).unwrap()).unwrap();
+        assert!(skips.contains_key("layouts.json"), "{skips:?}");
+
+        let startup = snapshot(&dir, "startup").expect("the startup snapshot is best effort");
+        assert!(startup.join(LIGHTS_FILE).exists());
+        assert!(!startup.join("layouts.json").exists(), "the locked file is skipped");
+        let skips: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(startup.join(SNAPSHOT_SKIPS_FILE)).unwrap()).unwrap();
+        assert!(skips.contains_key("layouts.json"), "{skips:?}");
+        drop(layouts);
+
+        // A file the action does write is required: when it cannot be read, the snapshot fails and
+        // leaves no folder behind.
+        let lights = hold_exclusively(&dir.join(LIGHTS_FILE));
+        let backups = paths::backups_dir_in(&dir);
+        let before = std::fs::read_dir(&backups).unwrap().count();
+        let refused = snapshot_required(&dir, "refused", &[LIGHTS_FILE, SCENES_FILE])
+            .expect_err("a locked lights.json is required");
+        assert!(refused.to_string().contains(LIGHTS_FILE), "{refused}");
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), before, "no folder is left behind");
+        drop(lights);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

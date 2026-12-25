@@ -58,6 +58,7 @@ pub async fn writer_loop_with_lane(
             Some(lane) => lane.write_frame_shared(&device, &frame).await,
             None => adapter.lock().await.write_frame(&device, &frame).await,
         };
+        last_frame.finished(&device, &frames);
         match result {
             Ok(()) => {
                 failures = 0;

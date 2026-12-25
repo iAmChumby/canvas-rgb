@@ -857,6 +857,8 @@ async fn a_stack_played_by_a_group_in_an_inactive_scene_cannot_be_deleted() {
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     let message = answer["message"].as_str().unwrap_or_default();
     assert!(message.contains("Other"), "the refusal names the scene: {message}");
+    // The Effects page shows this sentence beside its Delete anyway key (#937).
+    assert!(message.starts_with("Glow plays in "), "in a person's words: {message}");
     assert!(rig.app.stacks.get("stack:Glow").is_some(), "the stack is still there");
     // With the force it goes, and the group that played it is dark.
     let (status, answer) = send(&rig, "DELETE", "/api/v1/stacks/stack:Glow?force=true", None).await;

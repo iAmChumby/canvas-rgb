@@ -218,6 +218,34 @@ sent it, and it cannot express "none", so Clear had no path at all.
   the (re)connection, and prove it with a fake that holds its own copy: set it, change it, clear
   it, and take the fake down during the save.
 
+**A ninth mechanism, same cause: status events decoded and then dropped on the floor.**
+
+- [#937](https://github.com/iAmChumby/canvas-rgb/issues/937): the X6 adapter decoded the
+  mouse's battery and DPI-button status events and announced them as `PeripheralEvent::Notice`
+  values nothing consumed, with the battery level forced to `None` even when the report
+  carried one above 10. The mouse's battery never reached `PeripheralInfo.battery`, and its
+  charging state never reached the page, while the controller's battery did. The adapter now
+  carries the battery in its `Battery` events and answers the hub's passive battery read from
+  the last report, exactly as the controller does. The level shows only once the mouse reports
+  it as a percent (a byte above 10 capped at 100, or 100 from the fully-charged state until the
+  next report); an ambiguous byte (10 or below, unit unknown) clears the level, so an old level
+  is never shown as current, while the charging state is kept and the page shows "Charging"
+  with no number. A DPI press seen on that read puts the reported stage into the kept values
+  for display, bumps `settings_rev` so an open page reloads that device's detail, and marks
+  the cached DPI frame stale so a write still re-reads the DPI report first. Tests:
+  `a_mouse_that_never_reported_a_battery_shows_none_not_zero`,
+  `a_fully_charged_mouse_reports_the_full_level`,
+  `an_ambiguous_byte_after_a_known_level_makes_the_level_unknown`,
+  `a_dpi_press_seen_while_asking_the_battery_marks_the_stage_stale` (adapter) and
+  `the_list_shows_the_fake_mouses_battery`,
+  `a_dpi_press_moves_the_kept_stage_and_bumps_the_rev_once`,
+  `a_charging_report_with_no_level_is_served_without_a_number` (daemon).
+- **Sibling search (#937):** every `PeripheralEvent::Notice` producer in the adapters was
+  looked up. The controller's paddle and XInput notices, like the mouse's DPI notice, still
+  have no consumer; only the mouse's battery notices became a `Battery` level, because the
+  list already has the field for it. No other adapter drops a battery level:
+  `eightbitdo_ultimate2` puts its byte in `Battery { level: Some(..) }` at the decode.
+
 The same shape with a guard instead of a control: the piece exists and a screen never connects it.
 
 - [#473](https://github.com/iAmChumby/canvas-rgb/issues/473), flow F8: Displays and Peripherals held
@@ -252,6 +280,45 @@ the routes disagreed about which preset the name meant.
   function, used by the create route, the lookup routes and the rename and delete routes.
   When a route compares a name exactly, check that the route that creates the thing does too.
 
+**A tenth mechanism, same cause: a whole-document save that skips the checks the single-item
+routes make.**
+
+`PUT /api/v1/effects/{id}` (`effects edit`) replaced an effect's saved values and presets
+verbatim, so a script could store more than the preset limit, two names differing only in
+case, an over-long or control-carrying name, a name a built-in preset already has, and values
+the schema would never keep, while every sibling route refused each of those.
+
+- [#912](https://github.com/iAmChumby/canvas-rgb/issues/912): `put_effect` in
+  `crates/canvas-daemon/src/api/effects.rs` now runs the preset and defaults routes' own
+  helpers (`clean_preset_name`, `check_preset_caps`, `fit_props_to_schema`, the `clash`
+  comparison through `preset_named`, and the per-effect count) and refuses patterns and
+  stacks as the defaults route does. Entries a saved file already holds keep their standing:
+  an unchanged entry passes as it is, a changed preset entry keeps a stored name's standing
+  but is checked for caps and fitting, a case group is refused only when the request holds
+  more of an exact name than the file does (or a new name takes a built-in's), and the
+  starting values are split into entries equal to what `GET` prints now, which pass as they
+  are caps and all, and entries that differ, which take the defaults route's caps and
+  fitting counted on their own. A saved starting value the schema no longer knows therefore
+  stays saved while a request leaves it unchanged, and a document `effects show --json`
+  prints can always be saved back. Tests:
+  `effects_edit_refuses_names_and_values_the_preset_route_refuses`,
+  `effects_edit_refuses_case_clashes_and_too_many_presets`,
+  `effects_edit_fits_values_and_caps_starting_values`,
+  `effects_edit_refuses_patterns_and_stacks`,
+  `effects_edit_keeps_saved_rule_breaking_presets_editable`,
+  `effects_edit_deleting_one_case_variant_while_editing_another`,
+  `effects_edit_round_trips_a_document_with_65_properties`,
+  `effects_edit_round_trips_a_default_over_the_byte_cap`,
+  `effects_edit_keeps_a_saved_value_the_schema_no_longer_knows` and
+  `effects_edit_still_refuses_65_hand_added_properties` in
+  `crates/canvas-daemon/tests/api.rs` drive each refusal through the route and compare the
+  status and sentence with the preset or defaults route.
+- **The rule:** a route that writes a list whole runs the same checks as the route that adds
+  one item to it, and a refusal changes nothing. When saved data already breaks a rule,
+  refuse only what the request adds or changes — counted each way in the request's own
+  terms (more of an exact name than the file holds; caps tallied over differing entries
+  only) — so the saved data stays editable.
+
 ## A test that CI never runs on the change that breaks it (#689, #693)
 
 The same mistake in CI's wiring: a job's tests read a file that the job's path filter does not
@@ -271,5 +338,11 @@ name, or a test file that no job runs, so the pull request is green and main goe
   the `editor` job's "Generate third-party notices" step, and `tools/font-check.mjs` and
   `tools/overflow-check.mjs` run in `editor-layout`, but none of the six notice inputs were in the
   `editor` filter and the two scripts were missing from `TESTS.editor`. All six are now in the
-  filter and in `ALSO_READS`, and both check scripts are in `TESTS.editor`.
+  filter and in `ALSO_READS`, and both check scripts are in `TESTS.editor`. In the same issue,
+  `tools/overflow-check.mjs` printed unmeasured portals as `UNKNOWN` and still exited 0,
+  `tools/rail-check.mjs` did not fail when `checks === 0`, and
+  `tools/ui-capture/capture-react.mjs` accepted empty/unmatched view or viewport lists, silently
+  skipped an unmatched `UI_CAPTURE_SCROLL_TO` selector, and did not compare saved PNGs against
+  the requested matrix. All three now fail non-zero and name what was missing or unmatched
+  (`tools/tests/overflow-check.test.mjs`, `tools/tests/capture-react.test.mjs`).
 
