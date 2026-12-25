@@ -306,8 +306,6 @@ pub async fn activate(
     answer
 }
 
-/// `PATCH /api/v1/effects/{id}/defaults`.
-///
 /// Refuses patterns and stacks: their settings and presets live elsewhere.
 fn check_settings_target(schema: &PropertySchema) -> Result<(), ApiFailure> {
     if schema.id.starts_with(canvas_proto::pattern::PATTERN_ID_PREFIX) {
@@ -325,6 +323,8 @@ fn check_settings_target(schema: &PropertySchema) -> Result<(), ApiFailure> {
     Ok(())
 }
 
+/// `PATCH /api/v1/effects/{id}/defaults`.
+///
 /// An effect's starting values (`EffectsFile.saved`): what the next group to play it starts from.
 /// A group that already plays the effect keeps its own values; no scene changes.
 pub async fn patch_defaults(
