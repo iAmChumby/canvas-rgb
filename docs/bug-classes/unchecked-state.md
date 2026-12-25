@@ -645,3 +645,25 @@ or acts as if a step worked without checking that it did.
   snapshot requires only what the action will write, a missing or unrecoverable backup folder changes nothing
   permanent, a finished recovery is recorded so it never runs twice, and stale memory never saves
   over restored files.
+- [#909](https://github.com/iAmChumby/canvas-rgb/issues/909), export and light settings: the config
+  export filled in defaults for a blocked settings file (config, zones, effects, displays, stacks,
+  patterns, fans.last) and only filtered lights and scenes; it now refuses (503, "nothing was
+  exported") whenever a file it would export could not be read at start, and `last_fans` refuses
+  instead of defaulting. An import whose bundle has no lights, no scenes and no layouts (an export
+  made when both files were unreadable) now leaves this machine's `lights.json` and `scenes.json`
+  alone instead of writing an empty lights file and a default scene; the import snapshot and
+  unreadable-file guard likewise only require the files it will write. `Store::build_scenes` keeps
+  held lights and only adds missing ones, so a damaged or deleted `scenes.json` no longer resets a
+  light's name, arrangement or `reversed`, and an old `layouts.json` cannot override a light the
+  owner named or changed (an untouched placeholder still takes the layout's label). Tests:
+  `an_export_refuses_when_a_saved_file_was_locked_at_start` (`tests/saved_files.rs`),
+  `an_import_with_no_lights_or_scenes_leaves_this_machines_files_alone` (`storage.rs`),
+  `a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction` and
+  `an_old_layouts_file_does_not_replace_a_held_lights_settings` (`scene_migration.rs`); red on the
+  old code, green after. **Sibling search:** only the HTTP export builds a bundle for a person
+  (`storage::export_bundle` has no production caller and keeps its omission shape for lights and
+  scenes); every import path goes through `import_bundle_with_saved`. **The rule:** a backup never
+  carries defaults for a file that was not read, and a missing section means leave that part alone.
+  Left: A-200 (a dismissible notice naming a damaged settings file that was copied aside) needs a
+  new `FaultKind` variant or a `Status` notice field in `canvas-proto`; the existing faults path
+  cannot carry it without that spine change.

@@ -927,6 +927,94 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #909 A-030: a damaged or deleted scenes file rebuilds the scenes but keeps the held
+    /// lights' settings, adding only the lights it did not have.
+    #[test]
+    fn a_damaged_scenes_file_keeps_the_held_lights_names_shape_and_direction() {
+        use canvas_proto::scene::{Light, LIGHTS_SCHEMA};
+        let held = LightsFile {
+            schema_version: LIGHTS_SCHEMA,
+            chains: Vec::new(),
+            lights: vec![Light {
+                id: "openrgb:board#z0".into(),
+                device_id: canvas_proto::DeviceId("openrgb:board".into()),
+                zone_index: 0,
+                leds: None,
+                name: Some("Desk".into()),
+                arrangement: Arrangement::Ring,
+                reversed: true,
+                kind: None,
+                copies: None,
+                first_led: Some(0),
+            }],
+        };
+        for damaged in [Some(&b"{ not json"[..]), None] {
+            let dir = std::env::temp_dir().join(format!(
+                "canvas-rgb-scene-migration-kept-lights-{}-{}",
+                std::process::id(),
+                if damaged.is_some() { "damaged" } else { "deleted" }
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::storage::write_json(&dir.join(canvas_proto::scene::LIGHTS_FILE), &held).unwrap();
+            if let Some(bytes) = damaged {
+                std::fs::write(dir.join(canvas_proto::scene::SCENES_FILE), bytes).unwrap();
+            }
+            let mut store = Store::load_from(&dir);
+            assert!(store.scenes_pending.is_some(), "the scenes are rebuilt");
+            assert!(store.finish_scenes(&[board()]));
+            let light = store
+                .lights
+                .lights
+                .iter()
+                .find(|l| l.id == "openrgb:board#z0")
+                .expect("the held light");
+            assert_eq!(light.name.as_deref(), Some("Desk"), "the name is kept");
+            assert_eq!(light.arrangement, Arrangement::Ring, "its shape is kept");
+            assert!(light.reversed, "its direction is kept");
+            assert!(store.lights.lights.iter().any(|l| l.id == "openrgb:board#z1"), "missing lights are added");
+            let on_disk: LightsFile =
+                serde_json::from_slice(&std::fs::read(dir.join(canvas_proto::scene::LIGHTS_FILE)).unwrap()).unwrap();
+            assert_eq!(on_disk, store.lights, "and lights.json holds them");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #909 A-030: an old layouts.json does not put its months-old labels and directions over a
+    /// light the owner has named or changed; an untouched placeholder still takes the layout's.
+    #[test]
+    fn an_old_layouts_file_does_not_replace_a_held_lights_settings() {
+        use canvas_proto::scene::{Light, LIGHTS_SCHEMA};
+        let mut old = placed("openrgb:board", 0);
+        old.shape = ZoneShape::Ring;
+        old.label = Some("Old layout label".into());
+        old.reversed = true;
+        let dir = home_with_layouts("held-kept", &file("a", vec![layout("a", "Gaming", vec![old], None)]));
+        let held = LightsFile {
+            schema_version: LIGHTS_SCHEMA,
+            chains: Vec::new(),
+            lights: vec![Light {
+                id: "openrgb:board#z0".into(),
+                device_id: canvas_proto::DeviceId("openrgb:board".into()),
+                zone_index: 0,
+                leds: None,
+                name: Some("Desk".into()),
+                arrangement: Arrangement::Strip,
+                reversed: false,
+                kind: None,
+                copies: None,
+                first_led: None,
+            }],
+        };
+        crate::storage::write_json(&dir.join(canvas_proto::scene::LIGHTS_FILE), &held).unwrap();
+        let mut store = Store::load_from(&dir);
+        assert!(store.finish_scenes(&[board()]));
+        let light = store.lights.lights.iter().find(|l| l.id == "openrgb:board#z0").expect("the light");
+        assert_eq!((light.name.as_deref(), light.arrangement, light.reversed), (Some("Desk"), Arrangement::Strip, false));
+        assert_eq!(store.scenes.scenes[0].name, "Gaming", "the scenes still come from the layouts");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A layouts.json that did not parse is left exactly as it is (no rename, no write), and the
     /// migration starts from the first-run scene. It does not block the scenes (review of #337):
     /// the first device list writes them.

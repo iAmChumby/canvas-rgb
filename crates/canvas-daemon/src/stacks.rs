@@ -925,6 +925,12 @@ impl Stacks {
         Arc::clone(&self.clock)
     }
 
+    /// True when `stacks.json` exists but could not be read at load (#626, #909 A-199): an export
+    /// refuses rather than carry the empty default as the real stacks.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable.load(Ordering::SeqCst)
+    }
+
     /// The live map a build of `stack` uses: the running one when its structure is unchanged, so
     /// a save that changes only values does not rebuild, and a fresh one otherwise.
     pub fn live_for(&self, stack: &Stack, structure: &str) -> LiveStack {
