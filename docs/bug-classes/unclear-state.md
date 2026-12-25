@@ -82,3 +82,17 @@ loading, failed-read and empty states and keeps each state distinct.
   the links behind a stopped service instead of "connecting". Tests:
   `app/web/src/shell/__tests__/RailOldReadings919.test.tsx`. **The rule:** a value whose source has
   stopped is blank, and the one store answer that says so is the only gate.
+
+- [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): the pickers. `Select` keeps
+  `chosen = -1` for an absent value: no trigger span is shown, no row is `aria-selected`, the
+  accessible name omits the value, and `aria-activedescendant` names nothing when the list is
+  empty; `onChange` fires only on an explicit pick, so a caller's held value survives a save.
+  The library mirrors the chooser popover (#734): a null list with the read's error shows
+  "The effect list could not be read" with a Retry, without one it shows skeleton lines, and
+  "No effect matches that." is left for a list that was read and is empty. `StackStage` passes
+  a failed preview to the stage's existing `feedFailed` wait end. AddDevices says "No devices
+  yet." when the lights were read and there are none, says so while they are not read, and "No other group holds a device." for an empty
+  other-groups section. The check is the per-state tests beside each fix
+  (`SelectAbsent920`, `LibraryStates920`, `StagePreviewFail920`, and the AddDevices and
+  DisplaysView cases); it cannot see a caller that syncs its held value to the first option on
+  its own, so each `Select` caller was audited for what it shows and saves while absent.

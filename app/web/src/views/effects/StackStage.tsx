@@ -118,7 +118,7 @@ export function StackStage({
       }
     >
       <Stage
-        feedFailed={feedProblem !== null}
+        feedFailed={feedProblem !== null || previewError !== null}
         stack={draft}
         canvas={canvas}
         devices={devices}

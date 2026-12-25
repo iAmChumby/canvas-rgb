@@ -20,8 +20,10 @@ import {
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { StackLayer } from "@/proto/StackLayer";
 import { ErrorState } from "@/components/ErrorState";
+import { Button } from "@/components/Button";
+import { SkeletonLines } from "@/components/Skeleton";
 import { useRovingList } from "@/lib/useRovingList";
-import { useSnap } from "@/lib/store";
+import { useSnap, retryEffects } from "@/lib/store";
 import { PatternTile } from "@/views/effects/PatternTile";
 import s from "@/views/effects/Library.module.css";
 
@@ -58,6 +60,8 @@ export function Library({
   const [query, setQuery] = useState("");
   /** The saved patterns, so a pattern tile draws its own dots in their colours (#936 A-010). */
   const patterns = useSnap((st) => st.patterns);
+  /** The read's error, so an unread list waits or fails instead of posing as empty (#920 A-103). */
+  const effectsError = useSnap((st) => st.effectsError);
   const knownIds = useMemo(() => knownEffectIds(effects), [effects]);
 
   const tileDisabled = (effectId: string): boolean => {
@@ -188,7 +192,23 @@ export function Library({
               </button>
             );
           })}
-          {rows.length === 0 && <p className="dim rd-library-empty">No effect matches that.</p>}
+          {effects === null && effectsError !== null ? (
+            <div className="rd-library-state">
+              <p className="dim">The effect list could not be read</p>
+              <Button size="sm" onClick={() => void retryEffects()}>
+                Try again
+              </Button>
+            </div>
+          ) : effects === null ? (
+            <div aria-busy="true">
+              <SkeletonLines rows={3} />
+              <span className="sr-only" role="status">
+                Loading effects
+              </span>
+            </div>
+          ) : (
+            rows.length === 0 && <p className="dim rd-library-empty">No effect matches that.</p>
+          )}
           <button
             type="button"
             className="rd-library-tile rd-library-code"
