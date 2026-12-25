@@ -35,7 +35,7 @@ import { ROW_STATUS, deviceRows, holdOrder, inOrder, type DeviceRow } from "@/li
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
 import { ledWord } from "@/lib/format";
-import { SLOW_POLL_MS, refreshChains, refreshLights, refreshStatus, retryDevices, useSnap, getSnap } from "@/lib/store";
+import { SLOW_POLL_MS, refreshChains, refreshLights, refreshStatus, retryDevices, retryLights, useSnap, getSnap } from "@/lib/store";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { DeviceKind } from "@/proto/DeviceKind";
 import type { IdentifyRequest } from "@/proto/IdentifyRequest";
@@ -188,6 +188,7 @@ export function DevicesView() {
   const devices = useSnap((s) => s.devices);
   const devicesError = useSnap((s) => s.devicesError);
   const lights = useSnap((s) => s.lights);
+  const lightsError = useSnap((s) => s.lightsError);
   // Every resizable header and what is plugged into it (0.15.0). A header with several parts is
   // one of these, with a row for each device under it.
   const chains = useSnap((s) => s.chains);
@@ -742,6 +743,20 @@ export function DevicesView() {
         />
   );
 
+  // The lights list failed (#920 A-213): the rows stay, Blink goes, and the page says so beside
+  // the devices note, in its own reserved row, with a Try again that reads the lights again.
+  const lightsStale = (
+        <StaleNotice
+          className={narrow ? s.staleFoot : s.lightsStale}
+          area="lights"
+          message="The lights could not be read, so Blink is not shown."
+          error={lightsError}
+          everyMs={SLOW_POLL_MS}
+          onRetry={() => void retryLights()}
+          direct
+        />
+  );
+
   return (
     <div className="rd-page rd-devices">
       <PageTitle
@@ -770,7 +785,12 @@ export function DevicesView() {
 
       {pageKeys && (narrow ? <div className={s.pageKeys}>{pageKeys}</div> : <PageActions>{pageKeys}</PageActions>)}
 
-      {!narrow && stale}
+      {!narrow && (
+        <>
+          {stale}
+          {lightsStale}
+        </>
+      )}
       {openrgb === "down" && openrgbFault && !openrgbFault.dismissed && (
         <FaultNote
           parts={openrgbFault}
@@ -1109,7 +1129,12 @@ export function DevicesView() {
           })}
         </div>
       </LoadFrame>
-      {narrow && stale}
+      {narrow && (
+        <>
+          {stale}
+          {lightsStale}
+        </>
+      )}
       {setupChain && <ChainOverlay chain={setupChain} onClose={closeSetup} />}
     </div>
   );

@@ -104,6 +104,9 @@ export function displayDigits(
   temperature: boolean,
 ): { cells: (string | null)[]; dot: boolean; fits: boolean } {
   if (value === null) return { cells: [], dot: false, fits: true };
+  // A digit count of 0 is the daemon's "not found": the count is unknown, so nothing fits or
+  // fails to fit (#920 A-146). The readout says not connected instead.
+  if (digits <= 0) return { cells: [], dot: false, fits: false };
   if (value < 0) return { cells: [], dot: false, fits: false };
   const scaled = temperature
     ? decimals === 0
@@ -140,6 +143,13 @@ export function DigitReadout({
   const live = displayDigits(value === null ? null : counted, digits, decimals, temperature);
   const shown = live.fits ? live : target;
   const mark = temperature ? (unit === "celsius" ? "°C" : "°F") : "RPM";
+  if (digits <= 0) {
+    return (
+      <div className="digit-readout" data-blank="true">
+        <span className="digit-readout-empty">Not connected</span>
+      </div>
+    );
+  }
   if (value === null) {
     return (
       <div className="digit-readout" data-blank="true" aria-busy={pending || undefined}>
@@ -210,6 +220,21 @@ function previewValue(
   return value;
 }
 
+/**
+ * The config a found display is listed with before anything is saved for it (the daemon's
+ * `default_config`): CPU temperature, Celsius, one decimal, no blink. A card showing any other
+ * config is showing a stored one, because the daemon sends this default only for a display with
+ * no saved config.
+ */
+function isDefaultConfig(config: DisplayConfig): boolean {
+  return (
+    config.source.kind === "cpu_temp" &&
+    config.unit === "celsius" &&
+    config.decimals === 1 &&
+    config.blink_above === null
+  );
+}
+
 /** What leaving the page asks of a card with an edit that is not saved. */
 interface CardEdit {
   save: () => Promise<SaveResult>;
@@ -272,11 +297,15 @@ function DisplayCard({
     [boardSensors, fans],
   );
 
-  // A display that has never been written to is not driven yet, so its source is not saved either.
-  const driven = row.shown !== null;
-  // An edit is what leaving would lose; a display that was never driven is "Unsaved" without one.
+  // Whether a config is stored for this display (#920 A-053): the head is being written to, or
+  // the config on the card is not the default one a found display is listed with. Whether the
+  // head is being written to right now does not decide it: a saved display that is unplugged,
+  // held by the vendor app or reading no sensor shows nothing, and stayed "Unsaved" after a
+  // successful Save until the head happened to write again.
+  const stored = row.shown !== null || !isDefaultConfig(row.config);
+  // An edit is what leaving would lose; a display with nothing stored is "Unsaved" without one.
   const edited = JSON.stringify(draft) !== savedKey;
-  const dirty = edited || !driven;
+  const dirty = edited || !stored;
   const rpm = isRpm(draft.source);
   const temperature = !rpm;
   // What the pump head would show with the source in the editor, in the unit it is written in.
@@ -408,7 +437,7 @@ function DisplayCard({
       {/* Stop forgets the saved setup, so it says what it will forget and asks once. */}
       {confirmingStop && (
         <div className="confirm slide-in" role="alert">
-          {driven ? (
+          {stored ? (
             <span>
               Stop driving <span className="fig" style={{ color: "var(--ink)" }}>{row.info.name}</span>? Its saved
               source ({sourceWords(row.config.source)}) will be forgotten and the head will show nothing until you
@@ -470,10 +499,12 @@ function DisplayCard({
               <> not driven</>
             )}
           </p>
-          <p className="mute display-readout-note fig">
-            {row.info.digits} digits · {row.info.max_decimals} decimal
-            {row.info.max_decimals === 1 ? "" : "s"}
-          </p>
+          {row.info.digits > 0 && (
+            <p className="mute display-readout-note fig">
+              {row.info.digits} digits · {row.info.max_decimals} decimal
+              {row.info.max_decimals === 1 ? "" : "s"}
+            </p>
+          )}
         </div>
 
         <div className="display-controls">
@@ -621,8 +652,19 @@ export function DisplaysView() {
 
   return (
     <div className="rd-page rd-displays">
-      <PageTitle title="Displays" context={<>{connectedCount} connected</>} />
-      <BarContextMirror className="fig">{connectedCount} connected</BarContextMirror>
+      <PageTitle
+        title="Displays"
+        contextBusy={displays === null && !displaysError}
+        context={
+          displays === null ? (
+            // Not read yet: "0 connected" would be a count of nothing drawn as a fact (#920 sibling).
+            displaysError ? undefined : <InlineSkeleton width="16ch" />
+          ) : (
+            <>{connectedCount} connected</>
+          )
+        }
+      />
+      {displays && <BarContextMirror className="fig">{connectedCount} connected</BarContextMirror>}
 
       <StaleNotice
         area="displays"

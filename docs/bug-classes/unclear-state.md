@@ -42,5 +42,14 @@ toast at the bottom right.
   and its sibling `stacks preview stop --epoch` exited 0 when `applied` was `false`, stdout writes
   panicked on a closed pipe (`write_stdout`), saving a file carrying `rev` to a missing fan profile,
   stack or pattern said it was "removed in another window" (`refuse_rev_on_missing`), `record.save()`
-  failures after a successful daemon write reported `saved: false` (`CliError::SavedWithoutRecord`
-  across all 14 sites), and `config export` and `diag dump-frames` ignored `--json`.
+  failures after a successful daemon write reported `saved: false` (`CliError::SavedWithoutRecord` across all 14 sites), and `config export` and `diag dump-frames` ignored `--json`.
+
+## Not known yet, could not be read, empty, and a real answer look alike
+
+A page treats a null list or a failed read as an empty list (a count of 0, settings still open for a
+stage that is gone, a saved display still marked Unsaved because its head shows nothing, a dismissed
+note hiding a live problem, Blink keys vanishing when the lights fail). The fix reuses the shared
+loading, failed-read and empty states and keeps each state distinct.
+
+- [#920](https://github.com/iAmChumby/canvas-rgb/issues/920): Peripherals, Displays, the status strip
+  and Devices. A digit count of 0 is the daemon's unknown sentinel and reads as not connected.

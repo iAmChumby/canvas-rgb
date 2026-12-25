@@ -164,20 +164,37 @@ export function StatusStrip({
     [scenesAnswer, scenesError],
   );
   const list = problems(status, statusFault, faults);
-  const tone: Tone = list[0]?.tone ?? "ok";
-  // #580 R2, R14, C1, C2: the mark counts every note, dismissed or not, and says so when the
-  // counted notes are all hidden. The count does not swallow the first problem: the popover shows
-  // the whole list whenever the mark shows a count.
+  // #580 R2, R14, C1, C2 with #920 A-057: the mark counts every note when a note is live, and
+  // says so when the counted notes are all hidden. A dismissed note never supplies the mark's
+  // words or colour while something else is wrong: the first entry that is not dismissed does,
+  // and a red (down) entry behind a dismissed one is named in words as well as colour. A new
+  // fault that is not dismissed keeps the count presentation it has today, same kind or not.
+  // The popover still shows the whole list whenever the mark shows a count.
   const faultEntries = list.filter((p) => p.fault);
   const warnings = faultEntries.length;
-  const allDismissed = warnings > 0 && faultEntries.every((p) => p.dismissed);
+  const liveEntries = list.filter((p) => !p.dismissed);
+  const firstLive = liveEntries[0];
+  const hasLiveFault = faultEntries.some((p) => !p.dismissed);
+  const allDismissed = warnings > 0 && faultEntries.every((p) => p.dismissed) && liveEntries.length === 0;
   const countText = `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`;
+  // The headline: a red live entry that a dismissed entry at the head would hide, else the
+  // count while a fault is live, else the first live entry's own words, else the dismissed
+  // count, else the first entry (still coming up) or all-clear.
+  const headlineRed = firstLive && firstLive.tone === "down" && list[0]?.dismissed ? firstLive : undefined;
+  const markText = headlineRed
+    ? headlineRed.text
+    : hasLiveFault
+      ? countText
+      : (firstLive?.text ?? (warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD)));
+  // The colour follows the same entry as the words: the first live one, or the dismissed note
+  // when it is the only thing wrong.
+  const tone: Tone = firstLive?.tone ?? list[0]?.tone ?? "ok";
+  const showCount = !headlineRed && (hasLiveFault || (warnings > 0 && liveEntries.length === 0));
   // The words are always the full sentence; the container rules drop them when the strip is too
   // narrow, and the button's own label still carries them (#586 R4).
-  const markText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
   // The accessible name is always the full sentence, including ", dismissed" (fix pass 2): the
   // phone's visible number is short, but the button must still say what the count means.
-  const fullText = warnings > 0 ? countText : (list[0]?.text ?? ALL_GOOD);
+  const fullText = markText;
   // The swatch's own name, for the widths where the effect's name is dropped from the row.
   // Before the daemon has answered there is nothing to name: the row says why, never a bare dash.
   // The daemon that is up with its engine not answering (#241) is not offline: its engine is.
@@ -298,7 +315,7 @@ export function StatusStrip({
           onClick={() => onDetailsOpen(!detailsOpen)}
         >
           <Crossfade swapKey={`${tone}:${fullText}`}>
-            <span className="strip-mark-icon" data-count={warnings > 0 ? String(warnings) : undefined} aria-hidden="true">
+            <span className="strip-mark-icon" data-count={showCount ? String(warnings) : undefined} aria-hidden="true">
               {markIcon(tone)}
             </span>
             <span className="strip-mark-text" data-muted={allDismissed ? "true" : undefined}>{markText}</span>

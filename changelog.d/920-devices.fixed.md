@@ -1,0 +1,1 @@
+- Peripherals, Displays and Devices no longer show counts or settings for data that could not be read, an unplugged display says so instead of claiming 0 digits, and a dismissed note no longer hides a new problem in the status strip. (#920)

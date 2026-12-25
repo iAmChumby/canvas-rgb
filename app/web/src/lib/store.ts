@@ -507,6 +507,7 @@ export const retryDevices = (): Promise<void> =>
   retryArea("devices", (n) => refreshDevices(n, { rescan: true }));
 export const retryEffects = (): Promise<void> => retryArea("effects", refreshEffects);
 export const retryPatterns = (): Promise<void> => retryArea("patterns", refreshPatterns);
+export const retryLights = (): Promise<void> => retryArea("lights", refreshLights);
 export const retryScenes = (): Promise<void> =>
   retryArea("scenes", async (n) => {
     await Promise.all([refreshScenes(n), refreshLights(beginRequest("lights"))]);

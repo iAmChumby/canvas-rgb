@@ -303,6 +303,12 @@ div.staleFoot :global(.error-line) {
   background: var(--panel);
 }
 
+/* The lights note (#920 A-213) stands in the row under the devices note: the shared slot's
+   negative margins would pull it over the first line, so this row keeps its own top edge. */
+div.lightsStale {
+  margin-top: 0;
+}
+
 /* Its Details card opens upward: below is the screen's edge. */
 div.staleFoot [data-anatomy="error-state"] {
   top: auto;

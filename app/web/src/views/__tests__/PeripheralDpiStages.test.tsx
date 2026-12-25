@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PeripheralsView } from "@/views/PeripheralsView";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
@@ -235,4 +235,25 @@ describe("the DPI stages (#387)", () => {
     const group = view.container.querySelector(".dpi-stages");
     expect(group?.querySelectorAll(".dpi-chip")).toHaveLength(1);
   });
+
+  it("hides the picked stage's settings when the stage count drops below it (#920 A-148)", async () => {
+    const id = "x6:drop";
+    api.peripherals.mockResolvedValue({ peripherals: [mouse(id, 4).info] });
+    api.peripheral.mockResolvedValueOnce(mouse(id, 4));
+    // The schema still carries every stage the mouse can have; the read now reports two.
+    const fewer = mouse(id, 4);
+    fewer.values["dpi-stage-count"] = { type: "number", value: 2 };
+    api.peripheral.mockResolvedValue(fewer);
+    const view = render(<PeripheralsView />);
+    await screen.findByRole("button", { name: /Attack Shark X6/ });
+    await waitFor(() => expect(view.container.querySelector(".dpi-stages")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /DPI stage 4/ }));
+    await waitFor(() => expect(view.container.querySelector(".dpi-stage-edit")).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() =>
+      expect(view.container.querySelector(".dpi-stages")?.getAttribute("data-stages")).toBe("2"),
+    );
+    expect(view.container.querySelector(".dpi-stage-edit")).toBeNull();
+  });
 });
+
