@@ -39,9 +39,9 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
   // Keep the native disclosure open on desktop widths (and collapsed on narrow screens).
   // CSS ::details-content also keeps the desktop tree visible when scripts are disabled.
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 901px)");
+    const mq = window.matchMedia("(max-width: 900px)");
     const sync = () => {
-      if (detailsRef.current) detailsRef.current.open = mq.matches;
+      if (detailsRef.current) detailsRef.current.open = !mq.matches;
     };
     sync();
     mq.addEventListener("change", sync);

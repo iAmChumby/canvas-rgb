@@ -30,12 +30,6 @@ test("checksum scrolls horizontally on one line instead of splitting mid-hash (#
 });
 
 test("code examples keep hyphens whole, break before capitals, and put no wbr inside flag groups (#957)", () => {
-  for (const rel of ["src/components/docs/HighlightedCode.tsx", "src/components/docs/BreakableText.tsx"]) {
-    const src = read(rel);
-    const sep = /const separator = "([^"]+)"/.exec(src);
-    assert.ok(sep, `${rel} separator list is missing`);
-    assert.ok(!sep[1].includes("-"), `${rel} still breaks after hyphens`);
-  }
   for (const slug of ["scenes-create", "fans-set"]) {
     const html = read(`out/docs/cli/${slug}/index.html`);
     const nowrapSpans = [...html.matchAll(/<span class="token-nowrap">([\s\S]*?)<\/span>/g)].map((m) => m[1]);
@@ -46,7 +40,10 @@ test("code examples keep hyphens whole, break before capitals, and put no wbr in
   }
   const gettingStarted = read("out/docs/getting-started/index.html");
   assert.doesNotMatch(gettingStarted, /ErrorA<wbr/i, "getting-started splits -ErrorAction after A");
-  assert.doesNotMatch(gettingStarted, /canvas-<wbr/i, "getting-started splits canvas-rgb at hyphen");
+  // The browser breaks after a hyphen by itself, so these words need the no-break span.
+  for (const word of ["canvas-rgb", "-ErrorAction"]) {
+    assert.ok(gettingStarted.includes(`<span class="token-nowrap">${word}</span>`), `${word} may break at its hyphen`);
+  }
 });
 
 test("mobile route tree uses a native disclosure bounded to the viewport (#957)", () => {

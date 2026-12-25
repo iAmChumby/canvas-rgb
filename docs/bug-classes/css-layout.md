@@ -228,5 +228,7 @@ scroll, so the content was clipped and unreachable.
   `breakable()` / `breakAfterSeparators()` broke after capitals and hyphens and emitted `<wbr>`
   inside `.token-nowrap` (which Chromium still breaks on); and the phone route tree was an
   unbounded script-only block. Fixed with `scroll-margin-top: var(--header-h)`, a scrolling
-  `.site-code-hash`, fixed break rules with no `<wbr>` inside flag groups, and a bounded native
+  `.site-code-hash`, fixed break rules with no `<wbr>`
+  inside flag groups and a no-break span around every hyphenated word (the browser breaks after a
+  hyphen by itself), and a bounded native
   `<details>` disclosure; guarded by `site/tests/site-frame.test.mjs`.

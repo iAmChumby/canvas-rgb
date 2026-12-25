@@ -663,7 +663,7 @@
   display: none;
 }
 
-@media (min-width: 901px) {
+@media not all and (max-width: 900px) {
   .docs-root .a-tree-details::details-content {
     display: block;
     content-visibility: visible;
