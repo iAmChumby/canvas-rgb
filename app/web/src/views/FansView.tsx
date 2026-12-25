@@ -46,6 +46,7 @@ import type { TempSource } from "@/proto/TempSource";
 import type { TempReading } from "@/proto/TempReading";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
+import { Toggle } from "@/components/Toggle";
 import { StaleNotice } from "@/components/StaleNotice";
 import sheetS from "@/views/FansView.module.css";
 import { useRovingList } from "@/lib/useRovingList";
@@ -428,6 +429,7 @@ export function FansView() {
               ) : undefined
             }
           >
+          <GraphicsWithoutBoard fans={fans} />
           {(!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
@@ -517,6 +519,51 @@ export function FansView() {
       </div>
       )}
       </LoadFrame>
+    </div>
+  );
+}
+
+/** Whether the graphics card's fans are the only ones read: no motherboard fan chip. */
+function graphicsFansOnly(fans: FansStatus): boolean {
+  return fans.headers.length > 0 && fans.headers.every((h) => h.id.startsWith("gpu_fan"));
+}
+
+/**
+ * The advanced setting of #925, shown only when the graphics card's fans are the only ones read:
+ * no motherboard fan chip. The service decides what it allows.
+ */
+function GraphicsWithoutBoard({ fans }: { fans: FansStatus }) {
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState<Failure | null>(null);
+  if (!graphicsFansOnly(fans)) return null;
+  const send = async (enabled: boolean) => {
+    setSending(true);
+    setErr(null);
+    try {
+      await api.putGpuFansWithoutBoard({ enabled });
+    } catch (e) {
+      setErr(caught(e));
+    }
+    // Read also after a failure: off can be saved while a fan has not confirmed yet.
+    await refreshFans();
+    setSending(false);
+  };
+  return (
+    <div className="stack" style={{ gap: 6, marginBottom: 12 }} data-slot="fan-gpu-without-board">
+      <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <span>Advanced: graphics fans without a motherboard chip</span>
+        <Toggle
+          label="Control graphics fans without a motherboard fan chip"
+          checked={fans.gpu_fans_without_board}
+          disabled={sending}
+          onChange={(next) => void send(next)}
+        />
+      </span>
+      <p className="mute">
+        Lets canvas-rgb set your graphics card&apos;s fan speeds with no motherboard fan chip; the card still slows
+        itself down or shuts off if it overheats.
+      </p>
+      {err && <ErrorState compact error={err} next="Press the switch again to retry." />}
     </div>
   );
 }
@@ -1377,16 +1424,18 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const currentDuty = dutyFor(points, currentTemp);
 
   // Issue #130: the hot line for this curve's source kind. A Fixed header has no curve
-  // source: its reference temperature is the CPU reading, as the service treats it.
+  // source: the service watches it against the CPU, or against the graphics card when the card's
+  // fans are the only ones, with no motherboard chip (#925).
   const [hotErr, setHotErr] = useState<Failure | null>(null);
   // Which control sent the hot limit: the figure (`set`) or Reset (`reset`). That one is busy;
   // the other waits shut.
   const [hotSent, setHotSent] = useState<"set" | "reset" | null>(null);
-  const hotKind: HotKind = chosen === "curve" ? source.type : "cpu";
+  const fixedSource: "cpu" | "gpu" = graphicsFansOnly(fans) ? "gpu" : "cpu";
+  const hotKind: HotKind = chosen === "curve" ? source.type : fixedSource;
   const hotRow = (fans.hot ?? []).find((h) => h.kind === hotKind) ?? null;
   // The short name the daemon's own reason uses for this source, so the floor sentence and the
   // status say the same thing: "CPU", "GPU", or a board sensor's own name.
-  const hotSource: TempSource = chosen === "curve" ? source : { type: "cpu" };
+  const hotSource: TempSource = chosen === "curve" ? source : { type: fixedSource };
   const hotSourceName = hotSource.type === "board" ? hotSource.name : hotSource.type.toUpperCase();
 
   /** Sends the whole set of hot limits with one kind changed (`null` = automatic).
@@ -1464,7 +1513,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     </div>
   );
 
-  // The compact "don't exceed" control, shared by Fixed (the CPU kind, as the
+  // The compact "don't exceed" control, shared by Fixed (the CPU or GPU kind, as the
   // service treats it) and Curve. It sits in the floor note, under the sentence it
   // sets, never in a Field of its own, so it adds the least height to the panel.
   // The words, the figure and its state stay together on one line (they wrap as one group);

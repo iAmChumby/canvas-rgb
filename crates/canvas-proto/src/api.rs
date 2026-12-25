@@ -114,6 +114,8 @@ pub mod routes {
     pub const FAN_HOT: &str = "/api/v1/fans/hot";
     /// `PUT`: [`PutFanHeaderAvailability`] (issue #146).
     pub const FAN_HEADER_AVAILABILITY: &str = "/api/v1/fans/headers/{h}/availability";
+    /// `PUT`: [`PutGpuFansWithoutBoard`] (issue #925). Answers the new [`FansStatus`].
+    pub const FAN_GPU_WITHOUT_BOARD: &str = "/api/v1/fans/gpu-without-board";
     /// `PUT` a [`crate::fans::FanProfile`] to create or replace it. `DELETE` removes it
     /// (409 `conflict` for the active profile or the last remaining one).
     pub const FAN_PROFILES: &str = "/api/v1/fans/profiles/{name}";
@@ -1205,6 +1207,15 @@ pub type PutFanHot = crate::fans::HotLimits;
 #[ts(export)]
 pub struct PutFanHeaderAvailability {
     pub available: Option<bool>,
+}
+
+/// `PUT /fans/gpu-without-board` body (issue #925): control the graphics fans with no
+/// motherboard fan chip. Off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct PutGpuFansWithoutBoard {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

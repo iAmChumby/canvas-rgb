@@ -417,7 +417,7 @@ it atomically. A file of the same name is only overwritten with `--replace`:
 canvas-rgb effects import sample-effect.html --replace
 ```
 
-A file name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
+A file name may hold English letters (A-Z, a-z), digits (0-9), spaces, `-`, `_` and `.`, and it must end in
 `.html`. A name you import or create may be at most 219 characters: the file system
 allows 255 units in one name, and an import writes through a temporary name longer than
 the file's, so a longer new name is refused before anything is written. A file already in

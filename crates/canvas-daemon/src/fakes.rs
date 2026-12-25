@@ -710,6 +710,7 @@ pub fn fake_fans_status() -> FansStatus {
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
+        gpu_fans_without_board: false,
         chip: Some("NCT6687D-R @ 0xA20 (fake)".into()),
         hardware_watchdog: Some(false),
         headers: vec![
@@ -751,6 +752,24 @@ pub fn fake_fans_status() -> FansStatus {
     }
 }
 
+/// The graphics card's two fans, all a PC without a motherboard fan chip has.
+fn fake_graphics_headers() -> Vec<FanHeaderStatus> {
+    [("gpu_fan1", "GPU fan 1"), ("gpu_fan2", "GPU fan 2")]
+        .into_iter()
+        .map(|(id, label)| FanHeaderStatus {
+            id: id.to_string(),
+            label: label.to_string(),
+            rpm: None,
+            pwm_percent: Some(30),
+            mode: FanMode::Bios,
+            on_bios: true,
+            override_reason: None,
+            available: true,
+            override_available: None,
+        })
+        .collect()
+}
+
 /// The fans config the fake service holds: the modes [`fake_fans_status`] reports, in the Default
 /// profile, so a hot-limit PUT in fakes mode keeps them (issue #295).
 pub fn fake_fans_file() -> canvas_proto::config::FansFile {
@@ -774,6 +793,10 @@ pub struct FakePipeLink {
     /// `Hello` with Safe / Unclean, so a screenshot run can show the safe-start surfaces.
     /// It never reaches the real service or any hardware.
     safe: bool,
+    /// Test-only: `CANVAS_RGB_FAKE_NO_BOARD_CHIP` makes this fake a PC whose only fans are the
+    /// graphics card's (issue #925).
+    no_board_chip: bool,
+    gpu_fans_without_board: std::sync::atomic::AtomicBool,
 }
 
 impl Default for FakePipeLink {
@@ -782,6 +805,8 @@ impl Default for FakePipeLink {
             config: std::sync::Mutex::new(fake_fans_file()),
             availability: Default::default(),
             safe: std::env::var_os("CANVAS_RGB_FAKE_SAFE_START").is_some(),
+            no_board_chip: std::env::var_os("CANVAS_RGB_FAKE_NO_BOARD_CHIP").is_some(),
+            gpu_fans_without_board: Default::default(),
         }
     }
 }
@@ -792,6 +817,14 @@ impl FakePipeLink {
         let config = self.config.lock().unwrap();
         let availability = self.availability.lock().unwrap();
         let mut status = fake_fans_status();
+        let on = self.gpu_fans_without_board.load(std::sync::atomic::Ordering::Relaxed);
+        status.gpu_fans_without_board = on;
+        if self.no_board_chip {
+            status.chip = Some("NVML 2 fans (fake)".into());
+            status.chip_problem = Some(canvas_proto::fans::ChipProblem::PawnIoUnavailable);
+            status.headers = fake_graphics_headers();
+            status.temps.retain(|t| t.source == TempSource::Gpu);
+        }
         let active = config.profiles.iter().find(|p| p.name == config.active_profile);
         for header in &mut status.headers {
             header.mode = active.and_then(|p| p.headers.get(&header.id)).cloned().unwrap_or(FanMode::Bios);
@@ -800,6 +833,13 @@ impl FakePipeLink {
             }
             header.override_available = availability.get(&header.id).copied();
             header.available = header.override_available.unwrap_or(true);
+            if self.no_board_chip {
+                if !on {
+                    // The sentence the real service writes (`no_board_chip_reason`).
+                    header.override_reason = Some("The fan driver (PawnIO) is missing or did not load, so graphics fans stay on automatic. An advanced setting can control them without it.".into());
+                }
+                header.on_bios = !on || header.mode == FanMode::Bios;
+            }
         }
         status.active_profile = config.active_profile.clone();
         status.profiles = config.profiles.iter().map(|p| p.name.clone()).collect();
@@ -814,13 +854,17 @@ impl FakePipeLink {
     /// `crates/canvas-svc/src/fans.rs`).
     fn write_fans(&self, request: &PipeRequest) -> Result<(), (&'static str, String)> {
         use canvas_proto::api::error_codes::{CONFLICT, NOT_FOUND, VALIDATION};
-        let known = |header: &String| match fake_fans_status().headers.iter().any(|h| h.id == *header) {
+        let ids = if self.no_board_chip { fake_graphics_headers() } else { fake_fans_status().headers };
+        let known = |header: &String| match ids.iter().any(|h| h.id == *header) {
             true => Ok(()),
             false => Err((VALIDATION, format!("unknown header {header}"))),
         };
         let mut config = self.config.lock().unwrap();
         let config = &mut *config;
         match request {
+            PipeRequest::SetGpuFansWithoutBoard { enabled } => {
+                self.gpu_fans_without_board.store(*enabled, std::sync::atomic::Ordering::Relaxed);
+            }
             PipeRequest::SetHeaderMode { header, mode } => {
                 known(header)?;
                 let active = &config.active_profile;
@@ -894,6 +938,7 @@ impl crate::pipe_client::PipeLink for FakePipeLink {
             }),
             PipeRequest::SetHeaderMode { .. }
             | PipeRequest::SetHeaderAvailability { .. }
+            | PipeRequest::SetGpuFansWithoutBoard { .. }
             | PipeRequest::SetProfile { .. }
             | PipeRequest::PutProfile { .. }
             | PipeRequest::DeleteProfile { .. } => Ok(match self.write_fans(request) {

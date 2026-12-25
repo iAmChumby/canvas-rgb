@@ -140,21 +140,37 @@ fn scrub_plain(bytes: &[u8], scrubber: &crate::scrub::Scrubber) -> Vec<u8> {
 }
 
 /// The next step for each error code. `message` says what happened; `hint` says what to do.
-/// Both are scrubbed at the edge, so a hint that names a path is safe too.
-pub fn hint_for(code: &str) -> &'static str {
+/// Both are scrubbed at the edge, so a hint that names a path is safe too. `conflict` and
+/// `service_unavailable` cover unrelated causes, so they carry no generic step; a route attaches
+/// its own with [`crate::api::ApiFailure::with_hint`] only when one fits (#927).
+pub fn hint_for(code: &str) -> Option<&'static str> {
     match code {
-        "unauthorized" => "Check that the tray app is running, then try again.",
-        "forbidden_origin" | "bad_host" => "Open the editor from the tray app, then try again.",
-        "not_found" => "The item may have been removed. Refresh the list and try again.",
-        "validation" => "Change the value shown and try again.",
-        "service_unavailable" => "The fan service is not answering. Check it in the tray, then try again.",
+        "unauthorized" => Some("Check that the tray app is running, then try again."),
+        "forbidden_origin" | "bad_host" => Some("Open the editor from the tray app, then try again."),
+        "not_found" => Some("The item may have been removed. Refresh the list and try again."),
+        "validation" => Some("Change the value shown and try again."),
+        "service_unavailable" | "conflict" => None,
         // #636: the router's own two answers.
-        "request_timeout" => "Wait a moment, then try again. If it keeps happening, save diagnostics and report it.",
-        "daemon_busy" => "The daemon is busy with other requests. Wait a moment, then try again.",
-        "conflict" => "The item is in use. Close the other editor and try again.",
-        "gone" => "Refresh the list and try again.",
-        "internal" => "Save diagnostics in Help & About, then report the problem.",
-        _ => "Try again. If it keeps happening, save diagnostics and report it.",
+        "request_timeout" => Some("Wait a moment, then try again. If it keeps happening, save diagnostics and report it."),
+        "daemon_busy" => Some("The daemon is busy with other requests. Wait a moment, then try again."),
+        "gone" => Some("Refresh the list and try again."),
+        "internal" => Some("Save diagnostics in Help & About, then report the problem."),
+        _ => Some("Try again. If it keeps happening, save diagnostics and report it."),
+    }
+}
+
+/// Turns a raw device-rescan failure into a plain sentence and optional next step (#927).
+/// Callers attach the raw error with [`crate::api::ApiFailure::logged`] so it stays in the log
+/// and in `details`.
+pub fn rescan_error(error: &str) -> (&'static str, Option<&'static str>) {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("could not connect to openrgb")
+        || lower.contains("actively refused")
+        || lower.contains("connection refused")
+    {
+        ("OpenRGB is not running or could not be reached.", Some("Start OpenRGB, then try again."))
+    } else {
+        ("OpenRGB could not finish the rescan.", None)
     }
 }
 
@@ -166,7 +182,7 @@ pub fn error_body(status: StatusCode, code: &str, message: &str) -> Response {
         message: message.to_string(),
         line: None,
         column: None,
-        hint: Some(hint_for(code).to_string()),
+        hint: hint_for(code).map(str::to_string),
         details: None,
     };
     (status, axum::Json(body)).into_response()
@@ -181,10 +197,12 @@ mod tests {
     fn every_error_code_has_a_next_step() {
         for code in [
             "unauthorized", "forbidden_origin", "bad_host", "not_found", "validation",
-            "service_unavailable", "request_timeout", "daemon_busy", "conflict", "gone", "internal", "other",
+            "request_timeout", "daemon_busy", "gone", "internal", "other",
         ] {
-            assert!(!hint_for(code).is_empty(), "{code}");
+            assert!(hint_for(code).is_some_and(|h| !h.is_empty()), "{code}");
         }
+        assert_eq!(hint_for("conflict"), None);
+        assert_eq!(hint_for("service_unavailable"), None);
     }
 
     #[test]

@@ -152,6 +152,7 @@ fn rows() -> Vec<Row> {
         Row { name: "display value", method: "PUT", path: "/api/v1/displays/dev:1/value", body: format!(r#"{{"value":1.0,"{b}":1}}"#) },
         Row { name: "peripheral access", method: "PUT", path: "/api/v1/peripherals/dev/access", body: format!(r#"{{"reads":true,"writes":false,"{b}":1}}"#) },
         Row { name: "fan hot", method: "PUT", path: "/api/v1/fans/hot", body: format!(r#"{{"cpu_c":81.0,"gpu_c":null,"board_c":null,"{b}":1}}"#) },
+        Row { name: "fan gpu without board", method: "PUT", path: "/api/v1/fans/gpu-without-board", body: format!(r#"{{"enabled":true,"{b}":1}}"#) },
         Row { name: "fan header", method: "PATCH", path: "/api/v1/fans/headers/cpu_fan", body: format!(r#"{{"mode":"fixed","percent":50,"{b}":1}}"#) },
         Row { name: "fan header availability", method: "PUT", path: "/api/v1/fans/headers/cpu_fan/availability", body: format!(r#"{{"available":true,"{b}":1}}"#) },
         Row { name: "fan profile switch", method: "PATCH", path: "/api/v1/fans/profile", body: format!(r#"{{"name":"Quiet","{b}":1}}"#) },

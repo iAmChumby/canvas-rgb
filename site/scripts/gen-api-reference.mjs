@@ -97,6 +97,7 @@ const DESCRIPTIONS = {
   "FANS:GET": "Reports the fan headers, the temperatures and the active profile.",
   "FAN_HEADER:PATCH": "Changes the mode and settings of one fan header. A percent below the configured floor answers 422: the floor is 20 percent, or 30 for the CPU and GPU headers, and a higher value can be configured. `fixed` needs `percent`, `source` needs its fields, and `curve` needs 2 to 8 `points` sorted by temperature.",
   "FAN_HEADER_AVAILABILITY:PUT": "Chooses whether the fan service shows one fan header; null leaves the choice to the board's own table.",
+  "FAN_GPU_WITHOUT_BOARD:PUT": "Turns on or off the advanced setting that controls the graphics card's fans with no motherboard fan chip. It is off by default, answers the new fan status, and turning it off hands the graphics fans back to automatic.",
   "FAN_HOT:PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.",
   "FAN_PROFILE:GET": "Returns the name of the active fan profile.",
   "FAN_PROFILE:PATCH": "Changes the active fan profile.",
@@ -186,6 +187,7 @@ const TITLES = {
   "/api/v1/fans": "Fans",
   "/api/v1/fans/headers/{h}": "Fan header",
   "/api/v1/fans/headers/{h}/availability": "Fan header availability",
+  "/api/v1/fans/gpu-without-board": "Graphics fans alone",
   "/api/v1/fans/hot": "Fan hot temperatures",
   "/api/v1/fans/profile": "Fan profile",
   "/api/v1/fans/profiles/{name}": "Fan profiles",
@@ -349,6 +351,7 @@ const HAND_SHAPES = {
       { name: "hot", type: "array of JSON objects", meaning: "The hot line in force for each source kind." },
       { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
       { name: "chip_checked", type: "boolean", meaning: "True once the fan service tried to open the chip. An older service leaves it false." },
+      { name: "gpu_fans_without_board", type: "boolean", meaning: "True when the graphics fans are set to be controlled with no motherboard fan chip." },
     ],
   },
   "FAN_PROFILES:DELETE:response": {
@@ -407,6 +410,7 @@ const RESPONSE_OVERRIDES = {
 const REQUEST_TYPE_OVERRIDES = {
   "SETTINGS:PUT": "Settings",
   "FAN_HEADER_AVAILABILITY:PUT": "PutFanHeaderAvailability",
+  "FAN_GPU_WITHOUT_BOARD:PUT": "PutGpuFansWithoutBoard",
   // The fan-hot handler validates the limits inside a block, so its type is named here.
   "FAN_HOT:PUT": "HotLimits",
 };
@@ -533,6 +537,7 @@ const EXAMPLE_BODIES = {
   "EFFECT_PREVIEW:POST": { html: SAMPLE_EFFECT_HTML, props: {} },
   "FAN_HEADER:PATCH": { mode: "bios" },
   "FAN_HEADER_AVAILABILITY:PUT": { available: false },
+  "FAN_GPU_WITHOUT_BOARD:PUT": { enabled: true },
   "FAN_HOT:PUT": { cpu_c: 75.0, gpu_c: null, board_c: null },
   "FAN_PROFILE:PATCH": { name: "Default" },
   "FAN_PROFILES:PUT": { name: "Default", headers: {} },
@@ -855,6 +860,7 @@ const FIELD_MEANINGS = {
   "FansStatus.chip": "The name of the fan chip, once the fan service has detected it.",
   "FansStatus.chip_problem": "Why the fan chip could not be reached, when it could not.",
   "FansStatus.chip_checked": "True once the fan service tried to open the chip. An older service leaves it false.",
+  "FansStatus.gpu_fans_without_board": "True when the graphics fans are set to be controlled with no motherboard fan chip.",
   "Fault.affected": "What does not work.",
   "Fault.cause": "Why it does not work, when the cause is known.",
   "Fault.device": "The device the note names, when it names one.",
@@ -1089,6 +1095,7 @@ const FIELD_MEANINGS = {
   "PropertySchema.properties": "The properties the effect exposes.",
   "PropertySchema.thumbnail": "How the library tile is rendered. Leave it out to take the renderer's own.",
   "PutFanHeaderAvailability.available": "False hides the header, true shows it anyway, null leaves the board's own table in charge.",
+  "PutGpuFansWithoutBoard.enabled": "True controls the graphics fans with no motherboard fan chip.",
   "ReadProgress.done": "The reports read so far while the stage is reading; 0 in the other stages.",
   "ReadProgress.stage": "The stage of the read.",
   "ReadProgress.total": "The reports the read will make; 0 when the adapter does not know a count.",

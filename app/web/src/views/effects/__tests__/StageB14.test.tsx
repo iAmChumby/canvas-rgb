@@ -128,6 +128,84 @@ describe("the stack stage's picture", () => {
     expect(paints).toBe(2);
   });
 
+  it("with a repaint signal, a paused stage waits for the preview answer instead of painting the old frame (A-115)", () => {
+    const stage = (stack: Stack, repaintTick: number) => (
+      <Stage
+        stack={stack}
+        canvas={null}
+        devices={null}
+        picked={null}
+        parts={false}
+        onSelect={() => {}}
+        paused={true}
+        repaintTick={repaintTick}
+      />
+    );
+    const view = render(stage(stackOf(), 0));
+    emit();
+    expect(paints).toBe(1);
+    // The stack changed, but the preview PUT has not answered yet (400 ms debounce): the feed
+    // keeps streaming the old picture at 15 fps. Those frames must not spend the one repaint.
+    view.rerender(stage(stackOf({ ...LAYER, opacity: 50 }), 0));
+    emit();
+    emit();
+    expect(paints).toBe(1);
+    // The preview request answered: the next frame is the new picture, painted once.
+    view.rerender(stage(stackOf({ ...LAYER, opacity: 50 }), 1));
+    emit();
+    emit();
+    expect(paints).toBe(2);
+  });
+
+  it("with a repaint signal, a paused stage still repaints once when its canvas changes (A-115)", () => {
+    const canvasOf = (id: string) => ({ id, name: id, mode: "flow_across" as const, lights: [], deviceIds: [] });
+    const stage = (canvas: ReturnType<typeof canvasOf>) => (
+      <Stage
+        stack={stackOf()}
+        canvas={canvas}
+        devices={null}
+        picked={null}
+        parts={false}
+        onSelect={() => {}}
+        paused={true}
+        repaintTick={0}
+      />
+    );
+    const view = render(stage(canvasOf("g-one")));
+    emit();
+    expect(paints).toBe(1);
+    // The group/lights change under the same stack and the same repaint signal: the feed now
+    // draws for the new canvas, so the stopped picture earns its one repaint from that, even
+    // though no preview answer has applied.
+    view.rerender(stage(canvasOf("g-two")));
+    emit();
+    emit();
+    expect(paints).toBe(2);
+  });
+
+  it("under reduced motion with a repaint signal, a canvas change earns one repaint (A-115)", () => {
+    reducedMotion = true;
+    const canvasOf = (id: string) => ({ id, name: id, mode: "flow_across" as const, lights: [], deviceIds: [] });
+    const stage = (canvas: ReturnType<typeof canvasOf>) => (
+      <Stage
+        stack={stackOf()}
+        canvas={canvas}
+        devices={null}
+        picked={null}
+        parts={false}
+        onSelect={() => {}}
+        repaintTick={0}
+      />
+    );
+    const view = render(stage(canvasOf("g-one")));
+    emit();
+    expect(paints).toBe(1);
+    view.rerender(stage(canvasOf("g-two")));
+    emit();
+    emit();
+    expect(paints).toBe(2);
+  });
+
   it("holds the picture while the Pause key is on and paints again when it plays", () => {
     const view = draw({ paused: true });
     emit();

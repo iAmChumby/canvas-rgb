@@ -52,7 +52,8 @@ Knife lays color on in slabs.
 Curves, fixed speeds or BIOS control on each header, saved as named profiles. If the service shuts
 down, panics or loses a temperature sensor for too long, BIOS gets every fan back. No fan is ever
 driven below its floor. Fan control runs on the NCT6687D chip through the
-[PawnIO](https://github.com/namazso/PawnIO) driver.
+[PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
+(off by default) controls the graphics card's fans alone.
 
 ## Mouse and controller
 

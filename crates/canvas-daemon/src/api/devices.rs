@@ -48,8 +48,12 @@ pub async fn list_devices(
     let found = match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Ok(found))) => found,
         Ok(Ok(Err(e))) => {
-            tracing::warn!(error = %e, "the device rescan failed");
-            return Err(ApiFailure::service_unavailable(e));
+            let (message, hint) = crate::api::scrub_errors::rescan_error(&e);
+            let mut failure = ApiFailure::service_unavailable(message).logged(e);
+            if let Some(hint) = hint {
+                failure = failure.with_hint(hint);
+            }
+            return Err(failure);
         }
         // The supervisor is gone, or never took the request: say so.
         Ok(Err(_)) | Err(_) => {

@@ -45,6 +45,9 @@ export function usePreview({
   /** Another window owns the preview: the answer came from a newer epoch, so this page's later
    *  PUTs are dropped too and the picture no longer follows the edits (ST-44). */
   const [previewTaken, setPreviewTaken] = useState(false);
+  /** How many preview answers this page has applied: the stage re-arms its one repaint on each,
+   *  so a paused picture paints the rendered frame, not the old one still streaming (A-115). */
+  const [previewApplied, setPreviewApplied] = useState(0);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The max wait's own timer: a change never moves it, so a steady stream of changes cannot put
    *  a send off for ever. */
@@ -72,6 +75,9 @@ export function usePreview({
     try {
       const answer = await api.putStackPreview({ stack: stackForServer(), epoch, seq });
       if (!mounted.current) return;
+      // A retake replaced this session while the PUT was out: its answer belongs to the old
+      // session and must not speak for the new one (A-123).
+      if (session.current !== current) return;
       current.observe(answer);
       // A superseded PUT is never resent (D95.4.4): only a new change sends again.
       if (!answer.applied) {
@@ -86,9 +92,11 @@ export function usePreview({
         appliedSeq.current = seq;
         setStatuses(Object.fromEntries(answer.layers.map((layer) => [layer.id, layer])));
         setPreviewError(null);
+        setPreviewApplied((count) => count + 1);
       }
     } catch (e) {
       if (!mounted.current) return;
+      if (session.current !== current) return;
       // A busy daemon says when to ask again. Anything else is a transport failure or a server
       // error, and one more try 400 ms later is the difference between a preview that catches up
       // and one that stays on the last frame until the next change. The daemon's wait has a
@@ -177,6 +185,9 @@ export function usePreview({
   /** Another window has the preview: a fresh epoch is how a page takes it back, then send. */
   function retakePreview() {
     session.current = new StackSession(newEpoch());
+    // The new session's seq starts at 1 again: the applied guard starts with it, or the
+    // retaken preview's answers read as stale for as many edits as the old session made (A-123).
+    appliedSeq.current = 0;
     setPreviewTaken(false);
     flushPreview();
   }
@@ -185,6 +196,7 @@ export function usePreview({
     previewError,
     feedProblem,
     previewTaken,
+    previewApplied,
     /** Send the current draft again, for the stopped preview's own key. */
     retryPreview: flushPreview,
     retakePreview,
