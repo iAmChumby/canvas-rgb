@@ -111,6 +111,7 @@ const COMMAND_TITLES = {
   "fans-profile-delete": "Delete a fan profile",
   "fans-hot": "Set temperature limits",
   "fans-availability": "Set header availability",
+  "fans-gpu-without-board": "Drive graphics fans alone",
   "peripherals-list": "List peripherals",
   "peripherals-show": "Show a peripheral",
   "peripherals-access": "Set peripheral access",

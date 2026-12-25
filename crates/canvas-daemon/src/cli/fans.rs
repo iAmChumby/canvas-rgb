@@ -27,6 +27,12 @@ pub enum FansCommand {
     ProfileDelete(FanProfileDeleteArgs),
     /// Set the temperatures not to exceed. A limit you do not name stays as it is.
     Hot(FanHotArgs),
+    /// Advanced: control the graphics fans with no motherboard fan chip. Off by default.
+    GpuWithoutBoard {
+        /// `on`, or `off` to hand the graphics fans back to automatic.
+        #[arg(value_enum)]
+        switch: SwitchWord,
+    },
     /// Say whether a header is on your board.
     Availability {
         /// The header's id, as `fans status` shows it.
@@ -35,6 +41,13 @@ pub enum FansCommand {
         #[arg(value_enum)]
         word: HeaderWord,
     },
+}
+
+/// The word `fans gpu-without-board` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SwitchWord {
+    On,
+    Off,
 }
 
 /// `canvas-rgb fans set <header> --bios | --fixed <percent> | --curve <source> --point ...`
@@ -231,6 +244,16 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
             ));
         }
     }
+    // Issue #925: with no board chip a header left on BIOS shows no reason above, so say it here.
+    let graphics_only = !headers.is_empty()
+        && headers.iter().all(|h| str_of(h, "id").starts_with(canvas_proto::fans::GPU_FAN_HEADER_PREFIX));
+    if graphics_only {
+        if answer.get("gpu_fans_without_board").and_then(|v| v.as_bool()) == Some(true) {
+            text.push_str("graphics fans are controlled without a motherboard fan chip (advanced setting on)\n");
+        } else if let Some(reason) = headers[0].get("override_reason").and_then(|v| v.as_str()) {
+            text.push_str(&format!("{reason}\nturn it on with: canvas-rgb fans gpu-without-board on\n"));
+        }
+    }
     let temps = answer
         .get("temps")
         .and_then(|v| v.as_array())
@@ -413,6 +436,19 @@ pub fn fans_availability(api: &dyn Api, header: &str, word: HeaderWord, json: bo
         Output::Json(answer)
     } else {
         Output::Text(format!("{header} is {said}\n"))
+    })
+}
+
+/// `canvas-rgb fans gpu-without-board on|off`.
+pub fn fans_gpu_without_board(api: &dyn Api, switch: SwitchWord, json: bool) -> Result<Output, CliError> {
+    let enabled = switch == SwitchWord::On;
+    let body = serde_json::json!({ "enabled": enabled }).to_string();
+    let answer = api.call("PUT", routes::FAN_GPU_WITHOUT_BOARD, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let said = if enabled { "on" } else { "off; the graphics fans are on automatic" };
+        Output::Text(format!("graphics fan control without a motherboard fan chip is {said}\n"))
     })
 }
 
@@ -657,6 +693,7 @@ pub fn run_fans(api: &dyn Api, command: &FansCommand, json: bool) -> Result<Outp
         FansCommand::ProfileSave(args) => fans_profile_save(api, args, json),
         FansCommand::ProfileDelete(args) => fans_profile_delete(api, args, json),
         FansCommand::Hot(args) => fans_hot(api, args, json),
+        FansCommand::GpuWithoutBoard { switch } => fans_gpu_without_board(api, *switch, json),
         FansCommand::Availability { header, word } => fans_availability(api, header, *word, json),
     }
 }

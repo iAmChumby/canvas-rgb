@@ -68,6 +68,7 @@ const fans: FansStatus = {
   floor_percent: 0,
   hot: [],
   chip_checked: false,
+  gpu_fans_without_board: false,
 };
 
 function display(

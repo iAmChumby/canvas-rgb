@@ -93,6 +93,7 @@ impl Service {
                 .collect(),
             chip_problem: None,
             chip_checked: true,
+            gpu_fans_without_board: false,
         }
     }
 }

@@ -218,6 +218,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         if trusted_file(boot, &chip_path) {
             if let Ok(state) = store::load_chip_state(&chip_path) {
                 fans.set_header_overrides(state.header_overrides);
+                fans.set_saved_gpu_fans_without_board(state.gpu_fans_without_board);
             }
         }
     }
@@ -392,6 +393,7 @@ pub fn confirmed_state(existing: Option<ChipState>, name: &str) -> ChipState {
     let mut state = ChipState::confirmed(name);
     if let Some(old) = existing {
         state.header_overrides = old.header_overrides;
+        state.gpu_fans_without_board = old.gpu_fans_without_board;
     }
     state
 }
@@ -408,6 +410,12 @@ pub fn check_confirmation_with_nct_error(
     requested: &str,
     nct_error: Option<&str>,
 ) -> Result<(), String> {
+    // Issue #925: with no motherboard chip only the advanced setting allows writes.
+    if requested == crate::gpu_fans::NVML_ONLY_MAP {
+        return Err(format!(
+            "{requested} cannot be confirmed: with no motherboard fan chip the graphics fans are controlled only by the advanced setting (canvas-rgb fans gpu-without-board on); nothing saved"
+        ));
+    }
     if detected == requested {
         Ok(())
     } else if detected == crate::gpu_fans::NVML_ONLY_MAP {
