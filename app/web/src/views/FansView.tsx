@@ -317,7 +317,7 @@ export function FansView() {
         context={
           fans ? (
             <>
-              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
             </>
           ) : undefined
         }
@@ -328,7 +328,7 @@ export function FansView() {
           body. CSS shows one copy: the strip decides from its own content box. */}
       {fans && (
         <p className="bar-context-mirror fig">
-          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={fans.floor_percent} />%
+          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
         </p>
       )}
       {chipFault && !chipFault.dismissed && (
@@ -1414,22 +1414,22 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     commitCurve(pts, changed >= 0 ? `Undo the move of point ${changed + 1}` : "Undo the last curve change");
   };
 
-  /** The temperatures point `i` may take without repeating a neighbour (A-149): the chart's
+  /** The temperatures point `i` may take without passing a neighbour (A-149): the chart's
    * bounds, applied to the typed field too, so a typed value stops next to the neighbouring
-   * point instead of duplicating it. Duplicates already on screen collapse to the point's own
-   * temperature, so the field stays usable. */
+   * point. A point on the same temperature is neither neighbour, so a duplicate already on
+   * screen can be typed away; when the strict neighbours squeeze the range empty, the point
+   * collapses to its own temperature and the field stays usable. */
   const tempBoundsFor = (i: number): { lo: number; hi: number } => {
     const me = points[i];
     let lo = 20;
     let hi = 100;
     points.forEach((p, j) => {
       if (j === i || !me) return;
-      if (p.temp_c <= me.temp_c) lo = Math.max(lo, p.temp_c + 1);
-      else hi = Math.min(hi, p.temp_c - 1);
+      if (p.temp_c < me.temp_c) lo = Math.max(lo, p.temp_c + 1);
+      else if (p.temp_c > me.temp_c) hi = Math.min(hi, p.temp_c - 1);
     });
     if (lo > hi && me) {
-      const t = Math.min(100, Math.max(20, me.temp_c));
-      return { lo: t, hi: t };
+      return { lo: me.temp_c, hi: me.temp_c };
     }
     return { lo, hi };
   };

@@ -120,12 +120,14 @@ export function FanCurveEditor({
     let hi = TEMP_MAX;
     points.forEach((p, j) => {
       if (j === i || !me) return;
-      if (p.temp_c <= me.temp_c) lo = Math.max(lo, p.temp_c + 1);
-      else hi = Math.min(hi, p.temp_c - 1);
+      if (p.temp_c < me.temp_c) lo = Math.max(lo, p.temp_c + 1);
+      else if (p.temp_c > me.temp_c) hi = Math.min(hi, p.temp_c - 1);
     });
-    // Two points already on one temperature leave lo past hi; collapse to the point's own
-    // temperature so it stays put instead of being pushed past the top of the scale (A-149).
-    if (lo > hi && me) return { lo: clamp(me.temp_c, TEMP_MIN, TEMP_MAX), hi: clamp(me.temp_c, TEMP_MIN, TEMP_MAX) };
+    // A point on the same temperature is neither neighbour, so a duplicate can be typed, keyed
+    // or dragged away; still, no edit moves a point past a strict neighbour. When the strict
+    // neighbours already squeeze lo past hi, collapse to the point's own temperature so it
+    // stays put (A-149, as written, even outside the scale).
+    if (lo > hi && me) return { lo: me.temp_c, hi: me.temp_c };
     return { lo, hi };
   };
 

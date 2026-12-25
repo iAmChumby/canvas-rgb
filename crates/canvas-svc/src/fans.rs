@@ -19,11 +19,10 @@ use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
 use canvas_proto::fans::{
-    curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, runtime_floor_at, validate_hot_limits, validate_mode,
-    validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode, FanProfile, FanValidationError, FansStatus,
-    HotKind, HotLimitStatus, HotLimits, TempReading, TempSource, CURVE_MIN_POINTS, CURVE_TEMP_MAX_C, CURVE_TEMP_MIN_C,
-    HOT_LIMIT_MIN_C,
-    SENSOR_LOSS_TIMEOUT_MS,
+    curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
+    validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
+    FanProfile, FanValidationError, FansStatus, HotKind, HotLimitStatus, HotLimits, TempReading, TempSource,
+    HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
 };
 use canvas_proto::Rgb8;
 use std::collections::{BTreeMap, BTreeSet};
@@ -752,59 +751,39 @@ impl FanController {
         }
     }
 
-    /// Issue #912: corrects curve temperatures loaded from `fans.toml`, in memory, as
+    /// Issue #912: repairs curve temperatures loaded from `fans.toml`, in memory, as
     /// [`correct_hot_limits`](Self::correct_hot_limits) corrects the hot limits. The file must
-    /// still load and the fans must still be driven, so a bad point is repaired toward the
-    /// FASTER fan, never slower, and each repaired header logs one WARN naming it:
+    /// still load and the fans must still be driven, so a curve a save would refuse is repaired
+    /// by [`repaired_fan_mode`] toward the FASTER fan, never slower and never to BIOS, and each
+    /// repaired header logs one WARN naming it.
     ///
-    /// - A finite temperature outside [`CURVE_TEMP_MIN_C`]..=[`CURVE_TEMP_MAX_C`] (and `-inf`
-    ///   below it) is clamped to the nearer bound; `+inf` clamps to the top bound.
-    /// - A NaN point is dropped when at least [`CURVE_MIN_POINTS`] good points remain.
-    /// - Clamping two points onto one temperature keeps the higher percent (the faster fan).
-    /// - A curve left with fewer than [`CURVE_MIN_POINTS`] points goes back to automatic (BIOS).
-    ///
-    /// The file is not rewritten, as with the hot limits: the owner's edit is theirs to fix,
-    /// and the WARN repeats on every start until they do.
+    /// Before the first repaired config can be saved over `fans.toml`, the file as written is
+    /// copied aside beside it ([`store::set_aside`], one fixed name per distinct bytes) and the
+    /// WARN names the copy; a later save of any header then cannot be the only thing keeping
+    /// the owner's bytes. If the copy cannot be written the curve is still repaired and driven,
+    /// and the WARN says the copy could not be made.
     pub fn correct_curve_temps(&mut self) {
+        let fans_path = paths::fans_path(&self.home);
+        let mut aside: Option<Result<PathBuf, String>> = None;
         for profile in &mut self.config.profiles {
             for (header, mode) in &mut profile.headers {
+                let Some(repaired_mode) = repaired_fan_mode(mode) else { continue };
                 let FanMode::Curve { points, .. } = mode else { continue };
-                if points.iter().all(|p| curve_temp_ok(p.temp_c)) {
-                    continue;
-                }
                 let bad: Vec<String> = points.iter().filter(|p| !curve_temp_ok(p.temp_c)).map(|p| p.temp_c.to_string()).collect();
-                let mut repaired: Vec<CurvePoint> = points
-                    .iter()
-                    .filter(|p| !p.temp_c.is_nan())
-                    .map(|p| CurvePoint { temp_c: p.temp_c.clamp(CURVE_TEMP_MIN_C, CURVE_TEMP_MAX_C), percent: p.percent })
-                    .collect();
-                // Points the clamp lands on one temperature: keep the faster fan's percent.
-                let mut merged: Vec<CurvePoint> = Vec::with_capacity(repaired.len());
-                for p in repaired.drain(..) {
-                    match merged.last_mut() {
-                        Some(last) if last.temp_c == p.temp_c => {
-                            if p.percent > last.percent {
-                                last.percent = p.percent;
-                            }
-                        }
-                        _ => merged.push(p),
-                    }
+                if aside.is_none() {
+                    aside = Some(store::set_aside(&fans_path).map_err(|e| e.to_string()));
                 }
-                merged.sort_by(|a, b| a.temp_c.total_cmp(&b.temp_c));
+                let keeping = match aside.as_ref().expect("the copy was just attempted") {
+                    Ok(copy) => format!("the file as written was copied aside to {}", copy.display()),
+                    Err(e) => format!("the file as written could not be copied aside ({e}); it is repaired anyway"),
+                };
                 tracing::warn!(
                     profile = %profile.name,
                     header = %header,
                     bad = %bad.join(", "),
-                    "fans.toml has a curve temperature outside -40 to 150 °C; the curve is repaired toward a faster fan (fans.toml is left as written)"
+                    "fans.toml has a curve temperature outside -40 to 150 °C or not a number; the curve is repaired toward a faster fan ({keeping})"
                 );
-                *mode = if merged.len() >= CURVE_MIN_POINTS {
-                    match mode {
-                        FanMode::Curve { source, .. } => FanMode::Curve { source: source.clone(), points: merged },
-                        _ => unreachable!(),
-                    }
-                } else {
-                    FanMode::Bios
-                };
+                *mode = repaired_mode;
             }
         }
     }

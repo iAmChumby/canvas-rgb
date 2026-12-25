@@ -435,7 +435,7 @@ pub async fn config_import(
     // The body is read as bytes, so an oversized backup is answered with the API's own error
     // shape and not axum's plain text.
     let bytes = crate::api::limited_body(body, crate::paths::MAX_BUNDLE_BYTES as usize)?;
-    let bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
+    let mut bundle: ExportBundle = serde_json::from_slice(&bytes).map_err(|e| {
         let (message, hint) = if names_a_backup(&bytes) {
             (
                 "This canvas-rgb backup is damaged, or a newer version of canvas-rgb wrote it.",
@@ -455,7 +455,11 @@ pub async fn config_import(
 }
 
 /// The import itself, on its own task: validation, the files, memory, and the lights.
-async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
+async fn import_config(app: Arc<App>, mut bundle: ExportBundle) -> ApiResult<Json<ConfigImported>> {
+    // Issue #912: an export a 0.24.0 build wrote can carry a curve temperature a save would
+    // refuse; the import repairs it (the same pure repair the service runs at load) before it
+    // validates, writes or sends the fans to the service, so the backup still imports.
+    bundle.fans = crate::storage::repaired_fans_file(&bundle.fans);
     // Issue #130: the hot limits are validated against the rated maxima from the
     // last fans status when it is known (as `put_fan_hot` does); without a status
     // the fallbacks apply and the service validates again on receipt.

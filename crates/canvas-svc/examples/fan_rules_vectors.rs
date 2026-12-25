@@ -105,7 +105,7 @@ fn headers() -> Vec<String> {
 }
 
 /// Configured floors at each bound the rules have, with a value just under, at and just over it.
-const BASE_CONFIGURED: [u8; 13] = [0, 19, 20, 21, 29, 30, 31, 35, 45, 49, 50, 51, 100];
+const BASE_CONFIGURED: [u8; 14] = [0, 19, 20, 21, 29, 30, 31, 35, 45, 49, 50, 51, 100, 120];
 const HOT_CONFIGURED: [u8; 8] = [0, 20, 34, 35, 36, 49, 50, 51];
 
 /// The fixed rows. `baseFloor` covers `floor_for` and the daemon's second call with no reading;

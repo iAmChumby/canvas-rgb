@@ -52,12 +52,21 @@ runs without it.
   or outside -40 to 150 °C loaded with no warning and then broke fan reads (the NaN serialized
   to `null` the daemon cannot parse), while the fans followed the broken curve's ends.
   `curve_temp_ok` (`crates/canvas-proto/src/fans.rs`) is the one check every save path runs, and
-  the service repairs a loaded curve in memory toward the faster fan (clamp to the bounds, drop
-  a NaN point, a header left with too few points back to automatic), with one WARN per repaired
-  header and the file left as written (`correct_curve_temps` in `crates/canvas-svc/src/fans.rs`,
-  beside the hot-limit correction). Tests:
-  `issue912_a_saved_curve_temperature_outside_the_range_is_repaired_toward_faster` covers NaN,
-  both infinities, -50, 200 and both points bad, and
+  one pure repair, `repaired_fan_mode` in the same file, fixes a loaded curve toward the faster
+  fan: it applies only to a curve with a temperature outside -40 to 150 or not a number (a curve
+  with only duplicate-but-valid temperatures is left as it is); any NaN, or points not strictly
+  rising as written, becomes fixed at 100% (never automatic, never re-sorted); otherwise points
+  clamp to the bounds, a bound takes the faster of the percents clamped onto it and the written
+  curve priced at the bound rounded up, and one point left is fixed at its percent, so the
+  repaired curve runs at least as fast as the written one at every temperature. The service
+  repairs at load (`correct_curve_temps` in `crates/canvas-svc/src/fans.rs`, beside the hot-limit
+  correction) and copies the file as written aside before the first repaired config can be
+  saved over it, naming the copy in the one WARN per repaired header; the config import repairs
+  an exported bundle the same way before it validates, so a 0.24.0 export still imports, while
+  saves stay refused. Tests:
+  `issue912_a_saved_curve_temperature_outside_the_range_is_repaired_towards_faster` compares
+  speeds at every whole temperature from -45 to 155 over the review curves (NaN, both
+  infinities, -50, 200, unsorted, single point), and
   `curve_temperatures_must_be_finite_and_in_range` covers the save-side refusal.
 - **How to check a new part of a file:** read it into a value, and on a bad one push a
   warning and carry on. Never `?` out of the loader.

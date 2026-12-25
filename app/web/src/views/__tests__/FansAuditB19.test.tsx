@@ -175,6 +175,13 @@ describe("the curve chart's drag (#724, #725)", () => {
     fireEvent.keyDown(dup, { key: "ArrowRight" });
     const sent = onCommit2.mock.calls.at(-1)?.[0] as Array<{ temp_c: number }> | undefined;
     expect(sent?.every((p) => p.temp_c <= 100)).toBe(true);
+    // The duplicate on the same temperature is neither neighbour: ArrowLeft moves the point
+    // away to 99 instead of leaving it pinned on the duplicate.
+    fireEvent.keyDown(dup, { key: "ArrowLeft" });
+    expect(onCommit2.mock.calls.at(-1)?.[0]).toEqual([
+      { temp_c: 99, percent: 50 },
+      { temp_c: 100, percent: 90 },
+    ]);
   });
 
   it("the don't-exceed handle is 28 px wide, and Escape abandons its drag too", () => {
