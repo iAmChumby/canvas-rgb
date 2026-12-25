@@ -287,7 +287,7 @@ export function EffectsView() {
   // The user effect that is about to be deleted.
   /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
   const [deleting, setDeleting] = useState<{ id: string; stacks: string[] | null } | null>(null);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
   // The starting-values autosave: what the last write is doing, shown beside the controls (#740).
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   // The write that failed, kept so "Try again" sends the same values (#740).
@@ -662,14 +662,14 @@ export function EffectsView() {
 
   /** Opens the delete question, which names the stacks that will be drawn without the effect. */
   const askDelete = async (id: string) => {
-    setAsking(true);
+    setAsking(id);
     let stacks: string[] | null = null;
     try {
       stacks = await stacksUsing(id);
     } catch {
       // The question says the stacks could not be checked; the delete is still the person's.
     }
-    setAsking(false);
+    setAsking(null);
     setDeleting({ id, stacks });
   };
 
@@ -1495,7 +1495,7 @@ export function EffectsView() {
                           variant="danger"
                           size="sm"
                           icon={<Trash size={16} />}
-                          busy={asking}
+                          busy={asking === selectedId}
                           onClick={() => void askDelete(selectedId)}
                         >
                           Delete effect

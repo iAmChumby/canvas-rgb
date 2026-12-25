@@ -580,7 +580,20 @@ pub async fn refresh_needs(app: &App) {
         return;
     }
     let scene = active_scene(&app.store.read().await.scenes).clone();
-    app.inputs.apply_needs(needs_of(app, &scene));
+    let mut needs = InputNeeds::default();
+    for group in &scene.groups {
+        let mut read = group_needs(app, group);
+        // A stack that runs asks for no more than what built: a layer that failed reads nothing.
+        if let Plays::Effect { effect, .. } = &group.plays {
+            if let Some(built) = app.stacks.built_needs(effect) {
+                read.screen &= built.screen;
+                read.audio &= built.audio;
+            }
+        }
+        needs.screen |= read.screen;
+        needs.audio |= read.audio;
+    }
+    app.inputs.apply_needs(needs);
 }
 
 /// True when the active scene now starts more HTML runtimes than a scene may: an effect that came

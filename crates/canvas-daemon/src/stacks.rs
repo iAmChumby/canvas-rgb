@@ -4,7 +4,7 @@
 //! the rules a stack must keep, and it holds the two pieces of runtime state the compositor
 //! shares: the area book (one per daemon) and the identity of the stack that is on the engine.
 
-use canvas_proto::props::PropertySchema;
+use canvas_proto::props::{InputNeeds, PropertySchema};
 use canvas_proto::stack::{
     Stack, StackFile, StackLayer, LAYER_NAME_MAX, STACKS_FILE, STACKS_SCHEMA, STACK_HTML_MAX,
     STACK_ID_PREFIX, STACK_MAX_LAYERS, STACK_NAME_MAX,
@@ -17,7 +17,7 @@ use std::time::Instant;
 
 use crate::stack::{
     read_recovering, write_recovering, AreaBook, AreaMap, AreaMaps, Clock, LiveMap, LiveStack,
-    real_clock, Change, Follow, LayerSources, StackEffect,
+    real_clock, needs_read, Change, Follow, LayerSources, StackEffect,
 };
 use crate::user_effects::UserEffects;
 
@@ -1035,38 +1035,50 @@ impl Stacks {
             followers.push(Arc::downgrade(&follow));
         }
         let _order = self.following.lock().unwrap_or_else(|p| p.into_inner());
-        catch_up(&follow, user);
+        catch_up(&follow, user, None);
         effect
     }
 
     /// Brings every running stack up to date with the effect files: only the layers and masks
     /// whose source changed are replaced. Builds effects, so call it from a blocking thread.
-    pub(crate) fn follow_effects(&self, user: &Arc<UserEffects>) -> Vec<Followed> {
+    ///
+    /// `takeover` is `Some` while one holds the lights, with whether the scene is now over its
+    /// HTML limit. The limit and the captures are applied only when it ends, so a part that needs
+    /// one of them waits for that.
+    pub(crate) fn follow_effects(&self, user: &Arc<UserEffects>, takeover: Option<bool>) -> Vec<Followed> {
         let _order = self.following.lock().unwrap_or_else(|p| p.into_inner());
-        let followers: Vec<Arc<Follow>> = self
-            .followers
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
+        let followers = self.live_followers();
         let mut out = Vec::new();
         for follow in followers {
-            let Some(needs_grew) = catch_up(&follow, user) else { continue };
+            let Some(caught) = catch_up(&follow, user, takeover) else { continue };
             let structure = crate::stack::structure_hash(&crate::stack::structure(&follow.stack, &|id| {
                 user.source_and_file_name(id).map(|(source, _)| source.to_string())
             }));
             // The running stack keeps its record current, so a Save does not rebuild it. One
             // that now needs an input the engine was not told of is left to be built again.
-            if !needs_grew {
+            if !caught.needs_grew && !caught.held {
                 let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(running) = running.as_mut().filter(|r| Arc::ptr_eq(&r.live, &follow.live)) {
                     running.structure = structure.clone();
                 }
             }
-            out.push(Followed { live: Arc::clone(&follow.live), structure, needs_grew });
+            out.push(Followed { live: Arc::clone(&follow.live), structure, caught });
         }
         out
+    }
+
+    fn live_followers(&self) -> Vec<Arc<Follow>> {
+        let followers = self.followers.lock().unwrap_or_else(|p| p.into_inner());
+        followers.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// What the running instances of the stack `id` read, `None` when none runs.
+    pub(crate) fn built_needs(&self, id: &str) -> Option<InputNeeds> {
+        self.live_followers()
+            .iter()
+            .filter(|follow| follow.stack.id.eq_ignore_ascii_case(id))
+            .map(|follow| follow.needs_now())
+            .reduce(|a, b| InputNeeds { screen: a.screen || b.screen, audio: a.audio || b.audio })
     }
 
     /// The held and faulted layers of the running stack.
@@ -1089,16 +1101,27 @@ pub(crate) struct Followed {
     pub(crate) live: LiveStack,
     /// Its structure now.
     pub(crate) structure: String,
+    pub(crate) caught: Caught,
+}
+
+/// What bringing one instance up to date did.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Caught {
     /// True when it now reads the screen or the audio and did not when the engine installed it:
     /// the engine asks that once, so it has to be installed again.
     pub(crate) needs_grew: bool,
+    /// True when it now runs an HTML effect where it ran none.
+    pub(crate) added_html: bool,
+    /// True when a part was left for the end of the takeover.
+    pub(crate) held: bool,
 }
 
 /// What each layer of a stack and its mask would be built from now.
 fn layer_sources(stack: &Stack, user: &Arc<UserEffects>) -> Vec<LayerSources> {
     let known = KnownEffects::from_user(user);
     let source = |effect: &str| {
-        let id = layer_effect_id(&known, effect)?;
+        // By the exact id, as the layer builder takes it.
+        let id = layer_effect_id(&known, effect).filter(|id| *id == effect)?;
         Some(
             user.source_and_file_name(id)
                 .map(|(source, _)| crate::user_effects::source_hash(&source))
@@ -1117,23 +1140,28 @@ fn layer_sources(stack: &Stack, user: &Arc<UserEffects>) -> Vec<LayerSources> {
         .collect()
 }
 
-/// Builds what changed for one instance and hands it over. `None` when nothing changed, else
-/// whether what was built needs an input the instance did not declare.
-fn catch_up(follow: &Follow, user: &Arc<UserEffects>) -> Option<bool> {
+/// Builds what changed for one instance and hands it over. `None` when nothing changed. A layer
+/// with no effect of its own gets no mask. For `takeover` see [`Stacks::follow_effects`].
+fn catch_up(follow: &Follow, user: &Arc<UserEffects>, takeover: Option<bool>) -> Option<Caught> {
     let want = layer_sources(&follow.stack, user);
     let mut built = follow.built.lock().unwrap_or_else(|p| p.into_inner());
-    if *built == want {
-        return None;
-    }
     let leaf = crate::leaf_builder(user);
-    let mut needs_grew = false;
-    let mut make = |effect: &str| {
+    let mut caught = Caught::default();
+    let mut changed = false;
+    // The effect, what it reads, and whether it may go on now. `had` is whether one ran there.
+    let mut make = |effect: &str, had: bool| {
         let made = leaf(effect);
         match &made {
             Ok(made) => {
-                let needs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| made.schema().needs))
-                    .unwrap_or_default();
-                needs_grew |= (needs.screen && !follow.needs.screen) || (needs.audio && !follow.needs.audio);
+                let needs = needs_read(made.as_ref());
+                let grew = (needs.screen && !follow.needs.screen) || (needs.audio && !follow.needs.audio);
+                let added = !had && is_html_effect(effect);
+                if takeover.is_some_and(|over| grew || (over && added)) {
+                    caught.held = true;
+                    return None;
+                }
+                caught.needs_grew |= grew;
+                caught.added_html |= added;
             }
             Err(error) => tracing::warn!(
                 stack = %follow.stack.id,
@@ -1142,23 +1170,37 @@ fn catch_up(follow: &Follow, user: &Arc<UserEffects>) -> Option<bool> {
                 "a changed effect did not build; the stack runs without it"
             ),
         }
-        made
+        Some(made)
     };
     for (index, layer) in follow.stack.layers.iter().take(want.len()).enumerate() {
-        if built[index].0 != want[index].0 {
-            let made = want[index].0.as_ref().and_then(|_| make(&layer.effect).ok());
-            follow.hand(Change::Effect(index, made));
-        }
-        if built[index].1 != want[index].1 {
-            let made = match (&layer.mask, &want[index].1) {
-                (Some(mask), Some(_)) => make(&mask.effect).map(Some),
-                _ => Ok(None),
+        let now = &mut built[index];
+        if now.sources.0 != want[index].0 {
+            let made = match &want[index].0 {
+                Some(_) => make(&layer.effect, now.effect.is_some()).map(Result::ok),
+                None => Some(None),
             };
-            follow.hand(Change::Mask(index, made));
+            if let Some(made) = made {
+                now.effect = made.as_deref().map(needs_read);
+                now.sources.0 = want[index].0.clone();
+                follow.hand(Change::Effect(index, made));
+                changed = true;
+            }
+        }
+        let mask = want[index].1.clone().filter(|_| now.effect.is_some());
+        if now.sources.1 != mask {
+            let made = match (&layer.mask, &mask) {
+                (Some(spec), Some(_)) => make(&spec.effect, now.mask.is_some()).map(|made| made.map(Some)),
+                _ => Some(Ok(None)),
+            };
+            if let Some(made) = made {
+                now.mask = made.as_ref().ok().and_then(|made| made.as_deref()).map(needs_read);
+                now.sources.1 = mask;
+                follow.hand(Change::Mask(index, made));
+                changed = true;
+            }
         }
     }
-    *built = want;
-    Some(needs_grew)
+    (changed || caught.held).then_some(caught)
 }
 
 /// The instance of `stacks.json` in a folder, as a bundle export sees it. A missing file is no

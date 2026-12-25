@@ -33,7 +33,9 @@ pub fn schemas(
     all.extend(user.schemas());
     let effects = all.clone();
     for stack in stacks.all() {
-        all.push(crate::stack::schema_for(&stack, &|id| find_among(&effects, id)));
+        // A layer is read by the exact id, as it is built: one that does not build asks for no
+        // capture.
+        all.push(crate::stack::schema_for(&stack, &|id| effects.iter().find(|s| s.id == id).cloned()));
     }
     for pattern in patterns.all() {
         all.push(crate::pattern_effect::schema(&pattern));
@@ -1077,17 +1079,23 @@ pub async fn import_effect(
     }
 
     // A stack on the lights that uses this effect takes the new file.
-    let followed = follow_stacks(&app).await?;
-    if !followed.is_empty() {
+    {
         let scene_lock = app.scene.lock().await;
         let _gate = app.draft.gate().lock().await;
-        // It now reads the screen or the audio and did not (the engine is told that only when a
-        // scene goes on), or the scene is over its HTML limit, which only an apply enforces.
-        let again = followed.iter().any(|stack| stack.needs_grew) || crate::scenes::over_html_limit(&app).await;
-        if again && !app.scene.is_taken_over() {
-            crate::scenes::apply_with(&app, &scene_lock, false).await;
-        } else {
-            crate::scenes::refresh_needs(&app).await;
+        let followed = follow_stacks(&app).await?;
+        if !followed.is_empty() {
+            // It now reads the screen or the audio and did not (the engine is told that only when
+            // a scene goes on), or it added an HTML effect to a scene over its limit, which only
+            // an apply enforces.
+            let again = followed.iter().any(|stack| stack.caught.needs_grew)
+                || (followed.iter().any(|stack| stack.caught.added_html)
+                    && crate::scenes::over_html_limit(&app).await);
+            let scene = app.scene.is_on() && !app.scene.is_taken_over() && !crate::scenes::safe_mode(&app);
+            if again && scene {
+                crate::scenes::apply_with(&app, &scene_lock, false).await;
+            } else {
+                crate::scenes::refresh_needs(&app).await;
+            }
         }
     }
 
@@ -1287,13 +1295,18 @@ pub async fn delete_effect(
     Ok(Json(DeleteEffectResponse { ok: true, id, presets_removed, draft_ended }))
 }
 
-/// Has the running stacks take a changed effect file (#945), and says what they now are.
+/// Has the running stacks take a changed effect file (#945), and says what they now are. The
+/// caller holds the draft gate, so a takeover does not start or end meanwhile.
 async fn follow_stacks(app: &Arc<App>) -> ApiResult<Vec<crate::stacks::Followed>> {
+    let takeover = match app.scene.is_taken_over() {
+        true => Some(crate::scenes::over_html_limit(app).await),
+        false => None,
+    };
     let build = Arc::clone(app);
-    let followed = tokio::task::spawn_blocking(move || build.stacks.follow_effects(&build.user_effects))
+    let followed = tokio::task::spawn_blocking(move || build.stacks.follow_effects(&build.user_effects, takeover))
         .await
         .map_err(|e| ApiFailure::internal(format!("the stack update task stopped: {e}")))?;
-    for stack in followed.iter().filter(|stack| !stack.needs_grew) {
+    for stack in followed.iter().filter(|stack| !stack.caught.needs_grew && !stack.caught.held) {
         app.stack_preview.followed(&stack.live, &stack.structure);
         app.draft.followed(&stack.live, &stack.structure);
     }

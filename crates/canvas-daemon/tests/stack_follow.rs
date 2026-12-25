@@ -75,6 +75,8 @@ struct Daemon {
     app: Arc<App>,
     /// How many HTML effects were built.
     builds: Arc<AtomicUsize>,
+    /// Set to n for the n-th HTML build from now to fail, as one out of its load budget does.
+    fail_at: Arc<AtomicUsize>,
 }
 
 /// A daemon on `home`: a second call on the same folder is a restart.
@@ -101,9 +103,18 @@ fn daemon(home: &Path) -> Daemon {
     let builds = Arc::new(AtomicUsize::new(0));
     let base = canvas_daemon::user_effects::html_builder();
     let counted = Arc::clone(&builds);
+    let fail_at = Arc::new(AtomicUsize::new(0));
+    let failing = Arc::clone(&fail_at);
     app.user_effects = Arc::new(canvas_daemon::user_effects::UserEffects::new(Arc::new(
         move |id: &str, source: &str| {
             counted.fetch_add(1, Ordering::SeqCst);
+            if failing.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) == Ok(1) {
+                return Err("the load ran out of time".to_string());
+            }
+            if source.contains("breaks-when-bad") {
+                let read = StripRead::Cell;
+                return Ok(Box::new(Fake { read }) as Box<dyn Effect>);
+            }
             base(id, source)
         },
     )));
@@ -123,6 +134,7 @@ fn daemon(home: &Path) -> Daemon {
         preview,
         app,
         builds,
+        fail_at,
     }
 }
 
@@ -457,6 +469,26 @@ async fn capture_follows_the_layers_that_can_appear() {
     assert!(!daemon.app.inputs.audio_needed());
 }
 
+/// The active scene as three groups, `a`, `b` and `c`, playing these.
+async fn set_groups(daemon: &Daemon, effects: [&str; 3]) {
+    {
+        let mut store = daemon.app.store.write().await;
+        let scene = &mut store.scenes.scenes[0];
+        let first = scene.groups[0].clone();
+        scene.groups = ["a", "b", "c"]
+            .into_iter()
+            .zip(effects)
+            .map(|(id, effect)| {
+                let mut group = first.clone();
+                group.id = id.to_string();
+                group.name = id.to_string();
+                group.plays = Plays::Effect { effect: effect.to_string(), props: Props::new() };
+                group
+            })
+            .collect();
+    }
+}
+
 /// A mask whose file is missing takes no HTML runtime. One that comes back to a scene that has
 /// since filled up leaves a group dark, as applying that scene would.
 #[tokio::test]
@@ -473,25 +505,105 @@ async fn an_effect_that_comes_back_stays_inside_the_scenes_html_limit() {
     };
     daemon.save(&stack).await;
     daemon.delete("mask").await;
-    {
-        let mut store = daemon.app.store.write().await;
-        let scene = &mut store.scenes.scenes[0];
-        let first = scene.groups[0].clone();
-        scene.groups = [("a", "stack:Masked"), ("b", "html:one"), ("c", "html:two")]
-            .map(|(id, effect)| {
-                let mut group = first.clone();
-                group.id = id.to_string();
-                group.name = id.to_string();
-                group.plays = Plays::Effect { effect: effect.to_string(), props: Props::new() };
-                group
-            })
-            .into();
-    }
+    set_groups(&daemon, ["stack:Masked", "html:one", "html:two"]).await;
     canvas_daemon::scenes::apply_active(&daemon.app, false).await;
     assert!(daemon.app.scene.failures().is_empty());
 
     daemon.import("mask.html", &counter(0)).await;
     assert_eq!(daemon.app.scene.failures().len(), 1, "one group is over the limit");
+}
+
+/// A layer whose effect does not build runs no mask, so nothing listens for it: named in another
+/// case than the file, or a build that fails when the file arrives.
+#[tokio::test]
+async fn a_layer_that_does_not_build_asks_for_no_capture() {
+    for (tag, named) in [("case", "html:Under"), ("fails", "html:under")] {
+        let home = Home::new(tag);
+        let daemon = daemon(&home.0);
+        let stack = Stack {
+            rev: 0,
+            id: "stack:Loud".to_string(),
+            layers: vec![masked(layer("l1", named), "audio_spectrum")],
+        };
+        daemon.save(&stack).await;
+        daemon.send("POST", "/api/v1/effects/stack:Loud/activate", Some(serde_json::json!({}))).await;
+        if tag == "fails" {
+            // The import's check and its rescan load the file; the stack's own build is third.
+            daemon.fail_at.store(3, Ordering::SeqCst);
+        }
+        daemon.import("under.html", &counter(0)).await;
+        assert!(!daemon.app.inputs.audio_needed(), "{tag}: capture is on");
+        if tag == "case" {
+            daemon.import("under.html", &counter(1)).await;
+            assert!(!daemon.app.inputs.audio_needed(), "{tag}: capture is on after a new save");
+        }
+        let mut kept = daemon.engine.kept.lock().unwrap();
+        for effect in kept.as_mut().unwrap().values_mut() {
+            effect.update(1.0 / 30.0, &mut Canvas::new(80, 50), &Inputs::default());
+            assert!(!effect.schema().needs.audio, "{tag}: the mask is built");
+        }
+    }
+}
+
+/// A replaced mask starts with the value on the lights, not the one it was built with.
+#[tokio::test]
+async fn a_replaced_mask_starts_with_the_live_values() {
+    // A mask that panics while `bad` is true.
+    let mask = |note: &str| {
+        format!(r#"<head></head><body></body><script>// breaks-when-bad {note}</script>"#)
+    };
+    let home = Home::new("live-mask");
+    let daemon = daemon(&home.0);
+    daemon.import("under.html", &counter(0)).await;
+    daemon.import("m.html", &mask("one")).await;
+    let mut stack = Stack {
+        rev: 0,
+        id: "stack:Masked".to_string(),
+        layers: vec![masked(layer("l1", "html:under"), "html:m")],
+    };
+    let props = &mut stack.layers[0].mask.as_mut().unwrap().props;
+    props.insert("bad".into(), canvas_proto::PropValue::Bool(true));
+    daemon.save(&stack).await;
+    let mut playing = daemon.play("stack:Masked");
+    stack.layers[0].mask.as_mut().unwrap().props.insert("bad".into(), canvas_proto::PropValue::Bool(false));
+    stack.rev = 0;
+    daemon.save(&stack).await;
+    playing.frame();
+
+    daemon.import("m.html", &mask("two")).await;
+    playing.frame();
+    assert_eq!(daemon.statuses("stack:Masked").await, ["ok"]);
+}
+
+/// While a takeover holds the lights the HTML limit and the captures wait for its end, so a part
+/// that needs one of them does too.
+#[tokio::test]
+async fn an_import_during_a_takeover_starts_no_effect_past_the_limit() {
+    let home = Home::new("takeover");
+    let daemon = daemon(&home.0);
+    for name in ["mask.html", "one.html", "two.html"] {
+        daemon.import(name, &counter(0)).await;
+    }
+    let stack = Stack {
+        rev: 0,
+        id: "stack:Masked".to_string(),
+        layers: vec![masked(layer("l1", "solid"), "html:mask")],
+    };
+    daemon.save(&stack).await;
+    set_groups(&daemon, ["stack:Masked", "html:one", "solid"]).await;
+    canvas_daemon::scenes::apply_active(&daemon.app, false).await;
+    let beat = serde_json::json!({ "stack": stack, "epoch": "0123456789abcdef", "seq": 1, "props": {} });
+    daemon.send("PUT", routes::EFFECT_DRAFT, Some(beat)).await;
+    daemon.delete("mask").await;
+    // The scene fills up while the draft holds the lights.
+    set_groups(&daemon, ["stack:Masked", "html:one", "html:two"]).await;
+
+    daemon.import("mask.html", &counter(0).replace("n * 5", "0")).await;
+    let mut kept = daemon.engine.kept.lock().unwrap();
+    let draft = kept.as_mut().unwrap().get_mut("a").expect("the draft is on the group");
+    let mut canvas = Canvas::new(80, 50);
+    draft.update(1.0 / 30.0, &mut canvas, &Inputs::default());
+    assert_ne!(halves(&canvas).0, [0, 0, 0], "a third HTML runtime started");
 }
 
 // ---------------------------------------------------------------- A-090, A-092
@@ -513,10 +625,8 @@ impl Effect for Fake {
         }
     }
     fn init(&mut self, props: &Props) {
-        assert!(
-            !props.contains_key("bad"),
-            "a value this effect cannot take"
-        );
+        let bad = props.get("bad") == Some(&canvas_proto::PropValue::Bool(true));
+        assert!(!bad, "a value this effect cannot take");
     }
     fn update(&mut self, _dt: f32, canvas: &mut Canvas, _inputs: &Inputs) {
         canvas.fill([1.0, 0.0, 0.0]);

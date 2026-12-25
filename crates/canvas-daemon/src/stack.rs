@@ -1008,8 +1008,8 @@ pub(crate) struct Follow {
     pub(crate) live: LiveStack,
     /// What the engine was told the stack needs when it installed it.
     pub(crate) needs: InputNeeds,
-    /// What each layer and its mask are built from now (`None`: nothing).
-    pub(crate) built: Mutex<Vec<LayerSources>>,
+    /// What each layer and its mask are built from now.
+    pub(crate) built: Mutex<Vec<Built>>,
     changes: Mutex<Vec<Change>>,
 }
 
@@ -1017,7 +1017,32 @@ pub(crate) struct Follow {
 /// built-in one, and an HTML effect's source hash otherwise.
 pub(crate) type LayerSources = (Option<String>, Option<String>);
 
+/// One layer of a running stack as it is built.
+pub(crate) struct Built {
+    pub(crate) sources: LayerSources,
+    /// What the built effect reads, `None` when the layer has none: then it has no mask either.
+    pub(crate) effect: Option<InputNeeds>,
+    pub(crate) mask: Option<InputNeeds>,
+}
+
+/// What an effect reads, nothing when its schema panics.
+pub(crate) fn needs_read(effect: &dyn Effect) -> InputNeeds {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| effect.schema().needs)).unwrap_or_default()
+}
+
 impl Follow {
+    /// What the built layers and masks read now.
+    pub(crate) fn needs_now(&self) -> InputNeeds {
+        let mut needs = InputNeeds::default();
+        for part in self.built.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+            for read in [part.effect, part.mask].into_iter().flatten() {
+                needs.screen |= read.screen;
+                needs.audio |= read.audio;
+            }
+        }
+        needs
+    }
+
     pub(crate) fn hand(&self, change: Change) {
         self.changes.lock().unwrap_or_else(|p| p.into_inner()).push(change);
     }
@@ -1351,7 +1376,22 @@ impl StackEffect {
 
     /// Makes this instance follow its layers' effect files. `built` is what the sources were just
     /// before the layers were built.
-    pub(crate) fn follow(&mut self, stack: &Stack, built: Vec<LayerSources>) -> Arc<Follow> {
+    pub(crate) fn follow(&mut self, stack: &Stack, seen: Vec<LayerSources>) -> Arc<Follow> {
+        let built = self
+            .layers
+            .iter()
+            .zip(seen)
+            .map(|(layer, mut sources)| {
+                if layer.built.is_none() {
+                    sources.1 = None;
+                }
+                Built {
+                    sources,
+                    effect: layer.built.as_deref().map(needs_read),
+                    mask: layer.mask.as_ref().map(|mask| needs_read(mask.built.as_ref())),
+                }
+            })
+            .collect();
         let follow = Arc::new(Follow {
             stack: stack.clone(),
             live: Arc::clone(&self.live),
@@ -1365,7 +1405,8 @@ impl StackEffect {
     }
 
     /// Takes the effects that replaced changed ones. A layer that did not change is not touched.
-    fn take_changes(&mut self) {
+    /// `start` starts the new ones; [`StackEffect::start`] starts every layer itself.
+    fn take_changes(&mut self, start: bool) {
         let Some(follow) = self.follow.as_ref() else { return };
         let changes = std::mem::take(&mut *follow.changes.lock().unwrap_or_else(|p| p.into_inner()));
         if changes.is_empty() {
@@ -1383,13 +1424,18 @@ impl StackEffect {
                     layer.strip_read_faulted = false;
                     layer.canvas = Canvas::new(width.max(1), height.max(1));
                     self.layer_reads[index] = read_of(&self.stack_id, layer);
-                    self.start_layer(index);
+                    if start {
+                        self.start_layer(index);
+                    }
                 }
                 Change::Mask(index, built) => {
                     let Some(layer) = self.layers.get_mut(index) else { continue };
                     layer.mask = None;
                     layer.mask_error = None;
-                    match (built, layer.mask_spec.clone(), layer.mask_effect.clone()) {
+                    // A new mask starts with the values on the lights, not the ones the file had
+                    // when the stack was built.
+                    let live = read_recovering(&self.live).layers.get(&layer.id).and_then(|l| l.mask.clone());
+                    match (built, live.or_else(|| layer.mask_spec.clone()), layer.mask_effect.clone()) {
                         (Ok(Some(built)), Some(values), Some(effect)) => {
                             layer.mask = Some(MaskLayer {
                                 effect,
@@ -1402,7 +1448,9 @@ impl StackEffect {
                                 panic_logged: false,
                                 fault: None,
                             });
-                            self.start_mask(index);
+                            if start {
+                                self.start_mask(index);
+                            }
                         }
                         (Err(error), ..) => layer.mask_error = Some(error),
                         _ => {}
@@ -1411,10 +1459,11 @@ impl StackEffect {
             }
         }
         self.led_cache_valid = false;
-        // The areas are resolved again, which gives a new mask its live values.
         self.live_version = u64::MAX;
-        self.resolve_areas();
-        self.report_statuses();
+        if start {
+            self.resolve_areas();
+            self.report_statuses();
+        }
     }
 
     /// [`StackEffect::new`] from a tile builder, which carries a layer's load budget question as
@@ -1989,13 +2038,13 @@ impl Effect for StackEffect {
 impl StackEffect {
     /// The body of [`Effect::init`], run inside its guard.
     fn start(&mut self, props: &Props) {
-        self.take_changes();
         self.seed = tile_seed(props);
         // A render-scale change rebuilds a layer's canvas; the areas know the scale.
         let scale = self.area_scale();
         let width = ((CANVAS_WIDTH as f32 * scale).round() as u32).max(1);
         let height = ((CANVAS_HEIGHT as f32 * scale).round() as u32).max(1);
         self.fit_canvases(width, height);
+        self.take_changes(false);
         // A reactivation clears a fault (D95.3.5); a layer whose start panics below faults again.
         self.clear_faults();
         let seed = self.seed.clone();
@@ -2215,7 +2264,7 @@ impl StackEffect {
         // repaint the per-layer buffers the remaining strip lights sample (#427 fix pass 2).
         self.led_cache_valid = false;
         self.fit_canvases(canvas.width, canvas.height);
-        self.take_changes();
+        self.take_changes(true);
         self.resolve_areas();
         // The frame starts black: a stack with nothing to show paints black, as every effect
         // with no picture does.
