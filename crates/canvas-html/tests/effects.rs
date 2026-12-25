@@ -2373,3 +2373,61 @@ fn a_stray_closing_tag_does_not_swallow_the_next_tag() {
     assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
     assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "a stray </script> swallowed the real script");
 }
+
+#[test]
+fn an_error_hook_that_never_returns_does_not_hold_the_effect() {
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>Error.prepareStackTrace = function () { for (;;) {} }; \
+        for (;;) { try { null.x } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+    // Setting it is no error, as in a browser that has no such hook.
+    let (_, errors) = run_frames(
+        "'use strict'; Error.prepareStackTrace = function () { return 'mine'; }; \
+         requestAnimationFrame(function () { throw new Error('plain'); });",
+        1,
+    );
+    assert!(errors.len() == 1 && errors[0].contains("plain"), "reported: {errors:?}");
+}
+
+#[test]
+fn an_effect_that_used_all_its_memory_is_still_stopped() {
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>var keep = null; \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (;;) { try { for (;;) {} } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+}
+
+#[test]
+fn a_long_message_from_a_script_is_cut() {
+    let (_, errors) = run_frames(
+        "var s = 'x'.repeat(1 << 20); console.log.apply(null, Array(200).fill(s)); \
+         requestAnimationFrame(function () { throw s; }); \
+         setTimeout(function () { throw new Error(s); }, 0);",
+        1,
+    );
+    assert_eq!(errors.len(), 1, "reported: {} errors", errors.len());
+    assert!(errors[0].len() < 5000 && errors[0].contains("xxxx"), "kept {} bytes", errors[0].len());
+}
+
+#[test]
+fn a_shape_with_too_many_edges_on_the_same_rows_is_left_out() {
+    // The green square is drawn after it, so the frame went on.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 40000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.lineTo((i * 104729) % 100, 100); ctx.lineTo((i * 1299709) % 100, 0); } \
+         ctx.fillStyle = '#ff0000'; requestAnimationFrame(function () { ctx.fill(); ctx.fillStyle = '#00ff00'; \
+           ctx.fillRect(0, 0, 50, 100); });",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 25, 50), [0, 255, 0]);
+    assert_eq!(px8(&canvas, 75, 50), [0, 0, 0], "the shape was drawn");
+    // One that a PC draws in time still is.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 2000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.lineTo((i * 104729) % 100, 100); ctx.lineTo((i * 1299709) % 100, 0); } \
+         ctx.fillStyle = '#ff0000'; ctx.fill();",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 20), [255, 0, 0]);
+}

@@ -49,9 +49,9 @@ fn thrown_message(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
         let message = exception.to_string();
         // A getter that failed leaves an exception of its own.
         let _ = ctx.catch();
-        return message;
+        return js::shortened(message);
     }
-    thrown.as_string().and_then(|text| text.to_string().ok()).unwrap_or_else(|| error.to_string())
+    js::shortened(thrown.as_string().and_then(|text| text.to_string().ok()).unwrap_or_else(|| error.to_string()))
 }
 
 /// How many animation-frame and timer callbacks wait for a later frame. Compared before and

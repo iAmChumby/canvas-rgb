@@ -148,6 +148,20 @@ const MAX_REACH: f32 = 1e6;
 /// draw at any useful frame rate has a small part of it.
 const MAX_PAINT_ROWS: f32 = 1e7;
 
+/// The most pairs of edges on the same rows one `fill` or `stroke` may have. The rasterizer puts
+/// each edge in its place among all those already on its row, so the time grows with this number.
+/// This many take a few seconds.
+const MAX_EDGE_PAIRS: u64 = 4_000_000_000;
+
+/// How many edges on the same row one segment makes, about, measured by the time they take.
+const fn edges_of(curve: bool, stroked: bool) -> u64 {
+    match (curve, stroked) {
+        (_, false) => 1,
+        (false, true) => 2,
+        (true, true) => 4,
+    }
+}
+
 /// The rasterizer: a pixmap plus the state stack and the current path.
 pub struct Context {
     pixmap: Pixmap,
@@ -173,6 +187,47 @@ pub struct Context {
     pub fast_annulus: bool,
     /// How many strokes took the annulus fast path.
     pub fast_strokes: u64,
+}
+
+/// Counts the edges of a path by the rows they cross.
+struct Crowd {
+    top: f32,
+    rows_per_band: f32,
+    /// For each band of rows, the edges that start in it and the ones that end in it.
+    bands: Vec<(u64, u64)>,
+}
+
+impl Crowd {
+    const BANDS: usize = 4096;
+
+    fn new(top: f32, bottom: f32) -> Self {
+        Self {
+            top,
+            rows_per_band: ((bottom - top) / (Self::BANDS - 1) as f32).max(1.0),
+            bands: vec![(0, 0); Self::BANDS],
+        }
+    }
+
+    fn band(&self, y: f32) -> usize {
+        (((y - self.top) / self.rows_per_band) as usize).min(Self::BANDS - 1)
+    }
+
+    fn add(&mut self, top: f32, bottom: f32, edges: u64) {
+        let (first, last) = (self.band(top), self.band(bottom));
+        self.bands[first].0 += edges;
+        self.bands[last].1 += edges;
+    }
+
+    /// Each edge with the ones on the row it starts on, added up.
+    fn pairs(&self) -> u64 {
+        let (mut pairs, mut open) = (0u64, 0u64);
+        for (start, end) in &self.bands {
+            open += start;
+            pairs = pairs.saturating_add(start.saturating_mul(open));
+            open -= end;
+        }
+        pairs
+    }
 }
 
 impl Context {
@@ -686,19 +741,22 @@ impl Context {
         }
     }
 
-    /// Whether painting `path`, with a line `width` wide around it, stays within [`MAX_REACH`] and
-    /// [`MAX_PAINT_ROWS`].
+    /// Whether painting `path`, with a line `width` wide around it, stays within [`MAX_REACH`],
+    /// [`MAX_PAINT_ROWS`] and [`MAX_EDGE_PAIRS`].
     fn can_paint(&self, path: &tiny_skia::Path, width: f32) -> bool {
         use tiny_skia::PathSegment as S;
         let t = self.device_transform();
         // A miter join reaches at most four half widths out.
         let grow = 2.0 * width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
-        let near = path.bounds().transform(t).is_some_and(|b| {
-            [b.left(), b.top(), b.right(), b.bottom()].iter().all(|edge| edge.abs() + grow <= MAX_REACH)
-        });
-        if !near {
+        let Some(bounds) = path.bounds().transform(t) else {
+            return false;
+        };
+        if [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].iter().any(|edge| edge.abs() + grow > MAX_REACH) {
             return false;
         }
+        // Few edges cannot make many pairs, whatever rows they are on.
+        let most = path.len() as u64 * edges_of(true, width > 0.0);
+        let mut crowd = (most * most > MAX_EDGE_PAIRS).then(|| Crowd::new(bounds.top() - t.ty - grow, bounds.bottom() - t.ty + grow));
         let row = |p: Point| t.ky * p.x + t.sy * p.y;
         let (mut rows, mut last) = (0.0f32, 0.0f32);
         for segment in path.segments() {
@@ -717,11 +775,14 @@ impl Context {
             for y in points.iter().map(|p| row(*p)) {
                 (top, bottom) = (top.min(y), bottom.max(y));
             }
+            if let Some(crowd) = &mut crowd {
+                crowd.add(top - grow, bottom + grow, edges_of(!points.is_empty(), width > 0.0));
+            }
             // A line has two sides.
             rows += bottom - top + 1.0 + if width > 0.0 { bottom - top + grow } else { 0.0 };
             last = end;
         }
-        rows <= MAX_PAINT_ROWS
+        rows <= MAX_PAINT_ROWS && crowd.is_none_or(|crowd| crowd.pairs() <= MAX_EDGE_PAIRS)
     }
 
     fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {

@@ -169,6 +169,20 @@ impl Rng {
     }
 }
 
+/// The longest log line or error message taken from a script, in bytes. The text is kept in Rust,
+/// where [`JS_MEMORY_LIMIT`] does not count.
+pub const MAX_MESSAGE: usize = 4096;
+
+/// `text` cut to [`MAX_MESSAGE`].
+pub fn shortened(text: String) -> String {
+    if text.len() <= MAX_MESSAGE {
+        return text;
+    }
+    let end = (0..=MAX_MESSAGE).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0);
+    // A new string: cutting the old one in place would keep its whole buffer.
+    format!("{}…", &text[..end])
+}
+
 /// The global the queued animation-frame callbacks are stored in, oldest first.
 /// Each entry is `[id, callback]` (#940).
 pub const RAF_SLOT: &str = "__rafCbs";
@@ -215,6 +229,12 @@ pub fn setup<'js>(
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
     // `save` and `restore` find their stack here, so the script may not put another value in its place.
     ctx.eval::<(), _>(format!("Object.defineProperty(this, '{STATE_STACK_SLOT}', {{ value: [] }});").as_str())?;
+    // The engine runs this hook of its own while it builds an error, the stop of a script that ran
+    // out of time included, and a browser effect has no use for it: setting it does nothing.
+    ctx.eval::<(), _>(
+        "Object.defineProperty(Error, 'prepareStackTrace', \
+         { configurable: false, get: function () {}, set: function () {} });",
+    )?;
     // `window` is the global object.
     globals.set("window", globals.clone())?;
 
@@ -234,16 +254,20 @@ pub fn setup<'js>(
     // reference in rquickjs).
     let console = Object::new(ctx.clone())?;
     let log_fn = Function::new(ctx.clone(), |args: rquickjs::function::Rest<Value<'js>>| {
-        let text = args
-            .0
-            .iter()
-            .map(|v| match v.as_string() {
-                Some(s) => s.to_string().unwrap_or_default(),
-                None => "<value>".to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        tracing::debug!("[effect] {text}");
+        let mut text = String::new();
+        for v in &args.0 {
+            if text.len() >= MAX_MESSAGE {
+                break;
+            }
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            match v.as_string() {
+                Some(s) => text.push_str(&s.to_string().unwrap_or_default()),
+                None => text.push_str("<value>"),
+            }
+        }
+        tracing::debug!("[effect] {}", shortened(text));
         Ok::<(), rquickjs::Error>(())
     })?;
     let _ = console.set("log", log_fn);
@@ -1019,10 +1043,18 @@ impl RawRuntime {
         // SAFETY: see the `Send` impl; the runtime outlives its handler and its `JsRuntime`.
         unsafe { qjs::JS_SetMaxStackSize(self.0, bytes as _) }
     }
+
+    fn set_memory(self, bytes: usize) {
+        // SAFETY: as for `set_stack`.
+        unsafe { qjs::JS_SetMemoryLimit(self.0, bytes as _) }
+    }
 }
 
 /// QuickJS's own default (`JS_DEFAULT_STACK_SIZE`).
 const JS_STACK: usize = 1024 * 1024;
+
+/// Room for the exception that stops a script which has used up [`JS_MEMORY_LIMIT`].
+const STOP_ROOM: usize = 1024 * 1024;
 
 /// How far past the deadline a drawing call that does long work in Rust still starts. The engine
 /// asks the handler only once in thousands of steps, so a loop of such calls would run for minutes;
@@ -1044,8 +1076,8 @@ impl Deadline {
     /// Starts a call with this budget, in milliseconds.
     pub fn start(&self, budget_ms: u64) {
         use std::sync::atomic::Ordering;
-        self.timed_out.store(false, Ordering::Relaxed);
         self.reopen();
+        self.timed_out.store(false, Ordering::Relaxed);
         let at = self.base.elapsed().as_millis() as u64 + budget_ms;
         self.at_ms.store(at, Ordering::Relaxed);
     }
@@ -1061,6 +1093,9 @@ impl Deadline {
     fn reopen(&self) {
         if self.closed.swap(false, std::sync::atomic::Ordering::Relaxed) {
             self.runtime.set_stack(JS_STACK);
+        }
+        if self.timed_out() {
+            self.runtime.set_memory(JS_MEMORY_LIMIT);
         }
     }
 
@@ -1099,6 +1134,9 @@ impl Deadline {
                 return false;
             }
             if base.elapsed().as_millis() as u64 >= at {
+                // With no memory left the exception cannot be made, and what the engine raises in
+                // its place can be caught.
+                runtime.set_memory(JS_MEMORY_LIMIT + STOP_ROOM);
                 if timed_out.swap(true, Ordering::Relaxed) && !closed.swap(true, Ordering::Relaxed) {
                     // Every call is over this limit.
                     runtime.set_stack(1);
