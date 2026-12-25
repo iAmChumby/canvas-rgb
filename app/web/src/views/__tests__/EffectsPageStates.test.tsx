@@ -62,6 +62,9 @@ const mount = async () => {
 
 const openEffect = async (name: RegExp | string) => {
   fireEvent.click(await screen.findByRole("button", { name }));
+  // The panel still shows the previous effect while this one's detail loads (#918 A-122), and
+  // its controls are held until the heading is this effect's: wait for the picked effect itself.
+  await screen.findByRole("heading", { name });
 };
 
 describe("the starting values' autosave", () => {
