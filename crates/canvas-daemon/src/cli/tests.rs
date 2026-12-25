@@ -2398,7 +2398,7 @@ fn a_run_edits_a_scene_whose_id_has_letters_outside_ascii() {
     assert_eq!(text_of(scenes_edit(&api, &args, false).unwrap()), "saved café-lights: 1 group\n");
 
     let (method, path, _) = api.write();
-    assert_eq!((method.as_str(), path.as_str()), ("PUT", "/api/v1/scenes/café-lights"));
+    assert_eq!((method.as_str(), path.as_str()), ("PUT", "/api/v1/scenes/caf%C3%A9-lights"));
 
     // The copy is written first, under a name that works, holding the whole scene.
     let run_folder = home.path().join("agent-runs/agent-1");
