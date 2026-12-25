@@ -1057,9 +1057,12 @@ impl FanController {
             self.slots[ch].manual_since = None;
             self.slots[ch].stuck_retries = 0;
             self.slots[ch].stuck_retry_at = None;
-            self.slots[ch].handback_reason = None;
             self.slots[ch].startup_deferred = false;
-            self.stuck.remove(&ch);
+            // The "could not return" note goes once it did; a safety reason behind it comes back.
+            let reason = self.slots[ch].handback_reason.take();
+            if self.stuck.remove(&ch) {
+                self.slots[ch].override_reason = reason;
+            }
             self.bios_state.headers.remove(id);
         }
         for (ch, id, duty, err) in failed {

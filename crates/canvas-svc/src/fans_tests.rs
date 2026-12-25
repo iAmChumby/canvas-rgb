@@ -3577,6 +3577,7 @@ fn issue923_leaving_hold_keeps_driving_a_fan_the_hold_could_not_release() {
     chip.set_drop_mode_writes(true);
     fans.enter_hold(t0 + Duration::from_secs(1));
     assert!(chip.manual(SYS_FAN1), "the release failed");
+    assert!(header(&fans.status(), "sys_fan1").override_reason.is_some());
     fans.leave_hold(t0 + Duration::from_secs(2));
     chip.set_drop_mode_writes(false);
     for s in 3..=40 {
@@ -3586,6 +3587,31 @@ fn issue923_leaving_hold_keeps_driving_a_fan_the_hold_could_not_release() {
     let status = fans.status();
     assert!(!header(&status, "sys_fan1").on_bios);
     assert_eq!(header(&status, "sys_fan1").pwm_percent, Some(60));
+}
+
+/// The note that a fan could not be handed back goes once safe start did hand it back.
+#[test]
+fn issue922_a_release_that_works_later_clears_its_failure_note() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let mut fans = FanController::new(
+        dir.path().to_path_buf(),
+        Some(Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap())),
+        None,
+        BTreeMap::new(),
+        FansFile::default(),
+        confirmed(),
+    );
+    fans.startup(t0);
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
+    chip.set_drop_mode_writes(true);
+    fans.enter_hold(t0 + Duration::from_secs(1));
+    chip.set_drop_mode_writes(false);
+    fans.tick(t0 + Duration::from_secs(3));
+    let status = fans.status();
+    assert!(header(&status, "sys_fan1").on_bios);
+    assert_eq!(header(&status, "sys_fan1").override_reason, None);
 }
 
 /// The driver may show the new mode a moment after it took the call, or never answer the read:
