@@ -243,7 +243,7 @@ scroll, so the content was clipped and unreachable.
   `.runBar`; the chip is `display: block`; `.sheetRun` is `flex: none` in `.sheetScroll`;
   `.addName` grows while `.addWhere` and the row end truncate first; `Tooltip` places on bind
   when the control already holds the focus; the LED 1 thumb sits clear of its dot at
-  (`Marker.grip`): inside the ring toward its centre on a ring (stopping at the centre on a ring
+  (`Marker.grip`): inside the ring toward its center on a ring (stopping at the center on a ring
   too small for the clearance), and on a line or a grid on whichever side of its LED — above,
   below, beside or diagonal — keeps the hit circle on the surface and covers the least of the
   other LEDs, for every first LED and at every size; the pattern editor's stepper keys stay at
