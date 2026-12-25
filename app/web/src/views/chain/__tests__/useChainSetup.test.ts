@@ -390,6 +390,49 @@ describe("the header setup flow", () => {
     expect(api.chains.cancel).not.toHaveBeenCalled();
   });
 
+  it("changing the count after typing keeps the typed names and kinds (#928)", async () => {
+    const view = await mount();
+    const { result } = view;
+    await go(view, "next");
+    act(() => {
+      result.current.setLength(90);
+    });
+    await flush(60);
+    await go(view, "next");
+    act(() => {
+      result.current.setCount(3);
+    });
+    await go(view, "next");
+    expect(result.current.step).toBe("check");
+    act(() => {
+      result.current.setPartName(0, "Top intake");
+      result.current.setPartName(1, "Pump");
+      result.current.setPartKind(1, "strip");
+    });
+
+    // Back to the count, and change it: the typed names and kind stay, only the lengths re-split.
+    await go(view, "back");
+    act(() => {
+      result.current.setCount(2);
+    });
+    expect(result.current.parts.map((p) => p.name)).toEqual(["Top intake", "Pump"]);
+    expect(result.current.parts.map((p) => p.kind)).toEqual(["fan", "strip"]);
+    expect(result.current.parts.map((p) => p.leds)).toEqual([45, 45]);
+
+    // Growing again defaults only the added row.
+    act(() => {
+      result.current.setCount(3);
+    });
+    expect(result.current.parts.map((p) => p.name)).toEqual(["Top intake", "Pump", "Strip 3"]);
+    expect(result.current.parts.map((p) => p.kind)).toEqual(["fan", "strip", "strip"]);
+
+    // Re-committing the same count keeps every row exactly as typed.
+    act(() => {
+      result.current.setCount(3);
+    });
+    expect(result.current.parts.map((p) => p.name)).toEqual(["Top intake", "Pump", "Strip 3"]);
+  });
+
   it("re-setup with the same count starts from the existing parts", async () => {
     const view = await mount(setUp());
     const { result } = view;
