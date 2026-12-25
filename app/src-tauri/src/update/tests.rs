@@ -2817,3 +2817,40 @@ fn a_repair_of_the_same_version_starts_the_installer_without_asking_the_service(
     assert!(asked.lock().unwrap().is_empty());
     assert_eq!(h.seen.calls.lock().unwrap().len(), 1);
 }
+
+/// The repair of the running version was started and setup never ran it: the tray restarts (a
+/// reboot at the permission prompt, say) with only the old failed report. Running that version
+/// proves nothing here, so it is not "Updated" and the repair stays on offer.
+#[test]
+fn a_repair_that_never_ran_is_not_reported_as_updated() {
+    let started = || {
+        let h = harness("0.1.1", "test.key.pub", Launch::Starts);
+        std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":false,"message":"half copied"}"#).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        good_release(&h);
+        h.check(true);
+        assert_eq!(h.install().phase, UpdatePhase::Installing);
+        h
+    };
+    let failed = UpdatePhase::InstallFailed { message: "half copied".into() };
+
+    // The next tray start.
+    let h = started();
+    let again = after_update_controller(&h, "0.1.1");
+    again.reconcile_pending();
+    assert_eq!(again.state().phase, failed);
+    assert_eq!(again.state().updated_to, None);
+
+    // Setup ends with another code than a declined prompt, and writes nothing.
+    let h = started();
+    h.ctl.settle_after_installer(Some(1));
+    assert_eq!(h.ctl.state().phase, failed);
+    assert_eq!(h.ctl.state().updated_to, None);
+
+    // A finished repair says so itself.
+    let h = started();
+    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    let done = after_update_controller(&h, "0.1.1");
+    done.reconcile_pending();
+    assert_eq!(done.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
+}

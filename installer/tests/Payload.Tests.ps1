@@ -252,7 +252,7 @@ try {
         foreach ($n in 'FPrepError', 'FFailText') { Assert-True ($body.Contains($n)) "the message uses $n" }
         Assert-True ($body -match "(?s)\(not Ok\) and FileExists\(Exe\).*?'--after-update'") 'a failure relaunches the tray quietly'
         Assert-True ($iss -match 'Type: files; Name: "\{app\}\\update-result\.json"') 'uninstall removes the file'
-        Assert-True ($iss.IndexOf('DeleteFile(ExpandConstant(''{app}\update-result.json''))') -gt 0) 'a stale result is deleted at the start of a run'
+        Assert-True ($iss.IndexOf('DeleteFile(ExpandConstant(''{app}\update-result.json''))') -gt 0) 'a finished run by hand deletes the result'
         foreach ($m in 'FPrepError := Text;') { Assert-True ($iss.Contains($m)) "PrepareToInstall failures are remembered ($m)" }
         $p = $iss.IndexOf('function PrepareToInstall'); $q = $iss.IndexOf('procedure CurStepChanged')
         $prep = $iss.Substring($p, $q - $p)

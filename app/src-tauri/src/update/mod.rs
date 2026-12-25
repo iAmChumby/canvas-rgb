@@ -429,6 +429,11 @@ impl Controller {
             None => read_result(&self.settings.result_path),
             Some(t) => read_fresh_result(&self.settings.result_path, t),
         };
+        // A repair of the running version that wrote nothing: running that version proves nothing,
+        // and the failed report it was to answer still stands (#950). Setup keeps it until it
+        // writes a new one.
+        let running = self.current.to_string();
+        let unanswered = read_result(&self.settings.result_path).filter(|r| !r.ok && r.version == running);
         let since_ms = self.lock().stored.pending_since_ms;
         let within_bound = self.within_follow_bound(since_ms);
         self.change(|i| {
@@ -452,7 +457,7 @@ impl Controller {
             }
             let Some(pending) = i.stored.pending.take() else { return };
             i.stored.pending_since_ms = None;
-            match settle(&pending.version, &self.current.to_string(), result.as_ref()) {
+            match settle(&pending.version, &running, result.as_ref().or(unanswered.as_ref())) {
                 Settled::Updated => {
                     i.stored.last_settled = Some(pending.version.clone());
                     i.stored.updated_to = Some(pending);

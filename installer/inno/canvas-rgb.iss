@@ -644,10 +644,8 @@ begin
   // already stopped, and cannot see that for itself (#60).
   FStoppedRunningService := StoppedRunningService();
   DeleteFile(StoppedServiceMarkerPath);
-
-  // A result file from an earlier run says nothing about this one. It is deleted last, so a
-  // refusal above leaves the install folder exactly as it was.
-  DeleteFile(ExpandConstant('{app}\update-result.json'));
+  // An earlier run's result file stays until this run writes its own: a repair that is killed
+  // here must not look like one that finished. The tray reads only a report newer than its start.
 end;
 
 // Escapes a string for the result file (a JSON string without its quotes): backslash, quote, and every
@@ -762,6 +760,8 @@ begin
       SuppressibleMsgBox('canvas-rgb is set up, but SignalRGB still starts with Windows. The saved record of its start-up setting cannot be read, so setup changed nothing there. You can turn SignalRGB off in Task Manager, under Startup apps.', mbInformation, MB_OK, IDOK);
   end;
   FScriptsOk := True;
+  // Before the tray starts: it reads the report, which still says "did not finish" (#950).
+  if IsUpdateRun then WriteUpdateResult(True, '');
   { The service owns launching the daemon (in the user's session). Starting canvas-rgbd.exe here raced it:
     the service's daemon then failed to bind the API (os error 10048) and was refused as not the launched one. }
   { The tray, in the user's session. ShouldLaunchTrayOnFinish (above) says which runs start it here;
@@ -846,6 +846,8 @@ begin
     end;
     // Not an update: nothing else would tell the person that canvas-rgb is stopped.
     if (not IsUpdateRun) and (Note <> '') then SuppressibleMsgBox(Note, mbError, MB_OK, IDOK);
+    // A run by hand that finished ends what an earlier failed update reported.
+    if Ok and (not IsUpdateRun) then DeleteFile(ExpandConstant('{app}\update-result.json'));
     if not IsUpdateRun then Exit;
     Msg := '';
     if not Ok then

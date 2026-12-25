@@ -37,6 +37,10 @@ try {
     # 1. Safety check first, before anything is touched.
     Assert-MachineHomeSafe -Path $programData
 
+    # A whole set is on disk (Inno's copy finished), so a hold from setup ends now: a run that is
+    # killed further down leaves a service that starts with Windows (#950).
+    if ($whole) { Set-CanvasRgbServiceHold -Hold $false | ForEach-Object { Say $_ } }
+
     # 2. Re-verify the OpenRGB zip against the repo lock before extracting anything.
     $lock = Test-OpenRgbLock -Path (Join-Path $PSScriptRoot 'openrgb.lock.json')
     if (-not $lock.Ok) { throw $lock.Message }
@@ -58,12 +62,15 @@ try {
     # 4. Install dir: binaries, shim, OpenRGB.
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $source = Resolve-PayloadSource -PayloadDir $PayloadDir -RepoRoot $RepoRoot
-    # A script install holds the service over its own copy, as a killed one reaches no catch.
-    if (-not $InnoMode) { Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ } }
-    $halfCopied = -not $InnoMode
     foreach ($row in (Get-PayloadCopyPlan -SourceDir $source -InstallDir $InstallDir)) {
         if (-not (Test-Path -LiteralPath $row.From -PathType Leaf)) { throw "missing in the payload: $($row.From)" }
         if ($row.Copy) {
+            # From the first file this script copies the set is a mix, and a killed copy reaches no
+            # catch: the service is held before it.
+            if (-not $halfCopied) {
+                Set-CanvasRgbServiceHold -Hold $true | ForEach-Object { Say $_ }
+                $halfCopied = $true
+            }
             Copy-Item -LiteralPath $row.From -Destination $row.To -Force
             Say "  copied $($row.Exe)"
         } else {
@@ -72,6 +79,7 @@ try {
     }
     $halfCopied = $false
     $whole = $true
+    Set-CanvasRgbServiceHold -Hold $false | ForEach-Object { Say $_ }
     $binDir = Join-Path $InstallDir 'bin'
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $binDir 'canvas-rgb.cmd'), (Get-ShimContent), (New-Object System.Text.ASCIIEncoding))
