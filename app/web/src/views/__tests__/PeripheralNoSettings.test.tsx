@@ -77,6 +77,7 @@ function pad(id: string, over: Partial<PeripheralDetail> = {}, offered = false):
       serial: "",
       location: offered ? "hid:2dc8:310b" : "ble:2dc8:6012",
       connected: true,
+      settings_rev: 0,
     },
     schema: {
       device: id,
