@@ -18,7 +18,7 @@ use axum::http::{Request, StatusCode};
 use canvas_daemon::api;
 use canvas_daemon::fakes::FakePipeLink;
 use canvas_daemon::state::App;
-use canvas_daemon::storage::write_gate;
+use canvas_daemon::storage::{write_gate_in, WriteGate};
 use canvas_proto::config::Settings;
 use common::{FakeAdapter, FakeEngine};
 use std::sync::Arc;
@@ -55,13 +55,13 @@ impl Drop for TempHome {
     }
 }
 
-/// Releases the global writer gate even if an assertion panics, so this test cannot leave other
-/// tests in the same binary parked.
-struct GateRelease;
+/// Releases the writer gate even if an assertion panics. Each test holds the gate of its own
+/// home: with one gate for all, a test that ends lets the parked write of another one through.
+struct GateRelease(WriteGate);
 
 impl Drop for GateRelease {
     fn drop(&mut self) {
-        write_gate().release();
+        self.0.release();
     }
 }
 
@@ -105,9 +105,9 @@ fn settings_answers_while_the_config_write_is_stalled() {
         .build()
         .expect("the runtime is built");
 
-    let gate = write_gate();
+    let gate = write_gate_in(&home.path);
     gate.hold();
-    let _release = GateRelease;
+    let _release = GateRelease(gate.clone());
 
     let settings = Settings { fps: 45, ..Default::default() };
     let body = serde_json::to_vec(&settings).expect("the settings serialise");
@@ -187,9 +187,9 @@ fn fans_answers_while_a_profile_save_is_stalled_on_disk() {
         *app.fans.write().await = Some(canvas_daemon::fakes::fake_fans_status());
     });
 
-    let gate = write_gate();
+    let gate = write_gate_in(&home.path);
     gate.hold();
-    let _release = GateRelease;
+    let _release = GateRelease(gate.clone());
 
     let body = r#"{"name":"quiet","headers":{"cpu_fan":{"mode":"fixed","percent":40}}}"#;
     let put_router = router.clone();
@@ -252,9 +252,9 @@ fn a_dropped_profile_save_still_lands_its_write_and_memory_update() {
         .build()
         .expect("the runtime is built");
 
-    let gate = write_gate();
+    let gate = write_gate_in(&home.path);
     gate.hold();
-    let _release = GateRelease;
+    let _release = GateRelease(gate.clone());
 
     let body = r#"{"name":"quiet","headers":{"cpu_fan":{"mode":"fixed","percent":40}}}"#;
     let put_router = router.clone();
