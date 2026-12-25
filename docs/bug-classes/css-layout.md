@@ -230,6 +230,80 @@ scroll, so the content was clipped and unreachable.
   when the title leaves the keys' line on a one-row desktop bar; and when opening the scene rename
   moves the title.
 
+- A ninth mechanism, same cause: a class or a fixed size is reused for two jobs, or a box that
+  must keep its size is allowed to shrink. [#933](https://github.com/iAmChumby/canvas-rgb/issues/933):
+  the chain header and its run strip shared one `.bar` class, so the header grew the strip's
+  border and flex; the color chip set a 12 px size on an inline span, which ignores it; the
+  group's 72 px preview strip shrank to 2 px inside the sheet's flex column; in an add-device
+  row the group name took the room the device name needed; a tooltip whose control already held
+  the focus when it bound was never placed; the LED 1 thumb sat on the LED it named, and dots
+  lay under the pattern editor's stepper keys; the settings placeholder used two columns where
+  the loaded page uses its own grid; and a scene key's bubble covered its rename field.
+- **Class fix, ninth mechanism:** done (#933). The header keeps `.bar`, the run strip is
+  `.runBar`; the chip is `display: block`; `.sheetRun` is `flex: none` in `.sheetScroll`;
+  `.addName` grows while `.addWhere` and the row end truncate first; `Tooltip` places on bind
+  when the control already holds the focus; the LED 1 thumb sits clear of its dot at
+  (`Marker.grip`): inside the ring toward its center on a ring (stopping at the center on a ring
+  too small for the clearance), and on a line or a grid on whichever side of its LED — above,
+  below, beside or diagonal — keeps the hit circle on the surface and covers the least of the
+  other LEDs, for every first LED and at every size; the pattern editor's stepper keys stay at
+  the right end of the stage's top band for every arrangement (`.orderStepper`), above the dots,
+  so the dots keep their size and no key meets the thumb; `SettingsShape` renders directly in the
+  `.rd-settings-grid` columns with a `.settings-shape` rule that holds outside
+  `.rd-settings`; and `SceneStrip` takes a `renaming` prop that holds its bubbles away.
+  Guarded by `app/web/src/test/layout933.test.ts` (the CSS contracts), a `Tooltip` bind case,
+  a `SettingsShape` shape case, a scene-strip renaming case, the LED 1 thumb case and a
+  `dotLayout` case for the dots' size on the shallow surface. Measured in headless Chromium at 900x600 and 1440x900 in both themes,
+  long and short names.
+- **#933 continued (Fans, Displays, Help, first setup):** three more instances of a width or a
+  place taken from the wrong box, plus two chart rules. The fan profile switch swapped to its
+  dropdown only under a 900 px strip rule, so long profile names pushed Save past the window at
+  1440 px; the strip fit (`shell/barFit.ts`) now measures the row and swaps to the dropdown —
+  capped at 220 px — when the names still do not fit. The Displays two-column controls keyed off
+  the page width (`@container page (min-width: 1000px)`) while each card is far narrower, so the
+  Source trigger drew over the Unit field; each `.display-panel` is now its own named container
+  (`display-card`) and the rule reads the card. The first-setup takeover zeroed `.content`'s
+  padding for every page behind it, sliding the dimmed page into the corner; only the onboarding
+  page gives up the padding now (`.content:has(.onboarding-page)`). The light-setup card itself
+  took its stage height from a fixed 440px (`.chainStage`) instead of the window: at 900x600 the
+  whole card (bar, steps, reason, stage, foot) stood 636px tall, centered, so `LIGHT SETUP` lost
+  its top half above the window and the foot's Start key its bottom edge below it. `.root` now
+  has a definite height (`height: 100%` of the takeover), `.frame` is capped at it
+  (`max-height: 100%`), and the stage is the one part that shrinks (`flex: 1 1 440px;
+  min-height: 0`; bar, steps, reason and foot are `flex: none`), scrolling inside its own box.
+  The basis keeps it exactly 440px wherever the window has room, so at 1440x900 the card does
+  not move by a pixel (every rect identical, step by step). At 900x600 the card is 552px tall
+  with a 24px margin above and below at every step (intro, lit, length, count, check, done) in
+  both themes, and the length step scrolls inside the stage (426px of content in a 356px stage).
+  The Help addresses used
+  `overflow-wrap: anywhere`, then `break-word`, and both let the line fill and split `canvas-rgb`
+  mid-word; `word-break: keep-all` gives no break inside a segment and the markup offers a break
+  after each slash only (`<wbr>`), so the address wraps at a slash with its segments whole. In
+  the fan curve, the hot-limit figure was placed on an assumed-clear side of its line and
+  overlapped the curve's end point; it now tries left, right, then a row lower, keeping the first
+  spot whose box (point halos and line segments checked) hits neither. The chart height was a
+  pure aspect of the column width with no floor (a 90 px plot at 1024x768, 67 px at 900x600); it
+  keeps a 240 px minimum and the pane scrolls instead. Guarded by `layout933.test.ts` (the CSS and
+  markup contracts), `FansHot.test.tsx` (figure side and minimum height) and `barFit.test.tsx`
+  (the measured profile swap). Measured in headless Chromium at 900x600, 1024x768 and 1440x900 in
+  both themes, with eleven fan profiles including a 57-character name.
+- **#933 continued (stack builder, new effect):** more instances of a place taken from the wrong
+  box. The drop pill's inside-top fallback forgot the Whole canvas strip's height and sat under
+  it; the layers panel's rows keyed their short label off the viewport width, so at the rail
+  widths the meta line truncated beside keys that never wrapped; the speed pill sat on the
+  frame's foot, where the part-name chips are drawn; the short-window column kept the library
+  tray ahead of the layers being built; the new-effect copy list stopped at a fixed 240px inside
+  a column with room to spare; and its thumbnail kept its own 96px size inside a 64px clipped
+  box, cutting its waiting words in half. Fixes: the fallback clears `STRIP_PX`; `.rd-layers`
+  is a named container and `@container rd-layers (max-width: 600px)` wraps the row keys under
+  the text with the short label; the pill rises only while `.rd-parts` is drawn
+  (`.rd-canvas:has(> .rd-parts)`); the short-window block orders the library panel after the
+  layers; `.eff-choose` and its first panel flex so `.eff-choose-list` grows and scrolls only
+  when the window is too short; and `.eff-choose-thumb .thumb-sm` takes the box's 64x40, where
+  the waiting words give way to the mark. Guarded by six contracts in
+  `app/web/src/test/layout933.test.ts`. Measured in headless Chromium at 900x600, 1024x768,
+  1280x860, 1440x900 and 1920x1040 in both themes.
+
 - Website frame (#957): `.site-section` lacked `scroll-margin-top: var(--header-h)` so sticky
   header jumps hid section headings; `.site-code pre` wrapped the 64-character SHA-256 hash;
   `breakable()` / `breakAfterSeparators()` broke after capitals and hyphens and emitted `<wbr>`

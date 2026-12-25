@@ -376,7 +376,7 @@ async function main() {
   }
   console.log(`\n${checks} rail measurements, ${failures.length} failures`);
   for (const f of failures) console.log("  FAIL " + f);
-  if (failures.length) process.exitCode = 1;
+  if (failures.length || checks === 0) process.exitCode = 1;
 }
 
 // Only run the CLI when invoked as a script; tools/tests imports judge() without a browser.

@@ -9,6 +9,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
+import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { detailsOf, hintOf, messageOf } from "@/lib/errors";
 import { isDemo, openLogsFolder } from "@/lib/host";
 import s from "./ErrorState.module.css";
@@ -107,8 +108,7 @@ export function ErrorState({
   const lead = hint ?? (error !== undefined ? hintOf(error) : null);
   const under = words && words !== title && words !== lead ? words : null;
   const raw = detailsOf(error);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
+  const clipboard = useClipboardCopy();
   const [logsRefused, setLogsRefused] = useState<unknown>(null);
   const [open, setOpen] = useState(false);
   // The card the Details key opens carries this id, so the key can name what it expands.
@@ -123,15 +123,8 @@ export function ErrorState({
 
   const copy = async () => {
     const text = [title, lead, under, raw, version].filter(Boolean).join("\n");
-    setCopyFailed(false);
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      onCopy?.();
-    } catch {
-      // A refused clipboard shows on the key row, never as a toast (#576).
-      setCopyFailed(true);
-    }
+    // A refused clipboard shows on the key row, never as a toast (#576).
+    if (await clipboard.copy(text)) onCopy?.();
   };
 
   if (compact) {
@@ -224,7 +217,7 @@ export function ErrorState({
         ) : null}
         {keys}
         <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
-          {copied ? "Copied" : "Copy error"}
+          {clipboard.copied ? "Copied" : "Copy error"}
         </Button>
         <KeyRow
           icon={FolderOpen}
@@ -238,7 +231,7 @@ export function ErrorState({
           <KeyRow icon={FolderOpen} label="Save diagnostics" onClick={onSaveDiagnostics} />
         ) : null}
         {onReport ? <KeyRow icon={Copy} label="Report issue" onClick={onReport} /> : null}
-        {copyFailed ? <span className={s.note}>The clipboard refused the copy.</span> : null}
+        {clipboard.refused ? <span className={s.note}>{COPY_REFUSED}</span> : null}
         {logsRefused !== null ? <span className={s.note}>{messageOf(logsRefused)}</span> : null}
       </div>
     </div>

@@ -1,0 +1,3 @@
+- A saved stack can be deleted from the Effects page, with a question first and Undo after it. (#937)
+- In the installed app, an effect file dropped onto the Effects page is imported; before, the drop did nothing. (#937)
+- After deleting the stack, pattern or HTML effect that is playing, the Effects panel shows another effect instead of endless loading blocks, and the message names it instead of showing its id. (#937)

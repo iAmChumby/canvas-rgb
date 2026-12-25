@@ -1464,6 +1464,12 @@
               "name": "shown",
               "type": "DisplayValue or null",
               "meaning": "The value shown on the display, when one has been written."
+            },
+            {
+              "name": "saved",
+              "type": "boolean",
+              "meaning": "True when a config is stored for this display; left out by an older daemon.",
+              "optional": true
             }
           ],
           "note": "A list of DisplayStatus objects, with the fields below."
@@ -5627,7 +5633,7 @@
             {
               "name": "faults",
               "type": "array of Fault",
-              "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
+              "meaning": "Active notes (fan chip, OpenRGB, or saved files that were set aside), dismissed ones included. Empty from an older daemon."
             }
           ]
         }
@@ -6330,6 +6336,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ],
       "note": "A list of DisplayStatus objects, with the fields below."
@@ -6353,6 +6365,12 @@
           "type": "DisplayValue or null",
           "optional": false,
           "meaning": "The value shown on the display, when one has been written."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when a config is stored for this display; left out by an older daemon."
         }
       ]
     },
@@ -7839,7 +7857,7 @@
           "name": "faults",
           "type": "array of Fault",
           "optional": false,
-          "meaning": "Hardware notes, dismissed ones included. Empty from an older daemon."
+          "meaning": "Active notes (fan chip, OpenRGB, or saved files that were set aside), dismissed ones included. Empty from an older daemon."
         }
       ]
     },
@@ -9325,7 +9343,13 @@
           "name": "charging",
           "type": "boolean",
           "optional": true,
-          "meaning": "True while the device charges, false while it does not; `null` with no battery"
+          "meaning": "True while the device charges, false while it does not. Present whenever a battery report is known, even when the level is not (`battery` absent): the page shows \"Charging\" with no number then"
+        },
+        {
+          "name": "settings_rev",
+          "type": "number",
+          "optional": false,
+          "meaning": "Bumped by the hub whenever the kept settings of this device change, a DPI button press included: an open page reloads the device's detail when it moves, so the kept values it serves follow the device by themselves. Older clients ignore it"
         }
       ]
     },
@@ -9808,7 +9832,7 @@
           "name": "kind",
           "type": "FaultKind",
           "optional": false,
-          "meaning": "What the note is about: the fan chip or OpenRGB."
+          "meaning": "What the note is about: the fan chip, OpenRGB, or a saved file that was set aside."
         },
         {
           "name": "key",
@@ -10514,7 +10538,7 @@
     },
     "FaultKind": {
       "fields": [],
-      "note": "One of: \"fan_chip\", \"open_rgb_down\".",
+      "note": "One of: \"fan_chip\", \"open_rgb_down\", \"saved_file_set_aside\".",
       "values": [
         {
           "value": "fan_chip",
@@ -10523,6 +10547,10 @@
         {
           "value": "open_rgb_down",
           "meaning": "The note is about lights reached through OpenRGB."
+        },
+        {
+          "value": "saved_file_set_aside",
+          "meaning": "The note is about a saved file that could not be read and was copied aside."
         }
       ]
     },

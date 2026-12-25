@@ -127,7 +127,10 @@ export function PlayOn({
     );
   }
 
-  const names = every ? addable.map((g) => g.name) : chosen;
+  // Only groups that can still be added to are submitted: while the popover was open another
+  // window may have deleted a ticked group, or started this effect on it (#918 A-286).
+  const addableNames = new Set(addable.map((g) => g.name));
+  const names = every ? addable.map((g) => g.name) : chosen.filter((name) => addableNames.has(name));
   const toggleGroup = (name: string) => {
     // A group that already plays it keeps its own values: it cannot be unticked here.
     if (playingSet.has(name)) return;

@@ -418,9 +418,6 @@ impl Controller {
         self.reconcile(true);
     }
 
-    /// `wait_for_service`: a pending update without a report yet, started less than
-    /// [`SERVICE_FOLLOW_BOUND`] ago, is kept as Installing. Off when the installer process this tray
-    /// started has just ended: then no report really means it ended without finishing.
     /// True while the setup that writes the report is still running: it holds `update-running.lock`
     /// beside it open with no sharing, and Windows drops that however setup ends. A report that is
     /// not ok says nothing until then: setup writes "did not finish" before it copies, and the
@@ -437,6 +434,9 @@ impl Controller {
             .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
     }
 
+    /// `wait_for_service`: a pending update without a report yet, started less than
+    /// [`SERVICE_FOLLOW_BOUND`] ago, is kept as Installing. Off when the installer process this tray
+    /// started has just ended: then no report really means it ended without finishing.
     fn reconcile(&self, wait_for_service: bool) {
         // The moment the installer was started is stored with `pending`, so a result file left by an
         // earlier run is ignored here too, also after the tray restarted.

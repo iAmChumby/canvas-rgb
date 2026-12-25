@@ -92,6 +92,9 @@ function openGroupFeed(
   },
 ): Feed {
   let stopped = false;
+  // Another group preview took this one's place: the stage stays stopped until the person
+  // starts it again by hand, even when the window is hidden and shown again (#917).
+  let takenOver = false;
   let socket: WebSocket | null = null;
   // A connect is waiting for the token: the socket is set only after that wait, so the wait
   // itself is claimed. Without the claim a second call in that window would open a second
@@ -221,6 +224,7 @@ function openGroupFeed(
       // Another group preview took over: the stage says the preview stopped, and the owner
       // starts it again by hand. It is not tried again by itself.
       if (event.code === GROUP_TAKEN_CODE) {
+        takenOver = true;
         handlers.onState("stopped");
         return;
       }
@@ -266,8 +270,9 @@ function openGroupFeed(
   };
 
   const onVisibility = () => {
-    if (visible()) start();
-    else {
+    if (visible()) {
+      if (!takenOver) start();
+    } else {
       // The window went away: the socket goes with it, and the next one starts fresh.
       failures = 0;
       close();
@@ -280,6 +285,7 @@ function openGroupFeed(
   return {
     retry: () => {
       if (stopped) return;
+      takenOver = false;
       if (retry) {
         clearTimeout(retry);
         retry = null;

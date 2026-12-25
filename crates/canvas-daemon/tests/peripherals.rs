@@ -1844,7 +1844,7 @@ async fn the_cli_drives_the_real_router_for_displays_peripherals_and_audio() {
 async fn the_list_shows_the_battery_of_an_open_device_and_asks_no_closed_one() {
     let fake = FakePeripheral::default();
     let (router, _app, _home) = build(fake.clone());
-    fake.0.lock().unwrap().battery = Some((83, false));
+    fake.0.lock().unwrap().battery = Some((Some(83), false));
 
     // Reads are off: the device is not open, so the list asks it nothing.
     let closed = json(call(&router, "GET", routes::PERIPHERALS).await).await;

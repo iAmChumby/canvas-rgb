@@ -71,4 +71,17 @@ describe("the scene strip", () => {
     expect(() => view.rerender(<SceneStrip scenes={scenes} active="a" onSet={() => {}} onNew={() => {}} />)).not.toThrow();
     expect(view.container.querySelector('[aria-pressed="true"]')?.textContent).toBe("a");
   });
+
+  it("names the reorder keys on the key, and says nothing while the rename field is open", () => {
+    const scenes = ["a", "b"].map(scene);
+    const view = render(<SceneStrip scenes={scenes} active="a" onSet={() => {}} onNew={() => {}} />);
+    const key = view.container.querySelector('button[data-scene="a"]');
+    expect(key?.getAttribute("data-tip")).toContain("Ctrl+← or Ctrl+→ moves it");
+    expect(view.container.querySelector("[data-scene-grip]")?.getAttribute("data-tip")).toBe("Drag to reorder");
+
+    // The rename field opens under the pointer's key: its bubble would cover the field (A-302).
+    view.rerender(<SceneStrip scenes={scenes} active="a" onSet={() => {}} onNew={() => {}} renaming />);
+    expect(view.container.querySelector('button[data-scene="a"]')?.getAttribute("data-tip")).toBeNull();
+    expect(view.container.querySelector("[data-scene-grip]")?.getAttribute("data-tip")).toBeNull();
+  });
 });

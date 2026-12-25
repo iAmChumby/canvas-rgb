@@ -1166,6 +1166,36 @@ function Set-CanvasRgbServiceHold {
     "  $($c.ServiceName) start type is now Manual"
 }
 
+# The words that refuse a setup run by hand while an earlier update's setup still runs, or ''. The
+# service's marker names that setup (PID and creation time) and what of it could not be ended (#950).
+# Two setups would write the install folder at once. A marker that is missing or cannot be read
+# blocks nothing; a process whose creation time cannot be told counts as the recorded one.
+function Get-RunningUpdateRefusal {
+    param([string]$Path = '')
+    if (-not $Path) {
+        $c = Get-CanvasConst
+        $Path = Join-Path (Join-Path $env:ProgramData $c.AppName) 'updates\update-pending.json'
+    }
+    $recorded = New-Object System.Collections.ArrayList
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+        $m = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+        [void]$recorded.Add(@([int]$m.setup_pid, [int64]$m.setup_created))
+        foreach ($s in @($m.survivors)) { if ($s) { [void]$recorded.Add(@([int]$s[0], [int64]$s[1])) } }
+    } catch { return '' }
+    foreach ($r in $recorded) {
+        if (-not $r[0]) { continue }
+        $p = Get-Process -Id $r[0] -ErrorAction SilentlyContinue
+        if (-not $p) { continue }
+        $born = 0
+        try { $born = $p.StartTime.ToFileTimeUtc() } catch { }
+        if (-not $r[1] -or -not $born -or $born -eq $r[1]) {
+            return 'An earlier update is still running. Wait for it to finish, or restart your PC, then run setup again.'
+        }
+    }
+    return ''
+}
+
 # Runs the service exe to hand every fan header back to BIOS. Split out so a test can stand in for
 # it: it runs a program as SYSTEM, which a test must never do. Returns the exit code.
 function Invoke-RestoreBios {

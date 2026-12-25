@@ -111,9 +111,12 @@ export function ScenesView() {
   const [hello, setHello] = useState(() => shouldOpen(getSnap().status));
   const [making, setMaking] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  /** The scene the rename started on: a switch under the open field must not rename the new scene (#918 A-223). */
+  const [renameId, setRenameId] = useState<string | null>(null);
   const [sceneName, setSceneName] = useState("");
   const [sceneMenu, setSceneMenu] = useState(false);
-  const [newSceneName, setNewSceneName] = useState(false);
+  /** The id of the scene this window's New made, once it succeeded: only it earns a rename box (#918 A-224). */
+  const [madeSceneId, setMadeSceneId] = useState<string | null>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const sceneMenuAnchor = useRef<HTMLButtonElement>(null);
   /** The last delete's toast: the undo step it belongs to, so it can go when that is not the top. */
@@ -122,8 +125,6 @@ export function ScenesView() {
   const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
-  /** The active scene before this render: a new scene is the one that changed it. */
-  const lastActive = useRef<string | null>(null);
   const { scene, unassigned, error, undo, redo } = use;
   /** The groups of the scene that plays, in the order they are in. */
   const groups = scene?.groups ?? [];
@@ -227,28 +228,40 @@ export function ScenesView() {
   /** A new scene from the menu or the "+" key, empty or a copy; it plays at once. */
   const newScene = (empty: boolean) => {
     if (!scene) return;
-    setNewSceneName(true);
-    if (empty) use.create("New scene");
     // A scene's name is at most 40 characters; the copy keeps room for " copy".
-    else use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
+    const made = empty
+      ? use.create("New scene")
+      : use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
+    // Only a make the daemon accepted earns the rename box, and only for the scene it made
+    // (#918 A-224): a refused make earns none, and a scene that becomes active while this
+    // create is in flight is not ours.
+    void Promise.resolve(made).then((id) => {
+      if (id) setMadeSceneId(id);
+    });
   };
 
-  // The new scene is the one that became active: its name goes into edit.
+  // The made scene's name goes into edit once it is the active one.
   const activeId = scene?.id ?? null;
   useEffect(() => {
-    const before = lastActive.current;
-    lastActive.current = activeId;
-    if (!newSceneName || !activeId || activeId === before) return;
-    setNewSceneName(false);
+    if (!madeSceneId || activeId !== madeSceneId) return;
+    // A one-time decision when the made scene becomes active, so it is made in this effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMadeSceneId(null);
     setSceneName(scene?.name ?? "");
+    setRenameId(activeId);
     setRenaming(true);
-  }, [activeId, newSceneName, scene]);
+  }, [activeId, madeSceneId, scene]);
 
   const commitSceneName = (name: string) => {
     const clean = name.trim();
     setRenaming(false);
-    if (!scene || !clean || clean === scene.name) return;
-    use.renameScene(scene.id, clean);
+    // The name goes to the scene the rename started on, even if another scene became active
+    // while the field was open (#918 A-223).
+    const targetId = renameId ?? scene?.id ?? null;
+    const target = use.scenes.find((s) => s.id === targetId) ?? (scene?.id === targetId ? scene : undefined);
+    setRenameId(null);
+    if (!target || !clean || clean === target.name) return;
+    use.renameScene(target.id, clean);
   };
 
   /**
@@ -496,7 +509,10 @@ export function ScenesView() {
                   placeholder="Scene name"
                   onChange={setSceneName}
                   onEnter={() => commitSceneName(sceneName)}
-                  onEscape={() => setRenaming(false)}
+                  onEscape={() => {
+                    setRenaming(false);
+                    setRenameId(null);
+                  }}
                 />
               </span>
             ) : (
@@ -527,7 +543,10 @@ export function ScenesView() {
               placeholder="Scene name"
               onChange={setSceneName}
               onEnter={() => commitSceneName(sceneName)}
-              onEscape={() => setRenaming(false)}
+              onEscape={() => {
+                setRenaming(false);
+                setRenameId(null);
+              }}
             />
           ) : (
             <SceneLine groups={groups.length} leds={lightsState === "ready" ? totalLeds : null} />
@@ -609,6 +628,7 @@ export function ScenesView() {
               setSceneMenu(false);
               if (!scene) return;
               setSceneName(scene.name);
+              setRenameId(scene.id);
               setRenaming(true);
             }}
           >
@@ -692,6 +712,7 @@ export function ScenesView() {
         onJumpToNew={jumpToNotice}
         onReorder={(order, options) => use.reorderScenes(order, options)}
         failure={error}
+        renaming={renaming}
       />
 
       {/* In the page and not in the status strip: a phone's strip has no room for it. */}

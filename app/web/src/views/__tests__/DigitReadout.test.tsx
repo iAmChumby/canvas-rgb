@@ -41,6 +41,15 @@ describe("DigitReadout (#8)", () => {
     expect(row.querySelector(".digit-dot-slot")!.nextElementSibling!.textContent).toBe("0");
   });
 
+  it("says not connected, not does-not-fit, when the digit count is unknown (#920 A-146)", () => {
+    const { container } = render(
+      <DigitReadout value={50} digits={0} decimals={1} temperature={true} unit="celsius" />,
+    );
+    const row = container.querySelector(".digit-readout")!;
+    expect(row.textContent).toContain("Not connected");
+    expect(row.textContent).not.toContain("does not fit");
+  });
+
   it("draws no dot slot for an RPM reading", () => {
     expect(readout(1200, false).querySelector(".digit-dot-slot")).toBeNull();
   });

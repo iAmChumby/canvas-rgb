@@ -200,10 +200,14 @@ Every script runs with a deadline.
 - Each frame's callbacks have 100 ms. That is one whole frame at the daemon's slowest
   rate (10 frames a second); at 60 frames a second it is six frames.
 
-A script that runs over its deadline is stopped where it stands. The frame is dropped
-and the last good picture stays on the lights, so the render loop keeps running and
-the effect is reported as failed. An effect whose top-level script runs over is
-refused: it never loads at all.
+A script that runs over its deadline is stopped where it stands. The frame is dropped,
+the last good picture stays on the lights, and the effect is reported as timed out.
+The stopped `requestAnimationFrame` or `setTimeout` callback is then run again on a
+later frame, up to ten times in a row, so one busy moment on the PC (a game loading,
+for example) does not freeze a playing effect for good. Any frame that finishes
+without running over its deadline resets that count. After ten retries in a row the
+callback is dropped for good and the render loop keeps running on the last good
+picture. An effect whose top-level script runs over is refused: it never loads at all.
 
 This is what stops `while (true) {}` from freezing the lights.
 
@@ -413,7 +417,7 @@ it atomically. A file of the same name is only overwritten with `--replace`:
 canvas-rgb effects import sample-effect.html --replace
 ```
 
-A file name may hold letters, digits, spaces, `-`, `_` and `.`, and it must end in
+A file name may hold English letters (A-Z, a-z), digits (0-9), spaces, `-`, `_` and `.`, and it must end in
 `.html`. A name you import or create may be at most 219 characters: the file system
 allows 255 units in one name, and an import writes through a temporary name longer than
 the file's, so a longer new name is refused before anything is written. A file already in

@@ -326,6 +326,25 @@ fn white_balance_list_set_and_clear() {
     assert!(calls[0].2.is_none());
 }
 
+#[test]
+fn white_balance_set_refuses_non_finite_and_out_of_range_gains_without_sending() {
+    for (red, green, blue, channel) in [
+        (f32::NAN, 1.0, 1.0, "--red"),
+        (1.0, f32::INFINITY, 1.0, "--green"),
+        (1.0, 1.0, f32::NEG_INFINITY, "--blue"),
+        (-0.1, 1.0, 1.0, "--red"),
+        (1.0, 1.5, 1.0, "--green"),
+    ] {
+        let api = DevicesRecordingApi::new(serde_json::json!({"devices": {}}));
+        let err = devices_white_balance_set(&api, "dev1", red, green, blue, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(channel), "{err}");
+        assert!(err.contains("0 to 1"), "{err}");
+        assert!(api.calls().is_empty(), "must not send invalid gains: {:?}", api.calls());
+    }
+}
+
 fn a_light_view() -> serde_json::Value {
     serde_json::json!({
         "light": {"id": "l1", "name": "Desk strip"},

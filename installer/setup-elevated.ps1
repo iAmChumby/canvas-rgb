@@ -36,6 +36,11 @@ try {
 
     # 1. Safety check first, before anything is touched.
     Assert-MachineHomeSafe -Path $programData
+    # The script install has no preflight step (Inno's asked before it copied).
+    if (-not $InnoMode) {
+        $busy = Get-RunningUpdateRefusal
+        if ($busy) { throw $busy }
+    }
 
     # A whole set is on disk (Inno's copy finished), so a hold from setup ends now: a run that is
     # killed further down leaves a service that starts with Windows (#950).
