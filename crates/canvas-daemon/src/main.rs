@@ -678,11 +678,10 @@ fn spawn_openrgb_supervisor(app: Arc<App>, fakes: bool) {
                         || canvas_daemon::openrgb_supervisor::start_server(&exe, &args).ok(),
                     )
                 };
-                match outcome {
-                    // Spent and Failed are not final: the window slides and a failed
-                    // spawn is retried, so the lights come back by themselves later.
-                    canvas_daemon::openrgb_supervisor::RestartOutcome::NotOurs => return,
-                    _ => {}
+                // Spent and Failed are not final: the window slides and a failed spawn
+                // is retried, so the lights come back by themselves later.
+                if outcome == canvas_daemon::openrgb_supervisor::RestartOutcome::NotOurs {
+                    return;
                 }
             }
         });
