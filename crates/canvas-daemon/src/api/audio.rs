@@ -70,25 +70,19 @@ pub async fn put_source(
 ) -> ApiResult<Json<ResolvedAudioSource>> {
     crate::unit::on_its_own("saving the audio source", async move {
         let persisted = source.clone();
-        // The store writer is held across the save, the resolve and the apply: two picks go in
-        // order, and the last one saved is the one live capture uses.
-        let writer = Arc::clone(&app.store_writer).lock_owned().await;
-        let mut next = app.store.read().await.clone();
-        next.config.audio_source = persisted;
-        let written = tokio::task::spawn_blocking(move || {
-            let result = next.save_config();
-            (result, next)
-        })
-        .await;
-        match written {
-            Ok((Ok(()), next)) => *app.store.write().await = next,
-            Ok((Err(e), _)) => {
-                return Err(ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e));
-            }
-            Err(e) => {
-                return Err(ApiFailure::internal(format!("the audio source save did not finish: {e}")));
-            }
-        }
+        crate::store_io::store_save(
+            &app,
+            |store| {
+                store.config.audio_source = persisted;
+                Ok(())
+            },
+            |store| {
+                store
+                    .save_config()
+                    .map_err(|e| ApiFailure::internal(crate::api::unwritten("save the audio source")).logged(e))
+            },
+        )
+        .await?;
         // Resolve the new pick first (nit), then apply it, so the answer and the
         // just-opened capture cannot disagree across two different enumerations.
         let inputs = Arc::clone(&app.inputs);
@@ -96,9 +90,14 @@ pub async fn put_source(
         let resolved = tokio::task::spawn_blocking(move || inputs.backend().resolve(&pick))
             .await
             .map_err(|e| ApiFailure::internal(format!("the audio resolve did not finish: {e}")))?;
-        app.inputs.set_requested(source);
-        app.inputs.record_resolved_public(&resolved);
-        drop(writer);
+        // Only the pick that is still the saved one is applied: a slow device can answer after a
+        // later pick was saved. The store is held for reading so none is saved in between.
+        let store = app.store.read().await;
+        if store.config.audio_source == source {
+            app.inputs.set_requested(source);
+            app.inputs.record_resolved_public(&resolved);
+        }
+        drop(store);
         Ok(Json(resolved))
     })
     .await
