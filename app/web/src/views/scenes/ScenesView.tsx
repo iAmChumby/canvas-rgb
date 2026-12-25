@@ -291,20 +291,24 @@ export function ScenesView() {
     topStep.current = use.undoLabel;
     const offer = deleteOffer.current;
     if (!offer || use.undoLabel === offer.label) return;
+    // #916 A-039: between scenes the label is null transiently; the toast stays.
+    if (!use.ownsHistory) return;
     deleteOffer.current = null;
     dismissNotification(offer.id);
-  }, [use.undoLabel]);
+  }, [use.undoLabel, use.ownsHistory]);
 
   /**
    * Deletes the scene that plays. The daemon makes another scene play at once, so the toast says
    * which one, and offers the delete back (#737).
    */
-  const deleteScene = () => {
+  const deleteScene = async () => {
     if (!scene) return;
     const gone = scene.name;
     // The first scene left is the one the daemon makes play.
     const next = use.scenes.find((x) => x.id !== scene.id)?.name ?? null;
-    use.remove(scene.id);
+    // #916 A-235: no Undo is offered for a delete the daemon refused.
+    const ok = await use.remove(scene.id);
+    if (ok === false) return;
     offerDelete(next ? `${gone} deleted. ${next} is playing now.` : `${gone} deleted.`, "Delete the scene");
   };
 
@@ -426,7 +430,8 @@ export function ScenesView() {
     }, "Make a group");
     const gone = [...new Set(emptied)];
     if (gone.length > 0) {
-      notify(groupGoneMessage(gone), "warn", { label: "Undo", onClick: () => use.undo() });
+      // #916 A-238: the Undo is bound to this edit's step, like every delete offer.
+      offerDelete(groupGoneMessage(gone), "Make a group");
     }
     setMaking(false);
     setOpenId(id);

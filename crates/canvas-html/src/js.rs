@@ -3,9 +3,8 @@
 //!
 //! The host API an effect sees:
 //! - `window` (the global object), `document.getElementById(id)`, `canvas.getContext("2d")`
-//! - `requestAnimationFrame(cb)` / `cancelAnimationFrame(id)` — the callback is stored
-//!   and called once per frame, exactly as the browser (and `tools/poison-compare`'s
-//!   Chromium harness) drives it.
+//! - `requestAnimationFrame(cb)` / `cancelAnimationFrame(id)` — the callbacks are queued
+//!   and each runs once, in order, on the next frame, as in a browser
 //! - `Math.random` (seedable, so a run is reproducible)
 //! - `performance.now()` / `Date.now()` — driven by the effect's clock
 //! - `console.log` — forwarded to `tracing`
@@ -18,7 +17,7 @@
 //! # Threading and lifetimes
 //!
 //! `Effect` requires `Send`, so the host state is behind an `Arc<Mutex<..>>`. The
-//! animation-frame callback and the queued timers live in JavaScript globals, so
+//! queued animation-frame callbacks and timers live in JavaScript globals, so
 //! QuickJS owns them and their lifetime matches the runtime's.
 //!
 //! **No JavaScript closure may capture a [`Ctx`]**. `Ctx::clone` calls
@@ -113,25 +112,15 @@ impl Rng {
 /// the JS object only carries the gradient's id, so the painter can find them again.
 pub type SharedStops = std::sync::Arc<std::sync::Mutex<Vec<(f32, CssColor)>>>;
 
-/// The host's JavaScript-side bookkeeping.
-///
-/// The animation-frame callback and the queued timers live in JavaScript globals
-/// (`__rafCb` and `__timeouts`), so QuickJS owns them and their lifetime matches the
-/// runtime's. Only the counter of handed-out ids lives here.
-#[derive(Default)]
-pub struct JsHandles {
-    /// The id handed out to the next `requestAnimationFrame`.
-    pub next_raf_id: u32,
-    /// The id of the registered callback, so `cancelAnimationFrame(id)` only clears the
-    /// callback it names.
-    pub pending_raf_id: Option<u32>,
-}
-
-/// The handles, shared with the JS closures.
-pub type SharedHandles = Shared<JsHandles>;
-
-/// The global the animation-frame callback is stored in.
-pub const RAF_SLOT: &str = "__rafCb";
+/// The global the queued animation-frame callbacks are stored in, oldest first.
+/// Each entry is `[id, callback]` (#940).
+pub const RAF_SLOT: &str = "__rafCbs";
+/// The callbacks of the frame in progress, in the same form. A callback canceled by an
+/// earlier one of the same frame has `null` in its entry.
+pub const RAF_RUNNING_SLOT: &str = "__rafRunning";
+/// The most callbacks one frame may queue. A browser has no limit, but a script that queues
+/// several new functions in each callback multiplies its own work every frame.
+pub const MAX_QUEUED_FRAMES: usize = 64;
 /// The global the queued zero-delay timers are stored in.
 pub const TIMEOUT_SLOT: &str = "__timeouts";
 /// The global holding the context's save/restore snapshot stack (#940). Each entry is
@@ -146,12 +135,10 @@ const STATE_FIELDS: [&str; 5] = ["__fillStyle", "__strokeStyle", "__globalAlpha"
 /// Sets up the whole JS environment: `window`, `document`, `console`, `Math.random`,
 /// `performance`, `requestAnimationFrame` and `setTimeout`.
 ///
-/// `host` is shared with the drawing methods; `handles` holds the id counter;
-/// `canvas_id` is the id the effect looks the canvas up with.
+/// `host` is shared with the drawing methods; `canvas_id` is the id the effect looks the canvas up with.
 pub fn setup<'js>(
     ctx: Ctx<'js>,
     host: Shared<Host>,
-    handles: SharedHandles,
     canvas_id: &str,
     width: u32,
     height: u32,
@@ -164,9 +151,10 @@ pub fn setup<'js>(
         host.rng = Rng::new(seed);
     }
 
-    // The slot the animation-frame callback lives in, and the queue of zero-delay
-    // timers. Both are JavaScript values, so QuickJS owns their lifetime.
-    globals.set(RAF_SLOT, Value::new_null(ctx.clone()))?;
+    // The queues of animation-frame callbacks and zero-delay timers. Both are
+    // JavaScript values, so QuickJS owns their lifetime.
+    globals.set(RAF_SLOT, Array::new(ctx.clone()))?;
+    globals.set(RAF_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
     globals.set(STATE_STACK_SLOT, Array::new(ctx.clone()))?;
     // `window` is the global object.
@@ -311,49 +299,31 @@ pub fn setup<'js>(
     document.set("getElementById", get_element_by_id)?;
     globals.set("document", document)?;
 
-    // `requestAnimationFrame` stores the callback in a global; the host calls it once
-    // per frame. The callback lives in JavaScript, so QuickJS owns it.
+    // `requestAnimationFrame` appends the callback to a queue in a global; the host runs the
+    // whole queue, in order, once per frame (#940). Both functions are JavaScript, so QuickJS
+    // owns everything they hold. The window is the global object, so they are defined there.
     //
-    // The public names are thin JavaScript wrappers around the Rust functions, so no
-    // function object has to be cloned (cloning one leaks a context reference in
-    // rquickjs).
-    let raf_handles = handles.clone();
-    let raf = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>| -> rquickjs::Result<u32> {
-        let mut handles = raf_handles.lock().map_err(|_| {
-            rquickjs::Error::new_from_js_message(
-                "canvas-html",
-                "canvas-html",
-                "the host lock was poisoned",
-            )
-        })?;
-        let id = handles.next_raf_id;
-        handles.next_raf_id = handles.next_raf_id.wrapping_add(1);
-        handles.pending_raf_id = Some(id);
-        // The callback goes into the global object of the calling context.
-        let globals = this.0.ctx().globals();
-        globals.set(RAF_SLOT, cb)?;
-        Ok(id)
-    })?;
-
-    // `cancelAnimationFrame(id)` clears the slot when `id` names the pending callback.
-    let cancel_handles = handles.clone();
-    let cancel_raf = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, id: u32| {
-        let Ok(mut handles) = cancel_handles.lock() else { return };
-        if handles.pending_raf_id != Some(id) {
-            return;
-        }
-        handles.pending_raf_id = None;
-        let globals = this.0.ctx().globals();
-        let _ = globals.set(RAF_SLOT, Value::new_null(this.0.ctx().clone()));
-    })?;
-
-    globals.set("__requestAnimationFrame", raf)?;
-    globals.set("__cancelAnimationFrame", cancel_raf)?;
-    // The window is the global object, so the public names are defined there.
-    ctx.eval::<(), _>(
-        "this.requestAnimationFrame = function (cb) { return __requestAnimationFrame(cb); }; \
-         this.cancelAnimationFrame = function (id) { return __cancelAnimationFrame(id); };",
-    )?;
+    // One difference from a browser: a function that is already waiting for the next frame is
+    // not queued again. A draw function that asks for its next frame twice would otherwise
+    // double its work every frame.
+    ctx.eval::<(), _>(format!(
+        "(function (window) {{ \
+           var nextId = 1; \
+           window.requestAnimationFrame = function (cb) {{ \
+             if (typeof cb !== 'function') {{ throw new TypeError('requestAnimationFrame needs a function'); }} \
+             var queue = window.{RAF_SLOT}; \
+             for (var i = 0; i < queue.length; i++) {{ if (queue[i][1] === cb) {{ return queue[i][0]; }} }} \
+             var id = nextId++; \
+             if (queue.length < {MAX_QUEUED_FRAMES}) {{ queue.push([id, cb]); }} \
+             return id; }}; \
+           window.cancelAnimationFrame = function (id) {{ \
+             id = +id; \
+             var queue = window.{RAF_SLOT}; \
+             for (var i = 0; i < queue.length; i++) {{ if (queue[i][0] === id) {{ queue.splice(i, 1); return; }} }} \
+             var running = window.{RAF_RUNNING_SLOT}; \
+             for (var j = 0; j < running.length; j++) {{ if (running[j][0] === id) {{ running[j][1] = null; return; }} }} }}; \
+         }})(this);"
+    ).as_str())?;
 
     // `performance.now()` returns the effect clock.
     let clock_host = host.clone();
@@ -927,8 +897,6 @@ pub struct JsRuntime {
     pub runtime: Runtime,
     /// The host's Rust state.
     pub host: Shared<Host>,
-    /// The host's JavaScript-side bookkeeping.
-    pub handles: SharedHandles,
     /// The deadline of the script call in progress.
     pub deadline: Deadline,
 }
@@ -948,12 +916,11 @@ impl JsRuntime {
         let host = std::sync::Arc::new(std::sync::Mutex::new(Host::new(RasterContext::new(
             width, height,
         ))));
-        let handles = std::sync::Arc::new(std::sync::Mutex::new(JsHandles::default()));
         // The script runs with a deadline: a runaway script is stopped instead of
         // hanging the thread it runs on.
         let deadline = Deadline::new();
         runtime.set_interrupt_handler(Some(deadline.handler()));
-        Ok(Self { context, runtime, host, handles, deadline })
+        Ok(Self { context, runtime, host, deadline })
     }
 }
 
@@ -1045,7 +1012,6 @@ mod tests {
                 setup(
                     ctx.clone(),
                     runtime.host.clone(),
-                    runtime.handles.clone(),
                     "c",
                     64,
                     64,
@@ -1068,7 +1034,6 @@ mod tests {
                 setup(
                     ctx.clone(),
                     runtime.host.clone(),
-                    runtime.handles.clone(),
                     "c",
                     64,
                     64,

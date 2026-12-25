@@ -2336,6 +2336,118 @@ async fn a_start_puts_an_earlier_header_back_first() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Review r969-980 point 4: an unreadable chain record refuses a new setup and says which file
+/// it is and what helps: close the program holding it, or move a too-big file away.
+#[tokio::test]
+async fn a_start_over_a_too_big_chain_record_names_the_file_and_what_helps() {
+    let rig = rig("too-big-record", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    assert!(
+        wait_until(Duration::from_secs(30), || rig
+            .app
+            .leftovers_replayed
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .await,
+        "the start-up replay never ran"
+    );
+    let path = rig.home.join(CHAIN_INTENT_FILE);
+    let file = std::fs::File::create(&path).expect("the record is created");
+    file.set_len(canvas_daemon::paths::MAX_CONFIG_BYTES + 1)
+        .expect("the record is over the read cap");
+    drop(file);
+
+    let (status, body) = start(&rig, 0).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(CHAIN_INTENT_FILE),
+        "the refusal names the file: {message}"
+    );
+    assert!(
+        message.contains("too big") && message.contains("Move it"),
+        "the refusal says what helps with a file that is too big: {message}"
+    );
+    assert!(path.exists(), "the record is left where it is");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_start_over_a_held_chain_record_names_the_file_and_what_helps() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let rig = rig("held-record", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    assert!(
+        wait_until(Duration::from_secs(30), || rig
+            .app
+            .leftovers_replayed
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .await,
+        "the start-up replay never ran"
+    );
+    let path = rig.home.join(CHAIN_RESTORE_FILE);
+    let record = RestoreRecord {
+        device_id: DeviceId(BOARD.into()),
+        zone_index: 0,
+        leds: EARLIER,
+    };
+    write_restore(&rig.home, &record).expect("the restore record is written");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("the record is held");
+
+    let (status, body) = start(&rig, 0).await;
+    drop(held);
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(CHAIN_RESTORE_FILE),
+        "the refusal names the file: {message}"
+    );
+    assert!(
+        message.contains("Close any program"),
+        "the refusal says what helps while another program holds the file: {message}"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_start_over_a_permission_denied_chain_record_says_how_to_allow_it() {
+    let rig = rig("permission-record", fake(EARLIER).await, true).await;
+    assert!(connected(&rig).await, "the daemon never applied a device list");
+    assert!(
+        wait_until(Duration::from_secs(30), || rig
+            .app
+            .leftovers_replayed
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .await,
+        "the start-up replay never ran"
+    );
+    let path = rig.home.join(CHAIN_INTENT_FILE);
+    // A folder where the record should be makes opening it fail with access denied.
+    std::fs::create_dir(&path).expect("a folder takes the record's place");
+
+    let (status, body) = start(&rig, 0).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(CHAIN_INTENT_FILE),
+        "the refusal names the file: {message}"
+    );
+    assert!(
+        message.contains("may be read by your user"),
+        "the refusal says how to allow it: {message}"
+    );
+    assert!(
+        !message.contains("Restart canvas-rgb"),
+        "a restart will not fix permissions: {message}"
+    );
+}
+
 /// Two ends of one setup at once (a cancel and the timeout): the header goes back once.
 #[tokio::test]
 async fn two_ends_at_once_put_the_header_back_once() {

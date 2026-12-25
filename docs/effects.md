@@ -241,8 +241,8 @@ The host adds these:
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
 | `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
 | `canvas.id`, `canvas.width`, `canvas.height` | The canvas' own values. |
-| `requestAnimationFrame(fn)` | Stores the callback and returns an id. |
-| `cancelAnimationFrame(id)` | Clears the pending callback. |
+| `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
+| `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
 | `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
 | `Math.random()` | A seeded generator. A run is reproducible. |
 | `performance.now()` | The effect's clock in milliseconds. |
@@ -427,6 +427,12 @@ needs the token, like every other route:
 ```
 DELETE /api/v1/effects/html:sample-effect
 ```
+
+A stack that uses the effect, as a layer or as a mask, stays. The question before the delete in
+the app names those stacks. A stack that is playing is drawn again without the layer (a layer
+whose mask is gone is drawn unmasked), and its other layers run on without restarting. The same
+holds the other way: **Undo**, or an import over the file, reaches a playing stack at once. The
+command line's `effects delete --run` is stricter and refuses an effect a scene or a stack uses.
 
 ## Edit an effect's code in the app
 

@@ -44,14 +44,12 @@ export function useSaveAndLeave({
   pick,
   count,
   dirty,
-  setSheetOpen,
   onClose,
   onName,
   onWriteCode,
   endDraft,
   loadPresets,
   backRef,
-  tuneRef,
   libraryRef,
   promptRef,
 }: {
@@ -71,14 +69,12 @@ export function useSaveAndLeave({
   pick: (id: string | null) => void;
   count: number;
   dirty: boolean;
-  setSheetOpen: (open: boolean) => void;
   onClose: () => void;
   onName: (name: string) => void;
   onWriteCode?: () => void;
   endDraft: () => void;
   loadPresets: (id: string) => void;
   backRef: RefObject<HTMLSpanElement | null>;
-  tuneRef: RefObject<HTMLSpanElement | null>;
   libraryRef: RefObject<HTMLDivElement | null>;
   promptRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -242,11 +238,10 @@ export function useSaveAndLeave({
     const opener = leaveOpener.current;
     leaveOpener.current = null;
     const back = backRef.current?.querySelector<HTMLElement>("button");
-    const tune = tuneRef.current?.querySelector<HTMLElement>("button");
     const library = libraryRef.current?.querySelector<HTMLElement>("[data-lib-tile]");
-    const target = opener && opener.isConnected ? opener : (back ?? tune ?? library);
+    const target = opener && opener.isConnected ? opener : (back ?? library);
     target?.focus();
-  }, [leaving, backRef, tuneRef, libraryRef, promptRef]);
+  }, [leaving, backRef, libraryRef, promptRef]);
 
   useLayoutEffect(() => {
     if (!leaving) return;
@@ -490,7 +485,6 @@ export function useSaveAndLeave({
       setNameDraft("");
       pick(null);
     }
-    setSheetOpen(false);
     setSaveError(null);
     setStartFailure(null);
     setClash(null);

@@ -13,6 +13,7 @@ import type { StackDetail } from "@/proto/StackDetail";
 import type { StackLayerState } from "@/proto/StackLayerState";
 import type { StackSummary } from "@/proto/StackSummary";
 import type { PropValue } from "@/proto/PropValue";
+import { htmlLayers } from "@/views/effects/stackDraft";
 
 /** `?state=stack…` (or a `?stack=` deep link) turns the seeded stacks on. */
 export function stackScenarios(scenario: Set<string>): boolean {
@@ -235,28 +236,14 @@ export function seededStacks(scenario: Set<string>, effects: Record<string, Demo
   return stacks;
 }
 
-/** The id prefix of an HTML effect (`crates/canvas-proto/src/scene.rs`). */
-const HTML_ID_PREFIX = "html:";
-
 /**
- * The HTML slots a stack takes (#370): one for a layer whose effect is HTML, and one more for a
- * layer whose HTML mask resolves to an effect. This is the daemon's own rule
- * (`html_slots` in `crates/canvas-daemon/src/stacks.rs`): a mask whose effect is gone cannot
- * build, so it takes no slot and the layer draws unmasked. The stacks route reports this number
- * as `html_layers`, and the scene's limit counts it for a group playing the stack.
+ * The HTML slots a stack takes (#370): delegates to `htmlLayers` in `stackDraft.ts`, which
+ * mirrors the daemon's `html_slots` (`crates/canvas-daemon/src/stacks.rs`). A mask whose effect
+ * is gone cannot build, so it takes no slot and the layer draws unmasked.
  */
 export function stackHtmlSlots(stack: Stack, effects: Record<string, DemoEffect>): number {
-  return stack.layers.reduce(
-    (total, layer) =>
-      total +
-      (layer.effect.startsWith(HTML_ID_PREFIX) ? 1 : 0) +
-      (layer.mask !== undefined &&
-      layer.mask.effect.startsWith(HTML_ID_PREFIX) &&
-      effects[layer.mask.effect] !== undefined
-        ? 1
-        : 0),
-    0,
-  );
+  const knownIds = new Set(Object.keys(effects).map((id) => id.toLowerCase()));
+  return htmlLayers(stack.layers, knownIds);
 }
 
 /** The library's row for a stack (D95.4.2). */

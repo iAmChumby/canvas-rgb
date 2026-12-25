@@ -92,7 +92,13 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigFile {
     pub schema_version: u32,
+    /// Issue #952: not a setting. The app always uses the fixed ports, as every client does, so a
+    /// value in the file is never read. The key is still written, because an older version
+    /// refuses a file or a backup without it.
+    #[serde(skip_deserializing, default = "fixed_api_port")]
     pub api_port: u16,
+    /// As `api_port`.
+    #[serde(skip_deserializing, default = "fixed_openrgb_port")]
     pub openrgb_port: u16,
     /// G7: false until first run has auto-placed devices and activated the first-run effect.
     pub first_run_done: bool,
@@ -119,12 +125,20 @@ pub struct ConfigFile {
     pub white_balance: BTreeMap<DeviceId, WhiteBalance>,
 }
 
+fn fixed_api_port() -> u16 {
+    crate::consts::API_PORT
+}
+
+fn fixed_openrgb_port() -> u16 {
+    crate::consts::OPENRGB_PORT
+}
+
 impl Default for ConfigFile {
     fn default() -> Self {
         Self {
             schema_version: CONFIG_SCHEMA,
-            api_port: crate::consts::API_PORT,
-            openrgb_port: crate::consts::OPENRGB_PORT,
+            api_port: fixed_api_port(),
+            openrgb_port: fixed_openrgb_port(),
             first_run_done: false,
             zone_panel_dismissed: false,
             onboarding_complete: false,

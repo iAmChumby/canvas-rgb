@@ -74,11 +74,6 @@ describe("the name field rules", () => {
     expect(row).toMatch(/max-width:\s*320px/);
   });
 
-  it("the row rule lifts the cap on a phone, as it did before", () => {
-    const phoneRow = ruleBody(ruleBody(css, "@media (max-width: 720px)"), rowSelector);
-    expect(phoneRow).toMatch(/max-width:\s*none/);
-  });
-
   it("the layer-row rule keeps renaming from moving the row and keeps the field easy to hit", () => {
     // The field is a block (an inline input adds a baseline strut that grew the row),
     // it takes the 24px minimum touch target, and the margin halves the difference

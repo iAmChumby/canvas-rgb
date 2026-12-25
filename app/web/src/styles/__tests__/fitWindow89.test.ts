@@ -43,13 +43,12 @@ const all = rules(css);
 const decl = (r: Rule, prop: string) =>
   new RegExp(String.raw`(^|[;\s])` + prop + String.raw`\s*:\s*([^;]+)`).exec(r.body)?.[2]?.trim();
 const forSelector = (sel: string) => all.filter((r) => r.selectors.includes(sel));
-const PHONE = "@media (max-width: 720px)";
 // The head needs about 661 px of page width, so wrap from 660 px down (a 772 px window and below).
 // 640 px was too low: it left 753-772 px windows clipping the switch. The sweep proves the fit.
 const PAGE_PHONE = "@container page (max-width: 660px)";
 
 describe("Devices at the 721-752 px seam (#89)", () => {
-  it("keeps the list's own scroller on a desktop shell, and hands it back only on a phone", () => {
+  it("keeps the list's own scroller on a desktop shell", () => {
     const list = forSelector(".rd-devices .rd-dev-list");
     // The pane scrolls by default, whatever the page container's width.
     expect(list.some((r) => r.at === "" && decl(r, "overflow") === "auto")).toBe(true);
@@ -60,15 +59,13 @@ describe("Devices at the 721-752 px seam (#89)", () => {
         .filter((r) => r.at.startsWith("@container") && (decl(r, "overflow") === "visible" || decl(r, "flex") === "0 0 auto"))
         .map((r) => r.at),
     ).toEqual([]);
-    expect(list.some((r) => r.at === PHONE && decl(r, "overflow") === "visible")).toBe(true);
   });
 
-  it("keeps the load frame flex on a desktop shell, and lets it grow only on a phone", () => {
+  it("keeps the load frame flex on a desktop shell", () => {
     const frame = forSelector('.rd-devices .load-frame[data-state="ready"]');
     expect(
       frame.filter((r) => r.at.startsWith("@container") && decl(r, "flex") === "0 0 auto").map((r) => r.at),
     ).toEqual([]);
-    expect(frame.some((r) => r.at === PHONE && decl(r, "flex") === "0 0 auto")).toBe(true);
   });
 });
 

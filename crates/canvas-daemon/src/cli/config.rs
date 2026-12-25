@@ -7,7 +7,7 @@ use super::*;
 pub enum ConfigCommand {
     /// Export everything as one JSON file.
     Export {
-        /// Where to write the file.
+        /// Where to write the export. The file must not exist yet; an existing file is not overwritten.
         file: String,
     },
     /// Import a file that `config export` wrote.
@@ -18,13 +18,14 @@ pub enum ConfigCommand {
 }
 
 /// `canvas-rgb config export <file>`.
+///
+/// Writes a new file only: an existing file is never written over.
 pub fn config_export(api: &dyn Api, file: &str, json: bool) -> Result<Output, CliError> {
     let answer = api.call("GET", canvas_proto::api::routes::CONFIG_EXPORT, None)?;
     let text = serde_json::to_string_pretty(&answer)
         .map_err(|e| CliError::Other(format!("could not format the export: {e}")))?;
     let bytes = text.len();
-    std::fs::write(file, text)
-        .map_err(|e| CliError::Other(format!("could not write {file}: {e}")))?;
+    write_new_file(file, text.as_bytes())?;
     Ok(if json {
         Output::Json(serde_json::json!({ "file": file, "bytes": bytes }))
     } else {
@@ -35,8 +36,8 @@ pub fn config_export(api: &dyn Api, file: &str, json: bool) -> Result<Output, Cl
 /// `canvas-rgb config import <file>`.
 pub fn config_import(api: &dyn Api, file: &str, json: bool) -> Result<Output, CliError> {
     // The bundle is a daemon config file: read through the daemon's one read path, so a file
-    // over the size cap is refused instead of read whole (#635).
-    let bytes = crate::paths::read_checked(std::path::Path::new(file))
+    // over the size cap for a bundle is refused instead of read whole (#635).
+    let bytes = crate::paths::read_checked_up_to(std::path::Path::new(file), crate::paths::MAX_BUNDLE_BYTES)
         .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?
         .ok_or_else(|| CliError::Other(format!("could not read {file}: it does not exist")))?;
     let text = String::from_utf8(bytes)

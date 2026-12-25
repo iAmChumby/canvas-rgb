@@ -89,13 +89,6 @@
   background: var(--panel);
 }
 
-@media (max-width: 720px) {
-  .footer {
-    bottom: calc(-1 * var(--s3));
-    margin: var(--s3) calc(-1 * var(--s3)) 0;
-    padding: var(--s3) var(--s3) var(--s3);
-  }
-}
 
 .count {
   flex: 1 1 auto;

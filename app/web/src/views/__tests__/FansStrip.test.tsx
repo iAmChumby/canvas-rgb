@@ -136,6 +136,22 @@ describe("the fan editor on a phone", () => {
     expect(screen.getByRole("radiogroup", { name: /mode$/ })).toBeTruthy();
   });
 
+  it("a blocked unticked fan card shows an empty box, not the partly-ticked minus (#993 review)", async () => {
+    pageWidth = 358;
+    await page();
+    await screen.findByRole("heading", { level: 2, name: "Headers" });
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+
+    const boxes = await screen.findAllByRole("checkbox");
+    const blocked = boxes.filter((b) => b.getAttribute("aria-disabled") === "true");
+    expect(blocked.length).toBeGreaterThan(0);
+    for (const box of blocked) {
+      expect(box.getAttribute("aria-checked")).toBe("false");
+      // The glyph matches aria-checked, as the shared Checkbox draws it.
+      expect(box.querySelector(".tick-box svg")).toBeNull();
+    }
+  });
+
   it("opens on the first header on a desktop", async () => {
     await page();
     await screen.findByRole("heading", { level: 2, name: "Headers" });

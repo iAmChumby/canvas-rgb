@@ -350,3 +350,38 @@ describe("a stage drop over a hidden top layer (#257 review)", () => {
     expect(live()).toBe("Fire is now the mask on Heat.");
   });
 });
+
+describe("a mask dragged at eight layers", () => {
+  it("drags a built-in mask onto a layer by pointer and by keyboard, while clicking refuses to add", async () => {
+    await openBuilder("Eight layers");
+    await waitFor(() => expect(rows()).toHaveLength(8));
+    const tile = masksTab();
+    expect(tile).toHaveProperty("disabled", false);
+
+    // Clicking to add a ninth layer is still refused with its reason.
+    act(() => void fireEvent.click(tile));
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toBe("A stack holds 8 layers");
+    expect(rows()).toHaveLength(8);
+
+    // Pointer drag onto the first drawn layer row works.
+    lift("Fire", { x: 850, y: rowTop(0) + 20 });
+    dropAt({ x: 850, y: rowTop(0) + 20 });
+    await waitFor(() => expect(chips()).toHaveLength(1));
+    expect(rows()).toHaveLength(8);
+
+    // Keyboard lift and drop onto another layer works too.
+    const rain = screen.getByRole("button", { name: "Add Rain" });
+    act(() => {
+      rain.focus();
+      fireEvent.keyDown(rain, { key: " " });
+    });
+    expect(live()).toMatch(/^Lifted Rain as a mask\./);
+    act(() => void fireEvent.keyUp(rain, { key: " " }));
+    fireEvent.click(rain);
+    act(() => void fireEvent.keyDown(window, { key: "ArrowDown" }));
+    act(() => void fireEvent.keyDown(window, { key: "Enter" }));
+    await waitFor(() => expect(chips()).toHaveLength(2));
+    expect(rows()).toHaveLength(8);
+  });
+});

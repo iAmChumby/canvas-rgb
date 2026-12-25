@@ -139,7 +139,7 @@ async fn a_clear_needs_an_observed_healthy_state_and_writes_only_when_the_key_is
     // An unknown field survives a load and is dropped by a save, so it says whether a write
     // happened without leaning on the clock.
     let seed = format!(
-        "schema_version = 1\napi_port = 9430\nopenrgb_port = 16742\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [\"{fan_key}\", \"{openrgb_key}\"]\nwrite_marker = \"keep-me\"\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
+        "schema_version = 1\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [\"{fan_key}\", \"{openrgb_key}\"]\nwrite_marker = \"keep-me\"\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
     );
     std::fs::write(&config_path, seed).expect("the test config is written");
     let mut store = app.store.write().await;
@@ -179,7 +179,7 @@ async fn an_old_config_without_dismissed_faults_loads() {
     let home = TempHome::new();
     std::fs::write(
         home.path.join("config.toml"),
-        "schema_version = 1\napi_port = 9430\nopenrgb_port = 16742\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n",
+        "schema_version = 1\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n",
     )
     .expect("the old config is written");
     let store = canvas_daemon::storage::Store::at(&home.path);
@@ -199,7 +199,7 @@ fn seeded_app(keys: &[String]) -> (axum::Router, Arc<App>, TempHome) {
     let home = TempHome::new();
     let list = keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ");
     let config = format!(
-        "schema_version = 1\napi_port = 9430\nopenrgb_port = 16742\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [{list}]\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
+        "schema_version = 1\nfirst_run_done = true\nzone_panel_dismissed = true\nonboarding_complete = true\ndismissed_faults = [{list}]\n\n[settings]\nfps = 30\nblack_on_lock = false\non_quit = \"black\"\nbrightness = 100\npower = \"running\"\n"
     );
     std::fs::write(home.path.join("config.toml"), &config).expect("the test config is written");
     let mut store = canvas_daemon::storage::Store::at(&home.path);

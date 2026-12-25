@@ -572,6 +572,38 @@ pub fn needs_of(app: &App, scene: &Scene) -> InputNeeds {
     needs
 }
 
+/// Sets the captures to what the active scene needs now, after a running stack's layers changed
+/// (#945). A takeover's needs stay as they are: its end applies the scene again. The caller holds
+/// the draft gate.
+pub async fn refresh_needs(app: &App) {
+    if !app.scene.is_on() || app.scene.is_taken_over() || safe_mode(app) {
+        return;
+    }
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    let mut needs = InputNeeds::default();
+    for group in &scene.groups {
+        let mut read = group_needs(app, group);
+        // A stack that runs asks for no more than what built: a layer that failed reads nothing.
+        if let Plays::Effect { effect, .. } = &group.plays {
+            if let Some(built) = app.stacks.built_needs(effect) {
+                read.screen &= built.screen;
+                read.audio &= built.audio;
+            }
+        }
+        needs.screen |= read.screen;
+        needs.audio |= read.audio;
+    }
+    app.inputs.apply_needs(needs);
+}
+
+/// True when the active scene now starts more HTML runtimes than a scene may: an effect that came
+/// back to a stack counts again. Applying the scene leaves the groups past the limit dark.
+pub async fn over_html_limit(app: &App) -> bool {
+    let known = crate::stacks::KnownEffects::from_user(&app.user_effects);
+    let scene = active_scene(&app.store.read().await.scenes).clone();
+    html_runtime_count(&scene, &|id| saved_stack_slots(app, id, &known)) > SCENE_HTML_MAX
+}
+
 /// The effect that is running in a scene, and the props it runs with.
 ///
 /// The first group that plays an effect is the one that is running, and the props of that group

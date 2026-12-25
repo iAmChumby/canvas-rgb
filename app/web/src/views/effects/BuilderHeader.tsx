@@ -3,7 +3,7 @@
 // The builder's page strip (#257 phase 4), moved out of StackBuilder.tsx unchanged: the back key,
 // the stack's name and layer count, Unsaved, Undo, Redo, Revert and Save.
 
-import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowUUpLeft, FilmSlate, FloppyDisk } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowUUpLeft, FloppyDisk } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle, useContextInBody } from "@/shell/PageHeader";
 import type { RefObject } from "react";
@@ -11,7 +11,6 @@ import type { RefObject } from "react";
 export function BuilderHeader({
   name,
   count,
-  narrow,
   dirty,
   saveState,
   canSave,
@@ -30,7 +29,6 @@ export function BuilderHeader({
 }: {
   name: string;
   count: number;
-  narrow: boolean;
   dirty: boolean;
   saveState: "idle" | "saving";
   canSave: boolean;
@@ -69,17 +67,6 @@ export function BuilderHeader({
         leading={
           <span ref={backRef} className="rd-stacks-leading">
             <IconButton label="Back to the effects" size="sm" icon={<ArrowLeft size={16} />} onClick={onBack} />
-            {narrow && groupHref && (
-              <ButtonLink
-                href={groupHref}
-                variant="ghost"
-                size="sm"
-                icon={<FilmSlate size={16} />}
-                label={groupName ? `Back to ${groupName}` : "Back to the scene"}
-              >
-                <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
-              </ButtonLink>
-            )}
           </span>
         }
       />
@@ -87,7 +74,7 @@ export function BuilderHeader({
         <BarContextMirror className="fig">Stack · {count} {count === 1 ? "layer" : "layers"}</BarContextMirror>
       )}
       <PageActions>
-        {!narrow && groupHref && (
+        {groupHref && (
           <ButtonLink
             className="rd-secondary"
             href={groupHref}
@@ -145,10 +132,9 @@ export function BuilderHeader({
           <span className="rd-btn-text" data-short="Save">Save</span>
           {dirty && <span className="sr-only">Unsaved</span>}
         </Button>
-        {/* B10: the keys that do not fit the bar are in the one overflow menu. On a phone the way
-            back to the group stands before the name, so the menu does not repeat it. */}
+        {/* B10: the keys that do not fit the bar are in the one overflow menu. */}
         <BarOverflow>
-          {!narrow && groupHref && (
+          {groupHref && (
             <ButtonLink href={groupHref} variant="ghost" size="sm" icon={<ArrowLeft size={14} />} label={groupName ? `Back to ${groupName}` : "Back to the scene"}>
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>

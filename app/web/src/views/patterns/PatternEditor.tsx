@@ -17,7 +17,7 @@
 // on the panel's Back key on a phone, on the browser's Back and on a closed window. The prompt is
 // the stack builder's own, with the same words.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { ArrowsLeftRight, Crosshair, FloppyDisk, X } from "@phosphor-icons/react";
 import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -36,7 +36,7 @@ import { kindWords } from "@/lib/patternFit";
 import { draftDocument, timingKey } from "@/lib/patternDraft";
 import { isStill, timelineOf } from "@/lib/patternPlay";
 import { spinOf } from "@/lib/spin";
-import { useSnap } from "@/lib/store";
+import { getSnap, useSnap } from "@/lib/store";
 import { STAYED_OPEN, cameFromApp, useLeaveGuard, type LeaveReason } from "@/lib/useLeaveGuard";
 import { notify } from "@/components/Notify";
 import { DotCanvas } from "@/views/patterns/DotCanvas";
@@ -64,6 +64,9 @@ const SUPERSEDED = "another window has the lights now; this editor's strokes are
 /** What Tab reaches inside the prompt, in document order. */
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled])';
 
+/** How a page reaches the editor's guarded Cancel: the name field's Escape asks it (#928). */
+export type PatternEditorHandle = { requestLeave: () => void };
+
 export function PatternEditor({
   pattern,
   note,
@@ -71,6 +74,7 @@ export function PatternEditor({
   unsaved = false,
   onCancel,
   ownsEntry = false,
+  ref,
 }: {
   /** The loaded pattern: the whole document, frames, motion and unknown fields included. */
   pattern: Pattern;
@@ -92,6 +96,8 @@ export function PatternEditor({
    * panel in the effects view, whose entry is the effects page itself and stays behind the link.
    */
   ownsEntry?: boolean;
+  /** The owner's guarded way out, for a control outside the editor (the name field's Escape). */
+  ref?: Ref<PatternEditorHandle>;
 }) {
   // The draft's epoch, made once when the editor opens: 16 hex characters, as the daemon's own
   // pages make them.
@@ -225,10 +231,13 @@ export function PatternEditor({
    * history step where it was instead of moving the light away from what the pattern shows.
    */
   const writeLight = useCallback(
-    async (lightId: string, fields: LightFields, after?: () => void) => {
+    async (lightId: string, fields: LightFields, after?: () => void): Promise<LightFields> => {
       setShapeProblem(null);
       try {
-        await orderWrite(lightId, fields, after);
+        // The light the daemon answered, as fields (#916 round 2): what this write left there.
+        const view = await orderWrite(lightId, fields, after);
+        const now = orderOf(view);
+        return { arrangement: now.arrangement, first_led: now.first_led, reversed: now.reversed };
       } catch (error) {
         // The note row is gone with the editor: no state update after the unmount (#491).
         if (alive.current) setShapeProblem(caught(error));
@@ -239,17 +248,18 @@ export function PatternEditor({
   );
 
   /**
-   * The light's fields as the daemon last listed it. An undo or redo reads this before writing the
-   * light: a change made in Devices since is not overwritten (#491).
+   * The light's fields as the daemon last listed it, read from the store itself so a refresh
+   * that landed during a write is already seen (#916 round 2). An undo or redo reads this before
+   * writing the light: a change made in Devices since is not overwritten (#491).
    */
   const getLight = useCallback(
     (lightId: string): LightFields | undefined => {
-      const view = lights?.find((l) => l.light.id === lightId);
+      const view = getSnap().lights?.find((l) => l.light.id === lightId);
       if (!view) return undefined;
       const now = orderOf(view);
       return { arrangement: now.arrangement, first_led: now.first_led, reversed: now.reversed };
     },
-    [lights],
+    [],
   );
   const onLightSkipped = useCallback((expected: LightFields, current: LightFields) => {
     if (!alive.current) return;
@@ -447,6 +457,52 @@ export function PatternEditor({
   // The LED-order keys are locked while a restore puts the light back or a save settles it: a
   // press then could land after the write that was meant to be the last.
   const orderLocked = saving || order.restoring;
+
+  // Ctrl+Z and Ctrl+Shift+Z (and Ctrl+Y) are the undo and redo of every change in this editor,
+  // as on the Scenes page: a key in a text field is the field's own, and the leave prompt and a
+  // locked LED order keep the keys, like the Undo and Redo buttons (#916).
+  const undoKey = editor.undo;
+  const redoKey = editor.redo;
+  const canUndoKey = editor.canUndo;
+  const canRedoKey = editor.canRedo;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      // Ctrl+Alt+Z is AltGr+Z on many layouts: a character the owner is typing, not an undo.
+      if (event.altKey) return;
+      if (orderLocked || leaving) return;
+      const where = event.target as HTMLElement | null;
+      if (where && (where.tagName === "INPUT" || where.tagName === "TEXTAREA" || where.isContentEditable)) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        // With nothing to undo or redo the key is left alone entirely (#916 round 2): no
+        // `edited()`, so a stopped leave is not waved through by a key that did nothing.
+        if (event.shiftKey) {
+          if (!canRedoKey) return;
+          event.preventDefault();
+          edited();
+          redoKey();
+        } else {
+          if (!canUndoKey) return;
+          event.preventDefault();
+          edited();
+          undoKey();
+        }
+        return;
+      }
+      if (key === "y") {
+        if (!canRedoKey) return;
+        event.preventDefault();
+        edited();
+        redoKey();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoKey, redoKey, canUndoKey, canRedoKey, edited, leaving, orderLocked]);
+
   const failure = saveProblem ?? shapeProblem ?? order.problem ?? problem;
   const line = daemonNote ?? (note && note.length > 0 ? note : null);
 
@@ -622,6 +678,19 @@ export function PatternEditor({
     onCancel?.();
   };
 
+  // The name field outside the editor reaches the same guarded Cancel, never the raw close:
+  // its Escape stops propagation, so the editor would never hear it otherwise (#928).
+  useImperativeHandle(
+    ref,
+    () => ({
+      requestLeave: () => {
+        if (dirty) setLeaving("close");
+        else onCancel?.();
+      },
+    }),
+    [dirty, onCancel],
+  );
+
   // The prompt takes focus when it opens, keeps Tab inside it, and gives the focus back when it
   // closes.
   useEffect(() => {
@@ -677,7 +746,6 @@ export function PatternEditor({
             {dirty ? (
               <>
                 <span className={s.dirtyLong}>Unsaved changes</span>
-                <span className={s.dirtyShort}>Unsaved</span>
               </>
             ) : null}
           </span>
@@ -875,6 +943,7 @@ export function PatternEditor({
         gradient={editor.gradient}
         onTool={editor.setTool}
         onColour={editor.setColour}
+        onColourCommit={editor.endColourDrag}
         onFillAll={editor.fillAll}
         onUndo={() => {
           edited();

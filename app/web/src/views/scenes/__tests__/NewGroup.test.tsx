@@ -67,7 +67,10 @@ function fake(): UseScene & { calls: Record<string, unknown[][]> } {
     setBrightness: spy("setBrightness"),
     setActive: spy("setActive"),
     create: spy("create"),
-    remove: spy("remove"),
+    remove: (...args: unknown[]) => {
+      (calls.remove ??= []).push(args);
+      return Promise.resolve(true);
+    },
     renameScene: spy("renameScene"),
     dryRunMove: spy("dryRunMove") as unknown as UseScene["dryRunMove"],
     moveGroup: spy("moveGroup") as unknown as UseScene["moveGroup"],
@@ -78,6 +81,8 @@ function fake(): UseScene & { calls: Record<string, unknown[][]> } {
     canUndo: false,
     canRedo: false,
     undoLabel: null,
+    ownsHistory: true,
+    undoStep: () => null,
     error: null,
   };
   return Object.assign({ ...base }, { calls });
