@@ -47,7 +47,8 @@ pub async fn put_stack_preview(
     let saved_stack = app.stacks.get(&request.stack.id);
     let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
     crate::api::reconcile_saved_extra(&mut request.stack.extra, &saved_extra, "stack")?;
-    crate::api::reconcile_stack_layers(&mut request.stack, saved_stack.as_ref())?;
+    // Fields inside a layer or its mask are kept whole as the body carries them
+    // (#913): a preview is never refused for them.
     if !crate::epoch::valid_epoch(&request.epoch) {
         return Err(ApiFailure::validation(format!(
             "the epoch {:?} is not 16 hexadecimal characters, as a page makes it",

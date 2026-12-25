@@ -3347,8 +3347,8 @@ power = "running"
         copied.name = Some("Second".into());
         lights.lights.push(copied);
         let device = DeviceId("openrgb:board".into());
-        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty });
-        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp });
+        lights.chains.push(ChainRecord { device_id: device.clone(), zone_index: 0, state: ChainState::Empty, extra: Default::default() });
+        lights.chains.push(ChainRecord { device_id: device, zone_index: 0, state: ChainState::SetUp, extra: Default::default() });
         let bytes = serde_json::to_vec(&lights).unwrap();
         std::fs::write(dir.join(LIGHTS_FILE), &bytes).unwrap();
 

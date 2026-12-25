@@ -52,7 +52,7 @@ pub async fn put_pattern(
     // The body is read as bytes, so a body that is not a pattern is answered with the API's own
     // error shape and its reason, not axum's plain text.
     let bytes = crate::api::limited_body(body, effects::IMPORT_BODY_LIMIT)?;
-    let mut pattern: Pattern = serde_json::from_slice(&bytes)
+    let pattern: Pattern = serde_json::from_slice(&bytes)
         .map_err(|e| ApiFailure::validation(format!("the body is not a pattern: {e}")))?;
 
     let canonical = if id.starts_with(PATTERN_ID_PREFIX) {
@@ -67,12 +67,11 @@ pub async fn put_pattern(
         ))
         .into());
     }
-    // The nested rule (#913): a kept field echoed inside `built_on` (and its grid), the
-    // `playback` or a frame's `transition` takes the saved value, and any other unknown
-    // field inside one of them is refused by name. What the body left out is merged back
+    // Kept fields inside `built_on` (and its grid), the `playback` or a frame's
+    // `transition` are kept whole as the body carries them (#913): never refused,
+    // so saving under a new name or moving a frame keeps each frame's own fields.
+    // What the body left out of `built_on`, its grid and the playback is merged back
     // by `Patterns::put_checked`.
-    let saved_pattern = app.patterns.get(&canonical);
-    crate::api::reconcile_pattern_nested(&mut pattern, saved_pattern.as_ref())?;
 
     let app_for_unit = app;
     crate::unit::on_its_own(

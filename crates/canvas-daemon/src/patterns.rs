@@ -315,8 +315,10 @@ impl Patterns {
         }
         validate_pattern(&pattern).map_err(|error| PatternsError::Invalid(error.to_string()))?;
         // The nested merge (#913): a kept field the body left out inside `built_on` (and
-        // its grid), the `playback` or a frame's `transition` (matched by frame order)
-        // comes back from the saved pattern, under the writer lock.
+        // its grid) or the `playback` — each has only one place — comes back from the
+        // saved pattern, under the writer lock. A frame's `transition` gets no merge:
+        // it has no id, so matching by frame order would lend a moved frame's
+        // transition another frame's fields.
         if let Some(old) = &saved {
             for (key, value) in &old.built_on.extra {
                 pattern.built_on.extra.entry(key.clone()).or_insert_with(|| value.clone());
@@ -329,15 +331,6 @@ impl Patterns {
             if let (Some(playback), Some(old_playback)) = (&mut pattern.playback, &old.playback) {
                 for (key, value) in &old_playback.extra {
                     playback.extra.entry(key.clone()).or_insert_with(|| value.clone());
-                }
-            }
-            for (frame, old_frame) in pattern.frames.iter_mut().zip(&old.frames) {
-                if let (Some(transition), Some(old_transition)) =
-                    (&mut frame.transition, &old_frame.transition)
-                {
-                    for (key, value) in &old_transition.extra {
-                        transition.extra.entry(key.clone()).or_insert_with(|| value.clone());
-                    }
                 }
             }
         }

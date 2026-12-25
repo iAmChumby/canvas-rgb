@@ -165,10 +165,10 @@ pub async fn put_stack(
             crate::stacks::StackRefusal::Invalid(message) => ApiFailure::validation(message),
         },
     )?;
-    // The nested rule for the layers and their masks (#913): an echoed kept field takes
-    // the saved value, any other unknown field inside a layer or a mask is refused by
-    // name; what the body left out is merged back by `Stacks::put_checked`.
-    crate::api::reconcile_stack_layers(&mut stack, saved_stack.as_ref())?;
+    // Fields inside a layer or its mask are kept whole, as the body carries them
+    // (#913): never refused, so duplicating a layer under a new id or saving under a
+    // new name keeps them. What the body left out is merged back by id by
+    // `Stacks::put_checked`, under its writer lock.
     crate::unit::on_its_own(
         "saving the stack",
         put_the_stack(app, stack, known, query.expected_rev),

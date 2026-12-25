@@ -251,11 +251,9 @@ pub async fn put_draft(
         let saved_stack = app.stacks.get(&stack.id);
         let saved_extra = saved_stack.as_ref().map(|saved| saved.extra.clone()).unwrap_or_default();
         crate::api::reconcile_saved_extra(&mut stack.extra, &saved_extra, "stack")?;
-        crate::api::reconcile_stack_layers(stack, saved_stack.as_ref())?;
-    }
-    if let Some(pattern) = &mut request.pattern {
-        let saved_pattern = app.patterns.get(&pattern.id);
-        crate::api::reconcile_pattern_nested(pattern, saved_pattern.as_ref())?;
+        // Fields inside a layer or its mask, and inside a pattern's nested records,
+        // are kept whole as the body carries them (#913): a draft is never refused
+        // for them. The save's merge adds what a body left out.
     }
     let set = usize::from(!request.html.is_empty())
         + usize::from(request.stack.is_some())

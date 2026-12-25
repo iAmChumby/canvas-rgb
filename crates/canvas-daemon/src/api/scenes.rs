@@ -30,6 +30,21 @@ use crate::state::App;
 /// could never be reached by `PUT /scenes/{id}`.
 const RESERVED_SCENE_ID: &str = "active";
 
+/// Merges a saved group's kept fields into the group the body carries (#913): a field
+/// the body left out comes back from the saved group of the same id; a field the body
+/// carries — echoed, copied or new — stays as the body sent it, and a group with no
+/// saved match (deleted then sent back, duplicated under a new id) is kept whole.
+/// Never refuses.
+fn merge_missing_group_fields(scene: &mut Scene, saved: &Scene) {
+    for group in &mut scene.groups {
+        if let Some(old) = saved.groups.iter().find(|candidate| candidate.id == group.id) {
+            for (key, value) in &old.extra {
+                group.extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+}
+
 /// The most lights one flash request may name. A house has tens of lights; a list past this is a
 /// mistake (or an attack on the lookup below), so it is refused before any light is looked up.
 pub const FLASH_LIGHTS_MAX: usize = 256;
@@ -403,7 +418,7 @@ pub async fn put_scene(
     // takes the saved value, and any other unknown field is refused by name.
     let mut scene = scene;
     crate::api::reconcile_saved_extra(&mut scene.extra, &old.extra, "scene")?;
-    crate::api::reconcile_groups(&mut scene, &old)?;
+    merge_missing_group_fields(&mut scene, &old);
     let mut new = scene;
     new.rev = old.rev + 1;
     for (key, value) in &old.extra {
@@ -593,7 +608,7 @@ pub async fn put_scenes(
                 // Echoed whole from a GET: saved `extra` values win, typos are refused
                 // by name; the merge below adds what the body left out.
                 crate::api::reconcile_saved_extra(&mut new.extra, &old.extra, "scene")?;
-                crate::api::reconcile_groups(&mut new, &old)?;
+                merge_missing_group_fields(&mut new, &old);
                 new.rev = old.rev + 1;
                 for (key, value) in &old.extra {
                     new.extra.entry(key.clone()).or_insert_with(|| value.clone());
