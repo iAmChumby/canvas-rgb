@@ -4,7 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Popover } from "@/components/Popover";
 import { ColorPicker, type ColorChangeMode, type ColorSwatch } from "@/components/ColorPicker";
 import { motionOffNow, readCssMs } from "@/lib/motion";
-import { BLACK_HEX, isHex } from "@/lib/color";
+import { BLACK_HEX, isHex, parseHex } from "@/lib/color";
+import { notify } from "@/components/Notify";
 import s from "./ColorField.module.css";
 
 /**
@@ -122,9 +123,17 @@ export function ColorField({
     }
     // A hex that was typed but not entered lands when its field loses the focus. A press
     // outside closes the picker before the focus moves, so the field is blurred here first:
-    // the commit below then carries what was typed.
+    // the commit below then carries what was typed. A short or wrong code cannot land, and
+    // the picker's own error dies with the closing panel, so the refusal is said here, in a
+    // notice that outlives the popover; the old color stays. Escape never reaches this far.
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.classList.contains("picker-hex")) focused.blur();
+    if (focused instanceof HTMLElement && focused.classList.contains("picker-hex")) {
+      const typed = (focused as HTMLInputElement).value.trim();
+      if (typed !== "" && parseHex(typed) === null) {
+        notify(`${typed} is not a full color code. The color is still ${lastRef.current}.`, "warn");
+      }
+      focused.blur();
+    }
     phaseRef.current = "committed";
     if (unset && !pickedRef.current) return;
     onCommit?.(lastRef.current);

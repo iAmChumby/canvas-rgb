@@ -193,3 +193,36 @@ test("the docs' light mute reads at 4.5:1 or better on every light surface it si
     assert.ok(ratio >= 4.5, `light --mute (${mute}) on ${name} (${surface}) is ${ratio.toFixed(2)}:1`);
   }
 });
+
+test("the site's light accents and mute clear 4.5:1 on the wells and page they sit on (#935)", () => {
+  const light = /:root\[data-theme="light"\] \{([\s\S]*?)\n\}/.exec(tokens);
+  assert.ok(light, "the light token block is missing");
+  const token = (name) => new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(light[1])?.[1];
+  // The editor keeps its own light accents: A-308 darkens the site's only, in site.css.
+  for (const [name, editor] of [["a1", "#2f6fbf"], ["a3", "#107a6e"], ["a4", "#c2415a"], ["a5", "#a8612e"], ["ok", "#137f47"]]) {
+    assert.equal(token(name)?.toLowerCase(), editor, `the editor light ${name} was changed`);
+  }
+  const override = /:root\[data-theme="light"\] \{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(override, "the site's light-theme override is missing");
+  // The system-light path (no data-theme pin) carries the same override.
+  const media = /@media \(prefers-color-scheme: light\) \{[\s\S]*?:root:not\(\[data-theme="dark"\]\) \{([\s\S]*?)\n {2}\}/.exec(css);
+  assert.ok(media, "the site's system-light override is missing");
+  const surfaces = [["sunk", token("sunk")], ["g1", token("g1")]];
+  for (const name of ["a1", "a3", "a4", "a5", "ok", "mute"]) {
+    const site = new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(override[1])?.[1];
+    assert.ok(site, `the site light ${name} override is missing`);
+    assert.equal(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "i").exec(media[1])?.[1]?.toLowerCase(), site.toLowerCase(), `the system-light ${name} differs from the pinned-light one`);
+    for (const [surfaceName, surface] of surfaces) {
+      assert.ok(surface, `the light ${surfaceName} token is missing`);
+      const ratio = contrast(site, surface);
+      console.log(`site light --${name} ${site} on ${surfaceName} ${surface}: ${ratio.toFixed(2)}:1`);
+      assert.ok(ratio >= 4.5, `site light --${name} (${site}) on ${surfaceName} (${surface}) is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("the docs filter box shows the focus ring around the whole box (#935)", () => {
+  const block = /\.docs-root \.a-tree-filter:focus-within \{([\s\S]*?)\n\}/.exec(docsCss);
+  assert.ok(block, "the filter box has no :focus-within ring");
+  assert.match(block[1], /outline:\s*2px solid var\(--focus\)/, "the filter box ring is not the site focus ring");
+});

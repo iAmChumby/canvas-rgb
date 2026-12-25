@@ -58,6 +58,7 @@ export function DocsSearch() {
         id: entry.href,
         label: entry.title,
         hint: groupLabel(entry.hint),
+        keywords: entry.keywords,
         group: "Documentation",
         run: () => {
           setOpen(false);

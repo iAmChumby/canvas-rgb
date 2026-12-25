@@ -2,7 +2,10 @@
 // screenshot server). They mirror what the daemon serves from `%APPDATA%\canvas-rgb\effects` and
 // from `crates/canvas-daemon/stock-effects/`: the same file format, the same reader, the same
 // `html:` ids. The schema of each one is read from its own source, exactly as the daemon reads
-// it, so the editor's New from code chooser can copy a real file.
+// it, so the editor's New from code chooser can copy a real file. The three shipped stock
+// effects are the daemon's own files, generated into `stockEffects.generated` (#929): they ride
+// in their own chunk and load only when a demo asks for them, so a normal page load never pays
+// for them.
 
 import { ApiFailure } from "@/lib/errors";
 import type { DemoEffect } from "@/lib/fixtures";
@@ -52,102 +55,40 @@ export const SAMPLE_SOURCE = `<!doctype html>
 </script>
 `;
 
-/** The licence line a downloaded effect carries; a copy keeps it (issue #2). */
-const LICENCE = `<!-- Ink Drop, MIT license. Copyright (c) a SignalRGB author. Keep this line. -->`;
+/** The shipped stock effects, by file stem: the daemon's own three (STOCK_EFFECTS). */
+export const STOCK_STEMS = ["ink-drop", "wet-smear", "palette-knife"] as const;
 
-/** Stock effect one: a slow bloom of ink. */
-export const INK_DROP_SOURCE = `<!doctype html>
-${LICENCE}
-<head>
-  <title>Ink Drop</title>
-  <meta description="A drop of color blooming into cold water." />
-  <meta property="ink" label="Ink" type="color" default="#5b7cff" />
-  <meta property="speed" label="Speed" type="number" min="1" max="60" default="14" />
-  <meta property="drops" label="Drops" type="number" min="1" max="12" step="1" default="4" />
-</head>
-<body style="margin: 0; padding: 0">
-  <canvas id="stage" width="320" height="200"></canvas>
-</body>
-<script>
-  var ink = "#5b7cff";
-  var speed = 14;
-  var drops = 4;
+type StockSources = Record<string, { file_name: string; source: string }>;
 
-  var ctx = document.getElementById("stage").getContext("2d");
-  var phase = 0;
+let stockSources: StockSources | null = null;
+let stockLoading: Promise<void> | null = null;
 
-  function draw() {
-    ctx.fillStyle = "#05070c";
-    ctx.fillRect(0, 0, 320, 200);
-    for (var i = 0; i < drops; i++) {
-      var left = (i + 0.5) / drops;
-      var bloom = 0.5 + 0.5 * Math.sin(phase / speed + i);
-      ctx.globalAlpha = 0.25 + bloom * 0.5;
-      ctx.fillStyle = ink;
-      ctx.beginPath();
-      ctx.arc(320 * left, 100 + 40 * Math.sin(phase / 70 + i), 18 + bloom * 26, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    phase += 1;
-    window.requestAnimationFrame(draw);
-  }
-  window.requestAnimationFrame(draw);
-</script>
-`;
+/** Load the shipped stock effects, once (#929): their own chunk, fetched only when a demo needs them. */
+export async function loadStockEffects(): Promise<void> {
+  if (stockSources) return;
+  stockLoading ??= import("@/lib/stockEffects.generated").then((mod) => {
+    stockSources = mod.STOCK_SOURCES;
+  });
+  await stockLoading;
+}
 
-/** Stock effect two: a wet smear pulled across the canvas. */
-export const WET_SMEAR_SOURCE = `<!doctype html>
-${LICENCE}
-<head>
-  <title>Wet Smear</title>
-  <meta description="Wet paint dragged across the canvas, over and over." />
-  <meta property="paint" label="Paint" type="color" default="#e8b98a" />
-  <meta property="speed" label="Speed" type="number" min="1" max="100" default="22" />
-</head>
-<body style="margin: 0; padding: 0">
-  <canvas id="stage" width="320" height="200"></canvas>
-</body>
-<script>
-  var paint = "#e8b98a";
-  var speed = 22;
+/** Whether an id names one of the shipped stock effects, without loading them. */
+export function isStockEffectId(id: string): boolean {
+  const lower = id.toLowerCase();
+  return STOCK_STEMS.some((stem) => lower === `html:${stem}`);
+}
 
-  var ctx = document.getElementById("stage").getContext("2d");
-  var head = 0;
-
-  function draw() {
-    ctx.fillStyle = "#0b0a10";
-    ctx.fillRect(0, 0, 320, 200);
-    ctx.fillStyle = paint;
-    for (var i = 0; i < 5; i++) {
-      var y = 30 + i * 36;
-      var wobble = 24 * Math.sin(head / 30 + i * 1.3);
-      ctx.globalAlpha = 0.55;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.quadraticCurveTo(160, y + wobble, 320, y);
-      ctx.lineTo(320, y + 14);
-      ctx.quadraticCurveTo(160, y + wobble + 14, 0, y + 14);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    head += speed / 12;
-    window.requestAnimationFrame(draw);
-  }
-  window.requestAnimationFrame(draw);
-</script>
-`;
-
-/** Every source the demo can open, by the id the daemon would give it. */
-export const DEMO_SOURCES: Record<string, { file_name: string; source: string }> = {
-  "html:fixture-sample": { file_name: "fixture-sample.html", source: SAMPLE_SOURCE },
-  "html:ink-drop": { file_name: "ink-drop.html", source: INK_DROP_SOURCE },
-  "html:wet-smear": { file_name: "wet-smear.html", source: WET_SMEAR_SOURCE },
-};
+/** Every source the demo can open, by the id the daemon would give it: the sample always, the stock effects once loaded. */
+function allSources(): StockSources {
+  return {
+    "html:fixture-sample": { file_name: "fixture-sample.html", source: SAMPLE_SOURCE },
+    ...(stockSources ?? {}),
+  };
+}
 
 /** The source of an `html:` effect, or null when the demo has none. */
 export function demoSource(id: string): { file_name: string; source: string } | null {
-  for (const [key, value] of Object.entries(DEMO_SOURCES)) {
+  for (const [key, value] of Object.entries(allSources())) {
     if (key.toLowerCase() === id.toLowerCase()) return value;
   }
   return null;
@@ -238,5 +179,5 @@ export function parseUserEffect(id: string, html: string): DemoEffect {
 
 /** Every HTML effect the demo's library holds, read from its own source. */
 export function demoHtmlEffects(): DemoEffect[] {
-  return Object.entries(DEMO_SOURCES).map(([id, { source }]) => parseUserEffect(id, source));
+  return Object.entries(allSources()).map(([id, { source }]) => parseUserEffect(id, source));
 }

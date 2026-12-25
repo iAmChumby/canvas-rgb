@@ -1,0 +1,3 @@
+- Fans that could not be handed back to the motherboard or graphics card stay marked as not automatic, keep their recovery record, and keep retrying (three quick tries, then every 30 s) until confirmed. (#923)
+- Uninstalling or starting up with only the graphics card answering no longer reports success or clears the fan recovery record when saved motherboard fans were not restored, and `--confirm-channel-map` reports the motherboard chip error. (#923)
+- Unrelated fan config saves (such as boot color changes or non-active profile saves) no longer take over a fan that was handed back to automatic for safety. (#923)

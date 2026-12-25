@@ -12,6 +12,32 @@
   --reach: 24px;
 }
 
+/* The site's light accents (#935): the editor's light accents are tuned for its own surfaces
+   (its code sits on white), but the site's code wells and install box sit on the sunk well, and
+   its body links on the page, where the editor values fell under 4.5:1 (a1 3.72:1 and 4.21:1,
+   a3 3.82:1, a4 3.67:1, a5 3.49:1 and ok 3.71:1 on sunk; the mute 4.30:1). These darker steps
+   clear 4.5:1 on sunk and on the page in the same hues. Site-only: the editor imports tokens.css
+   without this sheet, so its light theme is unchanged. */
+:root[data-theme="light"] {
+  --a1: #285ea2;
+  --a3: #0e685e;
+  --a4: #a5374c;
+  --a5: #864e25;
+  --ok: #106c3c;
+  --mute: #565c67;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --a1: #285ea2;
+    --a3: #0e685e;
+    --a4: #a5374c;
+    --a5: #864e25;
+    --ok: #106c3c;
+    --mute: #565c67;
+  }
+}
+
 /* ---------- the page frame ---------- */
 
 .site-main {

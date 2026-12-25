@@ -25,7 +25,7 @@ import { links, playing, playingLine } from "@/lib/status";
 import { missingDeviceCommand, sceneCommands } from "@/shell/commands";
 import { useTakeover } from "@/views/editor/takeover";
 import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
-import { PAGE_PATHS } from "@/shell/pagePaths";
+import { PAGE_PATHS, routePageName } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
 import { LoadFrame } from "@/components/Loading";
@@ -41,16 +41,22 @@ import {
 } from "@/components/LoadShapes";
 import { SkeletonLines } from "@/components/Skeleton";
 
-/** Pages outside the rail, named for the title the same way (#749). */
-const EXTRA_PAGE_TITLES: Record<string, string> = {
-  "/updates/": "Updates",
-  "/credits/": "Credits",
-  "/patterns/": "Patterns",
-};
+/**
+ * What a quick-search run will do (#936 A-005): it puts the effect on every group of the
+ * active scene, which replaces what each group was playing. With several groups the row
+ * says so; with one group, or no scene playing, plain "Run" already says it all.
+ */
+export function runEffectLabel(
+  name: string,
+  scenes: { active: string; scenes: { id: string; groups: unknown[] }[] } | null,
+): string {
+  const active = scenes?.scenes.find((s) => s.id === scenes.active);
+  return active && active.groups.length > 1 ? `Run ${name} on every group` : `Run ${name}`;
+}
 
 /** The window title for a route: "<Page> — canvas-rgb", so Alt-Tab and a screen reader say where you are (#749). */
 export function pageTitleFor(pathname: string): string | null {
-  const name = NAV.find((item) => item.href === pathname)?.label ?? EXTRA_PAGE_TITLES[pathname];
+  const name = routePageName(pathname);
   return name ? `${name} — canvas-rgb` : null;
 }
 
@@ -304,7 +310,7 @@ function Frame({ children }: { children: ReactNode }) {
       list.push({
         id: `run-${e.id}`,
         group: "Effects",
-        label: `Run ${e.name}`,
+        label: runEffectLabel(e.name, scenes),
         run: () => void runEffect(e.id),
       });
     }

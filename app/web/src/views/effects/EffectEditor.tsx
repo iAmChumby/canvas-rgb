@@ -312,9 +312,11 @@ export function EffectEditor({
     if (!dirty) {
       setNavigationGuard(null);
       // A guard entry that was never used is taken back, so one Back still leaves the page.
+      // A leave that came from the browser's Back already holds that step: goAfterLeave goes
+      // back past the guard entry, so taking it back here too lands one page too far (#928).
       if (sentinelPushed.current) {
         sentinelPushed.current = false;
-        window.history.back();
+        if (!backAsked.current) window.history.back();
       }
       return;
     }
@@ -1165,7 +1167,7 @@ export function EffectEditor({
                       if (next !== source) setSource(next);
                     }}
                     onEnter={() => void save()}
-                    onEscape={() => setLeaving(true)}
+                    onEscape={askLeave}
                   />
                 </label>
                 <span
@@ -1304,7 +1306,7 @@ export function EffectEditor({
                 <div className="preset-chips" role="group" aria-label="Presets">
                   {target.presets.map((preset) => (
                     <Chip
-                      key={preset.name}
+                      key={`builtin:${preset.name}`}
                       pressed={presetPressed(preset)}
                       label={`Try ${preset.name} on the draft`}
                       onClick={() => tryPreset(preset)}
@@ -1318,8 +1320,8 @@ export function EffectEditor({
                     );
                     return (
                       <Chip
-                        key={preset.name}
-                        pressed={presetPressed(preset)}
+                        key={`user:${preset.name}`}
+                        pressed={!shadowed && presetPressed(preset)}
                         label={`Try ${preset.name} on the draft${shadowed ? " (shadowed)" : ""}`}
                         title={shadowed ? "A built-in preset now has this name; the built-in wins" : undefined}
                         onClick={() => tryPreset(preset)}

@@ -7,7 +7,7 @@ import { editorSource } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
 // New effect: the menu's three first-level choices, and the code path behind "HTML effect" (D2.3)
-// against the demo backend. `?state=html,stock` puts the sample user effect and the two stock
+// against the demo backend. `?state=html,stock` puts the sample user effect and the three stock
 // HTML effects in the library, so both starting points are real files.
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,7 +110,7 @@ describe("a new effect", () => {
     expect(chooser.textContent).not.toContain("go back and use New effect");
   });
 
-  it("starts from a copy, keeps its licence line, and saves under a new name", async () => {
+  it("starts from a copy of the shipped file, and saves under a new name", async () => {
     await mount();
     const chooser = await newEffect();
     // Built-ins are not offered: only the HTML effects are.
@@ -122,7 +122,8 @@ describe("a new effect", () => {
     const field = screen.getByLabelText("Name") as HTMLInputElement;
     expect(field.value).toBe("Ink Drop copy");
     expect(screen.getByText("ink-drop-copy.html")).toBeTruthy();
-    expect(await source()).toContain("MIT license");
+    // The copy is the shipped Ink Drop file itself (#929): its own properties ride along.
+    expect(await source()).toContain('property="water"');
     expect(await source()).toContain("<title>Ink Drop copy</title>");
     // Saving reads the file name, imports it, and the library shows the copy.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -142,6 +143,31 @@ describe("a new effect", () => {
     expect(await source()).toContain("<canvas id=\"stage\"");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("button", { name: "My effect" })).toBeTruthy();
+  });
+
+  it("Escape in the untouched name field closes without asking to save (#928)", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog", { name: "Unsaved changes" })).toBeNull();
+    expect(screen.queryByTestId("effect-code")).toBeNull();
+  });
+
+  it("Escape in the name field after typing asks, and Keep editing keeps the typed name (#928)", async () => {
+    await mount();
+    await newEffect();
+    fireEvent.click(screen.getByRole("button", { name: "Blank effect" }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "Half typed" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(await screen.findByRole("alertdialog", { name: "Unsaved changes" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Half typed");
   });
 
   it("writes a new file without replace, asks on the route's clash, then replaces", async () => {

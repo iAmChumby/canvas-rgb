@@ -32,7 +32,9 @@ function british(source: string, file = "x.tsx"): string[] {
 const src = resolve(process.cwd(), "src");
 const sources = (readdirSync(src, { recursive: true }) as string[])
   .map((f) => f.replace(/\\/g, "/"))
-  .filter((f) => /\.tsx?$/.test(f) && !/(^|\/)(__tests__|test|proto)\/|\.test\./.test(f));
+  // stockEffects.generated holds the daemon's shipped effect files verbatim (#929), whose
+  // property keys are spelled `colour1`..`colour4` in the daemon's own files; not editor prose.
+  .filter((f) => /\.tsx?$/.test(f) && f !== "lib/stockEffects.generated.ts" && !/(^|\/)(__tests__|test|proto)\/|\.test\./.test(f));
 
 describe("US spelling on screen", () => {
   it("has no British spelling in any string the editor shows", () => {

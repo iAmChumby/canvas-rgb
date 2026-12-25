@@ -1,6 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FigureField } from "@/components/FigureField";
+import { useAnyTyped } from "@/lib/typedPending";
+
+function TypedProbe() {
+  return <output data-testid="typed-pending">{useAnyTyped() ? "pending" : "clear"}</output>;
+}
 
 // The readout that opens its field (#257 phase 4). Review findings of fix pass 1: a blank field
 // cancels, the readout's name carries its value, focus returns to the readout after a key closes
@@ -110,6 +115,38 @@ describe("FigureField", () => {
     expect(field.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("steps from a valid typed number on ArrowUp and clears the unsaved-typing flag (#931)", () => {
+    const onCommit = vi.fn();
+    render(
+      <>
+        <FigureField label="Intensity" min={0} max={100} value={72} onCommit={onCommit} />
+        <TypedProbe />
+      </>,
+    );
+    const field = open();
+    fireEvent.change(field, { target: { value: "40" } });
+    expect(screen.getByTestId("typed-pending").textContent).toBe("pending");
+
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+
+    // The step moves on from the number in the field, and that step is already saved.
+    expect(onCommit).toHaveBeenCalledWith(41);
+    expect((field as HTMLInputElement).value).toBe("41");
+    expect(screen.getByTestId("typed-pending").textContent).toBe("clear");
+  });
+
+  it("an untouched draft steps from the current value, not the number the field opened with (#992 review)", () => {
+    const onCommit = vi.fn();
+    const view = render(<FigureField label="Intensity" min={0} max={100} value={72} onCommit={onCommit} />);
+    const field = open();
+    // Another window moves the value while the field stands open and untouched.
+    view.rerender(<FigureField label="Intensity" min={0} max={100} value={50} onCommit={onCommit} />);
+
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+
+    expect(onCommit).toHaveBeenCalledWith(51);
+  });
+
   it("steps with the arrow keys and keeps the field open, one commit per press, as NumberField does", () => {
     let value = 72;
     const onCommit = vi.fn((next: number) => {
@@ -127,6 +164,7 @@ describe("FigureField", () => {
     // At the ceiling a press commits nothing.
     value = 100;
     view.rerender(<FigureField label="Intensity" min={0} max={100} value={value} onCommit={onCommit} />);
+    fireEvent.change(field, { target: { value: "100" } });
     fireEvent.keyDown(field, { key: "ArrowUp" });
     expect(onCommit).toHaveBeenCalledTimes(3);
   });
