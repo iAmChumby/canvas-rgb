@@ -875,6 +875,7 @@ export function PatternEditor({
         gradient={editor.gradient}
         onTool={editor.setTool}
         onColour={editor.setColour}
+        onColourCommit={editor.endColourDrag}
         onFillAll={editor.fillAll}
         onUndo={() => {
           edited();

@@ -1,0 +1,1 @@
+- One gradient colour drag is now one Undo step instead of a step per shade, and an interrupted LED-order undo puts the light back so it can be tried again. (#916)

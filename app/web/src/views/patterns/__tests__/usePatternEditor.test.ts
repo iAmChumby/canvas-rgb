@@ -184,4 +184,64 @@ describe("the pattern editor's state", () => {
     expect(result.current.canUndo).toBe(true);
     expect(result.current.canRedo).toBe(false);
   });
+
+  it("one gradient colour drag is one undo step, not one per tick (#916 A-190)", () => {
+    const painted = ring({ 0: RED, 2: GREEN, 4: "#0000ff", 6: "#ffffff", 8: RED, 10: GREEN });
+    const { result } = editor(painted);
+    const before = [...colours(result.current.pattern)];
+    act(() => result.current.setTool("gradient"));
+
+    // A drag in the colour picker: many continuous ticks, then the picker closes (the commit).
+    for (const tick of ["#112233", "#445566", "#778899", "#aabbcc"]) {
+      act(() => result.current.setColour(tick));
+    }
+    act(() => result.current.endColourDrag());
+    const dragged = [...colours(result.current.pattern)];
+    expect(dragged).not.toEqual(before);
+
+    // One Undo takes back the whole drag, and nothing is left behind it.
+    act(() => result.current.undo());
+    expect(colours(result.current.pattern)).toEqual(before);
+    expect(result.current.canUndo).toBe(false);
+
+    act(() => result.current.redo());
+    expect(colours(result.current.pattern)).toEqual(dragged);
+  });
+
+  it("a discrete colour pick still records exactly one step (#916 A-190)", () => {
+    const painted = ring({ 0: RED, 2: GREEN, 4: "#0000ff", 6: "#ffffff", 8: RED, 10: GREEN });
+    const { result } = editor(painted);
+    const before = [...colours(result.current.pattern)];
+    act(() => result.current.setTool("gradient"));
+    act(() => result.current.setColour("#123456"));
+    act(() => result.current.endColourDrag());
+    expect(colours(result.current.pattern)).not.toEqual(before);
+
+    act(() => result.current.undo());
+    expect(colours(result.current.pattern)).toEqual(before);
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it("Escape back-out leaves no step, and the next drag undoes to the backed-out colours (#916 A-190)", () => {
+    const painted = ring({ 0: RED, 2: GREEN, 4: "#0000ff", 6: "#ffffff", 8: RED, 10: GREEN });
+    const { result } = editor(painted);
+    act(() => result.current.setTool("gradient"));
+    const opened = result.current.gradient!.stops[result.current.gradient!.selected]!.colour;
+
+    // Drag away, then Escape: the picker puts the stop's opening colour back and commits nothing.
+    act(() => result.current.setColour("#112233"));
+    act(() => result.current.setColour("#445566"));
+    act(() => result.current.setColour(opened));
+    const restored = [...colours(result.current.pattern)];
+    expect(result.current.canUndo).toBe(false);
+
+    // The next drag is its own step: one Undo returns to the backed-out colours, no further.
+    act(() => result.current.setColour("#778899"));
+    act(() => result.current.setColour("#99aabb"));
+    act(() => result.current.endColourDrag());
+    expect(colours(result.current.pattern)).not.toEqual(restored);
+    act(() => result.current.undo());
+    expect(colours(result.current.pattern)).toEqual(restored);
+    expect(result.current.canUndo).toBe(false);
+  });
 });

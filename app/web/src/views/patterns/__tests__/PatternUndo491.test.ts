@@ -273,4 +273,103 @@ describe("the pattern editor's undo window (#491)", () => {
       expect(result.current.builtOn.arrangement).toBe(arrangement);
     }
   });
+
+  it("A-189: an edit during an LED-order undo's write puts the light back, so the step can be retried", async () => {
+    // The light as the owner sees it: the write lands on it when the held promise resolves.
+    const current = { first_led: 1 };
+    const landers: Array<() => void> = [];
+    let hold = true;
+    const write = vi.fn((_id: string, fields: { first_led?: number }) => {
+      Object.assign(current, fields);
+      if (!hold) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        landers.push(resolve);
+      });
+    });
+    const skipped = vi.fn();
+    const { result } = renderHook(() =>
+      usePatternEditor(ring({ 0: RED }), {
+        onDraft: () => {},
+        onLightWrite: write,
+        getLight: () => ({ ...current }),
+        onLightSkipped: skipped,
+      }),
+    );
+    // The LED-order change already wrote the light to first_led 1 and entered the history (#740).
+    act(() => result.current.recordLight({ light: "L", from: { first_led: 0 }, to: { first_led: 1 } }, "first LED"));
+
+    // Undo writes the light back to 0; a stroke lands while that write is in flight.
+    act(() => {
+      result.current.undo();
+    });
+    act(() => {
+      result.current.stroke([1]);
+    });
+    hold = false;
+    await act(async () => {
+      landers.forEach((l) => l());
+      await drain();
+    });
+
+    // The abandoned undo left the light at 0; the put-back returns it to the step's `to` end (1),
+    // which is what a later Undo of this step expects to find on the light.
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 1 });
+    expect(current.first_led).toBe(1);
+
+    // Retry: undo the stroke, then the LED-order step writes 0 and is not skipped as changed elsewhere.
+    await act(async () => {
+      result.current.undo();
+      await drain();
+      result.current.undo();
+      await drain();
+    });
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 0 });
+    expect(current.first_led).toBe(0);
+    expect(skipped).not.toHaveBeenCalled();
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it("A-189: an edit during an LED-order redo's write puts the light back to the pattern's end", async () => {
+    const current = { first_led: 1 };
+    const landers: Array<() => void> = [];
+    let hold = false;
+    const write = vi.fn((_id: string, fields: { first_led?: number }) => {
+      Object.assign(current, fields);
+      if (!hold) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        landers.push(resolve);
+      });
+    });
+    const { result } = renderHook(() =>
+      usePatternEditor(ring({ 0: RED }), {
+        onDraft: () => {},
+        onLightWrite: write,
+        getLight: () => ({ ...current }),
+      }),
+    );
+    act(() => result.current.recordLight({ light: "L", from: { first_led: 0 }, to: { first_led: 1 } }, "first LED"));
+    await act(async () => {
+      result.current.undo();
+      await drain();
+    });
+    expect(current.first_led).toBe(0);
+
+    // Redo writes the light to 1; a stroke lands while that write is in flight.
+    hold = true;
+    act(() => {
+      result.current.redo();
+    });
+    act(() => {
+      result.current.stroke([1]);
+    });
+    hold = false;
+    await act(async () => {
+      landers.forEach((l) => l());
+      await drain();
+    });
+
+    // The pattern kept the stroke's document (light end 0); the put-back returns the light there.
+    expect(write).toHaveBeenLastCalledWith("L", { first_led: 0 });
+    expect(current.first_led).toBe(0);
+  });
 });
