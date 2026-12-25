@@ -25,6 +25,10 @@ vi.mock("@/lib/endpoints", () => ({
     showFaultAgain: (key: string) => showAgain(key),
   },
 }));
+vi.mock("@/lib/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/store")>()),
+  refreshStatus: vi.fn(async () => undefined),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -357,5 +361,26 @@ describe("saved file set aside note in the popover (#909 A-200)", () => {
     expect(screen.getByRole("button", { name: "Show again" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show again" }));
     expect(showAgain).toHaveBeenCalledWith("3333333333333333");
+  });
+
+  it("moves focus to the replacement button after Dismiss and after Show again", async () => {
+    patchSnap({ status: status({ faults: [setAside(false)] }) });
+    openStrip();
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    await act(async () => {
+      fireEvent.click(dismiss);
+      patchSnap({ status: status({ faults: [setAside(true)] }) });
+    });
+    const show = await screen.findByRole("button", { name: "Show again" });
+    expect(document.activeElement).toBe(show);
+
+    await act(async () => {
+      fireEvent.click(show);
+      patchSnap({ status: status({ faults: [setAside(false)] }) });
+    });
+    const back = await screen.findByRole("button", { name: "Dismiss" });
+    expect(document.activeElement).toBe(back);
   });
 });

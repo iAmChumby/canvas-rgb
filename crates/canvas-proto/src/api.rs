@@ -593,7 +593,8 @@ pub struct Status {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub safe_start: Option<SafeStart>,
-    /// Hardware notes (#580), dismissed ones included. Empty from an older daemon.
+    /// Active notes (#580, #909): fan chip, OpenRGB, or saved files set aside at load, dismissed
+    /// ones included. Empty from an older daemon.
     #[serde(default)]
     pub faults: Vec<Fault>,
 }

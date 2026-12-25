@@ -205,7 +205,8 @@ export function StatusStrip({
   );
 
   const [againError, setAgainError] = useState<{ action: "dismiss" | "show"; error: Failure } | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingFocus = useRef<{ key: string; want: "Dismiss" | "Show again" } | null>(null);
   // The failed press, with the power and page it failed on: a change of either clears it. `resume`
   // is the key that was pressed, which the line names whatever the power did meanwhile.
   const [powerError, setPowerError] = useState<{ error: Failure; resume: boolean; paused: boolean; at: string } | null>(null);
@@ -221,29 +222,67 @@ export function StatusStrip({
   const open = useRef(detailsOpen);
   useEffect(() => {
     open.current = detailsOpen;
+    if (!detailsOpen) pendingFocus.current = null;
   }, [detailsOpen]);
+  // After Dismiss or Show again replaces the button in the same row, hand focus to the new button
+  // so keyboard users never fall back to the page body.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending || !detailsOpen) return;
+    const entry = popoverProblems.find((p) => p.key === pending.key);
+    if (!entry) {
+      pendingFocus.current = null;
+      return;
+    }
+    const nowHas = entry.dismissed ? "Show again" : entry.kind === "saved_file_set_aside" ? "Dismiss" : null;
+    if (!nowHas) {
+      pendingFocus.current = null;
+      return;
+    }
+    if (nowHas !== pending.want) return;
+    const row = document.querySelector<HTMLElement>(
+      `.strip-details-problems [data-fault-key="${CSS.escape(pending.key)}"]`,
+    );
+    const target = row?.querySelector<HTMLButtonElement>("button");
+    if (target?.isConnected && target.textContent?.trim() === pending.want) {
+      target.focus();
+      pendingFocus.current = null;
+    }
+  }, [detailsOpen, popoverProblems]);
+  const setKeyBusy = (key: string, busy: boolean) => {
+    setBusyKeys((prev) => {
+      const next = new Set(prev);
+      if (busy) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
   const dismissNote = async (key: string) => {
     setAgainError(null);
-    setBusyKey(key);
+    setKeyBusy(key, true);
+    pendingFocus.current = { key, want: "Show again" };
     try {
       await api.dismissFault(key);
       await refreshStatus();
     } catch (e) {
+      pendingFocus.current = null;
       againPlace("The note was not dismissed:", e, () => setAgainError({ action: "dismiss", error: caught(e) }), () => open.current);
     } finally {
-      setBusyKey(null);
+      setKeyBusy(key, false);
     }
   };
   const showAgain = async (key: string) => {
     setAgainError(null);
-    setBusyKey(key);
+    setKeyBusy(key, true);
+    pendingFocus.current = { key, want: "Dismiss" };
     try {
       await api.showFaultAgain(key);
       await refreshStatus();
     } catch (e) {
+      pendingFocus.current = null;
       againPlace("The note was not shown again:", e, () => setAgainError({ action: "show", error: caught(e) }), () => open.current);
     } finally {
-      setBusyKey(null);
+      setKeyBusy(key, false);
     }
   };
 
@@ -410,6 +449,7 @@ export function StatusStrip({
               <li
                 key={`${p.text}:${p.key ?? ""}`}
                 data-tone={p.tone}
+                data-fault-key={p.key}
                 data-dismissed={p.dismissed ? "true" : undefined}
                 data-detail={p.kind === "saved_file_set_aside" && !p.dismissed ? "true" : undefined}
               >
@@ -421,7 +461,7 @@ export function StatusStrip({
                         <Button
                           size="sm"
                           variant="ghost"
-                          busy={busyKey === p.key}
+                          busy={busyKeys.has(p.key)}
                           onClick={() => void dismissNote(p.key as string)}
                         >
                           Dismiss
@@ -436,7 +476,12 @@ export function StatusStrip({
                     <span>{p.text}</span>
                     {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
                     {p.dismissed && p.key && (
-                      <Button size="sm" variant="ghost" busy={busyKey === p.key} onClick={() => void showAgain(p.key as string)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        busy={busyKeys.has(p.key)}
+                        onClick={() => void showAgain(p.key as string)}
+                      >
                         Show again
                       </Button>
                     )}

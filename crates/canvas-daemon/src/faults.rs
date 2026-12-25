@@ -1,9 +1,12 @@
-//! Hardware notes (#580): the words the daemon sends, their dismissal keys, and when a key is
-//! cleared. One place owns all three so the editor never has to guess which note a key belongs to.
+//! Notes in `Status.faults` (#580, #909): the words the daemon sends, their dismissal keys, and
+//! when a key is cleared. One place owns all three so the editor never has to guess which note a
+//! key belongs to.
 //!
-//! A fault is built only from a definite bad state (R3): OpenRGB `Down`, or an NCT open that was
-//! tried and returned a problem. Connecting, unknown and unchecked states are silent. A dismissed
-//! fault stays in `Status.faults` (R14) so the strip still counts it; only the page notes hide.
+//! A note is built only from a definite bad state (R3): OpenRGB `Down`, an NCT open that was tried
+//! and returned a problem, or a saved file that could not be read at load and was copied aside
+//! before defaults took its place. Connecting, unknown and unchecked states are silent. A
+//! dismissed note stays in `Status.faults` (R14) so the strip still counts it; only the page notes
+//! and the expanded popover details hide.
 
 use canvas_proto::api::{Fault, FaultKind, LinkState};
 use canvas_proto::fans::{ChipProblem, FansStatus};

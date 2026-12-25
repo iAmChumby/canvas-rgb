@@ -219,9 +219,13 @@ impl Patterns {
     /// every other file. A copy that cannot be made marks the store unreadable, so no later save
     /// writes over the file.
     fn quarantine(&self, path: &Path) {
-        if let Err(error) = crate::storage::quarantine(path) {
-            self.unreadable.store(true, Ordering::SeqCst);
-            tracing::error!(error = %error, "patterns.json could not be copied aside; it is left as it is and not written over");
+        match crate::storage::quarantine(path) {
+            Ok(Some(copy)) => crate::storage::record_set_aside(path, &copy),
+            Ok(None) => {}
+            Err(error) => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::error!(error = %error, "patterns.json could not be copied aside; it is left as it is and not written over");
+            }
         }
     }
 
@@ -402,7 +406,7 @@ impl Patterns {
         }
         let path = self.path();
         match crate::storage::quarantine(&path) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dropped_on_load.store(false, Ordering::SeqCst);
                 tracing::warn!(
                     path = %path.display(),

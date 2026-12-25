@@ -367,7 +367,11 @@ async fn damaged_saved_files_raise_notes_that_can_be_dismissed() {
 
     // A different damaged copy of the same file gets a new key, so the old dismissal does not hide it.
     std::fs::write(home.path.join("effects.json"), "{ different broken json").unwrap();
-    canvas_daemon::storage::quarantine(&home.path.join("effects.json")).unwrap();
+    let _ = canvas_daemon::storage::read_parsed_recorded::<canvas_proto::config::EffectsFile>(
+        &home.path.join("effects.json"),
+        canvas_proto::config::EFFECTS_SCHEMA,
+        "effects.json",
+    );
     let replaced = status_of(&router).await;
     let new_effects = replaced
         .faults
@@ -377,6 +381,241 @@ async fn damaged_saved_files_raise_notes_that_can_be_dismissed() {
     assert_eq!(new_effects.len(), 1, "still one note per file");
     assert_ne!(new_effects[0].key, effects_key, "new copy must have a new key");
     assert!(!new_effects[0].dismissed, "old dismissal must not hide the new copy");
+}
+
+/// #909 A-200 round 2 (B1): a valid `patterns.json` with one dropped entry keeps the good pattern
+/// and copies the old file aside on the first save — it must NOT raise a "could not be read and
+/// was reset / defaults were used" note.
+#[tokio::test]
+async fn a_dropped_pattern_entry_and_save_raise_no_set_aside_note() {
+    use canvas_proto::pattern::{BuiltOn, Frame, Motion, Pattern, PatternsFile, PATTERNS_FILE, PATTERNS_SCHEMA};
+    use canvas_proto::scene::Arrangement;
+    use canvas_proto::Rgb8;
+    let home = TempHome::new();
+    let good = Pattern {
+        rev: 0,
+        id: "pattern:Good".into(),
+        built_on: BuiltOn { led_count: 2, arrangement: Arrangement::Ring, grid: None },
+        frames: vec![Frame {
+            colors: vec![Rgb8::new(255, 0, 0), Rgb8::new(0, 255, 0)],
+            hold: 0,
+            transition: None,
+            extra: Default::default(),
+        }],
+        motion: Motion::none(),
+        playback: None,
+        extra: Default::default(),
+    };
+    let bad = serde_json::json!({
+        "id": "pattern:Bad",
+        "built_on": { "led_count": 2, "arrangement": "ring" },
+        "frames": [{ "colors": ["not-a-color"], "hold": 0 }],
+    });
+    let file = serde_json::json!({
+        "schema_version": PATTERNS_SCHEMA,
+        "patterns": [serde_json::to_value(&good).unwrap(), bad],
+    });
+    let _ = PatternsFile::default();
+    std::fs::write(home.path.join(PATTERNS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    *app.openrgb.write().await = LinkState::Connected;
+    assert_eq!(app.patterns.all().len(), 1, "the good pattern loaded");
+
+    // Save a new pattern: triggers keep_aside_after_a_dropped_load -> storage::quarantine.
+    let mut new_pat = app.patterns.all()[0].clone();
+    new_pat.id = "pattern:Second".into();
+    app.patterns.put(new_pat).expect("saving the second pattern works");
+
+    let copied = std::fs::read_dir(&home.path)
+        .unwrap()
+        .flatten()
+        .any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("patterns.json.") && n.ends_with(".corrupt")
+        });
+    assert!(copied, "keep_aside_after_a_dropped_load must have copied patterns.json aside");
+
+    let status = status_of(&api::router(app)).await;
+    assert!(
+        status.faults.iter().all(|f| f.kind != FaultKind::SavedFileSetAside),
+        "a partial load and save must raise no set-aside note, got: {:?}",
+        status.faults
+    );
+}
+
+/// #909 A-200 round 2 (B1): a valid `stacks.json` with one dropped stack keeps the good stack
+/// and copies the old file aside on the first save — it must NOT raise a set-aside note.
+#[tokio::test]
+async fn a_dropped_stack_entry_and_save_raise_no_set_aside_note() {
+    use canvas_proto::stack::{BlendMode, LayerArea, Stack, StackFile, StackLayer, STACKS_FILE, STACKS_SCHEMA};
+    let home = TempHome::new();
+    let good = Stack {
+        rev: 1,
+        id: "stack:Good".into(),
+        layers: vec![StackLayer {
+            id: "l1".into(),
+            name: "Base".into(),
+            effect: "solid".into(),
+            props: Default::default(),
+            area: LayerArea::Canvas,
+            blend: BlendMode::Normal,
+            opacity: 100,
+            visible: true,
+            mask: None,
+        }],
+    };
+    let bad = Stack {
+        rev: 1,
+        id: "not-a-stack-id".into(),
+        layers: Vec::new(),
+    };
+    let file = StackFile { schema_version: STACKS_SCHEMA, stacks: vec![good, bad] };
+    std::fs::write(home.path.join(STACKS_FILE), serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+
+    let schemas: Vec<_> = canvas_effects::registry().into_iter().map(|f| f().schema()).collect();
+    let known = canvas_daemon::stacks::KnownEffects::from_schemas(&schemas);
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    app.stacks.reload_with(&known);
+    *app.openrgb.write().await = LinkState::Connected;
+    app.stacks.save().expect("saving the kept stacks works");
+
+    let copied = std::fs::read_dir(&home.path)
+        .unwrap()
+        .flatten()
+        .any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("stacks.json.") && n.ends_with(".corrupt")
+        });
+    assert!(copied, "keep_aside_after_a_dropped_load must have copied stacks.json aside");
+
+    let status = status_of(&api::router(app)).await;
+    assert!(
+        status.faults.iter().all(|f| f.kind != FaultKind::SavedFileSetAside),
+        "a partial stacks load and save must raise no set-aside note, got: {:?}",
+        status.faults
+    );
+}
+
+/// #909 A-200 round 2 (B2): a damaged `chain-intent.json` replaced by a new setup, and mid-run
+/// export/import reads (`stacks::read_file`, `storage::load_fans_last`), must NOT raise a
+/// "could not be read and was reset / defaults were used" note.
+#[tokio::test]
+async fn chain_recovery_records_and_mid_run_reads_raise_no_set_aside_note() {
+    use canvas_daemon::chain_records::{write_records, IntentRecord, RestoreRecord};
+    use canvas_proto::device::DeviceId;
+    use canvas_proto::scene::CHAIN_INTENT_FILE;
+    let home = TempHome::new();
+    std::fs::write(home.path.join(CHAIN_INTENT_FILE), "{ damaged intent").unwrap();
+    let restore = RestoreRecord { device_id: DeviceId("dev:1".into()), zone_index: 0, leds: 12 };
+    let intent = IntentRecord {
+        device_id: DeviceId("dev:1".into()),
+        zone_index: 0,
+        restore_leds: 12,
+        final_leds: 24,
+        snapshot: "snap-1".into(),
+        files_restored: false,
+    };
+    write_records(&home.path, &restore, &intent).expect("new setup writes its records");
+
+    let store = canvas_daemon::storage::Store::at(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    *app.openrgb.write().await = LinkState::Connected;
+
+    // Mid-run export/import reads after a file becomes damaged post-startup.
+    std::fs::write(home.path.join(canvas_proto::stack::STACKS_FILE), "{ damaged later").unwrap();
+    let _ = canvas_daemon::stacks::read_file(&home.path);
+    std::fs::write(home.path.join(canvas_daemon::storage::FANS_LAST_FILE), "not = [toml").unwrap();
+    let _ = canvas_daemon::storage::load_fans_last(&home.path);
+
+    let status = status_of(&api::router(app)).await;
+    assert!(
+        status.faults.iter().all(|f| f.kind != FaultKind::SavedFileSetAside),
+        "check_before_replace and mid-run reads must raise no set-aside note, got: {:?}",
+        status.faults
+    );
+}
+
+/// #909 A-200 round 2: every saved file that falls back to defaults at load raises exactly one
+/// `SavedFileSetAside` note naming the file and its `.corrupt` copy, with no full path.
+#[tokio::test]
+async fn every_file_that_falls_back_to_defaults_raises_one_note() {
+    let home = TempHome::new();
+    let files = [
+        "config.toml",
+        "zones.json",
+        "effects.json",
+        "displays.json",
+        "peripherals.json",
+        "fans.last.toml",
+        "lights.json",
+        "scenes.json",
+        "stacks.json",
+        "patterns.json",
+        "peripheral-values.json",
+    ];
+    for file in files {
+        let body = if file.ends_with(".toml") { "not = [valid toml" } else { "{ not json" };
+        std::fs::write(home.path.join(file), body).unwrap();
+    }
+
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(App::new(
+        store,
+        Arc::new(FakeEngine::default()),
+        Box::new(FakeAdapter::default()),
+        TOKEN.to_string(),
+        "0.1.0-test".to_string(),
+        tx,
+    ));
+    app.stacks.reload_with(&canvas_daemon::stacks::KnownEffects::default());
+    *app.openrgb.write().await = LinkState::Connected;
+    let status = status_of(&api::router(app)).await;
+    let home_str = home.path.to_string_lossy();
+    for file in files {
+        let matches: Vec<_> = status
+            .faults
+            .iter()
+            .filter(|f| f.kind == FaultKind::SavedFileSetAside && f.affected.contains(file))
+            .collect();
+        assert_eq!(matches.len(), 1, "expected one note for {file}, got: {:?}", status.faults);
+        let note = matches[0];
+        assert!(
+            note.fix.contains(&format!("{file}.")) && note.fix.contains(".corrupt"),
+            "expected {file} copy name in fix: {}",
+            note.fix
+        );
+        assert!(!note.affected.contains(home_str.as_ref()), "full path leaked in affected");
+        assert!(!note.fix.contains(home_str.as_ref()), "full path leaked in fix");
+    }
+    assert_eq!(status.faults.len(), files.len());
 }
 
 /// #909 A-200: a first run, a clean start, an empty file, and a locked file raise no

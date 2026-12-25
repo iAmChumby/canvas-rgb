@@ -534,7 +534,7 @@ async fn console_stop() -> StopReason {
 /// Reads the zone sizes from `zones.json`.
 fn load_zone_sizes() -> std::collections::BTreeMap<String, std::collections::BTreeMap<u32, u32>> {
     let path = canvas_daemon::paths::zones_file();
-    match canvas_daemon::storage::read_parsed::<canvas_proto::config::ZonesFile>(
+    match canvas_daemon::storage::read_parsed_recorded::<canvas_proto::config::ZonesFile>(
         &path,
         canvas_proto::config::ZONES_SCHEMA,
         "zones.json",
