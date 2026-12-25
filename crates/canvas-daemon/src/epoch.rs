@@ -104,22 +104,51 @@ impl Entry {
     }
 }
 
+/// What one accepted offer changed, held so a refused PUT can give it back
+/// ([`EpochBook::undo_offer`]). The `*_before` fields are the book as it was before the offer.
+pub struct OfferUndo {
+    epoch: String,
+    seq: u64,
+    generation: u64,
+    /// True when this offer was the first sight of the epoch: undoing removes its entry and
+    /// puts the ceiling and owner back.
+    inserted: bool,
+    live_before: Option<(String, u64)>,
+    owner_before: Option<String>,
+    ceiling_before: u64,
+    next_before: u64,
+}
+
 impl EpochBook {
     /// Offers a PUT. `true` when it may apply: the epoch is the newest page, and its sequence is
     /// above the live one's (or it is a new page, which always wins). `false` when an older
     /// epoch, or a sequence the route already saw, is superseded.
     pub fn offer(&self, epoch: &str, seq: u64) -> bool {
+        self.offer_undo(epoch, seq).is_some()
+    }
+
+    /// Offers a PUT as [`EpochBook::offer`] does, and hands back what the offer changed, so a
+    /// PUT that is then refused (a build that fails, a busy route, a limit) can give the
+    /// ownership back with [`EpochBook::undo_offer`]: a PUT takes ownership of the route only
+    /// when its draft is accepted (#917 round 2). `None` when the PUT is superseded, exactly
+    /// when `offer` answers `false`.
+    pub fn offer_undo(&self, epoch: &str, seq: u64) -> Option<OfferUndo> {
         let mut book = self.lock();
+        // What a refusal puts back, captured before this offer changes anything.
+        let live_before = book.live.clone();
+        let owner_before = book.owner.clone();
+        let ceiling_before = book.ceiling;
+        let next_before = book.next;
         let stamp = book.tick();
         let known = book.seen.get(epoch).map(|entry| entry.generation);
-        let generation = match known {
+        let (generation, inserted) = match known {
             Some(generation) => {
                 // The daemon heard from this epoch again: it is the page it knows, and it is
                 // the most recently used entry now.
                 if let Some(entry) = book.seen.get_mut(epoch) {
                     entry.used = stamp;
                 }
-                generation
+                (generation, false)
             }
             None => {
                 // The book does not remember this epoch. It is either a page the daemon has
@@ -130,7 +159,7 @@ impl EpochBook {
                     // A page that fell out of the book: it is older than the newest page, and
                     // it learns it lost. Its fingerprint stays in the book, so a page that
                     // keeps talking after it fell out keeps losing.
-                    return false;
+                    return None;
                 }
                 book.next += 1;
                 let generation = book.next;
@@ -139,20 +168,51 @@ impl EpochBook {
                 book.ceiling = generation;
                 book.owner = Some(epoch.to_string());
                 book.trim();
-                generation
+                (generation, true)
             }
         };
         if generation < book.ceiling {
             // A tab the daemon saw before a newer page opened: it learns it lost.
-            return false;
+            return None;
         }
         if let Some((live_epoch, live_seq)) = &book.live {
             if live_epoch == epoch && seq <= *live_seq {
-                return false;
+                return None;
             }
         }
+        let undo = OfferUndo {
+            epoch: epoch.to_string(),
+            seq,
+            generation,
+            inserted,
+            live_before,
+            owner_before,
+            ceiling_before,
+            next_before,
+        };
         book.live = Some((epoch.to_string(), seq));
-        true
+        Some(undo)
+    }
+
+    /// Gives back what [`EpochBook::offer_undo`] took. The running draft, its owner and its
+    /// sequence are as they were, and a new epoch that was refused is forgotten as if it had
+    /// never offered, so it can win on a retry with a fixed source and the previous owner
+    /// beats on meanwhile. When a newer offer (or a Stop) has taken the route since, there is
+    /// nothing to give back and the book is left alone.
+    pub fn undo_offer(&self, undo: OfferUndo) {
+        let mut book = self.lock();
+        if book.live != Some((undo.epoch.clone(), undo.seq)) {
+            return;
+        }
+        if undo.inserted {
+            if book.seen.get(&undo.epoch).is_some_and(|entry| entry.generation == undo.generation) {
+                book.seen.remove(&undo.epoch);
+            }
+            book.ceiling = undo.ceiling_before;
+            book.next = undo.next_before;
+            book.owner = undo.owner_before;
+        }
+        book.live = undo.live_before;
     }
 
     /// The epoch that owns the route and the highest sequence accepted from it, if one does.
@@ -507,5 +567,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn undoing_an_offer_puts_the_previous_owner_and_sequence_back() {
+        let book = EpochBook::default();
+        let owner = "aaaaaaaaaaaaaaaa";
+        let refused = "bbbbbbbbbbbbbbbb";
+        assert!(book.offer(owner, 1));
+        // A new page offers, then its PUT is refused: the offer is given back whole.
+        let undo = book.offer_undo(refused, 1).expect("a new page may offer");
+        book.undo_offer(undo);
+        assert_eq!(book.live(), Some((owner.to_string(), 1)), "the running owner is live again");
+        assert_eq!(book.owner(), Some(owner.to_string()), "the owner is as it was");
+        assert!(book.offer(owner, 2), "the owner's next beat still applies");
+        // The refused page is unseen again: its retry with a fixed source wins as a new page.
+        assert!(book.offer_undo(refused, 2).is_some(), "the retry offers as a new page");
+    }
+
+    #[test]
+    fn undoing_an_offer_with_nothing_running_leaves_no_owner() {
+        let book = EpochBook::default();
+        let undo = book.offer_undo("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
+        book.undo_offer(undo);
+        assert_eq!(book.live(), None);
+        assert_eq!(book.owner(), None, "no owner is left behind");
+    }
+
+    #[test]
+    fn undoing_an_offer_rewinds_the_sequence_of_the_same_epoch() {
+        let book = EpochBook::default();
+        let owner = "aaaaaaaaaaaaaaaa";
+        assert!(book.offer(owner, 1));
+        let undo = book.offer_undo(owner, 2).expect("the owner's beat may offer");
+        book.undo_offer(undo);
+        assert_eq!(book.live(), Some((owner.to_string(), 1)), "the sequence is rewound");
+        assert!(book.offer(owner, 2), "the retried beat offers again");
+    }
+
+    #[test]
+    fn undoing_an_offer_after_a_newer_one_took_the_route_changes_nothing() {
+        let book = EpochBook::default();
+        assert!(book.offer("aaaaaaaaaaaaaaaa", 1));
+        let undo = book.offer_undo("bbbbbbbbbbbbbbbb", 1).expect("a new page may offer");
+        assert!(book.offer("cccccccccccccccc", 1), "a newer page takes the route");
+        book.undo_offer(undo);
+        assert_eq!(book.live(), Some(("cccccccccccccccc".to_string(), 1)));
     }
 }

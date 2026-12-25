@@ -701,6 +701,74 @@ async fn two_windows_html_drafts_keep_the_newer_one_in_both_orders() {
     }
 }
 
+/// #917 round 2: a refused PUT takes no ownership. Window B presses Try on a broken effect
+/// while A's draft is running: B is refused, and A beats on, owns the route and can Stop it.
+#[tokio::test]
+async fn a_refused_put_leaves_the_running_draft_and_its_owner_alone() {
+    let (router, app, engine, _home, _folder, _clock) = build_with_clock().await;
+    prior_effect(&app, "solid", color("#112233")).await;
+    let owner = "aaaaaaaaaaaaaaaa";
+    let (status, answer) = put_draft_epoch(router.clone(), MOVING, owner, 1).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer.applied, Some(true), "the owner's draft lands");
+
+    let broken = "<head><title>Syntax</title></head><body><canvas id=\"c\"></canvas></body><script>\nvar c = document.getElementById('c');\nvar ctx = c.getContext('2d');\nvar = ;\n</script>";
+    let refused_body =
+        serde_json::json!({ "html": broken, "props": {}, "epoch": "bbbbbbbbbbbbbbbb", "seq": 1 }).to_string();
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::EFFECT_DRAFT, &refused_body))
+        .await
+        .expect("the router answers")
+        .status();
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY, "the broken source is refused");
+
+    let (status, beat) = put_draft_epoch(router.clone(), MOVING, owner, 2).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(beat.applied, Some(true), "the owner's next beat still applies");
+    assert_eq!(
+        running(&engine).0.as_deref(),
+        Some(format!("draft:{}", canvas_daemon::user_effects::source_hash(MOVING)).as_str()),
+        "the owner's draft is still on the lights"
+    );
+    let stopped = router
+        .clone()
+        .oneshot(request("DELETE", &format!("{}?epoch={owner}", routes::EFFECT_DRAFT)))
+        .await
+        .expect("the router answers");
+    let stopped: canvas_proto::api::DraftStatus =
+        serde_json::from_value(json(stopped).await).expect("a DraftStatus");
+    assert_eq!(stopped.applied, Some(true), "the owner's Stop still ends its draft");
+}
+
+/// #917 round 2: a refused PUT with nothing running leaves no owner behind, so an epoch-less
+/// PUT (the command line) still works.
+#[tokio::test]
+async fn a_refused_put_with_nothing_running_leaves_no_owner_behind() {
+    let (router, app, _engine, _home, _folder, _clock) = build_with_clock().await;
+    prior_effect(&app, "solid", color("#112233")).await;
+    let broken = "<head><title>Syntax</title></head><body><canvas id=\"c\"></canvas></body><script>\nvar c = document.getElementById('c');\nvar ctx = c.getContext('2d');\nvar = ;\n</script>";
+    let refused_body =
+        serde_json::json!({ "html": broken, "props": {}, "epoch": "bbbbbbbbbbbbbbbb", "seq": 1 }).to_string();
+    let refused = router
+        .clone()
+        .oneshot(request_with_body("PUT", routes::EFFECT_DRAFT, &refused_body))
+        .await
+        .expect("the router answers")
+        .status();
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY, "the broken source is refused");
+
+    // An epoch-less PUT (the command line) is not locked out by the refused window's visit.
+    assert_eq!(put_draft(router.clone(), MOVING, serde_json::json!({})).await.status(), StatusCode::OK);
+    let state = draft_state(router.clone()).await;
+    assert!(state.active, "the epoch-less draft is on the lights");
+    // And the refused window itself lands when its source is fixed.
+    let changed = MOVING.replace("#ffcc00", "#00ff00");
+    let (status, answer) = put_draft_epoch(router.clone(), &changed, "bbbbbbbbbbbbbbbb", 2).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer.applied, Some(true), "the refused window's fixed source lands on a retry");
+}
+
 #[tokio::test]
 async fn a_draft_whose_lease_runs_out_restores_the_prior_effect() {
     let (router, app, engine, _home, _folder, clock) = build_with_clock().await;

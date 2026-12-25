@@ -1,3 +1,3 @@
-- Two windows editing effects keep the newer edit on the lights, whoever looked last.
-- An HTML draft too large for the lights is now refused with a plain sentence before it is built, instead of after.
-- Deleting a scene from the command line re-reads the list first, so a scene another window changed or set active since the read is left alone.
+- With two windows trying effects on the lights, the one you used last keeps them.
+- An HTML effect draft that would take a scene over how many HTML effects it may run is refused with a plain sentence first, instead of after it was built.
+- `scenes delete` no longer deletes a scene that was changed or switched on while the command was running.
