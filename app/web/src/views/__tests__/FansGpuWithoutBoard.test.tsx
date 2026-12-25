@@ -85,6 +85,17 @@ describe("graphics fans without a motherboard chip", () => {
     expect(screen.queryByRole("switch", { name: NAME })).toBeNull();
   });
 
+  it("shows and edits the GPU limit for a fixed graphics fan", async () => {
+    const hot = vi.spyOn(api, "putFanHot");
+    await page(["gpu_fan1"], true);
+    fireEvent.click(await screen.findByRole("radio", { name: "Fixed %" }));
+    await waitFor(() => expect(document.querySelector(".rule")?.textContent).toContain("bring GPU back under it"));
+    const input = await screen.findByLabelText("Don't exceed temperature");
+    fireEvent.change(input, { target: { value: "70" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(hot).toHaveBeenCalledWith({ cpu_c: null, gpu_c: 70, board_c: null }));
+  });
+
   it("says a refusal", async () => {
     const put = await page(["gpu_fan1"], true);
     put.mockRejectedValue(new ApiFailure(503, "service_unavailable", "a graphics fan did not confirm"));
