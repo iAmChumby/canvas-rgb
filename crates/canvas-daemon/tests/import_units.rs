@@ -207,3 +207,38 @@ async fn imported_header_sizes_go_to_the_live_map_and_the_devices() {
     assert_eq!(saved["sizes"]["fake:b"]["0"], 40, "the imported size survived the next resize: {saved}");
     assert_eq!(saved["sizes"]["fake:c"]["0"], 35, "the new resize: {saved}");
 }
+
+/// While the import waits for OpenRGB to take the header sizes, a scene change still goes through.
+#[tokio::test]
+async fn a_scene_change_does_not_wait_for_openrgb_during_an_import() {
+    let (rig, _zones) = build("slow-openrgb", vec![common::device("a", DeviceKind::LedStrip, 10)]);
+    let (_, mut bundle) = send(&rig, "GET", routes::CONFIG_EXPORT, "").await;
+    let before = rig.app.store.read().await.config.settings.brightness;
+    bundle["settings"]["brightness"] = serde_json::json!(41);
+    bundle["zones"]["sizes"] = serde_json::json!({ "fake:a": { "0": 30 } });
+    let scene = rig.app.store.read().await.scenes.active.clone();
+
+    let busy = rig.app.adapter.lock().await;
+    let import = {
+        let router = rig.router.clone();
+        let body = bundle.to_string();
+        tokio::spawn(async move {
+            router.oneshot(request("POST", routes::CONFIG_IMPORT, &body)).await.expect("the router answers")
+        })
+    };
+    // The import has the new sizes and now waits for the adapter.
+    while rig.app.zones.read().await.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let body = serde_json::json!({ "id": scene }).to_string();
+    let (status, answer) = send(&rig, "PUT", routes::SCENE_ACTIVE, &body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        rig.app.store.read().await.config.settings.brightness,
+        before,
+        "the scene change was answered only after the import had waited for OpenRGB"
+    );
+    drop(busy);
+    assert_eq!(import.await.expect("the import finished").status(), StatusCode::OK);
+    assert_eq!(rig.app.store.read().await.config.settings.brightness, 41);
+}

@@ -577,7 +577,9 @@ async fn import_config(app: Arc<App>, bundle: ExportBundle) -> ApiResult<Json<Co
                 tracing::warn!(error = %e.message, "a half-done import's files could not be read back");
             }
             crate::api::fans::reload_fans_copy(&app).await;
-            crate::api::fans::spawn_boot_color_sync(&app);
+            if !app.quitting() {
+                crate::api::fans::spawn_boot_color_sync(&app);
+            }
         }
         return Err(failure);
     }
@@ -617,6 +619,10 @@ async fn take_the_files(
     home: &std::path::Path,
     known: &crate::stacks::KnownEffects,
 ) -> ApiResult<()> {
+    // Before the gate below: OpenRGB can take many seconds to answer, and every scene change waits
+    // for that gate.
+    take_the_header_sizes(app, home).await;
+
     // A draft on the lights holds the layout's effect from before the import as its prior,
     // and the import brings a layout of its own. The draft ends here, before the store is
     // swapped: its prior effect goes back on the lights the normal way (the layout in
@@ -658,34 +664,7 @@ async fn take_the_files(
                 )
                 .logged(e)
             })?;
-        let zones = loaded.zones.sizes.clone();
         crate::store_io::store_edit(app, |guard| *guard = loaded).await;
-        // The imported header sizes are the live map the supervisor applies and a later resize
-        // saves from, and the devices take them now, not at the next start.
-        *app.zones.write().await = zones.clone();
-        if !app.quitting() && !zones.is_empty() {
-            let holds = app.zone_holds.read().await.clone();
-            let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
-            // One re-read, bounded: waiting for the adapter lock is at most the supervisor's
-            // rescan budget (5 s), and a stalled OpenRGB reply fails at the adapter's own 5 s
-            // reply timeout. A busy link leaves the imported sizes to the next refresh.
-            let locked = tokio::time::timeout(
-                crate::openrgb_supervisor::RESCAN_BUDGET,
-                app.adapter.lock(),
-            )
-            .await;
-            match locked {
-                Ok(mut adapter) => {
-                    match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
-                        Ok(list) => *app.devices.write().await = list,
-                        Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
-                    }
-                }
-                Err(_) => tracing::warn!(
-                    "the adapter was busy after the config import; the imported sizes apply on the next refresh"
-                ),
-            }
-        }
         // The stacks are read again from the file the import wrote, so the library shows them at
         // once and the next frame resolves them against the new layout.
         app.stacks.reload_with(known);
@@ -722,6 +701,34 @@ async fn take_the_files(
         crate::scenes::apply_active_ungated(app, false).await;
     }
     Ok(())
+}
+
+/// Makes the imported header sizes the live map, which the supervisor applies and a later resize
+/// saves from, and gives them to the devices now, not at the next start.
+async fn take_the_header_sizes(app: &Arc<App>, home: &std::path::Path) {
+    let home = home.to_path_buf();
+    let loaded = tokio::task::spawn_blocking(move || crate::storage::Store::load_from(&home).zones.sizes).await;
+    // A failure here is told by the caller, which reads the same files next.
+    let Ok(zones) = loaded else { return };
+    *app.zones.write().await = zones.clone();
+    if app.quitting() || zones.is_empty() {
+        return;
+    }
+    let holds = app.zone_holds.read().await.clone();
+    let apply = crate::openrgb_supervisor::effective_sizes(&zones, &holds);
+    // One re-read, bounded: waiting for the adapter lock is at most the supervisor's rescan budget
+    // (5 s), and a stalled OpenRGB reply fails at the adapter's own 5 s reply timeout. A busy link
+    // leaves the imported sizes to the next refresh.
+    let locked = tokio::time::timeout(crate::openrgb_supervisor::RESCAN_BUDGET, app.adapter.lock()).await;
+    match locked {
+        Ok(mut adapter) => match crate::openrgb_supervisor::refresh_devices(adapter.as_mut(), &apply).await {
+            Ok(list) => *app.devices.write().await = list,
+            Err(e) => tracing::warn!(error = %e, "could not re-read the devices after the config import"),
+        },
+        Err(_) => tracing::warn!(
+            "the adapter was busy after the config import; the imported sizes apply on the next refresh"
+        ),
+    }
 }
 
 /// The output state after an import, for the CLI.
