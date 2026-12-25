@@ -16,6 +16,7 @@ pub use crate::state_file::Loaded;
 /// Reads the prefs. A missing file is the defaults; a file that cannot be read is logged, the
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged file is copied
 /// aside first, and writes are allowed again.
+#[cfg(test)]
 pub fn load(path: &Path) -> Loaded<TrayPrefs> {
     crate::state_file::load_json(path, "prefs")
 }

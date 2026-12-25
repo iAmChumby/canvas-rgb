@@ -357,6 +357,7 @@ function Invoke-NativeProgram {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
+    # token: the caller's own; the elevated setup step runs sc.exe with its administrator token.
     $proc = [System.Diagnostics.Process]::Start($psi)
     try {
         $out = $proc.StandardOutput.ReadToEnd()

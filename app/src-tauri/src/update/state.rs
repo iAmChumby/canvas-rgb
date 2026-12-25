@@ -90,6 +90,7 @@ impl Default for Stored {
 /// Reads the file. A missing one is the defaults; one that cannot be read is logged, the
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged one is copied
 /// aside first, and writes are allowed again.
+#[cfg(test)]
 pub fn load(path: &Path) -> Loaded<Stored> {
     crate::state_file::load_json(path, "update")
 }
