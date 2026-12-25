@@ -104,22 +104,6 @@ fn is_session_end_code(code: i32) -> bool {
     matches!(code as u32, 0x4001_0004 | 0xC000_026B)
 }
 
-/// Whether a launch may proceed with the outcome of `CreateEnvironmentBlock` (#948): with
-/// the block (`Ok(true)`) or, only when the caller does not require it, without one
-/// (`Ok(false)`, the child inherits the service environment). A failed block that is
-/// required refuses the launch: the daemon would otherwise look for its settings and logs
-/// under the system profile it cannot write.
-#[cfg(windows)]
-fn env_block_or_refuse(have_env: bool, require_env: bool, error: &io::Error) -> io::Result<bool> {
-    if have_env {
-        Ok(true)
-    } else if require_env {
-        Err(io::Error::new(error.kind(), format!("cannot build the user's environment block: {error}")))
-    } else {
-        Ok(false)
-    }
-}
-
 /// How many launches [`START_WINDOW`] allows before the next relaunch waits (#577), the way
 /// systemd's `StartLimitBurst` and `StartLimitIntervalSec` do it. It covers every kind of exit,
 /// also the ones that do not count as a crash.
@@ -145,15 +129,6 @@ pub trait SessionLauncher: Send {
     /// on yet (no console session, or `WTSQueryUserToken` found no token: os error 1008); the
     /// supervisor waits for a session on that and does not count it as a crash.
     fn launch(&mut self, exe: &Path) -> io::Result<Box<dyn ChildProcess>>;
-
-    /// Starts the daemon in `session`, a session whose user is still logged on but which may
-    /// not hold the console ("Switch user" put the logon screen there): a replacement for a
-    /// daemon that crashed in that session starts for that user, not for the logon screen
-    /// (#948). The default launches in the console session, as [`SessionLauncher::launch`].
-    fn launch_in_session(&mut self, exe: &Path, session: u32) -> io::Result<Box<dyn ChildProcess>> {
-        let _ = session;
-        self.launch(exe)
-    }
 
     /// Every `canvas-rgbd.exe` process running right now, with its image path and session.
     /// The default finds none (the fakes override it).
@@ -432,10 +407,6 @@ pub struct DaemonSupervisor {
     waiting_for_session: bool,
     /// The console session the running daemon was launched into (`None` when the launcher cannot say).
     child_session: Option<u32>,
-    /// The replacement for a daemon that ended while its user was still logged on in a
-    /// session that no longer holds the console starts in that session (#948). Kept until a
-    /// launch succeeds there, the session goes away, or a new console session supersedes it.
-    launch_target: Option<u32>,
     /// A different console session seen while the daemon runs, and since when (see `SESSION_SETTLE`).
     pending_move: Option<(u32, Instant)>,
     /// A console session the console moved to, and since when. It is a new session only once it
@@ -477,7 +448,6 @@ impl DaemonSupervisor {
             hold: None,
             waiting_for_session: false,
             child_session: None,
-            launch_target: None,
             pending_move: None,
             pending_console: None,
             stopped_daemon: None,
@@ -694,21 +664,9 @@ impl DaemonSupervisor {
 
     fn launch(&mut self, now: Instant) {
         self.retry_at = None;
-        // A replacement for a daemon that ended in a session whose user is still logged on
-        // starts for that user, even when the logon screen holds the console (#948). A
-        // target whose user has gone is dropped: the console session is the one to use.
-        let target = self.launch_target.filter(|t| self.launcher.session_alive(*t));
-        if self.launch_target.is_some() && target.is_none() {
-            self.launch_target = None;
-        }
-        let session = target.or_else(|| self.launcher.console_session());
-        let launched = match target {
-            Some(t) => self.launcher.launch_in_session(&self.exe, t),
-            None => self.launcher.launch(&self.exe),
-        };
-        match launched {
+        let session = self.launcher.console_session();
+        match self.launcher.launch(&self.exe) {
             Ok(child) => {
-                self.launch_target = None;
                 let pid = child.id();
                 self.count_start(now);
                 self.child = Some(child);
@@ -918,8 +876,6 @@ impl DaemonSupervisor {
             self.forget_quitting_daemon();
         }
         self.crash_stopped = false;
-        // The new session supersedes a replacement owed to the old user's session (#948).
-        self.launch_target = None;
         self.heartbeat_clock().unmark_stopped();
         self.restarts.clear();
         self.session_ends = 0;
@@ -1076,17 +1032,6 @@ impl DaemonSupervisor {
                     let session_gone = !session_code && self.session_ended(was);
                     let cause = if session_code || session_gone { EndCause::SessionEnd } else { EndCause::Exited };
                     let v = self.record(cause, Some(code), beat);
-                    if session_code || session_gone {
-                        // The daemon ended with its session: no replacement is owed to the
-                        // session it ran in (#948).
-                        self.launch_target = None;
-                    } else if let Some(was) = was {
-                        // Its user is still logged on, elsewhere than the console: the
-                        // replacement starts for that user (#948).
-                        if self.launcher.session_alive(was) {
-                            self.launch_target = Some(was);
-                        }
-                    }
                     if session_code {
                         return self.session_end(now, code, was);
                     }
@@ -1103,8 +1048,6 @@ impl DaemonSupervisor {
             }
             if self.session_changed(now) {
                 self.pending_move = None;
-                // The move relaunches in the new console session, not the old user's (#948).
-                self.launch_target = None;
                 if let Some(mut child) = self.child.take() {
                     let beat = self.safe_beat();
                     self.record(EndCause::ServiceKill, Some(1), beat);
@@ -1354,11 +1297,7 @@ mod windows_launcher {
         }
 
         fn launch(&mut self, exe: &Path) -> io::Result<Box<dyn ChildProcess>> {
-            launch_as_console_user(&format!("\"{}\"", exe.display()), exe.parent(), true)
-        }
-
-        fn launch_in_session(&mut self, exe: &Path, session: u32) -> io::Result<Box<dyn ChildProcess>> {
-            launch_as_session_user(&format!("\"{}\"", exe.display()), exe.parent(), session)
+            launch_as_console_user(&format!("\"{}\"", exe.display()), exe.parent())
         }
     }
 
@@ -1366,11 +1305,12 @@ mod windows_launcher {
     /// the logged-on user's own token: `WTSQueryUserToken` then `CreateProcessAsUserW`, non-elevated,
     /// never the service's. The daemon launch uses it, and so do the update steps that must run as
     /// the user (#43). `dir` is the working directory. An error of kind [`io::ErrorKind::NotConnected`]
-    /// means no user is logged on in the console session. With `require_env`, a failed
-    /// `CreateEnvironmentBlock` is an error and nothing starts (the child would otherwise inherit the
-    /// service's own environment, SYSTEM's profile paths): the daemon launch requires it too
-    /// (#948), so a daemon never starts looking for its settings under the system profile.
-    pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>, require_env: bool) -> io::Result<Box<dyn ChildProcess>> {
+    /// means no user is logged on in the console session. A failed `CreateEnvironmentBlock` is an
+    /// error and nothing starts (#948): without the block the child would inherit the service's own
+    /// environment (SYSTEM's profile paths), and the daemon must never start looking for its
+    /// settings under the system profile. The refusal is logged once per try; the supervisor's
+    /// launch pacing retries it.
+    pub fn launch_as_console_user(command_line: &str, dir: Option<&Path>) -> io::Result<Box<dyn ChildProcess>> {
         // SAFETY: each Win32 call gets pointers into buffers that live until the call returns,
         // and every handle is closed on every path.
         unsafe {
@@ -1378,21 +1318,6 @@ mod windows_launcher {
             if session == u32::MAX {
                 return Err(io::Error::new(io::ErrorKind::NotConnected, "no active console session"));
             }
-            launch_as_session_user_inner(command_line, dir, require_env, session)
-        }
-    }
-
-    /// Starts `command_line` in `session` with that session's logged-on user's own token, as
-    /// [`launch_as_console_user`] does for the console session (#948). The environment block is
-    /// required, as for every daemon launch.
-    pub fn launch_as_session_user(command_line: &str, dir: Option<&Path>, session: u32) -> io::Result<Box<dyn ChildProcess>> {
-        launch_as_session_user_inner(command_line, dir, true, session)
-    }
-
-    fn launch_as_session_user_inner(command_line: &str, dir: Option<&Path>, require_env: bool, session: u32) -> io::Result<Box<dyn ChildProcess>> {
-        // SAFETY: each Win32 call gets pointers into buffers that live until the call returns,
-        // and every handle is closed on every path.
-        unsafe {
             let mut token: HANDLE = std::ptr::null_mut();
             if WTSQueryUserToken(session, &mut token) == 0 {
                 let error = io::Error::last_os_error();
@@ -1403,20 +1328,12 @@ mod windows_launcher {
                 return Err(error);
             }
             let mut env: *mut c_void = std::ptr::null_mut();
-            let have_env = CreateEnvironmentBlock(&mut env, token, FALSE) != 0;
-            let have_env = if have_env {
-                true
-            } else {
+            if CreateEnvironmentBlock(&mut env, token, FALSE) == 0 {
                 let error = io::Error::last_os_error();
-                match super::env_block_or_refuse(false, require_env, &error) {
-                    Ok(have_env) => have_env,
-                    Err(error) => {
-                        tracing::warn!(error = %error, "not starting the daemon with the service's environment");
-                        CloseHandle(token);
-                        return Err(error);
-                    }
-                }
-            };
+                tracing::warn!(error = %error, "not starting the daemon with the service's environment");
+                CloseHandle(token);
+                return Err(io::Error::new(error.kind(), format!("cannot build the user's environment block: {error}")));
+            }
             let mut command: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
             let mut desktop: Vec<u16> = "winsta0\\default".encode_utf16().chain(Some(0)).collect();
             let dir: Vec<u16> = dir
@@ -1438,15 +1355,13 @@ mod windows_launcher {
                 // a console; CREATE_NO_WINDOW keeps a debug build from putting a terminal window on
                 // the owner's desktop, where closing that window would end the daemon.
                 CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-                if have_env { env } else { std::ptr::null() },
+                env,
                 dir.as_ptr(),
                 &startup,
                 &mut info,
             );
             let error = io::Error::last_os_error();
-            if have_env {
-                DestroyEnvironmentBlock(env);
-            }
+            DestroyEnvironmentBlock(env);
             CloseHandle(token);
             if created == 0 {
                 return Err(error);
@@ -2073,10 +1988,11 @@ mod tests {
 
     /// "Switch user" then a real crash: the logon screen (session 2, no user) holds the console
     /// while the daemon of session 1 exits with a crash code. That is a crash of session 1's
-    /// daemon, not a planned end of it: it counts toward the crash limit and the replacement
-    /// starts for session 1's user, not for the logon screen (#948).
+    /// daemon, not a planned end of it: it is counted as a crash, nothing is started in the
+    /// logon screen's session (a daemon there could never heartbeat through the pipe), and the
+    /// first tick after that user is back at the console starts one in their session (#948).
     #[test]
-    fn a_crash_while_the_logon_screen_has_the_console_counts_and_restarts_for_its_user() {
+    fn a_crash_behind_the_logon_screen_counts_as_a_crash_and_waits_for_a_user() {
         let (mut sup, processes) = supervisor();
         let t0 = Instant::now();
         processes.set_console(1);
@@ -2084,9 +2000,36 @@ mod tests {
         assert_eq!(processes.spawns().len(), 1);
         processes.log_off(2);
         processes.set_console(2);
+        processes.exit_last_with(STATUS_ACCESS_VIOLATION);
+        let text = logged(|| { sup.tick(t0 + Duration::from_secs(20)); });
+        assert!(text.contains("daemon crashed; restarting it"), "not counted as a crash: {text}");
+        assert!(!text.contains("ended with its session"), "recorded as a session end: {text}");
+        assert_eq!(processes.spawns().len(), 1, "no process is started in the logon screen's session");
+        assert_eq!(sup.daemon_pid(), None);
+        assert!(sup.waiting_for_session);
+        let _ = run_ticks(&mut sup, t0 + Duration::from_secs(20), 5);
+        assert_eq!(processes.spawns().len(), 1, "still waiting while the logon screen holds the console");
+        processes.set_console(1);
+        sup.tick(t0 + Duration::from_secs(26));
+        assert_eq!(processes.spawns().len(), 2, "the first tick after the user returns starts the daemon");
+        assert!(sup.daemon_pid().is_some());
+        assert_eq!(sup.child_session, Some(1), "started in the returning user's session");
+        assert!(!sup.stopped());
+    }
+
+    /// Such crashes spend the crash limit like any other: four of them behind the logon screen
+    /// trip it, each one waiting for a user instead of starting a daemon there (#948).
+    #[test]
+    fn crashes_behind_the_logon_screen_still_trip_the_crash_limit() {
+        let (mut sup, processes) = supervisor();
+        let t0 = Instant::now();
+        processes.set_console(1);
+        sup.start(t0);
         let mut now = t0;
         let mut action = DaemonAction::None;
         for crash in 1..=4 {
+            processes.log_off(2);
+            processes.set_console(2);
             processes.exit_last_with(STATUS_ACCESS_VIOLATION);
             now += Duration::from_secs(20);
             let text = logged(|| action = sup.tick(now));
@@ -2094,38 +2037,40 @@ mod tests {
                 text.contains("daemon crashed; restarting it") || text.contains("daemon crashed too often"),
                 "crash {crash} not counted as a crash: {text}"
             );
-            assert_eq!(processes.spawn_sessions().last(), Some(&1), "crash {crash} restarted for the wrong user");
+            assert_eq!(processes.spawns().len(), crash, "crash {crash} started a daemon behind the logon screen");
             assert_eq!(sup.stopped(), crash == 4, "crash {crash}");
             if crash == 4 {
                 assert_eq!(action, DaemonAction::WriteBlack, "the crash limit still works");
+            } else {
+                // The user comes back so the next crash has a daemon to take.
+                processes.set_console(1);
+                now += Duration::from_secs(1);
+                sup.tick(now);
+                assert!(sup.daemon_pid().is_some(), "crash {crash}: no daemon after the user returned");
             }
-            // The replacement runs in session 1 while the logon screen holds the console, and
-            // is left there: the move waits for a user in session 2.
-            if crash < 4 {
-                assert!(sup.daemon_pid().is_some(), "crash {crash}: no daemon restarted");
-            }
-            processes.set_console(2);
         }
         assert_eq!(processes.spawns().len(), 4, "first launch plus three restarts");
     }
 
-    /// The other order: the daemon is restarted for its user first, and only then does the
-    /// console move to the logon screen. The running daemon stays with its user.
+    /// Another user signing in while the supervisor waits behind the logon screen gets the
+    /// daemon: their session holds the console, so the waiting launch starts there (#948).
     #[test]
-    fn a_daemon_restarted_for_its_user_stays_when_the_console_moves_to_the_logon_screen() {
+    fn another_user_signing_in_while_the_supervisor_waits_gets_the_daemon() {
         let (mut sup, processes) = supervisor();
         let t0 = Instant::now();
         processes.set_console(1);
         sup.start(t0);
-        processes.exit_last_with(STATUS_ACCESS_VIOLATION);
-        sup.tick(t0 + Duration::from_secs(20));
-        assert_eq!(processes.spawns().len(), 2, "the crash restarted the daemon");
-        let pid = sup.daemon_pid().expect("the replacement runs");
         processes.log_off(2);
         processes.set_console(2);
-        let _ = run_ticks(&mut sup, t0 + Duration::from_secs(20), 10);
-        assert_eq!(sup.daemon_pid(), Some(pid), "the daemon of session 1 was taken away");
-        assert_eq!(processes.spawns().len(), 2);
+        processes.exit_last_with(STATUS_ACCESS_VIOLATION);
+        sup.tick(t0 + Duration::from_secs(20));
+        assert_eq!(processes.spawns().len(), 1, "waiting behind the logon screen");
+        processes.log_on(2);
+        sup.tick(t0 + Duration::from_secs(21));
+        assert_eq!(processes.spawns().len(), 2, "the signing-in user gets a daemon");
+        assert!(sup.daemon_pid().is_some());
+        assert_eq!(sup.child_session, Some(2), "started in the new user's session");
+        assert!(!sup.stopped());
     }
 
     /// A planned sign-out stays planned when the logon screen already holds the console: an
@@ -2144,20 +2089,6 @@ mod tests {
         assert_eq!(sup.session_ends, 1);
         assert_eq!(processes.spawns().len(), 1, "the relaunch is held, as for any session end");
         assert!(!sup.stopped());
-    }
-
-    /// A failed environment block refuses a launch that requires one (#948): the daemon must
-    /// never start under the service's environment, where its settings and logs sit under the
-    /// system profile. The launch retry pacing then applies, as for any failed launch.
-    #[cfg(windows)]
-    #[test]
-    fn a_failed_environment_block_refuses_a_launch_that_requires_it() {
-        let error = io::Error::other("no environment for you");
-        assert!(env_block_or_refuse(true, true, &error).unwrap());
-        assert!(env_block_or_refuse(true, false, &error).unwrap());
-        assert!(!env_block_or_refuse(false, false, &error).unwrap(), "not required: proceed without a block");
-        let refused = env_block_or_refuse(false, true, &error).expect_err("required: the launch is refused");
-        assert!(refused.to_string().contains("cannot build the user's environment block"), "{refused}");
     }
 
     /// A console that flips every second, or two other sessions alternating, never settles, so the
