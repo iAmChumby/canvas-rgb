@@ -447,14 +447,44 @@ where
                     tokio::spawn(async move {
                         apply_hello(&late, start_mode, last_exit, safe_start).await;
                     });
-                    // The heartbeat goes every second.
+                    // The heartbeat goes every second. The service ends a daemon whose
+                    // heartbeats stop, and the daemon's own log is the only place that shows
+                    // from this side whether they were answered (#1057).
+                    let said_hello = tokio::time::Instant::now();
+                    let mut answered: u64 = 0;
                     loop {
                         tokio::time::sleep(Duration::from_millis(
                             canvas_proto::consts::HEARTBEAT_INTERVAL_MS,
                         ))
                         .await;
-                        if client.request(&PipeRequest::Heartbeat).await.is_err() {
-                            break;
+                        match client.request(&PipeRequest::Heartbeat).await {
+                            Ok(PipeResponse::Ok) => {
+                                answered += 1;
+                                if answered == 1 {
+                                    tracing::info!(
+                                        ms = said_hello.elapsed().as_millis() as u64,
+                                        "the service answered the first heartbeat"
+                                    );
+                                }
+                            }
+                            // The service answered, but not with "counted": it refused the
+                            // beat, and a daemon whose beats are refused is ended as hung.
+                            Ok(other) => {
+                                tracing::warn!(
+                                    response = ?other,
+                                    answered,
+                                    "the service did not take a heartbeat; reconnecting"
+                                );
+                                break;
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    error = %e,
+                                    answered,
+                                    "a heartbeat got no answer from the service; reconnecting"
+                                );
+                                break;
+                            }
                         }
                         // The service answered: an outage that follows counts from this answer,
                         // not from the connection's start.
