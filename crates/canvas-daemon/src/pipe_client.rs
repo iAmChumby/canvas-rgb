@@ -411,13 +411,13 @@ pub async fn apply_hello(
     crate::api::fans::spawn_boot_color_sync(app);
 }
 
-/// The least time between two lines about a failed heartbeat. The loop reconnects every few
+/// The least time between two of the same line from the reconnect loop. It reconnects every few
 /// seconds, so a service that keeps refusing would otherwise fill the log (#1057).
-const HEARTBEAT_WARN_INTERVAL: Duration = Duration::from_secs(60);
+const REPEAT_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Whether a failed heartbeat gets a log line now, and if so notes the time.
-fn warn_is_due(last: &mut Option<tokio::time::Instant>) -> bool {
-    let due = last.is_none_or(|at| at.elapsed() >= HEARTBEAT_WARN_INTERVAL);
+/// Whether a repeating line may be logged now, and if so notes the time.
+fn log_is_due(last: &mut Option<tokio::time::Instant>) -> bool {
+    let due = last.is_none_or(|at| at.elapsed() >= REPEAT_LOG_INTERVAL);
     if due {
         *last = Some(tokio::time::Instant::now());
     }
@@ -437,6 +437,7 @@ where
     let mut down_since = tokio::time::Instant::now();
     let mut first_beat_logged = false;
     let mut last_warned: Option<tokio::time::Instant> = None;
+    let mut last_up_logged: Option<tokio::time::Instant> = None;
     loop {
         if let Ok(mut client) = connect().await {
             let hello = PipeRequest::Hello {
@@ -451,7 +452,10 @@ where
                     last_exit,
                     safe_start,
                 }) if protocol == canvas_proto::pipe::PROTOCOL_VERSION => {
-                    tracing::info!(protocol, service_version, "the service is up");
+                    // Every reconnect gets here: a connection that keeps failing must not repeat it.
+                    if log_is_due(&mut last_up_logged) {
+                        tracing::info!(protocol, service_version, "the service is up");
+                    }
                     // Help & About shows the service that answered, not a guess (#574 R6).
                     app.set_service_version(service_version.clone());
                     app.service_down_ms.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -486,7 +490,7 @@ where
                             // The service answered, but not with "counted": it refused the
                             // beat, and a daemon whose beats are refused is ended as hung.
                             Ok(other) => {
-                                if warn_is_due(&mut last_warned) {
+                                if log_is_due(&mut last_warned) {
                                     tracing::warn!(
                                         response = ?other,
                                         answered,
@@ -496,7 +500,7 @@ where
                                 break;
                             }
                             Err(e) => {
-                                if warn_is_due(&mut last_warned) {
+                                if log_is_due(&mut last_warned) {
                                     tracing::warn!(
                                         error = %e,
                                         answered,

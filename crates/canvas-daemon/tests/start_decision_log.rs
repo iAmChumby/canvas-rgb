@@ -219,6 +219,8 @@ async fn a_service_that_keeps_going_away_gets_one_line_a_minute() {
     let lines = text.matches("a heartbeat got no answer").count() as u64;
     assert!(lines >= 1, "the first failure left no line: {text}");
     assert!(lines <= minutes + 1, "{lines} lines in {minutes} min over {PASSES} failures: {text}");
+    let ups = text.matches("the service is up").count() as u64;
+    assert!((1..=minutes + 1).contains(&ups), "{ups} 'service is up' lines in {minutes} min: {text}");
     assert_eq!(text.matches("answered the first heartbeat").count(), 1, "once per run, not per connection: {text}");
     let _ = std::fs::remove_dir_all(&home);
 }
