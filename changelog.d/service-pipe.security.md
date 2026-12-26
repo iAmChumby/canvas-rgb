@@ -1,0 +1,2 @@
+- On a PC that several people sign in to, a program under another account can no longer answer in place of the Windows service, or keep sending it fan and light changes after a user switch.
+- A program that is refused by the Windows service over and over no longer fills the service's log.

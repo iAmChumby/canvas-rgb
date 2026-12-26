@@ -48,6 +48,7 @@ webview2-com = "=0.39.1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Registry",
@@ -59,3 +60,7 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 # The update tests run the plugin on tauri's mock runtime, against a fake release server on 127.0.0.1.
 tauri = { version = "2", features = ["test"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The pipe test serves a pipe itself.
+windows = { version = "0.62", features = ["Win32_System_Pipes"] }

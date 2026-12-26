@@ -304,6 +304,11 @@ pub enum Stamp {
 }
 
 impl HeartbeatClock {
+    /// The pid of the daemon the supervisor launched, while one runs.
+    pub(crate) fn daemon_pid(&self) -> Option<u32> {
+        self.pid
+    }
+
     /// Stamps a beat from `pid`; reports what was done with it.
     pub(crate) fn stamp(&mut self, pid: u32, now: Instant) -> Stamp {
         if self.stopped {
@@ -878,7 +883,8 @@ impl DaemonSupervisor {
         if !self.quitting {
             // It runs, or its start is already planned: after a crash, or once a session that
             // ended is settled. Those keep their own times.
-            tracing::info!("nobody quit the daemon; the ask to start it changed nothing");
+            // Any client may ask this over and over: below the level the log keeps.
+            tracing::debug!("nobody quit the daemon; the ask to start it changed nothing");
             return Ok(());
         }
         self.quitting = false;

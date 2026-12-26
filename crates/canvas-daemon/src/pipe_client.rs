@@ -50,6 +50,128 @@ pub const PIPE_NAME: &str = canvas_proto::pipe::PIPE_NAME;
 pub const PIPE_QOS: u32 = windows::Win32::Storage::FileSystem::SECURITY_IMPERSONATION.0
     | windows::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT.0;
 
+/// SYSTEM (`S-1-5-18`) and the Administrators group (`S-1-5-32-544`): the owners a real
+/// service's pipe can have (a SYSTEM service's objects are owned by Administrators by
+/// default).
+const SYSTEM_SID: &str = "S-1-5-18";
+const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+
+/// Whether `owner_sid` may serve the pipe named `pipe_name`. On the real pipe name only
+/// SYSTEM or Administrators may serve it. Any other name is a private (test) pipe, whose
+/// current user is accepted — the pipe name is the injection the tests already have; no
+/// environment variable a release build reads decides this.
+pub fn owner_accepted(pipe_name: &str, owner_sid: &str, current_user_sid: &str) -> bool {
+    owner_sid == SYSTEM_SID
+        || owner_sid == ADMINISTRATORS_SID
+        || (pipe_name != PIPE_NAME && owner_sid == current_user_sid)
+}
+
+/// The current user's SID as a string.
+pub fn current_user_sid() -> std::io::Result<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = windows::Win32::Foundation::HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        struct TokenHandle(windows::Win32::Foundation::HANDLE);
+        impl Drop for TokenHandle {
+            fn drop(&mut self) {
+                let _ = unsafe { CloseHandle(self.0) };
+            }
+        }
+        let _guard = TokenHandle(token);
+        // 8-byte aligned and far larger than a TOKEN_USER and its SID (the service's
+        // update reader uses the same size): a fixed buffer, no size probe to misread.
+        let mut buffer = [0u64; 64];
+        let mut returned = 0u32;
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr() as *mut std::ffi::c_void),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut returned,
+        )?;
+        let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+        sid_string(user.User.Sid.0 as *const std::ffi::c_void)
+    }
+}
+
+fn sid_string(sid: *const std::ffi::c_void) -> std::io::Result<String> {
+    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::core::PWSTR;
+    unsafe {
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(windows::Win32::Security::PSID(sid as *mut _), &mut text)
+            .map_err(std::io::Error::other)?;
+        let rendered = text.to_string().map_err(std::io::Error::other)?;
+        let _ = LocalFree(Some(windows::Win32::Foundation::HLOCAL(text.0 as *mut _)));
+        Ok(rendered)
+    }
+}
+
+/// The SID of `handle`'s owner, through `GetSecurityInfo` with
+/// `OWNER_SECURITY_INFORMATION` (the caller holds `READ_CONTROL`, which both pipe clients
+/// get from their generic read access).
+fn pipe_owner_sid<T: std::os::windows::io::AsRawHandle>(pipe: &T) -> std::io::Result<String> {
+    use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_OBJECT_TYPE};
+    unsafe {
+        let mut owner = PSID::default();
+        // `owner` points into the descriptor, which Windows allocates and the caller frees
+        // (the pattern `canvas-diag`'s log owner check uses); the SID itself is never freed.
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let status = GetSecurityInfo(
+            HANDLE(pipe.as_raw_handle()),
+            // `SE_KERNEL_OBJECT`: the pipe is a kernel object.
+            SE_OBJECT_TYPE(6),
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut descriptor),
+        );
+        if status.0 != 0 {
+            return Err(std::io::Error::from_raw_os_error(status.0 as i32));
+        }
+        let rendered = sid_string(owner.0 as *const std::ffi::c_void);
+        let _ = LocalFree(Some(HLOCAL(descriptor.0 as *mut _)));
+        rendered
+    }
+}
+
+static OWNER_REFUSAL_LOGGED: std::sync::Once = std::sync::Once::new();
+
+/// Refuses a pipe whose owner is not one a service's pipe can have (see
+/// [`owner_accepted`]). The refusal is logged once per process; the caller treats it as
+/// the service being away and sends nothing.
+pub fn check_pipe_owner<T: std::os::windows::io::AsRawHandle>(pipe: &T, pipe_name: &str) -> std::io::Result<()> {
+    let refusal = |message: String| {
+        OWNER_REFUSAL_LOGGED.call_once(|| {
+            tracing::warn!("{message}");
+        });
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, message)
+    };
+    let owner = match pipe_owner_sid(pipe) {
+        Ok(owner) => owner,
+        Err(e) => return Err(refusal(format!("could not read the owner of the pipe at {pipe_name}: {e}"))),
+    };
+    let me = match current_user_sid() {
+        Ok(me) => me,
+        Err(e) => return Err(refusal(format!("could not read the current user to check the pipe at {pipe_name}: {e}"))),
+    };
+    if owner_accepted(pipe_name, &owner, &me) {
+        Ok(())
+    } else {
+        Err(refusal(format!(
+            "the pipe at {pipe_name} is served by {owner}, not by the background service; refusing to talk to it"
+        )))
+    }
+}
+
 /// A connected pipe client.
 pub struct PipeClient {
     /// The open connection, or `None` once a timeout has closed it. A closed client is never
@@ -66,7 +188,18 @@ impl PipeClient {
     /// Opens the pipe with `name`. `connect` uses the spine's name; the tests give a private
     /// name to their in-process fake service.
     pub async fn connect_named(name: &str) -> std::io::Result<Self> {
+        Self::connect_as(name, name).await
+    }
+
+    /// [`Self::connect_named`], with the owner a pipe named `rule` must have: a test asks for the
+    /// real pipe's rule on a private name.
+    async fn connect_as(name: &str, rule: &str) -> std::io::Result<Self> {
         let pipe = ClientOptions::new().security_qos_flags(PIPE_QOS).open(name)?;
+        // Before a byte is sent, the pipe's owner must be one a service's pipe can have:
+        // another signed-in user could otherwise create the pipe first (or a second
+        // instance) and be talked to instead of the service. On a failure the pipe is
+        // closed here and the caller sees the service as away.
+        check_pipe_owner(&pipe, rule)?;
         Ok(Self { pipe: Some(pipe) })
     }
 
@@ -449,6 +582,39 @@ mod tests {
         }
         let wrong_version = check_hello(&hello_at(99)).unwrap_err();
         assert!(wrong_version.to_string().contains("99"), "{wrong_version}");
+    }
+
+    /// G1 item 2b: on the real pipe name only SYSTEM or the Administrators group may serve it;
+    /// on a private (test) name the current user is accepted instead.
+    #[test]
+    fn the_pipe_owner_must_be_system_or_administrators_on_the_real_name() {
+        let me = current_user_sid().expect("the current user sid");
+        assert!(me.starts_with("S-1-5-"), "{me}");
+        assert!(owner_accepted(PIPE_NAME, "S-1-5-18", &me), "SYSTEM serves");
+        assert!(owner_accepted(PIPE_NAME, "S-1-5-32-544", &me), "Administrators serves");
+        assert!(!owner_accepted(PIPE_NAME, &me, &me), "the current user does not serve the real name");
+        assert!(!owner_accepted(PIPE_NAME, "S-1-5-21-1-2-3-1001", &me), "another user does not serve");
+        assert!(owner_accepted(r"\\.\pipe\canvas-rgb-test-private", &me, &me), "a private test pipe serves");
+        assert!(!owner_accepted(r"\\.\pipe\canvas-rgb-test-private", "S-1-5-21-1-2-3-1001", &me));
+    }
+
+    /// A pipe served by an ordinary user is refused before a byte is sent.
+    #[tokio::test]
+    async fn a_pipe_another_user_serves_gets_nothing() {
+        use tokio::io::AsyncReadExt;
+        let name = format!(r"\\.\pipe\canvas-rgb-test-{}-owner", std::process::id());
+        let mut server = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(&name).unwrap();
+        // This process may own what it creates as Administrators when it runs elevated (CI does).
+        if owner_accepted(PIPE_NAME, &pipe_owner_sid(&server).unwrap(), "") {
+            eprintln!("skipped: an elevated run owns its pipes as Administrators");
+            return;
+        }
+        let refused = PipeClient::connect_as(&name, PIPE_NAME).await.err().expect("the owner is not the service");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied, "{refused}");
+        let _ = server.connect().await;
+        let mut sent = Vec::new();
+        let _ = server.read_to_end(&mut sent).await;
+        assert!(sent.is_empty(), "the client sent {} bytes", sent.len());
     }
 
     #[test]
