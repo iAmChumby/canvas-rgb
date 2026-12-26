@@ -64,7 +64,7 @@
   display: flex;
   align-items: baseline;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--s15);
   /* Wide enough for the largest count, so painting never widens it and moves the keys. */
   min-width: 112px;
   font-family: var(--fm);
@@ -170,7 +170,7 @@
 .ledOrderOverlay .orderStepper {
   bottom: auto;
   top: calc(var(--s2) - 44px);
-  gap: 6px;
+  gap: var(--s15);
   z-index: 1;
 }
 
@@ -219,8 +219,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px var(--s3);
-  padding: 6px var(--s3);
+  gap: var(--s1) var(--s3);
+  padding: var(--s15) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--sunk);
@@ -246,7 +246,7 @@
   display: flex;
   align-items: flex-start;
   width: max-content;
-  padding: 4px 22px 2px 2px;
+  padding: var(--s1) var(--s6) var(--s05) var(--s05);
 }
 
 /* A word on a key that gives way to its icon on a phone (the key keeps its aria-label and tooltip). */
@@ -260,7 +260,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: var(--s05);
   scroll-snap-align: center;
 }
 
@@ -269,11 +269,11 @@
   position: relative;
   min-width: 82px;
   height: 48px;
-  padding: 3px 5px 3px 7px;
+  padding: var(--s05) var(--s15);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--s1);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--panel, transparent);
@@ -347,7 +347,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: var(--s05);
 }
 
 /* As tall as the frame keys, so a connector's word lands on the same line as the frames' holds. */
@@ -437,7 +437,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 .frameTiming {
@@ -458,7 +458,7 @@
 .transition {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
   min-width: 288px;
   padding: var(--s3);
 }
@@ -484,7 +484,7 @@
 .transitionRow[data-stack="true"] {
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 /* One line under the pace's name: what the four keys change. */
@@ -520,13 +520,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 .historyKeys {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 /* The colour field sits inside the tool group, beside the keys that paint with it (#742). */
@@ -551,7 +551,7 @@
    object it belongs to (#744). */
 .fieldCaption {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: var(--s1);
   font-family: var(--fm);
   font-size: var(--t14);
   color: var(--mute);
@@ -625,7 +625,7 @@
 .gradientKeys {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
   transition: opacity var(--dur) var(--ease);
 }
 

@@ -1820,7 +1820,7 @@ export function EffectsView() {
 
           <Panel title={isPattern ? "Pattern" : isStack ? "Layers" : "Starting values"}>
             {isPattern ? (
-              <div className="stack" style={{ gap: 10 }}>
+              <div className="stack" style={{ gap: "var(--s2)" }}>
                 <p className="dim" style={{ margin: 0 }}>
                   A color for every LED of one device. Every device of its kind plays it whole,
                   and one built for another count or shape is fitted and says so.
@@ -1833,7 +1833,7 @@ export function EffectsView() {
                 </p>
               </div>
             ) : isStack ? (
-              <div className="stack" style={{ gap: 10 }}>
+              <div className="stack" style={{ gap: "var(--s2)" }}>
                 {/* The layer list is shown once, here (#933 A-280): the head already carries the
                     description line, so printing it again above the chips named the layers twice. */}
                 <div className="row-wrap">
@@ -1915,7 +1915,7 @@ export function EffectsView() {
               </p>
             )}
             {(shownWriteError ?? readError) && (
-              <ErrorState compact error={shownWriteError ?? readError} style={{ marginTop: 8 }} />
+              <ErrorState compact error={shownWriteError ?? readError} style={{ marginTop: "var(--s2)" }} />
             )}
           </Panel>
         </>
@@ -2211,7 +2211,7 @@ export function EffectsView() {
           }}
           label="The files that did not load"
         >
-          <div className="stack" style={{ gap: 8 }}>
+          <div className="stack" style={{ gap: "var(--s2)" }}>
             {failed.map((f) => (
               <div key={f.file} className={styles.failedItem}>
                 <p className="failed-line">
@@ -2242,7 +2242,7 @@ export function EffectsView() {
                 </div>
                 {/* A file that did not load cannot be read back, so its delete has no Undo: ask first. */}
                 {confirmFailed === f.file && (
-                  <div className="stack" style={{ gap: 6 }}>
+                  <div className="stack" style={{ gap: "var(--s15)" }}>
                     <span>Delete {f.file} from the effects folder? This cannot be undone.</span>
                     <div className="row-wrap">
                       <Button

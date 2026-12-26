@@ -24,7 +24,6 @@ import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateF
 import { sendUpdate } from "@/lib/updateActions";
 import {
   KEY_LABELS,
-  LONGEST_STATE,
   cardTitle,
   downloadingLabel,
   fmtChecked,
@@ -116,27 +115,13 @@ function UpdateKey({
   );
 }
 
-/** The state line. A hidden copy of the longest line shares its cell, so the line is as tall as it can get. */
+/** The state line: as tall as its words. Only what stands under it moves when they wrap. */
 function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
   const line = stopped ?? stateLine(u);
   const tone = stopped ? "mute" : stateTone(u);
-  // A failed or warned state carries the edge colour as well as its glyph (#728), so it
-  // stands out from a routine status row before the words are read.
-  const edge = !stopped && tone === "down" ? s.stateDown : !stopped && tone === "warn" ? s.stateWarn : undefined;
-  // The stopped sentence is the longest line the page can say: reserve its room too, so nothing
-  // under the line moves when Cancel replaces the progress with it.
-  const widest = [line, LONGEST_STATE, stoppedLine(u.available?.version ?? "0.0.0")].reduce((a, b) =>
-    b.length > a.length ? b : a,
-  );
   return (
-    <div className={`upd-state ${s.stateLine}${edge ? ` ${edge}` : ""}`}>
-      {/* The live line is the status; the hidden size copy is outside it, so a reader hears one. */}
-      <span className="upd-state-cur" role="status" aria-live="polite">
-        <StateDot tone={tone}>{line}</StateDot>
-      </span>
-      <span className="upd-state-size" aria-hidden="true">
-        <StateDot tone="mute">{widest}</StateDot>
-      </span>
+    <div className="upd-state" role="status" aria-live="polite">
+      <StateDot tone={tone}>{line}</StateDot>
     </div>
   );
 }
@@ -328,16 +313,9 @@ export function UpdatesView() {
                 )}
                 {/* Why the Skip key is off, beside it: a disabled key with no reason is the
                     finding (settings-help-A/F14). "Tray app only" below covers the other case. */}
-                {/* Always laid out, shown only while it applies: on a phone the note wraps under
-                    the key, and appearing would push everything below it down a line. */}
-                {!isSkipped(u) && (
-                  <span
-                    className="mute upd-note upd-note-line"
-                    style={busy && acts ? undefined : { visibility: "hidden" }}
-                    aria-hidden={busy && acts ? undefined : true}
-                  >
-                    Skip is off while the update runs.
-                  </span>
+                {/* The last line of the card, so it moves nothing when it arrives. */}
+                {!isSkipped(u) && busy && acts && (
+                  <span className="mute upd-note upd-note-line">Skip is off while the update runs.</span>
                 )}
                 {isSkipped(u) && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
                 {u.phase.kind === "install_failed" && (

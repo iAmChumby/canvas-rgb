@@ -347,7 +347,7 @@
 /* Something is going on and nothing is wrong: five LEDs, lit one after another. */
 .waiting {
   display: inline-flex;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 .waiting i {
@@ -464,8 +464,8 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 6px;
-  padding: 4px 0;
+  gap: var(--s15);
+  padding: var(--s1) 0;
   border: 0;
   background: transparent;
   color: var(--dim);
@@ -497,7 +497,7 @@
   gap: var(--s3);
   padding: var(--s3) 0 var(--s1) var(--s4);
   border-left: 1px solid var(--line);
-  margin-left: 5px;
+  margin-left: var(--s1);
   animation: truthIn var(--dur) var(--ease) both;
 }
 
@@ -576,7 +576,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  padding: 2px var(--s2) 2px 0;
+  padding: var(--s05) var(--s2) var(--s05) 0;
   border-bottom: 1px solid var(--line);
   transition: background var(--dur-fast) var(--ease);
 }
@@ -600,7 +600,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--s3);
-  padding: 11px var(--s3);
+  padding: var(--s3) var(--s3);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -631,7 +631,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s1);
   color: var(--mute);
   font-size: var(--t14);
 }
@@ -641,7 +641,7 @@
 .showing {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   padding: var(--s3) var(--s4);
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--live);
@@ -688,7 +688,7 @@
 .addChip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 /* ---------- the progress dots ---------- */
@@ -714,7 +714,7 @@
   align-items: center;
   gap: var(--s3);
   min-width: 0;
-  padding: 6px;
+  padding: var(--s15);
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--raised);
@@ -747,7 +747,7 @@
 .tileText {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   min-width: 0;
 }
 
@@ -791,7 +791,7 @@
   align-items: center;
   gap: var(--s3);
   width: 100%;
-  padding: 10px var(--s3);
+  padding: var(--s2) var(--s3);
   border: 0;
   border-left: 3px solid transparent;
   background: transparent;

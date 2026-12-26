@@ -1,0 +1,350 @@
+// The spacing rules of docs/ui-rules.md, measured in a real browser. No dependency: it starts the
+// Edge or Chrome that is installed and talks to it over the DevTools protocol, which is the engine
+// the app's own window (WebView2) uses.
+//
+// It serves the static export (app/web/out) on loopback, opens every row of VIEWS at every size of
+// tools/ui-sizes.mjs in both colour schemes, and reports, with the element named:
+//   - dead-space: something nobody can see (visibility hidden, an empty box, a transparent edge)
+//     that holds room. The test is direct: the thing is folded away, and if anything visible moves
+//     up, or its card gets shorter, by MOVE_PX or more, the room was dead;
+//   - indent: a line of a card that starts a few px in from the card's own left edge, with nothing
+//     drawn that explains it;
+//   - moved: a control that moved while it was being used (the STEPS of a row press or type
+//     something and name what must stay put).
+// A row that cannot be opened, or that measures no card, fails: nothing measured is not a pass.
+//
+//   node tools/ui-check.mjs                         every row, size and scheme (after a web build)
+//   node tools/ui-check.mjs --views fans,updates    fewer rows, by name or prefix
+//   node tools/ui-check.mjs --sizes 1440x900        fewer sizes
+//   node tools/ui-check.mjs --shard 1/3             a third of the pages (CI)
+//   node tools/ui-check.mjs --shots <dir>           save a picture of every page it opens
+//   node tools/ui-check.mjs --mutate                plant one of each fault: every page must report it
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { SIZES_FLAG } from "./ui-sizes.mjs";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
+const mutate = args.includes("--mutate");
+const shots = flag("--shots");
+const PAGES = 6; // tabs at work at once
+const WAIT_MS = 15000;
+const MOVE_PX = 6;
+
+const VIEWS = [
+  { name: "scenes", url: "/" },
+  { name: "scenes-group", url: "/", steps: [{ clickIn: "[data-testid=group-row]" }] },
+  { name: "effects", url: "/effects/" },
+  { name: "effects-preset", url: "/effects/", steps: [{ clickIn: ".preset-chips" }, { key: "ArrowRight", on: ".rd-eff-inspector [role=slider]", still: ".rd-eff-inspector [role=slider]" }] },
+  { name: "effects-stack", url: "/effects/?stack=Sunset%20glow&state=complete,stack" },
+  { name: "devices", url: "/devices/?state=complete,chains" },
+  { name: "displays", url: "/displays/" },
+  { name: "peripherals", url: "/peripherals/" },
+  { name: "peripherals-read", url: "/peripherals/?state=reads-on" },
+  { name: "fans", url: "/fans/" },
+  { name: "fans-ticked", url: "/fans/", steps: [{ click: "Select CPU fan", still: ".fan-table tbody tr" }] },
+  { name: "fans-write", url: "/fans/", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
+  { name: "fans-refused", url: "/fans/?state=save-error", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
+  { name: "settings", url: "/settings/" },
+  { name: "updates-current", url: "/updates/?update=up-to-date" },
+  { name: "updates-available", url: "/updates/?update=available" },
+  { name: "updates-failed", url: "/updates/?update=install-failed" },
+  { name: "help", url: "/help/" },
+];
+
+// Room that is held on purpose, each with its reason. A line that no longer matches anything fails,
+// so the list only shrinks.
+const ALLOWED = [
+  { kind: "dead-space", el: "hot-sizer", why: "the Reset key's height beside the word \"automatic\": setting a limit swaps the word for the key, and the chart under it must not move" },
+];
+
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain" };
+const server = http.createServer((req, res) => {
+  let file = path.join(out, decodeURIComponent(req.url.split("?")[0]));
+  if (file.startsWith(out) && fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+  if (!file.startsWith(out) || !fs.existsSync(file)) return void res.writeHead(404).end();
+  res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" });
+  fs.createReadStream(file).pipe(res);
+});
+
+function browserPath() {
+  const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
+  const linux = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/microsoft-edge"].find((p) => fs.existsSync(p));
+  if (linux) return linux;
+  const names = ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"];
+  const found = names.flatMap((n) => roots.map((r) => path.join(r, n))).find((p) => fs.existsSync(p));
+  if (!found) throw new Error("neither Edge nor Chrome is installed");
+  return found;
+}
+
+/** Starts the browser with a profile of its own and gives back one `send` over its socket. */
+async function launch() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ui-check-"));
+  const child = spawn(browserPath(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars=false", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const url = await new Promise((resolve, reject) => {
+    let text = "";
+    const late = setTimeout(() => reject(new Error("the browser did not start in 20 s")), 20000);
+    child.stderr.on("data", (d) => {
+      const at = /DevTools listening on (ws:\S+)/.exec((text += d))?.[1];
+      if (at) resolve((clearTimeout(late), at));
+    });
+    child.on("exit", (code) => reject(new Error(`the browser ended with ${code}`)));
+  });
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => ((ws.onopen = resolve), (ws.onerror = () => reject(new Error("no DevTools socket")))));
+  let id = 0;
+  const waiting = new Map();
+  ws.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    const w = waiting.get(m.id);
+    if (!w) return;
+    waiting.delete(m.id);
+    if (m.error) w.reject(new Error(`${w.method}: ${m.error.message}`));
+    else w.resolve(m.result);
+  };
+  const send = (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, { resolve, reject, method });
+      ws.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+  const close = async () => {
+    const gone = new Promise((r) => child.once("exit", r));
+    await send("Browser.close").catch(() => {});
+    await gone;
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
+  return { send, close };
+}
+
+/** Everything that runs inside the page. */
+function inPage() {
+  const css = (e) => getComputedStyle(e);
+  const drawn = (e) => {
+    for (let x = e; x && x !== document.documentElement; x = x.parentElement) {
+      const c = css(x);
+      if (c.display === "none" || c.visibility === "hidden" || +c.opacity < 0.02) return false;
+    }
+    return true;
+  };
+  const clear = (v) => v === "transparent" || /^rgba\(.*, 0\)$/.test(v);
+  const painted = (e) => {
+    const c = css(e);
+    if (e instanceof SVGElement || /^(CANVAS|IMG|INPUT|TEXTAREA|IFRAME|HR)$/.test(e.tagName)) return true;
+    if (!clear(c.backgroundColor) || c.backgroundImage !== "none" || c.boxShadow !== "none") return true;
+    return ["Top", "Right", "Bottom", "Left"].some((s) => parseFloat(c[`border${s}Width`]) > 0 && !clear(c[`border${s}Color`]));
+  };
+  const name = (e) => {
+    const cls = [...e.classList].map((c) => c.replace(/^[A-Za-z0-9-]{5,}?_/, "")).join(".");
+    return e.tagName.toLowerCase() + (cls ? `.${cls}` : "");
+  };
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const cards = () => [...document.querySelectorAll(".panel, [data-testid=group-row], [role=dialog]")].filter((e) => drawn(e) && e.getBoundingClientRect().height > 20);
+  const marks = (root) => [...root.querySelectorAll("*")].filter((e) => (e.childElementCount === 0 || painted(e)) && drawn(e) && (painted(e) || e.textContent.trim()));
+
+  const wordsTall = (e) => {
+    const range = document.createRange();
+    range.selectNodeContents(e);
+    return range.getBoundingClientRect().height;
+  };
+
+  function deadSpace() {
+    const hits = [];
+    for (const card of cards()) {
+      for (const e of card.querySelectorAll("*")) {
+        if (e instanceof SVGElement) continue;
+        const c = css(e);
+        const r = e.getBoundingClientRect();
+        if (r.height < 4 || c.position === "absolute" || c.position === "fixed" || c.display === "inline" || c.display.startsWith("table")) continue;
+        const unseen = c.visibility === "hidden" && css(e.parentElement).visibility !== "hidden" && drawn(e.parentElement);
+        const empty = !painted(e) && !e.textContent.trim() && !e.querySelector("svg, canvas, img, input, textarea, iframe") && ![...e.querySelectorAll("*")].some(painted) && drawn(e);
+        if (!unseen && !empty) continue;
+        // A stack of labels in one cell, one shown: its words are as tall, so it holds the room
+        // itself. The words are measured and not the box, which the cell stretches.
+        const held = [...e.parentElement.children].some((o) => {
+          const q = o.getBoundingClientRect();
+          return o !== e && drawn(o) && wordsTall(o) >= r.height * 0.75 && q.top < r.bottom && q.bottom > r.top && q.left < r.right && q.right > r.left;
+        });
+        if (held) continue;
+        if (empty && e.parentElement !== card && hits.some((h) => h.node.contains(e))) continue;
+        const near = marks(card).filter((m) => !e.contains(m) && !m.contains(e));
+        const before = near.map((m) => m.getBoundingClientRect().top);
+        const tall = card.getBoundingClientRect().height;
+        const style = e.getAttribute("style");
+        e.style.cssText += ";height:0!important;min-height:0!important;padding-block:0!important;margin-block:0!important;border-block-width:0!important;overflow:hidden!important;transition:none!important";
+        const shift = Math.max(0, ...near.map((m, i) => Math.abs(before[i] - m.getBoundingClientRect().top)));
+        const shorter = tall - card.getBoundingClientRect().height;
+        if (style === null) e.removeAttribute("style");
+        else e.setAttribute("style", style);
+        const px = Math.round(Math.max(shift, shorter));
+        if (px >= window.__MOVE) hits.push({ node: e, kind: "dead-space", el: name(e), px, text: e.textContent.trim().slice(0, 50) });
+      }
+    }
+    return hits.map(({ node, ...h }) => h);
+  }
+
+  function indents() {
+    const hits = [];
+    for (const card of cards()) {
+      if (!card.matches(".panel")) continue;
+      const left = card.getBoundingClientRect().left + parseFloat(css(card).borderLeftWidth) + parseFloat(css(card).paddingLeft);
+      for (const row of card.children) {
+        if (!drawn(row) || row.matches(".panel-head") || [...row.querySelectorAll("*"), row].some((e) => painted(e) && e.getBoundingClientRect().left <= left + 2)) continue;
+        const c = css(row);
+        const inset = parseFloat(c.paddingLeft) + parseFloat(c.marginLeft) + parseFloat(c.borderLeftWidth);
+        if (inset >= 3) hits.push({ kind: "indent", el: name(row), px: Math.round(inset), text: row.textContent.trim().slice(0, 50) });
+      }
+    }
+    return hits;
+  }
+
+  const ready = () => {
+    if (document.readyState !== "complete" || document.fonts.status !== "loaded") return false;
+    if (document.querySelector('[data-state="loading"], [aria-busy="true"]') || cards().length === 0) return false;
+    return document.getAnimations().every((a) => a.playState === "finished" || a.effect?.getTiming().iterations === Infinity);
+  };
+
+  const pick = (step) => {
+    if (step.on) return document.querySelector(step.on);
+    if (step.clickIn) return document.querySelector(`${step.clickIn} button`);
+    return [...document.querySelectorAll("button, [role=checkbox], [role=radio], a")].find((b) => drawn(b) && (b.getAttribute("aria-label") ?? b.textContent).trim() === step.click);
+  };
+  window.__ui = {
+    ready,
+    count: () => cards().length,
+    measure: () => [...deadSpace(), ...indents()],
+    /** Brings the step's control into view, focuses it, and notes where the thing that must stay is. */
+    aim: async (step) => {
+      const e = pick(step);
+      if (!e) return null;
+      e.scrollIntoView({ block: "nearest" });
+      e.focus({ preventScroll: true });
+      await frame();
+      const r = e.getBoundingClientRect();
+      window.__still = step.still ? document.querySelector(step.still) : null;
+      window.__was = window.__still?.getBoundingClientRect().top;
+      window.__worst = 0;
+      const watch = () => {
+        if (!window.__still) return;
+        window.__worst = Math.max(window.__worst, Math.abs(window.__still.getBoundingClientRect().top - window.__was));
+        window.__watching = requestAnimationFrame(watch);
+      };
+      watch();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, still: !step.still || !!window.__still };
+    },
+    moved: () => (cancelAnimationFrame(window.__watching), Math.round(window.__worst * 10) / 10),
+    plant: () => {
+      const card = document.createElement("section");
+      card.className = "panel";
+      card.innerHTML = '<p style="margin:0">planted</p><div class="planted-room" style="visibility:hidden;height:40px">never said</div><p class="planted-indent" style="margin:0;padding-left:15px">indented</p>';
+      cards()[0].parentElement.append(card);
+    },
+  };
+  window.__MOVE = 6;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run() {
+  if (!fs.existsSync(path.join(out, "index.html"))) throw new Error("no static export: run the web build first");
+  const only = flag("--views")?.split(",");
+  const [part, parts] = (flag("--shard") ?? "1/1").split("/").map(Number);
+  const sizes = (flag("--sizes") ?? SIZES_FLAG).split(",").map((s) => s.split("x").map(Number));
+  const views = VIEWS.filter((v) => !only || only.some((o) => v.name === o || v.name.startsWith(`${o}-`)));
+  if (views.length === 0) throw new Error(`--views names no row: ${VIEWS.map((v) => v.name).join(", ")}`);
+  const jobs = sizes.flatMap(([w, h]) => ["dark", "light"].flatMap((scheme) => views.map((view) => ({ view, w, h, scheme })))).filter((_, i) => i % parts === part - 1);
+  const total = jobs.length;
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { send, close } = await launch();
+  const used = new Set();
+  let failed = 0;
+  let measured = 0;
+
+  async function one({ view, w, h, scheme }) {
+    const { browserContextId } = await send("Target.createBrowserContext");
+    const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+    const s = (method, params) => send(method, params, sessionId);
+    const js = async (expression) => {
+      const r = await s("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split("\n")[0] ?? "page error");
+      return r.result.value;
+    };
+    const settle = async (what) => {
+      const until = Date.now() + WAIT_MS;
+      while (!(await js("!!window.__ui && window.__ui.ready()").catch(() => false))) {
+        if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s`);
+        await sleep(50);
+      }
+    };
+    const bad = [];
+    try {
+      await s("Page.enable");
+      await s("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+      await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      const store = `try{localStorage.setItem("canvas-rgb.theme","${scheme}");localStorage.setItem("canvas-rgb.demo-onboarded","1");sessionStorage.setItem("canvas-rgb.launch","ui-check");localStorage.setItem("canvas-rgb.onboarding-later","ui-check")}catch{}`;
+      await s("Page.addScriptToEvaluateOnNewDocument", { source: `${store};(${inPage})()` });
+      await s("Page.navigate", { url: base + view.url });
+      await settle("the page");
+      for (const step of view.steps ?? []) {
+        const at = await js(`window.__ui.aim(${JSON.stringify(step)})`);
+        const label = step.click ?? step.on ?? step.clickIn;
+        if (!at) throw new Error(`no control "${label}"`);
+        if (!at.still) throw new Error(`"${step.still}" is not on the page`);
+        if (step.key) for (const type of ["keyDown", "keyUp"]) await s("Input.dispatchKeyEvent", { type, key: step.key, code: step.key, windowsVirtualKeyCode: { ArrowUp: 38, ArrowRight: 39 }[step.key] });
+        else for (const type of ["mousePressed", "mouseReleased"]) await s("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 });
+        await sleep(600); // a write's answer, a refusal and the bar it opens all land inside this
+        const moved = await js("window.__ui.moved()");
+        if (moved > 1) bad.push({ kind: "moved", el: step.still, px: moved, text: `while using "${label}"` });
+        await settle(`the page after "${label}"`);
+      }
+      if (mutate) await js("window.__ui.plant()");
+      if ((await js("window.__ui.count()")) === 0) throw new Error("no card on the page");
+      const hits = await js("window.__ui.measure()");
+      if (mutate) {
+        bad.length = 0;
+        if (!hits.some((x) => x.kind === "dead-space" && x.el.includes("planted-room"))) bad.push({ kind: "MISSED", el: "planted-room", px: 40, text: "" });
+        if (!hits.some((x) => x.kind === "indent" && x.el.includes("planted-indent"))) bad.push({ kind: "MISSED", el: "planted-indent", px: 15, text: "" });
+      } else {
+        for (const x of hits) {
+          const ok = ALLOWED.find((a) => a.kind === x.kind && x.el.includes(a.el));
+          if (ok) used.add(ok);
+          else bad.push(x);
+        }
+      }
+      measured++;
+      if (shots) {
+        const { data } = await s("Page.captureScreenshot", { format: "png" });
+        fs.writeFileSync(path.join(shots, `${view.name}-${w}x${h}-${scheme}.png`), Buffer.from(data, "base64"));
+      }
+    } catch (e) {
+      bad.push({ kind: "not measured", el: view.name, px: 0, text: e.message });
+    } finally {
+      await send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    }
+    if (bad.length) failed++;
+    for (const b of bad) console.log(`FAIL ${view.name} ${w}x${h} ${scheme}: ${b.kind} ${b.el} ${b.px}px ${b.text ? `"${b.text}"` : ""}`);
+  }
+
+  try {
+    await Promise.all(Array.from({ length: PAGES }, async () => {
+      for (let job; (job = jobs.shift()); ) await one(job);
+    }));
+  } finally {
+    await close();
+    server.close();
+  }
+  if (!mutate && !only && !flag("--sizes") && parts === 1)
+    for (const a of ALLOWED) if (!used.has(a)) (failed++, console.log(`FAIL the allowance for ${a.el} matches nothing now: delete it`));
+  console.log(`ui-check: ${measured} of ${total} pages measured, ${failed} failed${mutate ? " (mutation: every page must report the planted faults)" : ""}`);
+  if (failed || measured !== total || total === 0) process.exitCode = 1;
+}
+
+await run();

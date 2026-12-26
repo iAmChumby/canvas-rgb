@@ -43,9 +43,9 @@ const all = rules(css);
 const decl = (r: Rule, prop: string) =>
   new RegExp(String.raw`(^|[;\s])` + prop + String.raw`\s*:\s*([^;]+)`).exec(r.body)?.[2]?.trim();
 const forSelector = (sel: string) => all.filter((r) => r.selectors.includes(sel));
-// The head needs about 661 px of page width, so wrap from 660 px down (a 772 px window and below).
+// The head needs about 661 px of page width, so wrap from 760 px down (a 772 px window and below).
 // 640 px was too low: it left 753-772 px windows clipping the switch. The sweep proves the fit.
-const PAGE_PHONE = "@container page (max-width: 660px)";
+const PAGE_PHONE = "@container page (max-width: 760px)";
 
 describe("Devices at the 721-752 px seam (#89)", () => {
   it("keeps the list's own scroller on a desktop shell", () => {
@@ -69,11 +69,11 @@ describe("Devices at the 721-752 px seam (#89)", () => {
   });
 });
 
-describe("Peripherals at the 660 px page edge (#89)", () => {
-  it("wraps the device head whenever the page is 660 px or less on a desktop shell", () => {
+describe("Peripherals at the 760 px page edge (#89)", () => {
+  it("wraps the device head whenever the page is 760 px or less on a desktop shell", () => {
     const head = forSelector(".rd-peripherals .peripheral-head");
     expect(head.some((r) => r.at === PAGE_PHONE && decl(r, "flex-wrap") === "wrap")).toBe(true);
-    // 640 px left 753-772 px windows clipping the switch: the rule must not be narrower than 660.
+    // 640 px left 753-772 px windows clipping the switch: the rule must not be narrower than 760.
     expect(head.some((r) => r.at === "@container page (max-width: 640px)" && decl(r, "flex-wrap") === "wrap")).toBe(false);
   });
 

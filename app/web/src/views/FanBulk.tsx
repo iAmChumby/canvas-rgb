@@ -24,9 +24,8 @@ import type { FansStatus } from "@/proto/FansStatus";
 import { ErrorState } from "@/components/ErrorState";
 
 /**
- * The bar over the Headers list: what is ticked, and the three things to do with it. Its height
- * is reserved at all times, an idle line and the live bar share one cell, so ticking the first
- * header moves nothing.
+ * The bar under the Headers list: what is ticked, and the three things to do with it. Idle it is
+ * one line; it grows when a header is ticked. It stands under the list, so the rows stay put.
  */
 export function FanBulkBar({
   fans,
@@ -82,6 +81,10 @@ export function FanBulkBar({
   }
 
   const active = checked.length > 0;
+  // The live bar takes height from a list that scrolls: the row just ticked stays in view.
+  useEffect(() => {
+    if (active) document.activeElement?.closest?.(".fan-table tr")?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
   const curves = fans.headers.filter((h) => h.mode.mode === "curve");
   const focusedCurve = curves.find((h) => h.id === focusedId);
   const fromId =

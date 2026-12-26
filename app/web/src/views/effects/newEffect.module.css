@@ -13,7 +13,7 @@
 .menu {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s15);
   width: min(344px, calc(100vw - 48px));
 }
 
@@ -27,8 +27,8 @@
   align-items: center;
   justify-content: flex-start;
   width: 100%;
-  gap: 10px;
-  padding: 9px 10px;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
   text-align: left;
 }
 
@@ -96,7 +96,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .chooseTitle {
@@ -175,7 +175,7 @@
   place-items: center;
   width: 56px;
   height: 35px;
-  padding: 2px;
+  padding: var(--s05);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--sunk);
@@ -201,7 +201,7 @@
 .rowLine {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--s15);
   min-width: 0;
   font-family: var(--fm);
   font-size: var(--t14);

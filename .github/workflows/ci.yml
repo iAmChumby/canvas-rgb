@@ -81,6 +81,8 @@ jobs:
               - 'tools/bar-check.mjs'
               - 'tools/font-check.mjs'
               - 'tools/overflow-check.mjs'
+              - 'tools/ui-check.mjs'
+              - 'tools/ui-sizes.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'
               # Inputs to the editor job's "Generate third-party notices" step.
@@ -303,6 +305,17 @@ jobs:
         with:
           name: editor-out
           path: app/web/out
+
+      # The spacing rules of docs/ui-rules.md: no room held for unseen words, one left edge per card,
+      # and nothing moves while it is used. It drives the runner's own Edge and installs nothing.
+      - name: Check the spacing (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+        timeout-minutes: 8
+        run: node tools/ui-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: The spacing check still catches each fault
+        if: (success() || failure()) && matrix.shard == 2
+        timeout-minutes: 3
+        run: node tools/ui-check.mjs --mutate --sizes 900x600
 
       # Playwright comes from tools/poison-compare/js; the runner's own Chrome stands in for a
       # downloaded Chromium.

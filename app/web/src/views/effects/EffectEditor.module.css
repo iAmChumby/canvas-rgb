@@ -102,7 +102,7 @@
 
 .nameLabel :global(.name-field) {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--s1);
   /* The caption is mono; the name itself reads in the app's text face, as every other name field does. */
   font-family: var(--fu);
   color: var(--ink);

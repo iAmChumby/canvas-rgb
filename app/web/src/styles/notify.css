@@ -106,7 +106,7 @@
 /* The answer a notification offers: the app's own key, in the tone's colour. */
 .notify-action {
   flex: none;
-  margin: -4px -6px -4px var(--s1);
+  margin: calc(var(--s1) * -1) calc(var(--s15) * -1) calc(var(--s1) * -1) var(--s1);
   color: var(--tone);
   font-weight: 600;
 }
@@ -119,7 +119,7 @@
   flex: none;
   width: 24px;
   height: 24px;
-  margin: -4px -6px -4px 0;
+  margin: calc(var(--s1) * -1) calc(var(--s15) * -1) calc(var(--s1) * -1) 0;
 }
 
 /* Reduced motion: the message arrives and leaves without moving. */

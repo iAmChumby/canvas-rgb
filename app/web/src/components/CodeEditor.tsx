@@ -91,7 +91,7 @@ const theme = EditorView.theme({
   },
   ".cm-diagnostic-error": { borderLeft: "2px solid var(--down)", paddingLeft: "var(--s2)" },
   // The library's own colours and sizes, in the tokens (#714).
-  ".cm-diagnosticSource": { fontSize: "var(--t12)", color: "var(--mute)" },
+  ".cm-diagnosticSource": { fontSize: "var(--t14)", color: "var(--mute)" },
   ".cm-lint-marker-error": {
     content: '""',
     width: "0.7em",

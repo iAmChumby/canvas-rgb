@@ -85,7 +85,7 @@
    button's own padding, not new room: it is a little smaller than an icon, and the content, a
    spinner and a label, is centred and may spill a few pixels into the padding. */
 .btn[data-spin="lead"] {
-  gap: 4px;
+  gap: var(--s1);
   justify-content: center;
 }
 
@@ -105,7 +105,6 @@
 /* Block level on purpose: an inline box would sit on the line's baseline and make the line taller. */
 .fan-status-busy {
   --wait-justify: flex-end;
-  min-height: 1lh;
 }
 
 /* The bulk result line holds one line of room empty or full (two on a phone, its own rule). */
@@ -237,7 +236,7 @@
   left: var(--s2);
   bottom: var(--s2);
   z-index: 1;
-  padding: 2px var(--s2);
+  padding: var(--s05) var(--s2);
   border-radius: var(--r-sm);
   font-size: var(--t14);
   line-height: 1.5;

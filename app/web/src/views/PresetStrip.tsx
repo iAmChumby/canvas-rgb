@@ -230,7 +230,9 @@ export function PresetStrip({
 
   const saveWord = working === "save" || working === "update" || working === "rename";
 
-  // The line under the keys: naming, changes, or a plain statement. Always one line tall.
+  const changeList = changes.map((c) => `${c.label} ${c.from} to ${c.to}`).join("\n");
+
+  // The line under the keys: naming, changes, or a plain statement. Always the same height.
   let line;
   if (naming) {
     const verb = naming.kind === "rename" ? "Rename" : "Save";
@@ -273,8 +275,17 @@ export function PresetStrip({
       <>
         <span ref={cutFocus} className="preset-diff" data-tip={`Changed from ${running.name}`} data-tip-cut="">
           <span className="preset-diff-led" aria-hidden="true" />
-          <span className="preset-status preset-changed">
-            Changed from <span className="preset-status-name">{running.name}</span>
+          <span className="preset-diff-words">
+            <span className="preset-status preset-changed">
+              Changed from <span className="preset-status-name">{running.name}</span>
+            </span>
+            {/* Inside the line's own height: a slider under this card moves the values, so a line
+                that came and went here would move the slider under the pointer. */}
+            {changes.length > 0 && (
+              <span className="preset-note" data-tip={changeList} aria-description={changeList} tabIndex={0}>
+                {changeText}
+              </span>
+            )}
           </span>
         </span>
         <span className="preset-actions">
@@ -320,7 +331,6 @@ export function PresetStrip({
     );
   }
 
-  const changeList = changes.map((c) => `${c.label} ${c.from} to ${c.to}`).join("\n");
   const menuPreset = menu ? user.find((p) => p.name === menu.name) : undefined;
 
   return (
@@ -349,19 +359,7 @@ export function PresetStrip({
         <div className="preset-line" data-mode={naming ? "naming" : running?.modified ? "modified" : "idle"}>
           {line}
         </div>
-        {error !== null ? (
-          <ErrorState compact className="preset-note" id={errorId} error={error} />
-        ) : (
-          <p
-            className="preset-note"
-            id={errorId}
-            data-tip={changes.length > 0 ? changeList : undefined}
-            aria-description={changes.length > 0 ? changeList : undefined}
-            tabIndex={changes.length > 0 ? 0 : undefined}
-          >
-            {naming ? "" : changeText}
-          </p>
-        )}
+        {error !== null && <ErrorState compact className="preset-error" id={errorId} error={error} />}
       </div>
 
       <Popover
