@@ -43,8 +43,8 @@ export function RecoveryKeys({
             markdown: "",
             version: prefill.version,
             windows: prefill.windows,
-            hardware: "not collected: daemon not running",
-            other_rgb_apps: "not collected: daemon not running",
+            hardware: prefill.hardware,
+            other_rgb_apps: prefill.other_rgb_apps,
           }),
         )
         .catch((e: unknown) => setRefused(caught(e)));

@@ -249,8 +249,12 @@
 /* The whole editor, when the daemon cannot be reached. */
 .state-page {
   display: grid;
-  place-items: center;
+  place-items: safe center;
   min-height: 60vh;
+  /* #1079: Report issue opens under the keys; the page scrolls inside the window instead of
+     being cut off by .content (overflow: hidden). */
+  max-height: 100%;
+  overflow-y: auto;
   padding: var(--s6) var(--s4);
 }
 

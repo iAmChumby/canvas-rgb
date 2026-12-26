@@ -25,8 +25,8 @@ export function CrashScreen({ title, hint, error }: { title: string; hint: strin
           markdown: "",
           version: prefill.version,
           windows: prefill.windows,
-          hardware: "",
-          other_rgb_apps: "",
+          hardware: prefill.hardware,
+          other_rgb_apps: prefill.other_rgb_apps,
         }),
       )
       // Without the tray there is nothing to fill in: the fields say "not collected".

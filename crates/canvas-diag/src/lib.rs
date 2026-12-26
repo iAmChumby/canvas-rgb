@@ -9,3 +9,4 @@ pub mod bundle;
 pub mod paths;
 pub mod scrub;
 pub mod service_logs;
+pub mod system;

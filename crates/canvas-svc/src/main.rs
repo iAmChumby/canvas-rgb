@@ -63,6 +63,7 @@ fn main() -> ExitCode {
         tracing::error!(error, "machine home is not secured; the service will hold every header on BIOS");
     }
     install_panic_hook(home.clone());
+    log_system_facts();
 
     let result = if console {
         run_console(boot)
@@ -94,4 +95,18 @@ fn install_panic_hook(home: PathBuf) {
         }
         default(info);
     }));
+}
+
+/// One log line with the Windows version, board, graphics card and known RGB apps (#1079). Read
+/// on its own thread, so a slow or failed read never delays or stops the service. The service
+/// runs as SYSTEM, so HKCU is not the person's: per-user installs are left out, and the line says so.
+fn log_system_facts() {
+    let spawned = std::thread::Builder::new().name("system-facts".into()).spawn(|| {
+        let facts = canvas_diag::system::collect_real(false);
+        let scrubber = canvas_diag::scrub::Scrubber::from_env();
+        tracing::info!("system facts: {}", facts.log_line(&scrubber, true));
+    });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "could not read the system facts");
+    }
 }

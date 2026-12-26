@@ -22,6 +22,7 @@ test = true
 
 [dependencies]
 canvas-proto.workspace = true
+canvas-diag.workspace = true
 canvas-adapters.workspace = true
 serde.workspace = true
 serde_json.workspace = true

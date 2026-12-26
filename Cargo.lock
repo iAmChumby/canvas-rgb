@@ -676,6 +676,7 @@ version = "0.25.0"
 dependencies = [
  "base64 0.23.1",
  "canvas-adapters",
+ "canvas-diag",
  "canvas-proto",
  "libloading 0.9.1",
  "minisign-verify",

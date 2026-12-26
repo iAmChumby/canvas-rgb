@@ -126,6 +126,8 @@ const SCROLL_PANES = [
   ".receipt-text",
   ".files", // the diagnostics bundle's file list (#575)
   ".preview", // the Report issue preview of the prefilled text (#575)
+  ".screen", // a crashed page scrolls when Report issue opens in a small window (#1079)
+  ".state-page", // the daemon-down page scrolls when Report issue opens in a small window (#1079)
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
 ];
 
