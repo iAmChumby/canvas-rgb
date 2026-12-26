@@ -231,7 +231,9 @@ impl Drop for ResetOnPanic {
 /// write failed, the helper panicked and put the line back, or the helper had not begun when the
 /// limit passed (it then never will).
 ///
-/// So a stalled disk can still lose the line, but it is never in the file twice.
+/// So a caller that ends the process when this returns can lose a line whose write is slower than
+/// `limit`, but the line is never in the file twice. A caller with no deadline of its own passes a
+/// long limit (`exit_log::FATAL_WRITE_LIMIT`).
 pub fn write_once_within(
     limit: std::time::Duration,
     write: impl FnOnce() -> std::io::Result<()> + Send + 'static,
@@ -279,6 +281,18 @@ pub fn write_line_direct_within(limit: std::time::Duration, line: String) -> boo
 
 /// The single line written when a day's cap is reached.
 const CAP_NOTE: &str = "log cap reached for today; further lines are dropped until the next day\n";
+
+/// The tracing target of the lines that explain an ending: a panic, a stop request, the closing
+/// line. They reach the queue only as the fallback of a direct write, and the cap lets them through
+/// there too: a full day must not swallow the one line that says why the daemon ended.
+pub(crate) const ENDING_TARGET: &str = "canvas_daemon::ending";
+
+/// Whether `line`, as the fmt layer writes it (`<time> <level> <target>: ...`), has the target
+/// `target`. Only that field is read, so the same words inside a message do not count.
+fn has_target(line: &[u8], target: &str) -> bool {
+    let field = line.split(|b| *b == b' ').filter(|part| !part.is_empty()).nth(2);
+    field.and_then(|field| field.strip_suffix(b":")) == Some(target.as_bytes())
+}
 
 /// The day number (UTC) used to decide when a new day's allowance starts. The daily
 /// appender rotates on the UTC date ([`appender_date`]), so this matches its files.
@@ -330,6 +344,11 @@ impl<W: std::io::Write> std::io::Write for CappedWriter<W> {
         let today = (self.clock)();
         if today > self.day {
             self.start_day(today);
+        }
+        if has_target(buf, ENDING_TARGET) {
+            self.inner.write_all(buf)?;
+            self.written += buf.len() as u64;
+            return Ok(buf.len());
         }
         if self.capped {
             return Ok(buf.len());
@@ -1104,6 +1123,37 @@ mod tests {
         writer.write_all(b"past the cap\n").unwrap();
         writer.write_all(b"still past\n").unwrap();
         assert!(writer.inner.is_empty(), "a second cap note was written: {:?}", String::from_utf8_lossy(&writer.inner));
+    }
+
+    /// An ending line that had to go through the queue is written on a full day too; a line that
+    /// only mentions the target is not. The lines come from the real fmt layer.
+    #[test]
+    fn an_ending_line_in_the_queue_passes_the_cap() {
+        #[derive(Clone)]
+        struct Shared(std::sync::Arc<std::sync::Mutex<CappedWriter<Vec<u8>>>>);
+        impl std::io::Write for Shared {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(buf)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let full = CappedWriter::new(Vec::new(), 10, Box::new(|| 10), Box::new(|_| 10));
+        let shared = Shared(std::sync::Arc::new(std::sync::Mutex::new(full)));
+        let writer = shared.clone();
+        let subscriber = tracing_subscriber::registry()
+            .with(fmt::layer().with_writer(move || writer.clone()).with_ansi(false).with_target(true));
+        crate::test_logs::keep_the_interest_cache_permissive();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!("an ordinary line that names {ENDING_TARGET}: in its text");
+            tracing::error!(target: ENDING_TARGET, "the daemon panicked");
+            tracing::info!(target: ENDING_TARGET, "canvas-rgbd is exiting");
+        });
+        let text = String::from_utf8(shared.0.lock().unwrap().inner.clone()).unwrap();
+        assert_eq!(text.matches("the daemon panicked").count(), 1, "{text}");
+        assert_eq!(text.matches("canvas-rgbd is exiting").count(), 1, "{text}");
+        assert!(!text.contains("an ordinary line"), "an ordinary line passed the cap: {text}");
     }
 
     #[test]

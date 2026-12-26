@@ -88,9 +88,9 @@ fn run_console(boot: app::Boot) -> std::io::Result<()> {
 fn install_panic_hook(home: PathBuf) {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        tracing::error!(panic = %info, "service panicked; restoring BIOS control");
+        tracing::error!(target: logging::PANIC_TARGET, panic = %info, "service panicked; restoring BIOS control");
         if let Err(e) = app::restore_bios_production(&home) {
-            tracing::error!(error = %e, "panic path could not restore BIOS control");
+            tracing::error!(target: logging::PANIC_TARGET, error = %e, "panic path could not restore BIOS control");
         }
         default(info);
     }));
