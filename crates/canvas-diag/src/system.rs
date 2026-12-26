@@ -82,7 +82,7 @@ pub const KNOWN_APPS: &[KnownApp] = &[
     KnownApp { name: "ASRock Polychrome", processes: &[], display_names: &["polychrome"] },
     KnownApp {
         name: "Razer Synapse",
-        processes: &["Razer Synapse Service.exe", "Razer Synapse 3.exe"],
+        processes: &["Razer Synapse Service.exe", "Razer Synapse 3.exe", "RazerAppEngine.exe"],
         display_names: &["razer synapse"],
     },
     KnownApp {
@@ -274,7 +274,15 @@ fn gpus(registry: &dyn Registry) -> Result<Vec<String>, Unreadable> {
         if sub.len() != 4 || !sub.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        let Ok(Some(desc)) = registry.string(Hive::Machine, &format!(r"{DISPLAY_CLASS_KEY}\{sub}"), "DriverDesc")
+        let key = format!(r"{DISPLAY_CLASS_KEY}\{sub}");
+        // Remote-desktop and headset apps register virtual displays here, and naming one would name
+        // an installed app. Only an adapter on the PCI bus is a card. The id itself is not kept.
+        let on_pci = matches!(registry.string(Hive::Machine, &key, "MatchingDeviceId"),
+            Ok(Some(id)) if id.to_ascii_lowercase().starts_with(r"pci\"));
+        if !on_pci {
+            continue;
+        }
+        let Ok(Some(desc)) = registry.string(Hive::Machine, &key, "DriverDesc")
         else {
             continue; // unreadable subkey: skipped
         };
@@ -601,6 +609,10 @@ mod tests {
             self.subs.insert((hive, key.into()), Err(Unreadable));
             self
         }
+        fn gpu(self, sub: &str, id: &str, desc: &str) -> Self {
+            let key = format!(r"{DISPLAY_CLASS_KEY}\{sub}");
+            self.value(Hive::Machine, &key, "MatchingDeviceId", id).value(Hive::Machine, &key, "DriverDesc", desc)
+        }
         fn app(self, hive: Hive, root: &str, id: &str, display: &str) -> Self {
             let key = format!(r"{root}\{id}");
             self.value(hive, &key, "DisplayName", display)
@@ -734,15 +746,29 @@ mod tests {
             .value(Hive::Machine, BIOS_KEY, "BaseBoardManufacturer", "ASUSTeK COMPUTER INC.")
             .value(Hive::Machine, BIOS_KEY, "BaseBoardProduct", "ROG STRIX X670E-E")
             .subs(Hive::Machine, class, &["0000", "0001", "0002", "0003", "Configuration", "Properties"])
-            .value(Hive::Machine, &format!(r"{class}\0000"), "DriverDesc", "NVIDIA GeForce RTX 4080")
-            .value(Hive::Machine, &format!(r"{class}\0001"), "DriverDesc", "nvidia geforce rtx 4080")
+            .gpu("0000", r"pci\ven_10de&dev_2704", "NVIDIA GeForce RTX 4080")
+            .gpu("0001", r"pci\ven_10de&dev_2704", "nvidia geforce rtx 4080")
+            .value(Hive::Machine, &format!(r"{class}\0002"), "MatchingDeviceId", r"pci\ven_8086")
             .broken_value(Hive::Machine, &format!(r"{class}\0002"), "DriverDesc")
-            .value(Hive::Machine, &format!(r"{class}\0003"), "DriverDesc", "AMD Radeon(TM) Graphics");
+            .gpu("0003", r"PCI\VEN_1002&DEV_164E", "AMD Radeon(TM) Graphics");
         let facts = collect(&reg, &FakeProcs(Ok(vec![])), true, &own());
         assert_eq!(
             facts.hardware_lines(&scrubber()),
             "- Motherboard: ASUSTeK COMPUTER INC. ROG STRIX X670E-E\n- Graphics card: NVIDIA GeForce RTX 4080; AMD Radeon(TM) Graphics"
         );
+    }
+
+    /// A virtual display belongs to an app outside the fixed list, so it must never be named.
+    #[test]
+    fn a_virtual_display_is_not_a_graphics_card() {
+        let reg = FakeRegistry::default()
+            .subs(Hive::Machine, DISPLAY_CLASS_KEY, &["0000", "0001", "0002"])
+            .gpu("0000", r"pci\ven_10de&dev_2704", "NVIDIA GeForce RTX 4080")
+            .gpu("0001", r"Root\Parsec\VDA", "Parsec Virtual Display Adapter")
+            .value(Hive::Machine, &format!(r"{DISPLAY_CLASS_KEY}\0002"), "DriverDesc", "Some Virtual Monitor");
+        let line = collect(&reg, &FakeProcs(Ok(vec![])), true, &own()).log_line(&scrubber(), false);
+        assert!(line.contains("Graphics card: NVIDIA GeForce RTX 4080;"), "{line}");
+        assert!(!line.contains("Parsec") && !line.contains("Virtual"), "{line}");
     }
 
     #[test]

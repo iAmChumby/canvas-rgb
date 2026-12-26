@@ -1,7 +1,7 @@
 .body { display: flex; flex-direction: column; gap: 10px; font-size: var(--t14); color: var(--dim); }
 .note { margin: 0; }
 .preview {
-  margin: 0; padding: 10px 12px; min-height: 64px; /* #1079: no inner scroller: the board, card and RGB apps lengthen the text, and the person must see all of it before posting; the page scrolls instead */
+  margin: 0; padding: 10px 12px; min-height: 64px; max-height: 160px; overflow: auto;
   border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--sunk);
   color: var(--ink); font: var(--t14)/1.5 var(--fm);
   white-space: pre-wrap; overflow-wrap: anywhere;
