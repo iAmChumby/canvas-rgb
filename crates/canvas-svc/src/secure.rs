@@ -243,8 +243,8 @@ pub(crate) fn check_install_parents(fs: &dyn FsAcl, app: &Path) -> io::Result<()
     Ok(())
 }
 
-/// The one install-folder check (#46). The update path and the service start use it. It changes
-/// nothing and names the first path that fails:
+/// The one install-folder check (#46). The update path uses it; the service start does not. It
+/// changes nothing and names the first path that fails:
 /// - every folder above `app` ([`check_install_parents`]),
 /// - `app`, `installer\`, `canvas-rgb.exe`, `canvas-rgb-svc.exe` (the exe the service runs as SYSTEM),
 ///   the scripts the finish step runs, and a left-over `update-result.json`,

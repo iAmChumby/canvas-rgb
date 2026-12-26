@@ -118,6 +118,11 @@ const
   // {app}. Exits 1 on a junction, an owner other than SYSTEM or Administrators, a NULL permission list, or a
   // write right given to anyone else. The install-folder tests run this very text on throwaway folders.
   AppCheckScript = '$k = ''S-1-5-18'',''S-1-5-32-544''; $t = ''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''; $w = 0x4 -bor 0x2 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000; $r = ([IO.DirectoryInfo]''%APP%'').FullName.TrimEnd(''\''); $bad = 0; foreach ($f in $r, ($r + ''\installer''), ($r + ''\installer\uninstall-elev'' + ''ated.ps1''), ($r + ''\installer\lib.ps1''), ($r + ''\installer\uninstall-user.ps1''), ($r + ''\canvas-rgb-svc.exe'')) { if (-not ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f))) { continue }; if ([IO.File]::GetAttributes($f) -band 0x400) { $bad = 1 }; $a = Get-Acl -LiteralPath $f; if ($a.GetSecurityDescriptorSddlForm(''Access'') -eq '''') { $bad = 1 }; if ($k -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value) { $bad = 1 }; foreach ($x in $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($x.AccessControlType -eq ''Allow'' -and -not ($x.PropagationFlags -band 2) -and (([int]$x.FileSystemRights -band $w) -ne 0) -and ($k + $t) -notcontains $x.IdentityReference.Value) { $bad = 1 } } }; exit($bad)';
+  // PowerShell run BEFORE the protected check copy runs: it checks that copy's folder, the folder above it and
+  // both files the check runs (check-install-dir.ps1 and the lib.ps1 it dot-sources): each must be there, none a
+  // junction or symlink, owned by SYSTEM or Administrators, and writable by nobody else. Code that does not come
+  // from there, like AppCheckScript. The install-folder tests run this very text on throwaway folders.
+  ProtectedCheckScript = '$k = ''S-1-5-18'',''S-1-5-32-544''; $t = ''S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464''; $w = 0x4 -bor 0x2 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000; $r = ([IO.DirectoryInfo]''%CHECK%'').FullName.TrimEnd(''\''); $p = ([IO.DirectoryInfo]$r).Parent.FullName; $bad = 0; foreach ($f in $p, $r, ($r + ''\check-install-dir.ps1''), ($r + ''\lib.ps1'')) { if (-not ([IO.File]::Exists($f) -or [IO.Directory]::Exists($f))) { $bad = 1; continue }; if ([IO.File]::GetAttributes($f) -band 0x400) { $bad = 1 }; $a = Get-Acl -LiteralPath $f; if ($a.GetSecurityDescriptorSddlForm(''Access'') -eq '''') { $bad = 1 }; if ($k -notcontains $a.GetOwner([Security.Principal.SecurityIdentifier]).Value) { $bad = 1 }; foreach ($x in $a.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) { if ($x.AccessControlType -eq ''Allow'' -and -not ($x.PropagationFlags -band 2) -and (([int]$x.FileSystemRights -band $w) -ne 0) -and ($k + $t) -notcontains $x.IdentityReference.Value) { $bad = 1 } } }; exit($bad)';
 
 var
   SignalRgbPage: TInputOptionWizardPage;
@@ -236,6 +241,21 @@ begin
   StringChangeEx(App, '''', '''''', True);
   Script := AppCheckScript;
   StringChangeEx(Script, '%APP%', App, True);
+  // token: Exec runs as Setup's own administrator token; the script only reads owners and permissions.
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -Command "' + Script + '"',
+    ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+// Runs ProtectedCheckScript on the protected check copy: True when the copy, its folder and the folder above it
+// are all there, junction-free, owned by SYSTEM or Administrators and writable by nobody else. Code is its exit code.
+function ProtectedCheckCopyPasses(var Code: Integer): Boolean;
+var
+  Check, Script: String;
+begin
+  Check := ExpandConstant('{commonappdata}\canvas-rgb\check');
+  StringChangeEx(Check, '''', '''''', True);
+  Script := ProtectedCheckScript;
+  StringChangeEx(Script, '%CHECK%', Check, True);
   // token: Exec runs as Setup's own administrator token; the script only reads owners and permissions.
   Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -Command "' + Script + '"',
     ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
@@ -916,16 +936,24 @@ begin
   // First of all, before anything in the install folder is run (the elevated script below runs
   // canvas-rgb-svc.exe as an administrator): the folder must be one only administrators can change.
   // The check runs from a protected copy in the machine home, never from {app}, which is the folder
-  // being checked. An install made before this check was added has no copy: its folder is then checked by
-  // the script embedded below (AppCheckScript), never by code from {app}, and refused when it is not
-  // admin-only, with a message that says how to fix it (#46).
+  // being checked. An install made before this check was added has no copy, and a copy that does not pass the
+  // validation below is treated the same way: its folder is then checked by the script embedded below
+  // (AppCheckScript), never by code from {app}, and refused when it is not admin-only, with a message that
+  // says how to fix it (#46).
   CheckLog := ExpandConstant('{tmp}\canvas-rgb-uninstall-dircheck.log');
   CheckScript := ExpandConstant('{commonappdata}\canvas-rgb\check\check-install-dir.ps1');
-  if not FileExists(CheckScript) then
+  // A copy that is there is validated first, with code that is not from there: its owner and the owner and kind of
+  // the folders above it must be SYSTEM or Administrators, no junction or link, and nobody else may write to it.
+  // A copy that fails that takes the same branch as a missing one below, so this never blocks the uninstall by
+  // itself: AppCheckScript decides, exactly as it does when the copy is gone.
+  Ran := False;
+  Code := 1;
+  if FileExists(CheckScript) then Ran := ProtectedCheckCopyPasses(Code);
+  if not Ran then
   begin
     if AppIsUnderProgramFiles then
     begin
-      // The protected copy is gone. Before uninstall-elevated.ps1 (which lives in {app}) runs, {app} is
+      // The protected copy is gone or did not pass. Before uninstall-elevated.ps1 (which lives in {app}) runs, {app} is
       // checked with code that is not from {app}: AppCheckScript.
       Ran := AppFolderPassesCheck(Code);
       if not Ran then
@@ -933,7 +961,7 @@ begin
     end
     else
     begin
-      SaveStringToFile(CheckLog, 'This copy of canvas-rgb is in a folder outside Program Files, and the safety check that setup keeps in the protected canvas-rgb data folder is missing, so the uninstaller cannot confirm that only administrators can change this folder. Nothing was removed or run. Install canvas-rgb again into the default folder under Program Files (the new install takes over from this one), then remove this old folder by hand.', False);
+      SaveStringToFile(CheckLog, 'This copy of canvas-rgb is in a folder outside Program Files, and the safety check that setup keeps in the protected canvas-rgb data folder is missing or cannot be trusted, so the uninstaller cannot confirm that only administrators can change this folder. Nothing was removed or run. Install canvas-rgb again into the default folder under Program Files (the new install takes over from this one), then remove this old folder by hand.', False);
       Ran := False;
       Code := 1;
     end;

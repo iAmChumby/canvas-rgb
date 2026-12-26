@@ -36,6 +36,10 @@ try {
 
     # 1. Safety check first, before anything is touched.
     Assert-MachineHomeSafe -Path $programData
+    # The script install runs the same install-folder check the Inno installer runs before it
+    # copies anything (check-install-dir.ps1): a folder other users can write to is refused
+    # here, before anything is stopped, moved or copied, with the same words.
+    if (-not $InnoMode) { Assert-InstallDirProtected -Path $InstallDir -Mode Install }
     # The script install has no preflight step (Inno's asked before it copied).
     if (-not $InnoMode) {
         $busy = Get-RunningUpdateRefusal
@@ -137,19 +141,24 @@ try {
     $sc = Join-Path $env:SystemRoot 'System32\sc.exe'   # absolute: a bare name resolves through PATH, which a user may control
     if (-not (Get-Service -Name $c.ServiceName -ErrorAction SilentlyContinue)) {
         $a = Get-ServiceCreateArgs -ServiceExePath $svcExe
-        & $sc @a | ForEach-Object { Say "  sc create: $_" }
-        if ($LASTEXITCODE -ne 0) { throw "sc.exe create failed (exit $LASTEXITCODE)" }
+        $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $a
+        $r.Lines | ForEach-Object { Say "  sc create: $_" }
+        if ($r.ExitCode -ne 0) { throw "sc.exe create failed (exit $($r.ExitCode))" }
     } else {
-        & $sc config $c.ServiceName binPath= ('"' + $svcExe + '"') start= auto | ForEach-Object { Say "  sc config: $_" }
-        if ($LASTEXITCODE -ne 0) { throw "sc.exe config failed (exit $LASTEXITCODE)" }
+        $ca = Get-ServiceConfigArgs -ServiceExePath $svcExe
+        $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $ca
+        $r.Lines | ForEach-Object { Say "  sc config: $_" }
+        if ($r.ExitCode -ne 0) { throw "sc.exe config failed (exit $($r.ExitCode))" }
     }
     Clear-ServiceHoldMarker
     $f = Get-ServiceRecoveryArgs
-    & $sc @f | ForEach-Object { Say "  sc failure: $_" }
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe failure failed (exit $LASTEXITCODE)" }
+    $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $f
+    $r.Lines | ForEach-Object { Say "  sc failure: $_" }
+    if ($r.ExitCode -ne 0) { throw "sc.exe failure failed (exit $($r.ExitCode))" }
     $ff = Get-ServiceFailureFlagArgs
-    & $sc @ff | ForEach-Object { Say "  sc failureflag: $_" }
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe failureflag failed (exit $LASTEXITCODE)" }
+    $r = Invoke-NativeProgram -FilePath $sc -ArgumentList $ff
+    $r.Lines | ForEach-Object { Say "  sc failureflag: $_" }
+    if ($r.ExitCode -ne 0) { throw "sc.exe failureflag failed (exit $($r.ExitCode))" }
     Start-Service -Name $c.ServiceName
     (Get-Service -Name $c.ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
     Say "  service $($c.ServiceName) is Running"

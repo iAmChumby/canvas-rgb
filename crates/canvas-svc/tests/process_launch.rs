@@ -175,6 +175,11 @@ const DAEMON_FILE_STARTS_ALLOWED: &[(&str, &str, &str)] = &[(
     "starts the installed tray as the person who ran setup, unelevated, after the per-user step (#555); not the daemon",
 ),
 (
+    "installer/lib.ps1",
+    "$proc = [System.Diagnostics.Process]::Start($psi)",
+    "runs the console program its caller names (sc.exe, to register the service); not the daemon",
+),
+(
     "tools/build-installer.ps1",
     "& powershell.exe -NoProfile -File $lockTool @Command",
     "runs the build-lock script as the developer; the installer build, not a daemon start",

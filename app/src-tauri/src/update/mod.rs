@@ -278,8 +278,8 @@ impl Controller {
         launcher: Launcher,
         on_change: Box<dyn Fn(&UpdateState) + Send + Sync>,
     ) -> Self {
-        let stored = state::load(&settings.state_path);
-        let prefs = crate::prefs::load(&settings.prefs_path);
+        let stored = state::load_guarded(&settings.guard_root, &settings.state_path);
+        let prefs = crate::prefs::load_guarded(&settings.guard_root, &settings.prefs_path);
         Controller {
             settings,
             current,

@@ -90,8 +90,16 @@ impl Default for Stored {
 /// Reads the file. A missing one is the defaults; one that cannot be read is logged, the
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged one is copied
 /// aside first, and writes are allowed again.
+#[cfg(test)]
 pub fn load(path: &Path) -> Loaded<Stored> {
     crate::state_file::load_json(path, "update")
+}
+
+/// [`load`] behind the reparse refusal the saves use, with the same `root` they are checked
+/// against: a junction or symlink from `root` down to the file means nothing is read through it
+/// and saves stay refused.
+pub fn load_guarded(root: &Path, path: &Path) -> Loaded<Stored> {
+    crate::state_file::load_json_guarded(root, path, "update")
 }
 
 /// `Err` names the first existing folder or file from `root` down to `path` that is a symlink or a

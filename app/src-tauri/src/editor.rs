@@ -561,6 +561,14 @@ fn window_state_path() -> PathBuf {
 /// Reads the place with a size cap. A missing file is `None`; one that cannot be read is kept and
 /// blocks the save; a damaged one is copied aside first, the way `prefs.rs` does (#638).
 fn load_window_state(path: &Path) -> Loaded<Option<WindowState>> {
+    // The same refusal the save uses: a junction or symlink from the folder above the file down
+    // to it means nothing is read through it and the save stays blocked.
+    if let Some(dir) = path.parent() {
+        if let Err(why) = update::state::refuse_reparse(dir, path) {
+            log::append(&format!("editor window: {why}; leaving it as it is"));
+            return Loaded { value: None, blocked: true };
+        }
+    }
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() > WINDOW_STATE_MAX => {
             log::append(&format!(
@@ -593,6 +601,10 @@ fn save_window_state(path: &Path, state: &WindowState, blocked: bool) {
         return;
     }
     if let Some(dir) = path.parent() {
+        if let Err(why) = update::state::refuse_reparse(dir, path) {
+            log::append(&format!("editor window: not saving {}: {why}", path.display()));
+            return;
+        }
         if let Err(e) = std::fs::create_dir_all(dir) {
             log::append(&format!("editor window: could not create {}: {e}", dir.display()));
             return;
@@ -996,6 +1008,34 @@ mod tests {
         assert!(loaded.blocked);
         save_window_state(&path, &window(1, 2, 800, 600, None), loaded.blocked);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), WINDOW_STATE_MAX + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A window place reached through a junction is refused on load: nothing is read through it,
+    /// no damaged copy is set aside through it, and the file behind it keeps its bytes.
+    #[cfg(windows)]
+    #[test]
+    fn a_window_place_behind_a_junction_is_not_read_or_copied_aside() {
+        let dir = temp_window_dir("junction");
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("window.json"), "{ not json").unwrap();
+        let link = dir.join("tray");
+        // token: this test's own, unelevated; mklink only, nothing else runs.
+        let status = std::process::Command::new("cmd")
+            .arg("/C").arg("mklink").arg("/J").arg(&link).arg(&real)
+            .stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(status.success(), "mklink /J failed");
+        let path = link.join("window.json");
+        let loaded = load_window_state(&path);
+        assert_eq!(loaded.value, None);
+        assert!(loaded.blocked, "a junction on the load path blocks saves too");
+        assert!(!real.join("window.json.corrupt").exists(), "nothing copied aside through the junction");
+        assert_eq!(std::fs::read_to_string(real.join("window.json")).unwrap(), "{ not json");
+        save_window_state(&path, &window(9, 9, 900, 700, None), loaded.blocked);
+        assert_eq!(std::fs::read_to_string(real.join("window.json")).unwrap(), "{ not json");
+        let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

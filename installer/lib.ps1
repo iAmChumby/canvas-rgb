@@ -82,6 +82,22 @@ function Test-OwnerSidAllowed {
     return ($Sid -eq 'S-1-5-18' -or $Sid -eq 'S-1-5-32-544')
 }
 
+# The attributes of a path, or $null when it is not there. Only FileNotFound and
+# DirectoryNotFound mean "not there": anything else (unreadable, illegal name, too long)
+# fails with its own message, so a folder that is there but cannot be read is never
+# mistaken for a missing one.
+function Get-PathAttributesIfThere {
+    param([string]$Path)
+    try { return [System.IO.File]::GetAttributes($Path) }
+    catch {
+        $e = $_.Exception
+        foreach ($x in @($e, $e.InnerException)) {
+            if ($x -is [System.IO.FileNotFoundException] -or $x -is [System.IO.DirectoryNotFoundException]) { return $null }
+        }
+        throw "the path '$Path' could not be read ($($e.Message))."
+    }
+}
+
 function Get-PathOwnerSid {
     param([string]$Path)
     $acl = Get-Acl -LiteralPath $Path
@@ -92,7 +108,7 @@ function Get-PathOwnerSid {
 # Plan-time check. Never deletes or takes over an existing folder; it stops with a message.
 function Assert-MachineHomeSafe {
     param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return }
+    if ($null -eq (Get-PathAttributesIfThere -Path $Path)) { return }
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw ("STOP: '$Path' is a junction or symbolic link. " +
@@ -320,11 +336,49 @@ function Initialize-ApiToken {
 
 # ---------------------------------------------------------------- service + shim
 
+# One argument as a program's argv parser (CommandLineToArgvW) reads it back unchanged.
+function ConvertTo-NativeArgument {
+    param([string]$Value)
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    # Backslashes count double in front of a quote, the closing one included.
+    $v = [regex]::Replace($Value, '(\\*)"', '$1$1\"')
+    $v = [regex]::Replace($v, '(\\+)$', '$1$1')
+    return '"' + $v + '"'
+}
+
+# Runs a console program and returns its exit code and output lines. Windows PowerShell 5.1's own call operator
+# drops the quotes inside an argument, so sc.exe would store a service path without them; here every argument
+# arrives as it was given.
+function Invoke-NativeProgram {
+    param([string]$FilePath, [string[]]$ArgumentList)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (@($ArgumentList | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    # token: the caller's own; the elevated setup step runs sc.exe with its administrator token.
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $out = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        return @{ ExitCode = $proc.ExitCode; Lines = @($out -split '\r?\n' | Where-Object { $_ }) }
+    } finally { $proc.Dispose() }
+}
+
 function Get-ServiceCreateArgs {
     param([string]$ServiceExePath)
     $c = $script:CanvasConst
     return @('create', $c.ServiceName, 'binPath=', ('"' + $ServiceExePath + '"'), 'start=', 'auto',
              'DisplayName=', $c.ServiceDisplayName)
+}
+
+# The update half of the same registration, with the same quoting: sc config rewrites the
+# stored path, so a service registered without quotes by an older build is repaired here.
+function Get-ServiceConfigArgs {
+    param([string]$ServiceExePath)
+    $c = $script:CanvasConst
+    return @('config', $c.ServiceName, 'binPath=', ('"' + $ServiceExePath + '"'), 'start=', 'auto')
 }
 
 # Restart after 5 s on the first two failures and after a minute on later ones, so a service that
@@ -1646,10 +1700,8 @@ function Get-ReparseInChain {
     param([string]$Path)
     $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
     while ($p -and $p -notmatch '^[A-Za-z]:$') {
-        if (Test-Path -LiteralPath $p) {
-            $it = Get-Item -LiteralPath $p -Force
-            if ($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $p }
-        }
+        $attrs = Get-PathAttributesIfThere -Path $p
+        if ($null -ne $attrs -and ($attrs -band [System.IO.FileAttributes]::ReparsePoint)) { return $p }
         $parent = [System.IO.Path]::GetDirectoryName($p)
         if (-not $parent -or $parent -eq $p) { break }
         $p = $parent
@@ -1675,31 +1727,142 @@ function Find-ReparseEntries {
 }
 
 # Deletes a folder tree that an unprivileged user could have rigged. Refuses, and deletes NOTHING, when the
-# folder or any parent of it, or anything inside it, is a junction or symbolic link. Each entry is checked again
-# just before it is deleted, and deletion never goes through Remove-Item -Recurse.
+# folder or any parent of it, or anything inside it, is a junction or symbolic link.
+#
+# The deletion itself works through handles, never through names alone. Each folder is opened with
+# FILE_FLAG_OPEN_REPARSE_POINT and held WITHOUT delete sharing while its entries are handled, so the folder
+# cannot be renamed or deleted from under the open handle. Each entry is then opened the same way, its
+# attributes are read from the opened handle (a junction swapped in after the scan reads as a reparse point
+# there and stops the delete), and it is deleted through that handle. Where the opened entry really is comes from
+# its handle too: when a folder anywhere above it was swapped for a junction, that is another path, and nothing is
+# deleted there. The optional BeforeEntry hook runs just before an entry is opened; nothing in production passes
+# one, the tests use it to swap a folder at the worst moment.
+function Initialize-NativeTreeDelete {
+    if ('CanvasRgb.NativeTreeDelete' -as [type]) { return }
+    Add-Type -Namespace CanvasRgb -Name NativeTreeDelete -MemberDefinition @'
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=8)]
+struct FILE_BASIC_INFO {
+    public long CreationTime; public long LastAccessTime; public long LastWriteTime; public long ChangeTime;
+    public uint FileAttributes;
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=4)]
+struct FILE_DISPOSITION_INFO { public byte DeleteFile; }
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack=4)]
+struct FILE_DISPOSITION_INFO_EX { public uint Flags; }
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern System.IntPtr CreateFileW(string p, uint access, uint share, System.IntPtr sec, uint disp, uint flags, System.IntPtr tmpl);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern uint GetFinalPathNameByHandleW(System.IntPtr h, System.Text.StringBuilder path, uint len, uint flags);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+static extern uint GetLongPathNameW(string path, System.Text.StringBuilder longPath, uint len);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool GetFileInformationByHandle(System.IntPtr h, byte[] info);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetBasicInfo(System.IntPtr h, int cls, ref FILE_BASIC_INFO info, uint len);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetDispInfo(System.IntPtr h, int cls, ref FILE_DISPOSITION_INFO info, uint len);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint="SetFileInformationByHandle", SetLastError=true)]
+static extern bool SetDispInfoEx(System.IntPtr h, int cls, ref FILE_DISPOSITION_INFO_EX info, uint len);
+public static System.IntPtr OpenPath(string p, uint access) {
+    System.IntPtr h = CreateFileW(p, access, 3, System.IntPtr.Zero, 3, 0x00200000 | 0x02000000, System.IntPtr.Zero);
+    if (h == new System.IntPtr(-1)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "CreateFile failed for " + p);
+    return h;
+}
+public static string GetAttrs(System.IntPtr h) {
+    byte[] b = new byte[52];
+    if (!GetFileInformationByHandle(h, b)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    return System.BitConverter.ToUInt32(b, 0).ToString();   // text, not a number: the Windows PowerShell 5.1 binder dies on numeric returns from Add-Type
+}
+public static string GetRealPath(System.IntPtr h) {
+    System.Text.StringBuilder b = new System.Text.StringBuilder(32768);
+    uint n = GetFinalPathNameByHandleW(h, b, (uint)b.Capacity, 2);   // 2: named by its volume, so a drive letter's meaning and a RAM disk without one play no part
+    if (n == 0 || n >= b.Capacity) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+    return b.ToString();
+}
+public static string GetLongName(string p) {
+    System.Text.StringBuilder b = new System.Text.StringBuilder(32768);
+    uint n = GetLongPathNameW(p, b, (uint)b.Capacity);
+    return (n == 0 || n >= b.Capacity) ? p : b.ToString();
+}
+public static void Close(System.IntPtr h) { CloseHandle(h); }
+public static void ClearReadOnly(System.IntPtr h, uint attrs) {
+    FILE_BASIC_INFO i = new FILE_BASIC_INFO(); i.CreationTime = -1; i.LastAccessTime = -1; i.LastWriteTime = -1; i.ChangeTime = -1; i.FileAttributes = attrs & ~1u; if (i.FileAttributes == 0) i.FileAttributes = 0x80;
+    if (!SetBasicInfo(h, 0, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(BasicInfo) failed");
+}
+// DELETE | POSIX_SEMANTICS: the name is gone at once, also while a program that shares deleting (a virus scanner,
+// the indexer) still has the file open, so its folder can go too. File systems without it get the older call.
+public static void MarkDelete(System.IntPtr h) {
+    FILE_DISPOSITION_INFO_EX x = new FILE_DISPOSITION_INFO_EX(); x.Flags = 3;
+    if (SetDispInfoEx(h, 21, ref x, (uint)System.Runtime.InteropServices.Marshal.SizeOf(x))) return;
+    FILE_DISPOSITION_INFO i = new FILE_DISPOSITION_INFO(); i.DeleteFile = 1;
+    if (!SetDispInfo(h, 4, ref i, (uint)System.Runtime.InteropServices.Marshal.SizeOf(i))) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(), "SetFileInformationByHandle(Disposition) failed");
+}
+'@
+}
+
+function ConvertTo-LongPath {
+    param([string]$Path)
+    if ($Path.StartsWith('\\?\')) { return $Path }
+    $p = [System.IO.Path]::GetFullPath($Path)
+    if ($p.StartsWith('\\')) { return '\\?\UNC\' + $p.Substring(2) }
+    return '\\?\' + $p
+}
+function ConvertFrom-LongPath {
+    param([string]$Path)
+    if ($Path.StartsWith('\\?\UNC\')) { return '\\' + $Path.Substring(8) }
+    if ($Path.StartsWith('\\?\')) { return $Path.Substring(4) }
+    return $Path
+}
+
+# Opens one entry the safe way: through its own handle, the link itself when it is a link, and with no delete
+# sharing, so nobody else can delete or rename it while this handle is held. DELETE | READ_ATTRIBUTES |
+# WRITE_ATTRIBUTES, and no read right: a program that shares only deleting would refuse that one.
+function Open-TreeDeleteHandle {
+    param([string]$Path)
+    try { return [CanvasRgb.NativeTreeDelete]::OpenPath($Path, [uint32]0x10180) }
+    catch { throw "STOP: '$(ConvertFrom-LongPath $Path)' could not be opened for deleting ($($_.Exception.Message)). Stopped." }
+}
+
+# Where a \\?\ path is when no folder on it is a link: where its drive or share really is (also through subst or a
+# mapped drive), then its long name. Worked out from the path before anything in the tree is opened.
+function Get-ExpectedRealPath {
+    param([string]$LongPath)
+    $top = [regex]::Match($LongPath, '^\\\\\?\\(UNC\\[^\\]+\\[^\\]+|[A-Za-z]:)').Value
+    if (-not $top) { throw "STOP: '$(ConvertFrom-LongPath $LongPath)' is not a folder on a drive or a share. Stopped." }
+    try { $h = [CanvasRgb.NativeTreeDelete]::OpenPath("$top\", [uint32]0x80) }
+    catch { throw "STOP: '$(ConvertFrom-LongPath $top)' could not be opened ($($_.Exception.Message)). Stopped." }
+    try { $at = [CanvasRgb.NativeTreeDelete]::GetRealPath($h) } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
+    return $at.TrimEnd('\') + [CanvasRgb.NativeTreeDelete]::GetLongName($LongPath).Substring($top.Length)
+}
+
 function Remove-UserTreeNoFollow {
-    param([string]$Root)
+    param([string]$Root, [scriptblock]$BeforeEntry)
     if (-not (Test-Path -LiteralPath $Root)) { return }
     $bad = Get-ReparseInChain -Path $Root
     if ($bad) { throw "STOP: '$bad' is a junction or symbolic link, so '$Root' was not deleted. Check it yourself and remove or fix it." }
     $inside = @(Find-ReparseEntries -Root $Root)
     if ($inside.Count -gt 0) { throw "STOP: '$($inside[0])' inside '$Root' is a junction or symbolic link, so nothing was deleted. Check it yourself and remove or fix it." }
+    Initialize-NativeTreeDelete
     $del = {
-        param($dir, $self)
-        foreach ($e in [System.IO.Directory]::EnumerateFileSystemEntries($dir)) {
-            $a = [System.IO.File]::GetAttributes($e)
-            if ($a -band [System.IO.FileAttributes]::ReparsePoint) { throw "STOP: '$e' became a junction or symbolic link while deleting. Stopped." }
-            if ($a -band [System.IO.FileAttributes]::Directory) {
-                & $self $e $self
-                [System.IO.Directory]::Delete($e, $false)
-            } else {
-                if ($a -band [System.IO.FileAttributes]::ReadOnly) { [System.IO.File]::SetAttributes($e, [System.IO.FileAttributes]::Normal) }
-                [System.IO.File]::Delete($e)
+        param($p, $real, $self)
+        if ($BeforeEntry) { & $BeforeEntry (ConvertFrom-LongPath $p) }
+        $h = Open-TreeDeleteHandle -Path $p
+        try {
+            $attrs = [uint32][CanvasRgb.NativeTreeDelete]::GetAttrs($h)
+            if ($attrs -band 0x400) { throw "STOP: '$(ConvertFrom-LongPath $p)' became a junction or symbolic link while deleting. Stopped." }
+            $is = [CanvasRgb.NativeTreeDelete]::GetRealPath($h)
+            if ($is -ine $real) { throw "STOP: '$(ConvertFrom-LongPath $p)' leads somewhere else through a junction or symbolic link above it. Stopped." }
+            if ($attrs -band 0x10) {
+                foreach ($e in @([System.IO.Directory]::EnumerateFileSystemEntries($p))) {
+                    & $self $e ($real + '\' + [System.IO.Path]::GetFileName($e)) $self
+                }
             }
-        }
+            if ($attrs -band 0x1) { [CanvasRgb.NativeTreeDelete]::ClearReadOnly($h, [uint32]$attrs) }
+            [CanvasRgb.NativeTreeDelete]::MarkDelete($h)
+        } finally { [CanvasRgb.NativeTreeDelete]::Close($h) }
     }
-    & $del $Root $del
-    [System.IO.Directory]::Delete($Root, $false)
+    $long = (ConvertTo-LongPath $Root).TrimEnd('\')
+    & $del $long (Get-ExpectedRealPath $long) $del
 }
 
 # May this recorded Startup shortcut be moved back? Both ends must be exactly where setup put them: the shortcut
@@ -1718,7 +1881,7 @@ function Test-StartupRestoreEntry {
     if ([System.IO.Path]::GetDirectoryName($b) -ine $bd) { return (& $no "the backup is not directly inside '$bd'") }
     if ([System.IO.Path]::GetFileName($o) -ine [System.IO.Path]::GetFileName($b)) { return (& $no 'the backup and the shortcut have different names') }
     foreach ($p in $o, $b) {
-        $bad = Get-ReparseInChain -Path $p
+        try { $bad = Get-ReparseInChain -Path $p } catch { return (& $no $_.Exception.Message) }
         if ($bad) { return (& $no "'$bad' is a junction or symbolic link") }
     }
     if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { return (& $no 'the backup file is gone') }
@@ -1837,7 +2000,7 @@ function Find-UntrustedAceSid {
 # Rust check in crates/canvas-svc/src/secure.rs).
 function New-InstallDirReader {
     return @{
-        Exists    = { param($p) try { [System.IO.File]::GetAttributes($p) | Out-Null; $true } catch { $false } }
+        Exists    = { param($p) $null -ne (Get-PathAttributesIfThere -Path $p) }
         IsDir     = { param($p) [bool]([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::Directory) }
         IsReparse = { param($p) [bool]([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) }
         List      = { param($p) [System.IO.Directory]::GetFileSystemEntries($p) }
@@ -1960,7 +2123,7 @@ function Assert-InstallDirProtected {
             $state = if ($locked) { 'Setup locked this folder to administrators only before it found this.' }
                      elseif ($created) { 'Setup asked for this folder to be created already protected, and changed nothing else.' }
                      else { 'The folder''s permissions were not changed.' }
-            "Nothing was copied. $state Setup never deletes or takes over your files. Choose a folder under Program Files (the default) or directly under a drive (such as D:\canvas-rgb), then run setup again."
+            "Nothing was copied. $state Setup never deletes or takes over your files. Choose another folder, under Program Files (the default) or directly under a drive (such as D:\canvas-rgb), or remove this one yourself, then run setup again."
         } else {
             'Nothing was removed or run. Install canvas-rgb again into the default folder under Program Files, then remove this old folder by hand.'
         }
@@ -2021,7 +2184,7 @@ function Copy-InstallDirCheck {
     param([Parameter(Mandatory)][string]$SourceDir, [Parameter(Mandatory)][string]$MachineHome)
     $dest = Join-Path $MachineHome 'check'
     foreach ($p in @($dest) + @('check-install-dir.ps1', 'lib.ps1' | ForEach-Object { Join-Path $dest $_ })) {
-        if (-not (Test-Path -LiteralPath $p)) { continue }
+        if ($null -eq (Get-PathAttributesIfThere -Path $p)) { continue }
         if ((Get-Item -LiteralPath $p -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw "STOP: '$p' is a junction or symbolic link. Setup never follows or deletes it. Check it yourself and remove it, then run setup again."
         }

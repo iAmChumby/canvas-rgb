@@ -16,8 +16,16 @@ pub use crate::state_file::Loaded;
 /// Reads the prefs. A missing file is the defaults; a file that cannot be read is logged, the
 /// defaults are used in memory, and [`save`] refuses to write over it. A damaged file is copied
 /// aside first, and writes are allowed again.
+#[cfg(test)]
 pub fn load(path: &Path) -> Loaded<TrayPrefs> {
     crate::state_file::load_json(path, "prefs")
+}
+
+/// [`load`] behind the reparse refusal the saves use, with the same `root` they are checked
+/// against: a junction or symlink from `root` down to the file means nothing is read through it
+/// and saves stay refused.
+pub fn load_guarded(root: &Path, path: &Path) -> Loaded<TrayPrefs> {
+    crate::state_file::load_json_guarded(root, path, "prefs")
 }
 
 /// Writes next to the file, then renames over it, so a crash never leaves half a file. Refused

@@ -1720,6 +1720,30 @@ fn a_junction_higher_up_is_refused_and_named() {
     assert!(state::refuse_reparse(dir.path(), Path::new(r"C:\elsewhere")).is_err(), "outside the root");
 }
 
+#[test]
+fn a_junction_on_the_load_path_is_refused_and_nothing_is_copied_aside_through_it() {
+    let dir = TempDir::new();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    // Damaged content behind the junction: an unguarded load would copy it aside INTO the target.
+    std::fs::write(real.join("update.json"), "{ not json").unwrap();
+    make_junction(&dir.path().join("tray"), &real);
+    let path = dir.path().join("tray").join("update.json");
+    let loaded = state::load_guarded(dir.path(), &path);
+    assert_eq!(loaded.value, Stored::default());
+    assert!(loaded.blocked, "a load refused for a junction refuses saves too");
+    assert!(!real.join("update.json.corrupt").exists(), "nothing copied aside through the junction");
+    assert_eq!(std::fs::read_to_string(real.join("update.json")).unwrap(), "{ not json", "the file behind the junction keeps its bytes");
+    // A plain path under the same root still loads (and copies a damaged file aside) as before.
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("update.json"), "{ not json").unwrap();
+    let loaded = state::load_guarded(dir.path(), &plain.join("update.json"));
+    assert_eq!(loaded.value, Stored::default());
+    assert!(!loaded.blocked);
+    assert!(plain.join("update.json.corrupt").exists());
+}
+
 // ---- no stale offer ----
 
 #[test]

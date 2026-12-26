@@ -98,6 +98,33 @@ Test-Case 'a folder directly under a drive passes even when the drive root grant
     $r = Invoke-Guard $d 'Install' 'D:\fresh'
     Assert-True $r.Ok $r.Message
 }
+Test-Case 'a drive root that only lets users add files and folders: an install directly under it still passes, space in the name included' {
+    # Many data drives let every user add files in the root (ADD_FILE 0x2 / ADD_SUBDIRECTORY 0x4)
+    # and nothing more. That grants no right over what is inside the install folder: it cannot
+    # write, delete or rename the folder or its files, so it is not a reason to refuse.
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU (0x2 -bor 0x4)))
+    $d['D:\canvas rgb'] = New-Node $true $BA (Get-ProtectedAces)
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True $r.Ok $r.Message
+    $r = Invoke-Guard $d 'Install' 'D:\fresh rgb'
+    Assert-True $r.Ok $r.Message
+}
+Test-Case 'a drive root that lets users delete what is in it is refused (DELETE_CHILD on the root)' {
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU 0x40))
+    $d['D:\canvas rgb'] = New-Node $true $BA (Get-ProtectedAces)
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True ((-not $r.Ok) -and $r.Message -match "'D:\\', a folder above it") $r.Message
+}
+Test-Case 'a folder pre-created in a writable drive root by its user is refused as foreign-owned, nothing locked' {
+    $d = New-DefaultDisk
+    $d['D:\'] = New-Node $true $TI @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU (0x2 -bor 0x4)))
+    $d['D:\canvas rgb'] = New-Node $true $LUKE @((New-Ace $LUKE $FULL_CTL))
+    $r = Invoke-Guard $d 'Install' 'D:\canvas rgb'
+    Assert-True ((-not $r.Ok) -and $r.Message -match 'is owned by S-1-5-21-1-2-3-1001') $r.Message
+    Assert-True (-not ($r.Log | Where-Object { $_ -match '^(Create|Lock) ' })) 'nothing was created or locked'
+}
 Test-Case 'the same Modify grant one level up (D:\Apps) is refused, for an existing and for a new folder' {
     $d = New-DefaultDisk
     $d['D:\'] = New-Node $true $BA @((New-Ace $SY $FULL_CTL), (New-Ace $BA $FULL_CTL), (New-Ace $AU $MODIFY))
@@ -343,6 +370,16 @@ Test-Case 'uninstall-elevated.ps1 runs the guard (Verify) before it stops the se
     $iGuard = $code.IndexOf('Assert-InstallDirProtected'); $iStop = $code.IndexOf('Stop-Service'); $iExe = $code.IndexOf('Invoke-RestoreBios -Exe $svcExe')
     Assert-True ($iGuard -ge 0 -and $iGuard -lt $iStop -and $iGuard -lt $iExe) 'guard must come first'
     Assert-True ($code -match "Assert-InstallDirProtected -Path \`$InstallDir -Mode Verify") 'in Verify mode'
+}
+Test-Case 'the script install runs the folder check in Install mode before anything is stopped, moved or copied (setup-elevated.ps1 without -InnoMode)' {
+    $guard = 'Assert-InstallDirProtected -Path $InstallDir -Mode Install'
+    $iGuard = $se.IndexOf($guard)
+    Assert-True ($iGuard -ge 0) 'setup-elevated.ps1 calls the guard in Install mode'
+    Assert-True ($se.IndexOf('if (-not $InnoMode)') -ge 0 -and $se.IndexOf('if (-not $InnoMode)') -lt $iGuard) 'the call is inside the not-InnoMode branch (Inno already ran it before copying)'
+    Assert-True ($iGuard -lt $se.IndexOf('Stop-CanvasRgbRunning')) 'before the running service is stopped'
+    Assert-True ($iGuard -lt $se.IndexOf('Install-OpenRgbTree')) 'before OpenRGB is moved in'
+    Assert-True ($iGuard -lt $se.IndexOf('Copy-Item -LiteralPath $row.From')) 'before any payload file is copied'
+    Assert-True ($iGuard -lt $se.IndexOf('New-Item -ItemType Directory -Path $InstallDir')) 'before the install folder itself is made'
 }
 Test-Case 'setup-elevated.ps1 puts the check and lib.ps1 in the protected machine home for the uninstaller' {
     Assert-True ($se -match 'Copy-InstallDirCheck') 'copies the check after the machine home is created'
@@ -610,13 +647,93 @@ Test-Case 'embedded {app} check: a NULL DACL on the folder is refused' {
         Assert-Equal (Invoke-AppCheck $a @('S-1-5-18', 'S-1-5-32-544', $me.Value)) 1 'a NULL DACL is refused'
     } finally { Remove-Throwaway $a }
 }
-Test-Case 'uninstall: with the check copy missing, InitializeUninstall runs AppCheckScript on {app} BEFORE anything from {app}, and a failure aborts with a message that is true for it' {
+Test-Case 'uninstall: with the check copy missing or untrusted, InitializeUninstall runs AppCheckScript on {app} BEFORE anything from {app}, and a failure aborts with a message that is true for it' {
     $un = Get-IssFunction 'function InitializeUninstall'
-    $iMissing = $un.IndexOf('if not FileExists(CheckScript) then'); $iApp = $un.IndexOf('AppFolderPassesCheck(Code)'); $iRun = $un.IndexOf("uninstall-elevated.ps1'), ")
+    $iGuard = $un.IndexOf('ProtectedCheckCopyPasses(Code)'); $iApp = $un.IndexOf('AppFolderPassesCheck(Code)'); $iRun = $un.IndexOf("uninstall-elevated.ps1'), ")
     if ($iRun -lt 0) { $iRun = $un.IndexOf('uninstall-elevated.ps1') }
-    Assert-True ($iMissing -ge 0 -and $iApp -gt $iMissing -and $iApp -lt $iRun) 'the {app} check sits in the missing-copy branch, before uninstall-elevated.ps1'
+    Assert-True ($iGuard -ge 0) 'the protected copy is validated before it runs'
+    Assert-True ($un.IndexOf('RunPs(CheckScript') -gt $iGuard) 'the validation comes before the protected copy runs'
+    Assert-True ($iApp -gt $iGuard -and $iApp -lt $iRun) 'the {app} check sits in the missing-or-untrusted branch, before uninstall-elevated.ps1'
+    Assert-True ($un.Contains('if FileExists(CheckScript) then')) 'a missing copy skips the validation and takes the same branch'
     Assert-True ($un -match 'if not Ran then\s+SaveStringToFile\(CheckLog, ''canvas-rgb cannot confirm that only administrators can change the folder') 'a failed check writes its own message'
     Assert-True ($iss -match "(?s)function AppFolderPassesCheck.*?token:") 'the Exec says which token it runs with'
+    Assert-True ($iss -match "(?s)function ProtectedCheckCopyPasses.*?token:") 'the validation Exec says which token it runs with'
+}
+
+# The uninstaller's validation of the protected check copy, used before that copy runs: the .iss text itself, run on
+# throwaway folders shaped like %ProgramData%\canvas-rgb\check. Trusted owners/writers are widened to this user
+# (and a Full ACE for this user is added) so an admin-only-looking tree can be built without being an administrator.
+$protectedCheckLine = ($iss -split "`r?`n" | Where-Object { $_ -match '^\s*ProtectedCheckScript = ' }) | Select-Object -First 1
+$protectedCheckText = ''
+if ($protectedCheckLine) { $protectedCheckText = [regex]::Match($protectedCheckLine, "= '(.*)';\s*$").Groups[1].Value.Replace("''", "'") }
+function Invoke-ProtectedCheck([string]$CheckDir, [string[]]$Trusted = @('S-1-5-18', 'S-1-5-32-544')) {
+    $text = $protectedCheckText.Replace('%CHECK%', $CheckDir.Replace("'", "''"))
+    $list = ($Trusted | ForEach-Object { "'$_'" }) -join ','
+    $new = $text.Replace("`$k = 'S-1-5-18','S-1-5-32-544';", "`$k = $list;")
+    if ($new -eq $text -and ($Trusted -join ',') -ne 'S-1-5-18,S-1-5-32-544') { throw 'trusted list not replaced in the embedded text' }
+    & powershell.exe -NoProfile -Command $new | Out-Null
+    return $LASTEXITCODE
+}
+function New-FakeCheckCopy {
+    $root = New-Throwaway
+    $check = Join-Path $root 'check'
+    New-Item -ItemType Directory -Path $check | Out-Null
+    foreach ($f in 'check-install-dir.ps1', 'lib.ps1') { 'x' | Set-Content -LiteralPath (Join-Path $check $f) }
+    $sddl = $script:CanvasConst.MachineHomeSddl + "(A;OICI;FA;;;$($me.Value))"
+    foreach ($p in $root, $check) {
+        $sec = New-Object Security.AccessControl.DirectorySecurity
+        $sec.SetSecurityDescriptorSddlForm($sddl, [Security.AccessControl.AccessControlSections]::Access)
+        Set-Acl -LiteralPath $p -AclObject $sec
+    }
+    return @{ Root = $root; Check = $check }
+}
+Test-Case 'embedded protected-copy check: a protected copy passes, and each of a user write ACE, a junction, a missing lib.ps1 and a writable parent is refused' {
+    Assert-True ($protectedCheckText.Length -gt 100) 'found the script in the .iss'
+    $good = @('S-1-5-18', 'S-1-5-32-544', $me.Value)
+    $f = New-FakeCheckCopy
+    try {
+        Assert-Equal (Invoke-ProtectedCheck $f.Check $good) 0 'a protected copy (plus this user, modelling an admin-only tree) passes'
+        Assert-Equal (Invoke-ProtectedCheck $f.Check) 1 'with the real trusted list, this user''s ACEs (and, when not elevated, ownership) are refused'
+        $lib = Join-Path $f.Check 'lib.ps1'; $acl = Get-Acl -LiteralPath $lib
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($usersSid, 'Modify', 'Allow'))); Set-Acl -LiteralPath $lib -AclObject $acl
+        Assert-Equal (Invoke-ProtectedCheck $f.Check $good) 1 'a user write ACE on the lib.ps1 the check dot-sources is refused'
+    } finally { Remove-Throwaway $f.Root }
+    $f = New-FakeCheckCopy; $victim = New-Throwaway
+    try {
+        Remove-Item -LiteralPath (Join-Path $f.Check 'lib.ps1') -Force
+        'x' | Set-Content -LiteralPath "$victim\lib.ps1"
+        & cmd.exe /c mklink /J "$(Join-Path $f.Check 'lib.ps1')" "$victim\lib.ps1" | Out-Null
+        Assert-Equal (Invoke-ProtectedCheck $f.Check $good) 1 'lib.ps1 as a junction is refused'
+        [System.IO.Directory]::Delete((Join-Path $f.Check 'lib.ps1'))
+    } finally { Remove-Throwaway $f.Root; Remove-Throwaway $victim }
+    $f = New-FakeCheckCopy
+    try {
+        Remove-Item -LiteralPath (Join-Path $f.Check 'lib.ps1') -Force
+        Assert-Equal (Invoke-ProtectedCheck $f.Check $good) 1 'a missing lib.ps1 (the check dot-sources it) is refused'
+    } finally { Remove-Throwaway $f.Root }
+    $f = New-FakeCheckCopy
+    try {
+        # icacls, not Set-Acl: re-setting a protected folder's ACL needs SeSecurityPrivilege this token lacks.
+        & icacls.exe $f.Root /grant "*$USERS`:(OI)(CI)F" | Out-Null
+        Assert-Equal (Invoke-ProtectedCheck $f.Check $good) 1 'a user write ACE on the canvas-rgb folder above check\ is refused'
+    } finally { Remove-Throwaway $f.Root }
+}
+
+Test-Case 'the real reader: a path that cannot be read is an error, not "missing" (only FileNotFound and DirectoryNotFound mean missing)' {
+    $rd = New-InstallDirReader
+    $here = $PSScriptRoot
+    Assert-True (& $rd.Exists $here) 'an existing folder exists'
+    Assert-True (-not (& $rd.Exists (Join-Path $here 'no-such-folder-xyz'))) 'a missing folder does not'
+    Assert-True (-not (& $rd.Exists (Join-Path $here 'no-such-folder-xyz\file.txt'))) 'a file under a missing folder does not'
+    # A path that is there to be read but cannot be: illegal characters and an over-long name
+    # both make GetAttributes throw something other than not-found. -Mode Verify must fail on
+    # these, never pass as if the folder were absent.
+    Assert-Throws { & $rd.Exists ('C:\bad' + [char]0 + 'name') } 'could not be read|Illegal characters'
+    Assert-Throws { & $rd.Exists ('C:\' + ('a' * 300)) } 'could not be read|too long'
+}
+Test-Case 'the chain check: a path that cannot be read fails instead of reading as junction-free' {
+    Assert-Throws { Get-ReparseInChain -Path ('C:\bad' + [char]0 + 'name') } 'could not be read|Illegal characters'
+    Assert-True ($null -eq (Get-ReparseInChain -Path (Join-Path $PSScriptRoot 'no-such-folder-xyz\file.txt'))) 'a missing path still reads as no junction'
 }
 
 $realApp = Join-Path $env:ProgramFiles 'canvas-rgb'
