@@ -135,24 +135,41 @@ pub fn open_service_logs_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
     app.opener().open_path(dir.to_string_lossy().into_owned(), None::<&str>).map_err(scrub_error)
 }
 
-/// What the tray can put in a report when the daemon is down (item 3, R9): its own version and
-/// the OS the process runs on. Hardware and other RGB apps stay "not collected" — no guesses.
+/// What the tray can put in a report when the daemon is down (#1079): its own version, the
+/// Windows edition and build, and the motherboard, graphics card and known RGB apps it reads
+/// itself. Lights and devices cannot be listed without the service, and the text says so.
 #[derive(serde::Serialize)]
 pub struct ReportPrefill {
     pub version: String,
     pub windows: String,
+    pub hardware: String,
+    pub other_rgb_apps: String,
 }
 
+/// Async, and the reads on a blocking thread: a sync command runs on the main thread, and the
+/// registry and process list must not stall the window.
 #[tauri::command]
-pub fn report_prefill<R: Runtime>(app: AppHandle<R>) -> Result<ReportPrefill, String> {
-    Ok(ReportPrefill {
-        version: app.package_info().version.to_string(),
-        windows: format!(
-            "{} ({})",
-            std::env::var("OS").unwrap_or_else(|_| std::env::consts::OS.to_string()),
-            std::env::consts::ARCH
-        ),
-    })
+pub async fn report_prefill<R: Runtime>(app: AppHandle<R>) -> Result<ReportPrefill, String> {
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || prefill_from(version, canvas_diag::system::collect_real(true)))
+        .await
+        .map_err(|_| "Could not read the system facts.".to_string())
+}
+
+/// Builds the prefill, scrubbed last like every report string.
+fn prefill_from(version: String, facts: canvas_diag::system::SystemFacts) -> ReportPrefill {
+    let scrubber = canvas_diag::scrub::Scrubber::from_env();
+    let windows = facts.windows.clone().unwrap_or_else(|| "could not be read".to_string());
+    let hardware = format!(
+        "{}\n- Lights and devices: not collected because the service is not running",
+        facts.hardware_lines(&scrubber)
+    );
+    ReportPrefill {
+        version: scrubber.scrub(&version),
+        windows: scrubber.scrub(&windows),
+        hardware: scrubber.scrub(&hardware),
+        other_rgb_apps: facts.other_rgb_text(&scrubber, false),
+    }
 }
 
 /// Shared by the command and the tray item.
@@ -163,4 +180,44 @@ pub fn open_logs<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     app.opener()
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
         .map_err(scrub_error)
+}
+
+#[cfg(test)]
+mod prefill_tests {
+    use super::*;
+    use canvas_diag::system::{AppState, Running, SystemFacts};
+
+    #[test]
+    fn the_prefill_names_the_board_and_says_devices_were_not_collected() {
+        let facts = SystemFacts {
+            windows: Some("Windows 11 Home 10.0.26300".into()),
+            motherboard: Ok(Some("ASUSTeK COMPUTER INC. ROG STRIX X670E-E".into())),
+            gpus: Ok(vec!["NVIDIA GeForce RTX 4080".into()]),
+            apps: vec![AppState { name: "SignalRGB", running: Running::Yes, installed: true }],
+            processes_unreadable: false,
+            installed_unreadable: false,
+        };
+        let p = prefill_from("0.25.0".into(), facts);
+        assert_eq!(p.windows, "Windows 11 Home 10.0.26300");
+        assert!(p.hardware.contains("- Motherboard: ASUSTeK COMPUTER INC. ROG STRIX X670E-E"), "{}", p.hardware);
+        assert!(p.hardware.contains("- Graphics card: NVIDIA GeForce RTX 4080"), "{}", p.hardware);
+        assert!(p.hardware.contains("not collected because the service is not running"), "{}", p.hardware);
+        assert_eq!(p.other_rgb_apps, "- SignalRGB: running, installed");
+    }
+
+    #[test]
+    fn an_unreadable_windows_version_says_so() {
+        let facts = SystemFacts {
+            windows: None,
+            motherboard: Err(canvas_diag::system::Unreadable),
+            gpus: Err(canvas_diag::system::Unreadable),
+            apps: vec![],
+            processes_unreadable: true,
+            installed_unreadable: true,
+        };
+        let p = prefill_from("0.25.0".into(), facts);
+        assert_eq!(p.windows, "could not be read");
+        assert!(p.hardware.contains("Motherboard: could not be read"), "{}", p.hardware);
+        assert_eq!(p.other_rgb_apps, "Other RGB apps could not be read.");
+    }
 }

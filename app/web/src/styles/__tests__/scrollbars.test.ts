@@ -125,7 +125,7 @@ const SCROLL_PANES = [
   ".rd-help .help-scroll",
   ".receipt-text",
   ".files", // the diagnostics bundle's file list (#575)
-  ".preview", // the Report issue preview of the prefilled text (#575)
+  ".state-page", // the daemon-down page scrolls in the window when Report issue opens its long preview (#1079; the preview itself no longer scrolls)
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
 ];
 

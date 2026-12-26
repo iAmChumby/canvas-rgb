@@ -83,10 +83,16 @@ const CMD_REVEAL_DIAG = "reveal_diag_bundle";
 const CMD_OPEN_SERVICE_LOGS = "open_service_logs_folder";
 const CMD_REPORT_PREFILL = "report_prefill";
 
-/** The two facts the tray can supply with the daemon down; everything else is "not collected". */
+/**
+ * What the tray reads itself with the daemon down (#1079): its version, the Windows edition and
+ * build, the motherboard and graphics card, and the known RGB apps. Lights and devices need the
+ * service, and `hardware` says they were not collected. Already scrubbed by the tray.
+ */
 export interface ReportPrefill {
   version: string;
   windows: string;
+  hardware: string;
+  other_rgb_apps: string;
 }
 
 export async function reportPrefill(): Promise<ReportPrefill> {
