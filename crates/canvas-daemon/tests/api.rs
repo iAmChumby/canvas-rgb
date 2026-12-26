@@ -5977,7 +5977,13 @@ async fn about_report_is_an_allow_list_and_scrubs_last() {
     assert!(!markdown.contains("smbus:unit-222"), "{markdown}");
     assert_eq!(body["version"], "0.1.0-test");
     assert!(body["hardware"].as_str().unwrap().contains("1d57:fa60"));
-    assert!(body["other_rgb_apps"].as_str().unwrap().contains("not checked"));
+    // #1079: the board and card lines come first; other RGB apps are checked from a fixed list
+    // (the answer depends on the PC the test runs on, so only its shape is pinned).
+    let hardware = body["hardware"].as_str().unwrap();
+    assert!(hardware.contains("- Motherboard: ") && hardware.contains("- Graphics card: "), "{hardware}");
+    let other = body["other_rgb_apps"].as_str().unwrap();
+    assert!(!other.contains("not checked"), "{other}");
+    assert!(markdown.contains("## Other RGB apps"), "{markdown}");
 }
 
 #[tokio::test]

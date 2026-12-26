@@ -49,7 +49,7 @@ const blank = (block) => block.replace(/[^\n]/g, "");
 /** `text` without what is quoted as code: spans, link targets, URLs, anchors. */
 const prose = (text) =>
   text
-    .replace(/\bArmoury Crate\b/g, " ") // a product's name
+    .replace(/\bArmoury ?Crate\b/gi, " ") // a product's name, also as a file name
     // A code span ends at its own backticks and never runs past a paragraph.
     .replace(/(?<!`)(`+)(?!`)((?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?)(?<!`)\1(?!`)/g, (span) => " " + blank(span))
     .replace(/\]\([^)]*\)/g, "]")

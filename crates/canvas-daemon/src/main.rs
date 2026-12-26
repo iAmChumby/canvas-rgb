@@ -282,6 +282,9 @@ async fn daemon_main(fakes: bool) -> Exit {
     }
 
     tracing::info!(version = %canvas_daemon::version(), "canvas-rgbd is starting");
+    if !fakes {
+        log_system_facts();
+    }
 
     // Safe start runs no user HTML effect, no stack and no saved scene. Every apply, the first
     // device list's included, puts the in-memory Breathing scene on the lights instead.
@@ -768,4 +771,17 @@ fn spawn_first_run(app: Arc<App>) {
         }
         canvas_daemon::first_run::maybe_run(&app).await;
     });
+}
+
+/// One log line with the Windows version, board, graphics card and known RGB apps (#1079). Read
+/// on its own thread, so a slow or failed read never delays or stops a start.
+fn log_system_facts() {
+    let spawned = std::thread::Builder::new().name("system-facts".into()).spawn(|| {
+        let facts = canvas_diag::system::collect_real(true);
+        let scrubber = canvas_diag::scrub::Scrubber::from_env();
+        tracing::info!("system facts: {}", facts.log_line(&scrubber, false));
+    });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "could not read the system facts");
+    }
 }

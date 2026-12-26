@@ -71,7 +71,7 @@ export function buildReportUrl(report: AboutReport, errorTitle?: string | null):
     "other-rgb-apps": safeText(report.other_rgb_apps ?? ""),
     "what-happened": what,
   };
-  const fullClipboard = `${what}\n\nVersion: ${fields.version}\nWindows: ${fields.windows}\nHardware: ${fields.hardware}`;
+  const fullClipboard = `${what}\n\nVersion: ${fields.version}\nWindows: ${fields.windows}\nHardware: ${fields.hardware}\nOther RGB apps: ${fields["other-rgb-apps"]}`;
 
   const assemble = (): string => {
     const query = Object.entries(fields)

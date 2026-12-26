@@ -57,7 +57,8 @@ export function ReportIssue({
         {built.droppedHardware ? " (hardware left out to fit)" : ""}.
       </p>
       <pre className={s.preview} aria-label="Report issue preview">
-        {fields.map(([name, value]) => `${name}: ${value}`).join("\n")}
+        {/* A list starts on its own line, so its first row lines up with the rest. */}
+        {fields.map(([name, value]) => `${name}:${value.startsWith("- ") ? "\n" : " "}${value}`).join("\n")}
       </pre>
       {built.droppedHardware ? (
         <p className={s.warn}>Hardware was dropped to fit the address. Add it by hand; Copy report has the full text.</p>
