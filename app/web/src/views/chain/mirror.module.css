@@ -29,7 +29,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s3);
-  padding: 8px var(--s3);
+  padding: var(--s2) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--sunk);

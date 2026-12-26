@@ -124,7 +124,7 @@
 .packages {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 2px var(--s5);
+  gap: var(--s05) var(--s5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -135,7 +135,7 @@
   align-items: baseline;
   gap: var(--s2);
   min-width: 0;
-  padding: 3px 0;
+  padding: var(--s05) 0;
   font-family: var(--fm);
   font-size: var(--t14);
 }
@@ -153,7 +153,7 @@
 .source {
   margin-left: auto;
   flex: none;
-  padding: 0 5px;
+  padding: 0 var(--s1);
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   color: var(--mute);

@@ -65,9 +65,6 @@ export interface DeviceRow {
   name: string;
   /** The second line. */
   sub: string;
-  /** The second line the row reads in its other state (absent or here), so a row can keep room for
-   *  both and never change height (#715). Null where the line never changes. */
-  altSub: string | null;
   /** The count cell; null is a blank one. */
   count: string | null;
   /** The number inside `count` when it is a LED count. */
@@ -196,7 +193,6 @@ function partRows(device: DeviceInfo, chain: ChainView, input: RowsInput): Devic
       name: view.label,
       sub: copies > 1 ? `Shown ${copies} times` : PART_LABEL[kind],
       ...countOf(view.led_count),
-      altSub: null,
       status: input.notSaved?.has(id) ? "not_saved" : input.blinking?.has(id) ? "blinking" : null,
     };
   });
@@ -258,7 +254,6 @@ function zoneRow(device: DeviceInfo, zone: ZoneInfo, own: boolean, input: RowsIn
     name: title,
     sub,
     ...(leds === null ? BLANK : countOf(leds)),
-    altSub: null,
     // The white balance is the device's, so only the device's own row carries its failure.
     status: statusOf(device, lightIds, chain, own ? input : { ...input, notSavedDevices: undefined }),
   };
@@ -287,7 +282,6 @@ function groupOf(device: DeviceInfo, input: RowsInput): DeviceGroup {
     sub: `${KIND_LABEL[device.kind]} · ${device.vendor}`,
     count: n === 0 ? null : `${n} ${headers ? "headers" : "lights"}`,
     leds: null,
-    altSub: null,
     status: statusOf(device, [], undefined, input),
   };
   return {
@@ -312,13 +306,12 @@ function finish(groups: DeviceGroup[]): DeviceGroup[] {
     const who = titled.length < 2 ? null : mark ? `${KIND_LABEL[device.kind]} · ${mark}` : head.sub;
     const away = who ? `${who}. Check it is plugged in` : "Check it is plugged in";
     const sub = device.connected ? here : away;
-    const altSub = device.connected ? away : here;
     let headName = mark ? `${head.title} ${mark}` : head.title;
     if (!device.connected && who && !mark) headName = `${head.title}, ${head.sub}`;
     return {
       device,
       rows: rows.map((row, at) =>
-        at === 0 ? { ...row, name: headName, sub, altSub } : { ...row, name: mark ? `${row.title} ${mark}` : row.title },
+        at === 0 ? { ...row, name: headName, sub } : { ...row, name: mark ? `${row.title} ${mark}` : row.title },
       ),
     };
   });

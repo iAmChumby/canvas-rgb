@@ -2,7 +2,7 @@
 
 .state {
   min-height: 116px;
-  padding: 14px 16px;
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--down);
   border-radius: var(--r-sm);
@@ -20,19 +20,19 @@
 }
 
 .lead {
-  margin: 6px 0 0;
+  margin: var(--s15) 0 0;
   color: var(--dim);
 }
 
 .detail {
-  margin: 6px 0 0;
+  margin: var(--s15) 0 0;
   color: var(--mute);
   overflow-wrap: anywhere;
 }
 
 /* The raw error in an opened Details card: smaller than the words above it, and selectable. */
 .raw {
-  margin: 6px 0 0;
+  margin: var(--s15) 0 0;
   color: var(--mute);
   font-size: var(--t14);
   overflow-wrap: anywhere;
@@ -43,14 +43,14 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
+  gap: var(--s2);
+  margin-top: var(--s3);
+  padding-top: var(--s2);
   border-top: 1px solid var(--line);
 }
 
 .note {
-  margin: 8px 0 0;
+  margin: var(--s2) 0 0;
   color: var(--warn);
 }
 
@@ -67,8 +67,8 @@
 /* The Details key inside a compact line: its padding widens the target and takes no room. */
 .link {
   appearance: none;
-  margin: -4px 0 -4px 4px;
-  padding: 4px;
+  margin: calc(var(--s1) * -1) 0 calc(var(--s1) * -1) var(--s1);
+  padding: var(--s1);
   border: 0;
   background: none;
   font: inherit;
@@ -108,7 +108,7 @@
 
 /* A load error stands where a panel stood and counts as one (`.panel`), in the error's look. */
 .state:global(.panel) {
-  padding: 14px 16px;
+  padding: var(--s3) var(--s4);
   border-color: var(--line-2) var(--line-2) var(--line-2) var(--down);
 }
 

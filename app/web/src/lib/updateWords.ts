@@ -215,10 +215,6 @@ export function cardTitle(u: UpdateState): string {
   }
 }
 
-/** The longest line the state can say; the state line reserves room for it, so nothing under it moves. */
-export const LONGEST_STATE =
-  "The download failed its check and was deleted. Nothing was installed. Try again starts a new download.";
-
 /** The tone of the dot beside the state line. */
 export function stateTone(u: UpdateState): DotTone {
   switch (u.phase.kind) {

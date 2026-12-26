@@ -176,6 +176,48 @@ describe("the design tokens (#714)", () => {
   });
 });
 
+/** Gaps, margins and paddings typed by hand. 1px is a hairline; an `em` follows its own text. */
+function rawSpacing(name: string, text: string): string[] {
+  const out: string[] = [];
+  const add = (hit: string) => out.push(`${name} | ${hit.replace(/\s+/g, " ").trim()}`);
+  if (name.endsWith(".css")) {
+    for (const [, , prop, value] of text.matchAll(/(^|[;{\s])((?:row-|column-)?gap|(?:padding|margin)(?:-[a-z-]+)?)\s*:\s*([^;}]+)/g))
+      if (/(?<![\w.])(?!1px)\d*\.?\d*[1-9]\d*px\b|(?<![\w.])(?!1px)[1-9]\d*px\b/.test(value!)) add(`${prop}: ${value}`);
+  } else if (name.endsWith(".tsx")) {
+    for (const [, prop, value] of text.matchAll(/\b((?:row|column)?[gG]ap|(?:padding|margin)[A-Za-z]*):\s*(-?[1-9]\d*(?:\.\d+)?|"[^"\n]*\d(?:px|rem)[^"\n]*")(?=\s*[,}\n])/g)) add(`${prop}: ${value}`);
+  }
+  return out;
+}
+
+/** The typed offsets that stay, each with its reason. Geometry only: a gap is a step of the scale. */
+const SPACING: Record<string, string> = {
+  "styles/app.css | margin: -7px 0 0 -7px": "centers a 14px handle on its point",
+  "styles/app.css | margin: -10px 0 0 -5px": "centers the hue handle on its point",
+  "styles/app.css | margin: -22px 0 0 -22px": "centers the 44px angle grip on its point",
+  "styles/app.css | margin-top: -28px": "centers a layer's hit area on its key",
+  "styles/app.css | margin-top: calc((var(--t14) * 1.45 - 8px) / 2)": "centers an 8px dot on the first line",
+  "styles/presets.css | margin: calc((var(--t15) * 1.45 - 24px) / 2) 0": "half the difference between a 24px field and its line",
+  "styles/app.css | padding-right: 88px": "the width of the action that lies in the corner",
+  "views/patterns/patterns.module.css | padding: 44px var(--s3) var(--s3)": "the height of the keys that lie over the stage",
+  "components/AppTooltip.tsx | gap: 6": "a number the bubble's placement adds to",
+  "shell/Rail.tsx | gap: 10": "a number the bubble's placement adds to",
+};
+
+describe("spacing comes from the scale (docs/ui-rules.md)", () => {
+  it("no gap, margin or padding is typed by hand", () => {
+    const found = new Set(files.flatMap(({ name, text }) => (name === "styles/tokens.css" ? [] : rawSpacing(name, text))));
+    expect([...found].sort()).toEqual(Object.keys(SPACING).sort());
+  });
+
+  it("the rule can fail, and passes the scale", () => {
+    expect(rawSpacing("a.css", ".a { gap: 10px; }")).toHaveLength(1);
+    expect(rawSpacing("a.css", ".a { margin: 0 auto 6px; }")).toHaveLength(1);
+    expect(rawSpacing("a.tsx", "style={{ marginTop: 12 }}")).toHaveLength(1);
+    expect(rawSpacing("a.css", ".a { gap: var(--s2) 0; padding: 1px var(--s1); width: 40px; }")).toEqual([]);
+    expect(rawSpacing("a.tsx", 'style={{ gap: "var(--s2)", margin: 0 }}')).toEqual([]);
+  });
+});
+
 describe("each raw-value rule can fail (#883)", () => {
   it.each([
     ["a.css", ".a { font-size: 13px; }"],

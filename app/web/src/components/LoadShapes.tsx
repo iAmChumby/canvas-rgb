@@ -142,7 +142,7 @@ function PeripheralHead({ size }: { size: Size }) {
         <Skeleton width={44} height={44} radius={10} style={{ flex: "none" }} />
         <div className="peripheral-head-text">
           <Skeleton width="42%" height={24} />
-          <Skeleton width="68%" height={14} style={{ marginTop: 6 }} />
+          <Skeleton width="68%" height={14} style={{ marginTop: "var(--s15)" }} />
         </div>
         <Skeleton width={92} height={14} />
         <div className="rd-peri-access">
@@ -226,8 +226,8 @@ export function DisplayShape() {
             <span className="skel-digit" />
             <span className="skel-digit" />
           </div>
-          <Skeleton className="skel-now" width={124} height={14} style={{ marginTop: 12 }} />
-          <Skeleton className="skel-note" width={152} height={12} style={{ marginTop: 12 }} />
+          <Skeleton className="skel-now" width={124} height={14} style={{ marginTop: "var(--s3)" }} />
+          <Skeleton className="skel-note" width={152} height={12} style={{ marginTop: "var(--s3)" }} />
         </div>
         <div className="display-controls">
           <SkelProp label={80} control={180} />
@@ -297,7 +297,7 @@ export function EffectDetailShape() {
   return (
     <div className="stack">
       <SkelPanel title={false} size={[425.3, 411.6]}>
-        <div className="stack" style={{ gap: 12 }}>
+        <div className="stack" style={{ gap: "var(--s3)" }}>
           <Skeleton className="skel-preview" width="100%" radius={8} />
           <div className="row-wrap" style={{ justifyContent: "space-between" }}>
             <Skeleton width={160} height={28} />
@@ -426,7 +426,7 @@ export function UpdatesShape() {
     <div className="settings-grid">
       <div className="stack">
         <SkelPanel title={false} size={[260.1, 321]}>
-          <div className="stack" style={{ gap: 12 }}>
+          <div className="stack" style={{ gap: "var(--s3)" }}>
             {/* The key, the state line, the note under it and the way to skip the version. */}
             <Skeleton width={148} height={32} radius={8} />
             <Skeleton width="54%" height={14} />

@@ -80,7 +80,7 @@
   bottom: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s05);
   pointer-events: auto;
 }
 
@@ -98,14 +98,14 @@
 .stepper {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
 }
 
 /* The Devices panel (#715): the picture at full size in a well, the keys in a row under it. */
 .well {
   box-sizing: border-box;
   height: 160px;
-  padding: 14px;
+  padding: var(--s3);
   border-radius: var(--r-md);
   background: var(--sunk);
   box-shadow: var(--well);

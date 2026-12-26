@@ -293,7 +293,7 @@ button.chip::before,
 }
 
 .seg-item {
-  gap: 6px;
+  gap: var(--s15);
   transition: color var(--release) var(--ease);
 }
 

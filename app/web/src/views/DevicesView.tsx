@@ -137,12 +137,6 @@ function RowCells({
         <span className={`rd-dev-name ${s.name}`}>{row.title}</span>
         <span className={s.subs}>
           <span className={`rd-dev-sub ${s.sub}`}>{row.sub}</span>
-          {/* The other state's line, unseen: the row keeps its height when the device goes away. */}
-          {row.altSub !== null && (
-            <span className={`${s.sub} ${s.ghost}`} aria-hidden="true">
-              {row.altSub}
-            </span>
-          )}
         </span>
       </span>
       <span className={s.lampCell} style={{ "--tone": `var(${tone})` } as CSSProperties}>
