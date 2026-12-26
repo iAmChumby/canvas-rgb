@@ -6,6 +6,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-26
+
+### Changed
+
+- Gaps and padding follow one scale on every page, and the smallest text in the effect editor and on Devices is now 14 px.
+
+### Fixed
+
+- Report issue and the logs now say which motherboard, graphics card and Windows version a PC has, and which known RGB apps (such as SignalRGB, iCUE or Armoury Crate) are installed or running, also when the background service is down. (#1079)
+- Updates, Fans, Effects, Scenes and Peripherals no longer leave empty gaps for messages that are not showing, and the update status lines up with the rest of its card.
+- Fans: the bar for setting several headers at once sits under the list, so more fans fit in a small window.
+- Help and About: the links under Go to are apart and whole, and the Mode column on Fans is no longer cut off in the smallest window.
+
 ## [0.25.0] - 2026-12-26
 
 ### Added
@@ -1166,7 +1179,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...HEAD
+[0.25.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...v0.23.0
