@@ -378,7 +378,7 @@ fn create_editor_window<R: Runtime>(app: &AppHandle<R>, id: u64) -> bool {
     match builder.build() {
         Ok(window) => {
             harden_webview(&window);
-            remember_window_place(&window, id, at, !saved.blocked);
+            remember_window_place(&window, id, at, saved.blocked);
             true
         }
         Err(e) => {
@@ -634,14 +634,14 @@ fn place_to_save(
     normal.or(if maximized { None } else { current })
 }
 
-/// The last normal shape (logical pixels) and whether the place file may be replaced. One editor
-/// window at a time, so one keeper serves both the window events and the quit path.
+/// The last normal shape (logical pixels) and `Loaded::blocked` of the place file, in the same sense
+/// `save_window_state` takes it. One editor window at a time, so one keeper serves both the window events and the quit path.
 struct KeptPlace {
     normal: Option<(i32, i32, u32, u32)>,
-    can_save: bool,
+    blocked: bool,
 }
 
-static KEPT: Mutex<KeptPlace> = Mutex::new(KeptPlace { normal: None, can_save: true });
+static KEPT: Mutex<KeptPlace> = Mutex::new(KeptPlace { normal: None, blocked: false });
 
 fn current_rect<R: Runtime>(window: &tauri::WebviewWindow<R>) -> Option<(i32, i32, u32, u32)> {
     let scale = window.scale_factor().ok()?;
@@ -659,20 +659,27 @@ fn is_normal<R: Runtime>(window: &tauri::WebviewWindow<R>) -> bool {
 fn save_kept_place<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     let maximized = window.is_maximized().unwrap_or(false);
     let current = is_normal(window).then(|| current_rect(window)).flatten();
-    let (normal, can_save) = {
-        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+    let monitor = window.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
+    let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+    kept.save(&window_state_path(), current, maximized, monitor);
+}
+
+impl KeptPlace {
+    /// Writes the place for a window that shows `current` now, unless the file could not be read.
+    fn save(
+        &mut self,
+        path: &Path,
+        current: Option<(i32, i32, u32, u32)>,
+        maximized: bool,
+        monitor: Option<String>,
+    ) {
         if let Some(rect) = current {
-            kept.normal = Some(rect);
+            self.normal = Some(rect);
         }
-        (kept.normal, kept.can_save)
-    };
-    if let Some((x, y, width, height)) = place_to_save(normal, current, maximized) {
-        let monitor = window.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
-        save_window_state(
-            &window_state_path(),
-            &WindowState { x, y, width, height, maximized, monitor },
-            can_save,
-        );
+        if let Some((x, y, width, height)) = place_to_save(self.normal, current, maximized) {
+            let state = WindowState { x, y, width, height, maximized, monitor };
+            save_window_state(path, &state, self.blocked);
+        }
     }
 }
 
@@ -684,13 +691,13 @@ fn remember_window_place<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
     id: u64,
     restored: Option<WindowState>,
-    can_save: bool,
+    blocked: bool,
 ) {
     let app = window.app_handle().clone();
     {
         let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
         close::reset();
-        kept.can_save = can_save;
+        kept.blocked = blocked;
         kept.normal = if is_normal(window) {
             current_rect(window)
         } else if window.is_maximized().unwrap_or(false) {
@@ -979,6 +986,37 @@ mod tests {
         assert_eq!(load_window_state(&path).value, Some(saved));
         assert!(!path.with_extension("json.tmp").exists(), "no temp file left behind");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1077: the close path passed "may save" where "blocked" was asked, so a first run never wrote
+    /// the file. Goes from the load to the save the way an open and a close do.
+    #[test]
+    fn closing_the_window_saves_its_place_on_a_first_run() {
+        let dir = temp_window_dir("first-run");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("window.json");
+        let loaded = load_window_state(&path);
+        let mut kept = KeptPlace { normal: None, blocked: loaded.blocked };
+        kept.save(&path, Some((120, 90, 1024, 768)), false, Some("DISPLAY1".into()));
+        let saved = load_window_state(&path).value;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved, Some(window(120, 90, 1024, 768, Some("DISPLAY1"))));
+    }
+
+    /// #1077, the other half: the same path must leave a file it could not read alone.
+    #[test]
+    fn closing_the_window_leaves_a_place_it_could_not_read() {
+        let dir = temp_window_dir("kept-blocked");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("window.json");
+        std::fs::write(&path, vec![b' '; (WINDOW_STATE_MAX + 1) as usize]).unwrap();
+        let loaded = load_window_state(&path);
+        let mut kept = KeptPlace { normal: None, blocked: loaded.blocked };
+        kept.save(&path, Some((9, 9, 900, 700)), false, None);
+        let len = std::fs::metadata(&path).unwrap().len();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(len, WINDOW_STATE_MAX + 1);
     }
 
     #[test]
