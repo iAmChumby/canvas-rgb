@@ -1,22 +1,7 @@
-/* The state line (#728): the left edge is always reserved, so a failure taking the
-   down colour never moves the words under it. */
-.stateLine {
-  border-left: 3px solid transparent;
-  padding-left: var(--s3);
-}
-
 /* The update key and Cancel download side by side; they wrap when the panel is narrow. */
 .keyRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
-}
-
-.stateDown {
-  border-left-color: var(--down);
-}
-
-.stateWarn {
-  border-left-color: var(--warn);
 }

@@ -1580,16 +1580,11 @@
   white-space: nowrap;
 }
 
-/* The bar above the list. The idle line and the live bar share one cell, so the cell is as tall as
-   the taller of the two and the list under it does not move when the first header is ticked. */
+/* The bar under the list: one line idle, the actions once a header is ticked. Only one of the two
+   is laid out; the list above gives the height, so no row moves. */
 .fan-bulk {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  margin-bottom: var(--s2);
-}
-
-.fan-bulk > * {
-  grid-area: 1 / 1;
+  flex: 0 0 auto;
+  margin-top: var(--s3);
 }
 
 .fan-bulk-idle,
@@ -1619,7 +1614,7 @@
 
 .fan-bulk[data-active="false"] .fan-bulk-live,
 .fan-bulk[data-active="true"] .fan-bulk-idle {
-  visibility: hidden;
+  display: none;
 }
 
 /* One line on a wide pane: count, the status, Details, Clear. On a phone the status takes a line of

@@ -168,22 +168,26 @@ button.chip.chip-add:hover {
   gap: var(--s1);
 }
 
-/* The note under the line: the change in numbers, or why something was refused. Always 22 px. */
+/* The change in numbers, under "Changed from": the two lines fit the strip's one height. */
+.preset-diff-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 16px;
+}
+
 .preset-note {
-  height: 22px;
-  margin-top: var(--s1);
   overflow: hidden;
   color: var(--mute);
   font-family: var(--fm);
   font-size: var(--t14);
-  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.preset-note.error-line {
-  color: var(--down);
-  font-family: inherit;
+/* Why a save or a change was refused: there only while it is true. */
+.preset-error {
+  margin-top: var(--s1);
 }
 
 /* The menu of a user preset's key. */

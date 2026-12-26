@@ -313,3 +313,13 @@ scroll, so the content was clipped and unreachable.
   inside flag groups and a no-break span around every hyphenated word (the browser breaks after a
   hyphen by itself), and a bounded native
   `<details>` disclosure; guarded by `site/tests/site-frame.test.mjs`.
+
+- **Room held for words that are not there:** "nothing may move" was met by laying out the longest
+  message unseen (`visibility: hidden`, a fixed height, a transparent edge), so cards at rest showed
+  gaps and indents with no cause a person could see: the update state line (two lines and a 15px
+  indent for one short sentence), the Fans bulk bar (86px, 126px at 900x600, for a hint), the line
+  under the fan status, the preset note, the peripherals frame. **Rule:** hold room only inside a box
+  that is drawn anyway (a key as wide as its longest label). A message that comes and goes stands
+  below everything the person may be pressing, shares a line that is already there, or lies over
+  the page. Measured at 1440x900 and 900x600: ticking a header, writing a curve point, a refused
+  write and changing a preset's value move no control.

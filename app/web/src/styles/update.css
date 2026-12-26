@@ -55,20 +55,15 @@
   }
 }
 
-/* The state line keeps two lines of room, so a longer sentence does not move what is under it. */
+/* The state line is as tall as its words and starts at the card's own left edge. */
 .upd-state {
-  display: grid;
   margin: var(--s4) 0 0;
   font-size: var(--t14);
 }
 
-.upd-state-cur,
-.upd-state-size {
-  grid-area: 1 / 1;
-}
-
-.upd-state-size {
-  visibility: hidden;
+/* First in the card, the head's own margin already holds it off the title. */
+.panel-head + .upd-state {
+  margin-top: 0;
 }
 
 .upd-state .state {
@@ -96,9 +91,7 @@
   font-size: var(--t14);
 }
 
-/* The Skip note takes a line of its own, at every width: its space is kept while it is hidden,
-   and on the keys' line that space would push the next key ("Open logs folder") onto a row of
-   its own. */
+/* The Skip note takes a line of its own under the keys, at every width. */
 .upd-note-line {
   flex-basis: 100%;
   order: 1;

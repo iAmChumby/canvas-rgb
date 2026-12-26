@@ -105,7 +105,6 @@
 /* Block level on purpose: an inline box would sit on the line's baseline and make the line taller. */
 .fan-status-busy {
   --wait-justify: flex-end;
-  min-height: 1lh;
 }
 
 /* The bulk result line holds one line of room empty or full (two on a phone, its own rule). */

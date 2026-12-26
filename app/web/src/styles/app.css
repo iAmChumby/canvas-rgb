@@ -3255,11 +3255,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     }
 
     .rd-effects .preset-line {
-      margin-block: 0;
-    }
-
-    .rd-effects .preset-note {
-      margin-top: 0;
+      margin-block: var(--s2) 0;
     }
 
     /* The panels sit in the loading frame's own stack, which keeps the page's 16 px (#886). */
@@ -4255,6 +4251,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .rd-fans .rd-temp-row .temp-cell > .meter {
   grid-area: meter;
+  min-width: 0;
   height: 6px;
 }
 
@@ -4271,7 +4268,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .rd-fans .rd-headers .table-scroll {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
 }
@@ -4840,7 +4837,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 /* The fan editor's status: the daemon's reason, an error, "Applying". The region is as tall
    empty as full, so none of them moves the points or grows the panel (#109). The reason has
    room for two lines and is cut at two, with a More key that opens the rest over the page (the
-   header's row in the list has it in full); the line under it holds the error and "Applying" side by side, one line. */
+   header's row in the list has it in full). The error and "Applying" lie over the region's own box. */
 .fan-status {
   position: relative;
   display: flex;
@@ -4908,12 +4905,15 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .fan-status-line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s3);
-  min-height: 1lh;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
   font-size: var(--t14);
+  pointer-events: none;
+}
+
+.fan-status-line > * {
+  pointer-events: auto;
 }
 
 .fan-status-error {
@@ -4921,10 +4921,11 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 /* A refusal is read whole, next step and all (#576, K2): it lies over the status region, which
-   is reserved room, so nothing moves; longer words grow down over what is below. */
+   is reserved room, so nothing moves; longer words grow up over the chart's foot, never down
+   over the points' fields. */
 .fan-status-error:not(:empty) {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 0;
   right: 0;
   z-index: 4;
@@ -4991,10 +4992,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   max-width: 36ch;
 }
 
+/* In the box's corner, on the panel's own ground, for as long as the write is out. */
 .fan-status-busy {
-  flex: none;
-  min-width: 8ch;
-  text-align: right;
+  position: absolute;
+  right: var(--s2);
+  bottom: var(--s2);
+  z-index: 5;
+  background: var(--panel);
 }
 
 .profile-row {
@@ -5913,13 +5917,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .rd-peri-readat[data-empty="true"] {
   visibility: hidden;
-}
-
-/* The frame that stands where the settings will be. It is as tall as one panel of controls. */
-.rd-peri-unread {
-  min-height: 168px;
-  display: grid;
-  align-items: center;
 }
 
 .rd-peri-unread-body {

@@ -430,16 +430,6 @@ export function FansView() {
             }
           >
           <GraphicsWithoutBoard fans={fans} />
-          {headers.length > 0 && (!narrow || selectMode) && (
-            <FanBulkBar
-              fans={fans}
-              checked={checked}
-              focusedId={selected?.id ?? null}
-              onClear={clearTicks}
-              onBusy={setBulkBusy}
-              write={writeFanMode}
-            />
-          )}
           {headers.length === 0 ? (
             <p className="mute">No fan headers are reported, so there is nothing to set here.</p>
           ) : narrow ? (
@@ -491,6 +481,17 @@ export function FansView() {
                 </tbody>
               </table>
             </div>
+          )}
+          {/* Under the list: the bar grows when a header is ticked, and the rows above stay put. */}
+          {headers.length > 0 && (!narrow || selectMode) && (
+            <FanBulkBar
+              fans={fans}
+              checked={checked}
+              focusedId={selected?.id ?? null}
+              onClear={clearTicks}
+              onBusy={setBulkBusy}
+              write={writeFanMode}
+            />
           )}
           </Panel>
         </div>

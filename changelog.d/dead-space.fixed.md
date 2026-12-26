@@ -1,0 +1,2 @@
+- Updates, Fans, Effects, Scenes and Peripherals no longer leave empty gaps for messages that are not showing, and the update status lines up with the rest of its card.
+- Fans: the bar for setting several headers at once sits under the list, so more fans fit in a small window.
