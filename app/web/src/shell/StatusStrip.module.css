@@ -26,7 +26,7 @@
   gap: var(--s2);
   width: max-content;
   max-width: min(360px, 92vw);
-  padding: 6px var(--s2) 6px var(--s3);
+  padding: var(--s15) var(--s2) var(--s15) var(--s3);
   border: 1px solid var(--line-2);
   border-left: 3px solid var(--down);
   border-radius: var(--r-sm);

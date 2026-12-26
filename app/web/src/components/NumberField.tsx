@@ -122,8 +122,8 @@ export function NumberField({
   };
 
   return (
-    <span style={rangeInvalid ? { display: "flex", flexDirection: "column", gap: 6 } : undefined}>
-      <span className="row-wrap" style={{ gap: 6 }}>
+    <span style={rangeInvalid ? { display: "flex", flexDirection: "column", gap: "var(--s15)" } : undefined}>
+      <span className="row-wrap" style={{ gap: "var(--s15)" }}>
       <input
         type="text"
         inputMode="decimal"

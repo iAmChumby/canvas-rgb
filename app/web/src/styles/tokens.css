@@ -136,7 +136,6 @@
   /* type: Schibsted Grotesk for UI and display, JetBrains Mono for every figure */
   --fu: "Schibsted Grotesk Variable", "Schibsted Grotesk", sans-serif;
   --fm: "JetBrains Mono Variable", "JetBrains Mono", monospace;
-  --t12: 12px;
   --t14: 14px;
   --t15: 15px;
   --t16: 16px;
@@ -147,7 +146,9 @@
   --t40: 40px;
 
   /* space */
+  --s05: 2px;
   --s1: 4px;
+  --s15: 6px;
   --s2: 8px;
   --s3: 12px;
   --s4: 16px;

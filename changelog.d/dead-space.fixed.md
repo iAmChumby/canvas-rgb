@@ -1,0 +1,3 @@
+- Updates, Fans, Effects, Scenes and Peripherals no longer leave empty gaps for messages that are not showing, and the update status lines up with the rest of its card.
+- Fans: the bar for setting several headers at once sits under the list, so more fans fit in a small window.
+- Help and About: the links under Go to are apart and whole, and the Mode column on Fans is no longer cut off in the smallest window.

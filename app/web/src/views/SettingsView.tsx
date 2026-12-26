@@ -241,7 +241,7 @@ export function SettingsView() {
 
       {/* Every control here saves on change; the line says so, and flashes "Saved" when a
           save lands (#740). It always takes its line, so nothing moves when it changes. */}
-      <p className="mute" role="status" style={{ fontSize: "var(--t14)", margin: "0 0 8px" }}>
+      <p className="mute" role="status" style={{ fontSize: "var(--t14)", margin: "0 0 var(--s2)" }}>
         {saved ? "Saved" : "Changes save automatically"}
       </p>
 
@@ -282,7 +282,7 @@ export function SettingsView() {
                 {shownWarmth === 6500 && <span className="unit">Off</span>}
               </span>
             </Field>
-            {renderErr && <ErrorState compact error={renderErr} style={{ marginTop: 8 }} />}
+            {renderErr && <ErrorState compact error={renderErr} style={{ marginTop: "var(--s2)" }} />}
           </Panel>
 
           {/* Audio source sits under Rendering: both are what the effects draw from, and the
@@ -375,7 +375,7 @@ export function SettingsView() {
                 )}
               </span>
             </Field>
-            {lockErr && <ErrorState compact error={lockErr} style={{ marginTop: 8 }} />}
+            {lockErr && <ErrorState compact error={lockErr} style={{ marginTop: "var(--s2)" }} />}
           </Panel>
 
           <Panel title="Setup">
@@ -398,12 +398,12 @@ export function SettingsView() {
                 <StateDot tone={note.tone}>{note.text}</StateDot>
               </span>
             )}
-            {err && <ErrorState compact error={err} style={{ marginTop: 8 }} />}
+            {err && <ErrorState compact error={err} style={{ marginTop: "var(--s2)" }} />}
           </Panel>
 
           <Panel title="Version" actions={<span className="fig rd-version" aria-busy={!status || undefined}>{status ? status.version : <InlineSkeleton width="8ch" />}</span>}>
             <UpdatesPanel />
-            <div className="row-wrap" style={{ marginTop: 12 }}>
+            <div className="row-wrap" style={{ marginTop: "var(--s3)" }}>
               <ButtonLink href="/credits/" icon={<Info size={16} />}>
                 Credits
               </ButtonLink>
@@ -422,7 +422,7 @@ export function SettingsView() {
               </Button>
               {!inTray && <span className="mute" style={{ fontSize: "var(--t14)" }}>Tray app only</span>}
             </div>
-            {versionErr && <ErrorState compact error={versionErr} style={{ marginTop: 8 }} />}
+            {versionErr && <ErrorState compact error={versionErr} style={{ marginTop: "var(--s2)" }} />}
           </Panel>
       </div>
       </div>

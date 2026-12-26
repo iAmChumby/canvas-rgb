@@ -3,7 +3,7 @@
 // jsdom has no layout, so a unit test cannot see a select that is wider than the Lighting panel
 // or a "Reset to automatic" key that sticks out of its note. This serves the static export
 // (app/web/out) on loopback, opens every row of VIEWS below (every view of the demo, and the states
-// of them that need a click or a flag) at the six redesign sizes in both colour schemes, and
+// of them that need a click or a flag) at the sizes of tools/ui-sizes.mjs in both colour schemes, and
 // reports, with the element named:
 //   - an element inside a box (a `.panel`, a `.rule` note, or the row containers a view lists in
 //     VIEWS) whose right edge passes that box's right edge by more than 1 px;
@@ -89,6 +89,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { SIZES_FLAG } from "./ui-sizes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
@@ -114,7 +115,7 @@ const modeArg = args[mutateAt + 1];
 const mutateModes = !mutate ? [] : modeArg && !modeArg.startsWith("--") ? modeArg.split(",") : MODES;
 for (const m of mutateModes) if (!MODES.includes(m)) throw new Error(`unknown --mutate-overflow mode "${m}" (${MODES.join(", ")})`);
 const hoverTips = args.includes("--hover-tips");
-const SIZES = (flag("--sizes") ?? "1920x1040,1440x900,1280x860,1024x768,900x600")
+const SIZES = (flag("--sizes") ?? SIZES_FLAG)
   .split(",")
   .map((s) => s.split("x").map(Number));
 const SCHEMES = ["dark", "light"];

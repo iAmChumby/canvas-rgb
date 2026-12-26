@@ -103,7 +103,7 @@ export function Figure({ children, unit }: { children: ReactNode; unit?: string 
   return (
     <span className="fig" style={{ whiteSpace: "nowrap" }}>
       {children}
-      {unit && <span className="unit" style={{ marginLeft: 4 }}>{unit}</span>}
+      {unit && <span className="unit" style={{ marginLeft: "var(--s1)" }}>{unit}</span>}
     </span>
   );
 }

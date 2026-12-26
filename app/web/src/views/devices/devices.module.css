@@ -14,7 +14,7 @@
   align-items: center;
   column-gap: var(--s3);
   min-height: 52px;
-  padding: 4px var(--s3);
+  padding: var(--s1) var(--s3);
 }
 
 .row:hover {
@@ -105,10 +105,6 @@
   overflow-wrap: anywhere;
 }
 
-.ghost {
-  visibility: hidden;
-}
-
 .lampCell {
   grid-area: lamps;
   min-width: 0;
@@ -173,10 +169,10 @@
 .lamps {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
   height: 30px;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 var(--s2);
   overflow: hidden;
   border-radius: var(--r-sm);
   background: var(--sunk);
@@ -221,7 +217,7 @@
 .shapeWord {
   color: var(--dim);
   font-family: var(--fm);
-  font-size: var(--t12);
+  font-size: var(--t14);
 }
 
 .lamps[data-unlit] {
@@ -383,7 +379,7 @@ div.staleFoot [data-anatomy="error-state"] {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s15);
   min-width: 0;
 }
 
@@ -458,8 +454,8 @@ div.staleFoot [data-anatomy="error-state"] {
     grid-template-areas:
       "ico who who status status"
       "ico lamps count act more";
-    gap: 6px var(--s2);
-    padding: 8px var(--s3);
+    gap: var(--s15) var(--s2);
+    padding: var(--s2) var(--s3);
   }
 
   .row[data-depth="1"] {

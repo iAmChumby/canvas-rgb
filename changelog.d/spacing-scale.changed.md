@@ -1,0 +1,1 @@
+- Gaps and padding follow one scale on every page, and the smallest text in the effect editor and on Devices is now 14 px.
