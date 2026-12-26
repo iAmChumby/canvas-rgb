@@ -1,1 +1,0 @@
-- While canvas-rgb is not answering, the effect editor keeps saying "Restoring the previous effect" after a try-out's time runs out, instead of jumping back to "expiring in 0s". (#918)

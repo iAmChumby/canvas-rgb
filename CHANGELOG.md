@@ -6,6 +6,231 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-26
+
+### Added
+
+- Without the fan driver or a supported fan chip, an advanced setting (off by default) now lets you control the graphics card's fans; while it is off, the app names the real cause instead of an unconfirmed fan map. If confirming the graphics-only map used to drive the card, turn the setting on. (#925)
+
+### Changed
+
+- Settings: Import everything now asks before replacing your setup, says what will be replaced and what stays, and copies your current files to the backups folder first. (#911)
+- Repeating a setting on the command line (such as `--speed` or `--preset`) is now refused instead of silently keeping the last one, and setting a white balance or display for a device the app does not know is refused instead of storing a phantom entry. (#913)
+- With no fan headers reported the Fans page now says so in one line, with Select and Save off, and a curve with no temperature reading no longer names an invented percentage. (#920)
+- When saving a fan profile fails, the message under the strip now says why it failed, not only that it was not saved. (#927)
+- The editor has one minimum size, 900 by 600, so the phone layout is gone. At the smallest width, Help opens with the setup checklist and links first. (#934)
+
+### Fixed
+
+- Update now looks for the newest release before it downloads. It used to install the version the last daily check had found, even when a newer one was out. (#902)
+- An interrupted light setup whose backup is gone or damaged no longer deletes your lights and scenes: they stay as they are, and a new setup can start. (#909)
+- After an interrupted light setup put your lights and scenes back, restarting no longer puts them back again over your newer changes. (#909)
+- An old file that is locked or too big no longer stops you from removing a light or finishing a light setup. (#909)
+- Exporting a backup now refuses instead of carrying factory defaults when a saved file could not be read, and importing a backup with no lights or scenes leaves your lights and scenes alone. (#909)
+- A damaged or deleted scenes file no longer resets the names, shapes or directions of your lights, and migrating an old layout no longer resets a light whose shape you changed. (#909)
+- Show a dismissible warning in the status strip popover when a damaged saved file could not be read at startup and was copied aside before defaults were used, naming the file and its backup copy. (#909)
+- A tray settings file with non-text bytes no longer stops your choices from being remembered, and a file saved with a byte-order mark reads again. (#909)
+- A saved file that was locked, damaged, empty (including spaces or line breaks only), saved with a UTF-8 byte-order mark or grown too large to read is handled without losing your work: a byte-order mark loads, a damaged file is copied aside before it is replaced, a locked file is never written over, and a save that would make a file too large to open is refused. (#909)
+- When a saved chain setup record cannot be read, starting a new chain setup says which file it is and what helps: close the program holding it, move a file that is too big out of canvas-rgb's folder, or check that the file may be read by your user. (#909)
+- `canvas-rgb config export` refuses to overwrite an existing file and asks for another file name. (#910)
+- A fan profile save keeps the saved curves of fan headers that are not reported right now, such as when the fan chip or graphics card is missing, and Save is off when no header is reported. Duplicate and Rename carry them too. (#910)
+- Renaming a fan profile to a name another profile already uses is refused, keeping both profiles. (#910)
+- A scene or group with a blank name loads and imports with a plain name in its place instead of a scene that then cannot be saved, whatever version wrote the file. (#912)
+- A light, pattern, display, preset or favorite copied twice inside its saved file now loads once, the first copy, instead of appearing twice; the file as it was is kept beside the original, so nothing is lost. (#912)
+- `effects edit` now refuses the presets and values the preset screens refuse, such as duplicate names or ones that are too long, and changes nothing when it refuses. (#912)
+- Fan curve temperatures are now refused on save outside -40 to 150 °C (a non-finite value is refused too), a lowest speed above 100 counts as 100, a bad saved curve is repaired at start without slowing the fan (the file as written is copied aside first), an older export with such a curve still imports, and curve edits by keyboard, typing, or Add point stop next to the neighboring point instead of passing it — a point already sharing a temperature can be moved away. (#912)
+- Large config exports with several animated patterns import again, and an oversized import shows a plain sentence instead of `HTTP 413`. (#912)
+- Saving a pattern that would make the patterns file too large to open again is refused with a plain sentence, and the saved patterns stay. (#912)
+- Undo in the "Layer deleted" notice puts the layer back when another layer was added since, and says so when the stack is full. (#912)
+- The stack builder counts a layer's HTML effect and HTML mask as two separate slots and stops labeling HTML effects as full when only one slot is used. (#912)
+- At eight layers, mask tiles in the stack Library can still be dragged onto existing layers while clicking to add a ninth layer is still refused. (#912)
+- A setting a newer version wrote into a saved file (such as a lighting zone size or an effect preset field) is now kept when the file is saved again, instead of being dropped the first time an older version saves it. (#913)
+- A field a newer version wrote inside a saved scene group, stack layer, pattern record, light slice, chain record or white-balance entry is now kept when the file is saved again, instead of being dropped the first time an older version saves it. (#913)
+- A misspelled or unknown field in an API request is now refused with 422 naming the field, instead of being silently ignored; `PUT /fans/hot` must name all three limits (all three nulls still puts every limit back to automatic). (#913)
+- `effects check --json` prints only its report when problems are found, `effects draft clear --epoch` and `stacks preview stop --epoch` exit non-zero when nothing was cleared, `config export --json` and `diag dump-frames --json` print JSON, closing stdout early no longer panics, saving a copy whose file still carries `rev` explains to remove `rev`, and a `--run` write whose local record fails to save now reports `saved: true`. (#914)
+- A config import finishes even if the page closes while it is saving. (#915)
+- Header sizes in an imported backup are applied straight away, and the next header resize keeps them. (#915)
+- A device that does not answer when you change its access keeps its saved readings. (#915)
+- Closing the page while a mouse setting is saving still remembers the value the mouse took, and a second change waits for the first. (#915)
+- A setting, scene, light, pattern, effect, audio source, peripheral access or display change finishes its apply even if the page closes while it is saving. (#915)
+- Two quick audio source picks end live capture on the last pick saved. (#915)
+- A slow scene left behind does not replace the scene chosen after it. (#915)
+- Undoing an effect delete now brings back its starting values, star and presets; canceling a stack direction or speed drag leaves no undo step behind; and a fan poll landing mid-write no longer rewinds a curve undo. (#916)
+- One gradient color drag is now one Undo step instead of a step per shade, and an interrupted LED-order undo puts the light back so it can be tried again. (#916)
+- Scene undo now reapplies edits on redo, takes back a whole brightness drag in one step, and never writes over a change another window made. (#916)
+- Opening the effect editor no longer takes over another window's preview, and a window that lost the lights says so in one sentence.
+- Closing the pattern editor no longer puts a light's order back blind over another window's change; the next open offers to put back what is still yours and names what changed elsewhere.
+- Renaming the scene on the lights while a group edit is saving now keeps both changes.
+- Taking a light out of a group that another window already took it out of no longer deletes the group.
+- A group preview another window took over stays stopped when this window is hidden and shown again, until it is started by hand.
+- With two windows trying effects on the lights, the one you used last keeps them.
+- Trying an HTML effect that the scene has no room for is refused at once, instead of after it was loaded.
+- `scenes delete` no longer deletes a scene that was changed or switched on while the command was running.
+- A retaken picture, a stopped draft's late answers, and a repeated scene conflict now behave correctly instead of showing stale or doubled results. (#918)
+- On the Effects page, a slider edit you made while a save was failing or another window switched effects now stays on screen and is the value that gets saved, and the controls wait for the effect you picked to load before they can act. (#918)
+- The fan safety temperature line now follows the saved limit after a save, a reset, or a change made elsewhere, and a bulk result goes away with its selection. (#918)
+- While canvas-rgb is not answering, the effect editor keeps saying "Restoring the previous effect" after a try-out's time runs out, instead of jumping back to "expiring in 0s". (#918)
+- Renaming a scene now always renames the scene the rename started on, a refused New scene no longer opens a rename box on the next scene switch, and Play on submits only groups that still exist and are not already playing the effect. (#918)
+- An effect whose script keeps failing for about a second now shows Failed with the script error instead of Running while its picture stays on the lights and in the live preview; a single failed frame is not a failure, and the live preview no longer shows another effect's picture under a failed effect's name. (#919)
+- The fan graphs now break across a long pause (a hidden window or the daemon away) instead of joining old readings to new ones as if a minute apart. (#919)
+- With the fan service down, the fans and active-profile reads answer unavailable instead of showing old readings as current, and the status counts how long the service has not answered from its last answer. (#919)
+- A display fed by the fan service now treats the last temperature or RPM as not read after the service has been gone for 10 seconds, instead of showing it as current. (#919)
+- Devices reached through OpenRGB now read not connected while it is down and connected again when it returns, without flickering off during a normal reconnect, and an unplugged light leaves the list even while the connection keeps reconnecting. (#919)
+- Turning off a mouse DPI stage after the mouse's own button moved to another stage now works; the app reads the stage first. (#919)
+- Unplugging the mouse during a DPI change now reopens it instead of showing a wake-up message. (#919)
+- A controller battery reading over 100% is now shown as 100%. (#920)
+- Picking an effect again now previews its current starting values, and a peripheral access switch shows the saved access even when the device could not be opened afterwards. (#919)
+- When the background service stops answering, the side panel goes blank instead of holding the last readings, and the status details say it is not answering. (#919)
+- Lights removed from every group now go dark on the Scenes page and in the side panel instead of holding their last colors. (#919)
+- Music-reactive lights now fade to quiet when the sound stops or the audio device goes quiet or away, and react again when it returns. (#919)
+- An unplugged light now waits for 30 seconds of live OpenRGB connection before leaving the list after an outage; time with OpenRGB gone no longer counts toward that wait. (#919)
+- Peripherals now says when the list cannot be loaded, instead of showing 0 found. (#920)
+- An unplugged display now says Not connected instead of 0 digits. (#920)
+- A saved display no longer asks to be saved again while it shows nothing. (#920)
+- Devices now says when the lights cannot be loaded, and leaves Blink out. (#920)
+- A dismissed note in the status strip no longer hides a new problem behind it. (#920)
+- A menu whose value is missing no longer shows the first choice as if it were picked. (#920)
+- The effect list now says when it cannot be loaded and offers Try again. (#920)
+- A failed stack preview now ends with an error instead of waiting forever. (#920)
+- Add devices now says plainly when there are no devices yet. (#920)
+- If the lighting server that canvas-rgb started stops, canvas-rgb starts it again; the lights stayed off until the app was restarted. (#921)
+- The note about a missing PawnIO driver says to restart the PC after installing it; restarting canvas-rgb alone did not bring the fans back. (#921)
+- An effect stopped by one busy moment on the PC carries on playing on the next frame instead of staying frozen until you reload it. (#921)
+- A draft that timed out loading once is tried again on a later beat instead of staying broken, a garbled effect picture is asked for again on the next view, and one failed read no longer brands an effect as missing for the rest of the editing session. (#921)
+- Restoring fans to automatic control at uninstall now tries every fan even if one fails, and reports all failures at the end. (#922)
+- When one fan fails to return to automatic control at startup, only that fan stays held with its reason and retries; the other fans still follow the active profile. (#922)
+- A timed-out OpenRGB connection or rescan no longer disconnects the ROYUAN keyboard or delays its reconnect. (#922)
+- The Attack Shark X6 mouse still connects and reads settings when its optional status collection fails to open. (#922)
+- Switching a fan between Fixed mode and a temperature curve now keeps overheating protection latches for the same sensor kind and resets them when the kind changes. (#923)
+- Graphics cards whose slowest manual fan speed is above 30% now clamp quiet settings to the card's own minimum instead of handing the fan back to automatic control. (#923)
+- Fans that could not be handed back to the motherboard or graphics card stay marked as not automatic, keep their recovery record, and keep retrying (three quick tries, then every 30 s) until confirmed. (#923)
+- Uninstalling or starting up with only the graphics card answering no longer reports success or clears the fan recovery record when saved motherboard fans were not restored, and `--confirm-channel-map` reports the motherboard chip error. (#923)
+- Unrelated fan config saves (such as boot color changes or non-active profile saves) no longer take over a fan that was handed back to automatic for safety. (#923)
+- Copy details on the fan warning now includes your Windows version and copies at once, with Windows unknown only while the details are still loading or could not be read.
+- Copy buttons return to Copy and say the clipboard refused instead of claiming the text was copied.
+- The docs site's Copy buttons say Copy failed when the clipboard refuses or the Markdown page cannot be read.
+- After Finish setup the checklist stays closed even when the status check fails; a failed finish stays open and says why.
+- Opening What's new tries again to tell the tray if the first attempt failed, and counts the notes seen only after the tray confirms.
+- Fan saves and header setups are no longer reported as timed out while the daemon is still carrying them out on a slow device, and a profile save or delete whose answer arrives late is read back from the fan service and reported as saved or deleted when the service holds that result. (#926)
+- When the keyboard's picture count cannot be saved, that picture does not show and the app keeps the color instead of spending the board's flash on an entry it could not record; the save is retried and the picture returns once it works. (#926)
+- When the service refuses an update install before anything is sent, canvas-rgb now says so and offers the install prompt instead of saying the update may have started. (#926)
+- When the background service fails to start, Windows now tries it again instead of leaving it stopped. (#926)
+- A damaged onboarding counter no longer opens the editor at every start; the tray menu still opens setup.
+- A page asked for while the editor is still loading (such as Fans from the tray) opens once the editor is ready, and the last page asked for wins.
+- An automatic editor opening from setup is retried when the window fails to appear, without counting the failed try.
+- With experimental builds on, canvas-rgb no longer says it is up to date when one of the two update sources could not be read. (#926)
+- An update found before canvas-rgb restarted is offered again soon after the start, once, instead of waiting for the daily check. (#926)
+- Switching the experimental channel during a check or download now ends on the channel you chose; a running install is never disturbed. (#926)
+- An update started from the command line that fails is now shown in canvas-rgb, with setup's reason. (#926)
+- When the step that sets up canvas-rgb for your account fails after an update, canvas-rgb now says so instead of reporting the update as done. (#926)
+- If setup ends without finishing, canvas-rgb no longer waits on "Installing" for up to 30 minutes; it reports that setup did not finish. (#926)
+- Checking a broken effect that recurses into itself now reports the script error instead of crashing the check. (#927)
+- A failed device rescan when OpenRGB is stopped now says OpenRGB is not running instead of showing a Windows error code. (#927)
+- Conflict and unavailable errors no longer add an unrelated next step (such as telling you to close another editor or check the fan service). (#927)
+- Importing a JSON file that is not a canvas-rgb backup now says "This file is not a canvas-rgb backup." instead of showing a parse error, and a damaged or newer backup says that. (#927)
+- Refusing an effect or stack name with non-English letters or symbols now says only English letters (A-Z, a-z) are allowed and names the characters that caused it. (#927)
+- Setting a white-balance gain or numeric property in the command line to `NaN`, `inf`, `-inf`, or an out-of-range gain is now refused before sending with a plain message. (#927)
+- SignalRGB conflict notices now tell you to stop `SignalRgb.Service` in Windows Services when only the background service is running, instead of telling you to use a tray icon that is not there. (#927)
+- Saving a preset under a taken name in the stack builder now tells you to choose a different name instead of pressing Save again. (#927)
+- Effect syntax and load errors in the effect editor now report and mark the real line in the file (including multi-script effects and scripts that start on the `<script>` tag line). (#927)
+- When a tray menu action fails, the tray menu and tooltip now show what failed until the next action succeeds. (#927)
+- Escape in a new effect's or pattern's name field asks only when there is unsaved work, so painted work is never dropped without a question. (#928)
+- Saving after the browser's Back button now lands on the page Back came from, not one page too far. (#928)
+- When the background service stops answering while you have unsaved work open, the page stays, with a notice above it, and you can save once the service is back. (#928)
+- In light setup, changing how many devices are plugged in keeps the names and kinds you already typed. (#928)
+- Choosing to stay on a page with unsaved work no longer brings the setup checklist back. (#928)
+- The website demo: importing a file works again, and the effects library shows the same three built-in effects as the app (Ink Drop, Wet Smear, Palette Knife) with their real settings. (#929)
+- Keyboard focus stays put while a scene saves, radio groups always have a tab stop, a blocked unticked box reads unticked, and the retry countdown no longer talks over a screen reader every second. (#930)
+- Taking a group's last device out (or switching scenes) now closes the group's sheet for good: it no longer stays open invisibly, trapping Escape and focus, or pop back when you undo or switch back. (#930)
+- The effect editor's save-your-changes prompt now takes the keyboard on every screen size: Tab stays inside it and Escape keeps editing. (#930)
+- The editor no longer suggests earlier entries in name and search fields. (#931)
+- Shift+Left and Shift+Up now shrink a stack layer's rectangle in the area picker, growing and shrinking from the same edges. (#931)
+- Picking the effect a group is already playing keeps its tuned settings and adds no undo step. (#931)
+- Closing or hiding the editor window while pointing at an effect puts the group's own effect back, instead of keeping the preview. (#931)
+- Pressing Escape to cancel dragging a scene key no longer switches scenes when you let go. (#931)
+- A typed number now steps from the number in the field, clearing a number box keeps the old value, a short hex code is refused with a message, a disabled color ring is skipped in the tab order, and a second finger can no longer grab a color drag. (#931)
+- On the Effects page, a saved pattern's explanation now reads in full with one Edit pattern key, a very long effect name gets its own row instead of squeezing beside its picture, a saved stack lists its layers once, and the page says it is loading instead of failed while the effects are still being read. (#933)
+- Fans, Displays, Help and the first setup keep their room at every window size: the fan profile switch becomes its dropdown before Save is pushed away, the hot-limit figure sits clear of the curve, the curve keeps a usable height, each display's controls read the card's width, a page behind the light setup stays in its place, the light-setup stage shrinks into a short window instead of pushing the card's top and Start key out of it, and a web address wraps at a slash. (#933)
+- Setup, Scenes and Patterns keep their room at every window size: the chain header, color chips, group preview, device rows, tooltips, LED markers (the LED 1 thumb now sits inside its ring, or on the surface beside its LED, clear of the keys wherever LED 1 is), pattern dots, the settings placeholder and the scene rename all size and place as drawn. (#933)
+- In the stack builder, the Layers panel comes before the effect library in short windows, layer details are no longer cut off, the speed pill clears the light names, and a dragged effect's name band no longer covers the strip above the picture; in New effect, the copy list uses the height available and its thumbnails fit their boxes. (#933)
+- At the smallest window size, the Updates page's loading frame ran past the bottom of the screen with no way to scroll to it; it now clips inside the page. (#934)
+- Small labels that were hard to read (rail values, the playing-scene caption, the website's light-mode code colors, and the docs route filter's focus ring) now meet the contrast rules, the area picker's light positions are marked, and a latched toggle button looks latched. (#935)
+- Saved patterns in the stack builder now draw their own dots instead of "Could not load". (#936)
+- When a page fails to load, the top bar now shows the page's name instead of leaving it blank. (#936)
+- An exported backup is now named with the local date, not the universal one. (#936)
+- A pattern frame thumbnail now shows the last LED on large devices. (#936)
+- A keyboard laid out as a ring now shows the keyboard icon, not a fan. (#936)
+- Quick search now says when running an effect puts it on every group of the scene. (#936)
+- Copying or moving a group to another scene now names that scene when its groups are emptied. (#936)
+- A group playing a stack no longer shows effect controls that cannot be changed there; it points to the stack builder. (#936)
+- A preset whose name matches a built-in preset no longer lights up as applied. (#936)
+- The mouse's battery and charging state now show on the Peripherals page, in the same place as the controller's. The level shows only once the mouse reports it as a percent; until then the page shows "Charging" with no number while it charges. (#937)
+- Pressing the mouse's DPI button now moves the active stage the app shows to the mouse's stage. (#937)
+- A saved stack can be deleted from the Effects page, with a question first and Undo after it. (#937)
+- In the installed app, an effect file dropped onto the Effects page is imported; before, the drop did nothing. (#937)
+- After deleting the stack, pattern or HTML effect that is playing, the Effects panel shows another effect instead of endless loading blocks, and the message names it instead of showing its id. (#937)
+- Renaming an effect by typing its name in the code no longer throws the cursor out or loses undo history. (#938)
+- Effect search and the docs search match what you type: a one-letter search lists only effects whose name or description holds that letter, and a word from a docs page's description finds the page. (#939)
+- Effects that schedule two animations, draw several rectangles or a full ellipse in one path, or start with a stray closing tag now behave as they do in a browser. (#940)
+- When one animation callback of an effect fails, the others still run. (#940)
+- Effects now keep their colors and transparency across `save()`/`restore()`, fade through `transparent`, and ignore color and transparency values a browser would ignore. (#940)
+- The daemon now keeps 7 days of logs, as documented, and a day's log stops growing past 10 MB. (#941)
+- A failed update no longer leaves the staged installer behind when the watcher thread cannot start. (#941)
+- An effect that makes a fresh gradient every frame no longer uses more and more memory the longer it plays. (#941)
+- The log no longer repeats the SignalRGB warning every 5 seconds while both apps run; it warns when the conflict appears, changes, or clears. (#942)
+- The service no longer runs missed one-second checks back to back after the PC wakes from sleep. (#942)
+- Live previews now run at 15 frames a second instead of slipping to 10 to 13 when frames arrive slightly early. (#942)
+- Saving the daemon's copy of the fan settings now happens off the request handlers, so a slow disk during a fan change no longer stalls the rest of the app. (#943)
+- Pickers and galleries open promptly when they show patterns for very large devices. (#943)
+- Audio Spectrum bars now fill the full width instead of leaving the right side dark. (#944)
+- Audio Spectrum's Peak Hold slider is now called Peak Decay, because turning it up always made the peaks drop sooner. Your saved looks stay the same. (#944)
+- Deleting an effect that a playing stack uses now takes it off the lights, and the other layers keep running. Undo or a new save of the effect puts it back the same way. (#945)
+- The delete question names the stacks that use the effect. (#945)
+- The screen and audio capture no longer run for a stack layer whose effect is missing. (#945)
+- Showing or hiding a layer while a stack plays no longer makes LED strips draw it wrongly. (#945)
+- A layer mask that breaks while you move its settings is now reported as faulted. (#945)
+- Setup works for Windows user names with accented or non-Latin letters. (#946)
+- The script install takes an install folder typed with a backslash at its end, and refuses a whole drive. (#946)
+- A preset can be renamed or deleted under a different capitalization than it was saved with. (#946)
+- A favorite effect whose name has spaces, accents or `#` starts from the system tray. (#946)
+- First-run setup finds the LED counts in SignalRGB's named registry values, and in a log that holds one bad byte. (#946)
+- Scenes with non-ASCII letters in their name (such as "Café lights") can now be edited and deleted by command-line runs. (#946)
+- The keyboard mapping tool no longer switches paused lights back on. (#947)
+- Paused lights stay dark after a sleep, a replug, a lighting server restart or a start while paused. (#947)
+- A resume that could not be saved during a lock or monitors-off no longer leaves the lights on. (#947)
+- A canceled shutdown or sign-out brings the lights back, and going to sleep waits briefly for them to go dark. (#947)
+- The lights stay black when the lighting server restarts after the app was given up on, and a wake without a power event still colors devices that appear late. (#947)
+- The app no longer starts a second copy of the lighting server while the background service is starting its own. (#948)
+- A crash while the sign-in screen is up counts as a crash, and the app is back as soon as you are. (#948)
+- The daemon no longer starts with the wrong user's settings when Windows cannot prepare them; it waits and tries again. (#948)
+- Opening canvas-rgb after you quit it starts the lights again, instead of staying stopped until you sign out or restart. (#949)
+- canvas-rgb now starts on PCs with UAC turned off, and under the built-in Administrator account, instead of refusing to run. (#949)
+- When an update fails while the program files are being copied, the background service now stays stopped, also after a restart, until you run setup again. Your fans stay on the motherboard's own settings meanwhile, and if you started the update from the app, canvas-rgb shows the failure the next time it starts. (#950)
+- An update no longer leaves fans and lighting off because a temporary file disappeared while the new service was checking its folder. (#950)
+- After an update that failed partway, canvas-rgb offers that same version again so you can finish installing it. (#950)
+- When an update hangs, canvas-rgb now ends everything the update started before another one can run, and the tray icon comes back. If something will not end, a new update is refused until you restart the PC. (#950)
+- Running setup by hand while an earlier update is still running now stops with a message to wait or restart your PC. (#950)
+- Script install only asks about turning SignalRGB off when SignalRGB is on the PC. (#951)
+- Setup leaves SignalRGB start-up files that uninstall could not put back, such as a `.cmd`, where they are and tells you about them. (#951)
+- Installing again with SignalRGB turned off now also covers start-up entries SignalRGB has added since, and uninstall puts every one of them back. (#951)
+- Setup tells you when SignalRGB still starts with Windows because its saved start-up record cannot be read. (#951)
+- Choosing to delete your canvas-rgb data during uninstall also removes your logs, diagnostics, tray preferences, window position and saved editor profile, and the question says so. (#951)
+- Changing the API or OpenRGB port in the settings file no longer disconnects the app from itself: the fixed ports are always used, and the old keys are ignored. (#952)
+- The chain setup screen and the lights list now show the same LED count and starting LED for every light. (#953)
+- Help and About prints the full Developer docs address and opens the app's own Credits page. (#955)
+- The site's Install download button links to the exact release whose file name and SHA-256 checksum are shown beside it. (#955)
+- Picking a result in the documentation search opens that page instead of a page that does not exist. (#956)
+- On the website, section links land with the heading clear of the top bar, code flags and the installer checksum stay whole, the phone route list scrolls inside the screen and opens without scripts, API area shortcuts jump to the right section, and missing addresses show a styled 404 page with links back home and to the docs. (#957)
+- An effect file that asks for an impossibly large image, or that never stops running, now shows an error instead of taking the app down.
+
+### Security
+
+- On a PC that several people sign in to, a program under another account can no longer answer in place of the Windows service, or keep sending it fan and light changes after a user switch.
+- A program that is refused by the Windows service over and over no longer fills the service's log.
+- Setup registers the Windows service with quotes around its path, and an update repairs an earlier install.
+- Installing with the script checks first that only administrators can change the install folder, as the setup program does, and stops when it cannot read the folder's permissions.
+- Removing the settings during an uninstall no longer follows a folder that is swapped for a link while it runs.
+
 ## [0.24.0] - 2026-12-23
 
 ### Added
@@ -941,7 +1166,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.21.3...v0.22.0

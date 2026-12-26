@@ -1,3 +1,0 @@
-- With two windows trying effects on the lights, the one you used last keeps them.
-- Trying an HTML effect that the scene has no room for is refused at once, instead of after it was loaded.
-- `scenes delete` no longer deletes a scene that was changed or switched on while the command was running.

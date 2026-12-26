@@ -1,1 +1,0 @@
-- The fan safety temperature line now follows the saved limit after a save, a reset, or a change made elsewhere, and a bulk result goes away with its selection. (#918)

@@ -1,1 +1,0 @@
-- Saving the daemon's copy of the fan settings now happens off the request handlers, so a slow disk during a fan change no longer stalls the rest of the app. (#943)

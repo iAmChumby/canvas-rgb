@@ -1,2 +1,0 @@
-- Restoring fans to automatic control at uninstall now tries every fan even if one fails, and reports all failures at the end. (#922)
-- When one fan fails to return to automatic control at startup, only that fan stays held with its reason and retries; the other fans still follow the active profile. (#922)

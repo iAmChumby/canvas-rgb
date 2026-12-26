@@ -1,1 +1,0 @@
-- In the stack builder, the Layers panel comes before the effect library in short windows, layer details are no longer cut off, the speed pill clears the light names, and a dragged effect's name band no longer covers the strip above the picture; in New effect, the copy list uses the height available and its thumbnails fit their boxes. (#933)

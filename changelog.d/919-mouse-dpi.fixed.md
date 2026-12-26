@@ -1,3 +1,0 @@
-- Turning off a mouse DPI stage after the mouse's own button moved to another stage now works; the app reads the stage first. (#919)
-- Unplugging the mouse during a DPI change now reopens it instead of showing a wake-up message. (#919)
-- A controller battery reading over 100% is now shown as 100%. (#920)

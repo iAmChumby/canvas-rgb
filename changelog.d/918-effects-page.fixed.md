@@ -1,1 +1,0 @@
-- On the Effects page, a slider edit you made while a save was failing or another window switched effects now stays on screen and is the value that gets saved, and the controls wait for the effect you picked to load before they can act. (#918)

@@ -1,4 +1,0 @@
-- Quick search now says when running an effect puts it on every group of the scene. (#936)
-- Copying or moving a group to another scene now names that scene when its groups are emptied. (#936)
-- A group playing a stack no longer shows effect controls that cannot be changed there; it points to the stack builder. (#936)
-- A preset whose name matches a built-in preset no longer lights up as applied. (#936)

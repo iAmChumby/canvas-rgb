@@ -1,5 +1,0 @@
-- Peripherals now says when the list cannot be loaded, instead of showing 0 found. (#920)
-- An unplugged display now says Not connected instead of 0 digits. (#920)
-- A saved display no longer asks to be saved again while it shows nothing. (#920)
-- Devices now says when the lights cannot be loaded, and leaves Blink out. (#920)
-- A dismissed note in the status strip no longer hides a new problem behind it. (#920)

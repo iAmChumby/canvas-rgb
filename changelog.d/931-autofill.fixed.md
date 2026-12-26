@@ -1,1 +1,0 @@
-- The editor no longer suggests earlier entries in name and search fields. (#931)

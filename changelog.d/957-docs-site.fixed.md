@@ -1,1 +1,0 @@
-- On the website, section links land with the heading clear of the top bar, code flags and the installer checksum stay whole, the phone route list scrolls inside the screen and opens without scripts, API area shortcuts jump to the right section, and missing addresses show a styled 404 page with links back home and to the docs. (#957)

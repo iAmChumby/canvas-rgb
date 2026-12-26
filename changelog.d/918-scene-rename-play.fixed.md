@@ -1,1 +1,0 @@
-- Renaming a scene now always renames the scene the rename started on, a refused New scene no longer opens a rename box on the next scene switch, and Play on submits only groups that still exist and are not already playing the effect. (#918)

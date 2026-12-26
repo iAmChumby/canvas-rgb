@@ -1,3 +1,0 @@
-- An update started from the command line that fails is now shown in canvas-rgb, with setup's reason. (#926)
-- When the step that sets up canvas-rgb for your account fails after an update, canvas-rgb now says so instead of reporting the update as done. (#926)
-- If setup ends without finishing, canvas-rgb no longer waits on "Installing" for up to 30 minutes; it reports that setup did not finish. (#926)

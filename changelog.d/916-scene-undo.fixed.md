@@ -1,1 +1,0 @@
-- Scene undo now reapplies edits on redo, takes back a whole brightness drag in one step, and never writes over a change another window made. (#916)

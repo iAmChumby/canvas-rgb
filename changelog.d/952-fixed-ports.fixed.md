@@ -1,1 +1,0 @@
-- Changing the API or OpenRGB port in the settings file no longer disconnects the app from itself: the fixed ports are always used, and the old keys are ignored. (#952)

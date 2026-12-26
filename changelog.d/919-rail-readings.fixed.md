@@ -1,1 +1,0 @@
-- When the background service stops answering, the side panel goes blank instead of holding the last readings, and the status details say it is not answering. (#919)

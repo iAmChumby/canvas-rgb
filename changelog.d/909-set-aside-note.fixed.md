@@ -1,1 +1,0 @@
-- Show a dismissible warning in the status strip popover when a damaged saved file could not be read at startup and was copied aside before defaults were used, naming the file and its backup copy. (#909)

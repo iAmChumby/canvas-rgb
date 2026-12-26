@@ -1,2 +1,0 @@
-- Switching a fan between Fixed mode and a temperature curve now keeps overheating protection latches for the same sensor kind and resets them when the kind changes. (#923)
-- Graphics cards whose slowest manual fan speed is above 30% now clamp quiet settings to the card's own minimum instead of handing the fan back to automatic control. (#923)

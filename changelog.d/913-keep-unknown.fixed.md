@@ -1,1 +1,0 @@
-- A setting a newer version wrote into a saved file (such as a lighting zone size or an effect preset field) is now kept when the file is saved again, instead of being dropped the first time an older version saves it. (#913)

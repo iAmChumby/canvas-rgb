@@ -1,3 +1,0 @@
-- Setup registers the Windows service with quotes around its path, and an update repairs an earlier install.
-- Installing with the script checks first that only administrators can change the install folder, as the setup program does, and stops when it cannot read the folder's permissions.
-- Removing the settings during an uninstall no longer follows a folder that is swapped for a link while it runs.

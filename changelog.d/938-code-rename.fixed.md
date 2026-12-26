@@ -1,1 +1,0 @@
-- Renaming an effect by typing its name in the code no longer throws the cursor out or loses undo history. (#938)

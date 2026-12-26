@@ -1,1 +1,0 @@
-- Lights removed from every group now go dark on the Scenes page and in the side panel instead of holding their last colors. (#919)

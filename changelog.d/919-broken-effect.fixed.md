@@ -1,1 +1,0 @@
-- An effect whose script keeps failing for about a second now shows Failed with the script error instead of Running while its picture stays on the lights and in the live preview; a single failed frame is not a failure, and the live preview no longer shows another effect's picture under a failed effect's name. (#919)

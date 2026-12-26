@@ -1,5 +1,0 @@
-- Deleting an effect that a playing stack uses now takes it off the lights, and the other layers keep running. Undo or a new save of the effect puts it back the same way. (#945)
-- The delete question names the stacks that use the effect. (#945)
-- The screen and audio capture no longer run for a stack layer whose effect is missing. (#945)
-- Showing or hiding a layer while a stack plays no longer makes LED strips draw it wrongly. (#945)
-- A layer mask that breaks while you move its settings is now reported as faulted. (#945)

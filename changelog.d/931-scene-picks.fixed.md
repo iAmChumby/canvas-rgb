@@ -1,4 +1,0 @@
-- Shift+Left and Shift+Up now shrink a stack layer's rectangle in the area picker, growing and shrinking from the same edges. (#931)
-- Picking the effect a group is already playing keeps its tuned settings and adds no undo step. (#931)
-- Closing or hiding the editor window while pointing at an effect puts the group's own effect back, instead of keeping the preview. (#931)
-- Pressing Escape to cancel dragging a scene key no longer switches scenes when you let go. (#931)

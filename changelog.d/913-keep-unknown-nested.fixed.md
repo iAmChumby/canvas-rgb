@@ -1,1 +1,0 @@
-- A field a newer version wrote inside a saved scene group, stack layer, pattern record, light slice, chain record or white-balance entry is now kept when the file is saved again, instead of being dropped the first time an older version saves it. (#913)

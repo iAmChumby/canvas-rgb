@@ -1,1 +1,0 @@
-- Scenes with non-ASCII letters in their name (such as "Café lights") can now be edited and deleted by command-line runs. (#946)

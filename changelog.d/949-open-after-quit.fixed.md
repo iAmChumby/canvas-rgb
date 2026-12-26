@@ -1,1 +1,0 @@
-- Opening canvas-rgb after you quit it starts the lights again, instead of staying stopped until you sign out or restart. (#949)

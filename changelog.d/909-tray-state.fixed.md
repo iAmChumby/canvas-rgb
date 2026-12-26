@@ -1,1 +1,0 @@
-- A tray settings file with non-text bytes no longer stops your choices from being remembered, and a file saved with a byte-order mark reads again. (#909)

@@ -1,1 +1,0 @@
-- A typed number now steps from the number in the field, clearing a number box keeps the old value, a short hex code is refused with a message, a disabled color ring is skipped in the tab order, and a second finger can no longer grab a color drag. (#931)

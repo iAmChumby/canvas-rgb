@@ -1,1 +1,0 @@
-- Music-reactive lights now fade to quiet when the sound stops or the audio device goes quiet or away, and react again when it returns. (#919)

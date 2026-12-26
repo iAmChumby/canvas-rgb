@@ -1,1 +1,0 @@
-- On the Effects page, a saved pattern's explanation now reads in full with one Edit pattern key, a very long effect name gets its own row instead of squeezing beside its picture, a saved stack lists its layers once, and the page says it is loading instead of failed while the effects are still being read. (#933)

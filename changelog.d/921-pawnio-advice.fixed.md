@@ -1,1 +1,0 @@
-- The note about a missing PawnIO driver says to restart the PC after installing it; restarting canvas-rgb alone did not bring the fans back. (#921)

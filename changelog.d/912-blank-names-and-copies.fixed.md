@@ -1,2 +1,0 @@
-- A scene or group with a blank name loads and imports with a plain name in its place instead of a scene that then cannot be saved, whatever version wrote the file. (#912)
-- A light, pattern, display, preset or favorite copied twice inside its saved file now loads once, the first copy, instead of appearing twice; the file as it was is kept beside the original, so nothing is lost. (#912)

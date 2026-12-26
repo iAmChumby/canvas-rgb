@@ -1,2 +1,0 @@
-- Help and About prints the full Developer docs address and opens the app's own Credits page. (#955)
-- The site's Install download button links to the exact release whose file name and SHA-256 checksum are shown beside it. (#955)

@@ -1,1 +1,0 @@
-- An effect stopped by one busy moment on the PC carries on playing on the next frame instead of staying frozen until you reload it. (#921)

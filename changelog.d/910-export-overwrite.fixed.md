@@ -1,1 +1,0 @@
-- `canvas-rgb config export` refuses to overwrite an existing file and asks for another file name. (#910)

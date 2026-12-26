@@ -1,2 +1,0 @@
-- Effects that schedule two animations, draw several rectangles or a full ellipse in one path, or start with a stray closing tag now behave as they do in a browser. (#940)
-- When one animation callback of an effect fails, the others still run. (#940)

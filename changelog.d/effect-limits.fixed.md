@@ -1,1 +1,0 @@
-- An effect file that asks for an impossibly large image, or that never stops running, now shows an error instead of taking the app down.

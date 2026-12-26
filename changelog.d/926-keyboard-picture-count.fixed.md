@@ -1,1 +1,0 @@
-- When the keyboard's picture count cannot be saved, that picture does not show and the app keeps the color instead of spending the board's flash on an entry it could not record; the save is retried and the picture returns once it works. (#926)

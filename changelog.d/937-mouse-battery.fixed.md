@@ -1,2 +1,0 @@
-- The mouse's battery and charging state now show on the Peripherals page, in the same place as the controller's. The level shows only once the mouse reports it as a percent; until then the page shows "Charging" with no number while it charges. (#937)
-- Pressing the mouse's DPI button now moves the active stage the app shows to the mouse's stage. (#937)

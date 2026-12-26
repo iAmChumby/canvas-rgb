@@ -1,3 +1,0 @@
-- A damaged onboarding counter no longer opens the editor at every start; the tray menu still opens setup.
-- A page asked for while the editor is still loading (such as Fans from the tray) opens once the editor is ready, and the last page asked for wins.
-- An automatic editor opening from setup is retried when the window fails to appear, without counting the failed try.

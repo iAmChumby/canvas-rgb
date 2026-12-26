@@ -1,1 +1,0 @@
-- Taking a group's last device out (or switching scenes) now closes the group's sheet for good: it no longer stays open invisibly, trapping Escape and focus, or pop back when you undo or switch back. (#930)

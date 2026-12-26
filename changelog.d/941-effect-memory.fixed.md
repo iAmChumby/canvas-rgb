@@ -1,1 +1,0 @@
-- An effect that makes a fresh gradient every frame no longer uses more and more memory the longer it plays. (#941)

@@ -1,1 +1,0 @@
-- `effects edit` now refuses the presets and values the preset screens refuse, such as duplicate names or ones that are too long, and changes nothing when it refuses. (#912)

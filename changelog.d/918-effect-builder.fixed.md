@@ -1,1 +1,0 @@
-- A retaken picture, a stopped draft's late answers, and a repeated scene conflict now behave correctly instead of showing stale or doubled results. (#918)

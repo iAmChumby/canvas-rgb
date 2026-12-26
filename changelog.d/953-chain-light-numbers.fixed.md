@@ -1,1 +1,0 @@
-- The chain setup screen and the lights list now show the same LED count and starting LED for every light. (#953)

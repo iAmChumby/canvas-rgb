@@ -1,1 +1,0 @@
-- Pickers and galleries open promptly when they show patterns for very large devices. (#943)

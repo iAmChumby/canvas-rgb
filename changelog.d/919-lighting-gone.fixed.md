@@ -1,1 +1,0 @@
-- Devices reached through OpenRGB now read not connected while it is down and connected again when it returns, without flickering off during a normal reconnect, and an unplugged light leaves the list even while the connection keeps reconnecting. (#919)
