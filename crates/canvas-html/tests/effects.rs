@@ -1349,6 +1349,152 @@ fn the_largest_allowed_canvas_can_be_read_back() {
 }
 
 #[test]
+fn an_impossible_image_size_is_an_error_in_the_effect() {
+    // Each call throws a RangeError the script can catch. 65,536 x 65,536 is 0 in 32 bits.
+    let html = r##"<head><title>T</title></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var calls = [
+    function () { ctx.getImageData(0, 0, 1000000, 1000000); },
+    function () { ctx.getImageData(0, 0, Infinity, Infinity); },
+    function () { ctx.getImageData(0, 0, 65536, 65536); },
+    function () { ctx.createImageData(1000000, 1000000); },
+    function () { ctx.createImageData(65536, 65536); },
+    function () { ctx.createImageData(1, 4294967295); }
+  ];
+  for (var i = 0; i < calls.length; i++) {
+    var threw = false;
+    try { calls[i](); } catch (e) { threw = e instanceof RangeError; }
+    if (!threw) { throw new Error("call " + i + " was not refused"); }
+  }
+  if (ctx.getImageData(0, 0, 8, 1000).data.length !== 32000) { throw new Error("a tall read is allowed"); }
+</script>"##;
+    let result = HtmlEffect::from_source("t", html, &Props::new());
+    assert!(result.is_ok(), "{:?}", result.err());
+
+    // Uncaught, at load and in a frame: the effect fails, the process goes on.
+    let at_load = html.replace("var calls", "ctx.getImageData(0, 0, 1000000, 1000000); var calls");
+    assert!(HtmlEffect::from_source("t", &at_load, &Props::new()).is_err());
+    let in_frame = r##"<head><title>T</title></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  requestAnimationFrame(function () { ctx.getImageData(0, 0, 1000000, 1000000); });
+</script>"##;
+    let mut effect = HtmlEffect::from_source("t", in_frame, &Props::new()).expect("loads");
+    run(&mut effect, 2);
+    assert!(!effect.errors().is_empty(), "the frame's error is reported");
+}
+
+/// Loads an effect on its own thread, so a script nothing stops fails the test instead of
+/// holding it up forever.
+fn load_or_give_up(name: &str, script: &str) -> Result<(), String> {
+    let html = format!(
+        r##"<head><title>T</title><meta property="speed" label="Speed" type="number" min="0" max="10" default="5" /></head>
+<body><canvas id="c" width="8" height="8"></canvas></body>
+<script>var ctx = document.getElementById("c").getContext("2d"); {script}</script>"##
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(HtmlEffect::from_source("t", &html, &Props::new()).map(|_| ()).map_err(|e| e.to_string())));
+    rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{name}: nothing stopped the script"))
+}
+
+#[test]
+fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
+    // Each loop spends its time in script code that the host calls, so that is where the stop
+    // lands. The host must pass it on.
+    for (name, script) in [
+        ("a state property", "Object.defineProperty(ctx, 'globalAlpha', { get: function () { for (;;) {} } }); for (;;) ctx.fillRect(0, 0, 1, 1);"),
+        ("a style", "Object.defineProperty(ctx, 'fillStyle', { get: function () { for (;;) {} } }); for (;;) ctx.save();"),
+        ("an image's width", "var image = { get width() { for (;;) {} } }; for (;;) ctx.putImageData(image, 0, 0);"),
+        ("a gradient", "var g = { get __gradientData() { for (;;) {} } }; for (;;) ctx.fillStyle = g;"),
+        ("a saved property", "Object.defineProperty(Object.prototype, '__fillStyle', { configurable: true, get: function () { return '#000'; }, set: function () { for (;;) {} } }); delete ctx.__fillStyle; ctx.__fillStyle = 1; for (;;) ctx.save();"),
+        ("the saved list", "Object.defineProperty(Array.prototype, '0', { configurable: true, get: function () {}, set: function () { for (;;) {} } }); for (;;) ctx.save();"),
+        ("a saved entry", "ctx.save(); Object.defineProperty(__ctxStateStack, 0, { get: function () { for (;;) {} } }); for (;;) ctx.restore();"),
+        ("a promise", "for (;;) new Promise(function () { for (;;) {} });"),
+        ("a promise in a try", "for (;;) { try { new Promise(function () { for (;;) {} }); } catch (e) {} }"),
+        ("a large read in a try", "for (;;) { try { ctx.getImageData(0, 0, 4096, 4096); } catch (e) {} }"),
+        ("a large write", "var image = ctx.createImageData(1, 20000000); for (;;) ctx.putImageData(image, 0, 0);"),
+    ] {
+        let error = load_or_give_up(name, script).expect_err(name);
+        assert!(error.contains("longer than"), "{name}: {error}");
+    }
+    let error = load_or_give_up("a setting", "Object.defineProperty(window, 'speed', { set: function () { for (;;) {} } });");
+    assert!(error.is_err(), "a setting's setter is stopped");
+}
+
+#[test]
+fn the_saved_states_cannot_be_replaced_by_the_script() {
+    let error = load_or_give_up("the stack", "Object.defineProperty(window, '__ctxStateStack', { get: function () { for (;;) {} } });");
+    assert!(error.is_err(), "the script cannot put its own getter there");
+    load_or_give_up("the stack", "window.__ctxStateStack = 5; ctx.fillStyle = '#ff0000'; ctx.save(); ctx.fillStyle = '#00ff00'; ctx.restore(); if (ctx.fillStyle !== '#ff0000') { throw new Error(ctx.fillStyle); }").expect("loads");
+}
+
+/// The state stack, gradient stops and the path are kept in Rust, where the script's memory limit
+/// does not count. Each script would take gigabytes without its own bound.
+#[test]
+fn what_an_effect_keeps_in_rust_is_bounded() {
+    for (name, script) in [
+        ("saved gradients", "var g = ctx.createLinearGradient(0, 0, 8, 8); for (var i = 0; i < 100000; i++) { g.addColorStop(i / 100000, '#fff'); } ctx.fillStyle = g; for (var j = 0; j < 20000; j++) { ctx.save(); }"),
+        ("a path", "for (var i = 0; i < 3000000; i++) { ctx.lineTo(i % 8, 1); }"),
+    ] {
+        // Both either finish or run out of time; neither may take the process down.
+        let _ = load_or_give_up(name, script);
+    }
+}
+
+#[test]
+fn an_effect_that_saves_every_frame_and_never_restores_keeps_running() {
+    let script = "for (var i = 0; i < 1000; i++) { ctx.lineWidth = i + 1; ctx.save(); } \
+         if (__ctxStateStack.length !== 256) { throw new Error('kept ' + __ctxStateStack.length); } \
+         ctx.lineWidth = 5000; ctx.restore(); if (ctx.lineWidth !== 1000) { throw new Error('width ' + ctx.lineWidth); } \
+         for (var j = 0; j < 400; j++) { ctx.restore(); } \
+         if (ctx.lineWidth !== 745) { throw new Error('oldest ' + ctx.lineWidth); }";
+    load_or_give_up("unbalanced saves", script).expect("loads");
+}
+
+#[test]
+fn a_shape_far_outside_any_canvas_paints_nothing_and_does_not_panic() {
+    let script = "ctx.beginPath(); ctx.ellipse(0, 0, 1e30, 1e30, 0, 0, -1e30); ctx.fill(); ctx.lineWidth = 1e30; ctx.stroke(); \
+         ctx.beginPath(); ctx.moveTo(1, 1); ctx.lineTo(7, 7); ctx.stroke(); \
+         ctx.beginPath(); ctx.moveTo(0, -6e8); ctx.lineTo(8, 8); ctx.lineTo(0, 8); ctx.fill(); \
+         ctx.putImageData(ctx.createImageData(2, 2), 2147483647, 2147483647); ctx.getImageData(0, 0, 0, Infinity); \
+         if (ctx.getImageData(0, 0, 8, 8).data.some(function (v) { return v !== 0; })) { throw new Error('painted'); }";
+    load_or_give_up("far shapes", script).expect("loads");
+    // Shapes that are only much larger than the canvas still cover it.
+    for (name, shape) in [
+        ("a circle", "ctx.beginPath(); ctx.arc(0, 0, 5e5, 0, 7); ctx.fill();"),
+        ("a rectangle", "ctx.fillRect(-1e9, -1e9, 2e9, 2e9);"),
+        ("a blended rectangle", "ctx.scale(-3, 2); ctx.globalCompositeOperation = 'lighter'; ctx.fillRect(-1e9, -1e9, 2e9, 2e9); ctx.resetTransform();"),
+    ] {
+        let script = format!(
+            "ctx.fillStyle = '#ff0000'; {shape} var d = ctx.getImageData(4, 4, 1, 1).data; if (d[0] !== 255) {{ throw new Error('red ' + d[0]); }} \
+             ctx.clearRect(-1e9, -1e9, 2e9, 2e9); if (ctx.getImageData(4, 4, 1, 1).data[3] !== 0) {{ throw new Error('not cleared'); }}"
+        );
+        load_or_give_up(name, &script).expect(name);
+    }
+}
+
+/// One paint cannot be stopped midway, so one that would take minutes is not started.
+#[test]
+fn one_paint_of_a_huge_path_is_left_out() {
+    let script = "function path(n) { ctx.beginPath(); for (var i = 0; i < n; i++) { ctx.lineTo(i % 8, (i * 5) % 8); } } \
+         ctx.setTransform(1, 0, 0, 1000, 0, -3000); path(20000); ctx.lineWidth = 50; ctx.fill(); ctx.stroke(); \
+         if (ctx.getImageData(0, 0, 8, 8).data.some(function (v) { return v !== 0; })) { throw new Error('painted'); } \
+         ctx.resetTransform(); path(20000); ctx.lineWidth = 1; ctx.stroke(); \
+         if (ctx.getImageData(4, 4, 1, 1).data[3] === 0) { throw new Error('a long path of short lines is painted'); }";
+    load_or_give_up("a huge path", script).expect("loads");
+}
+
+#[test]
+fn a_state_property_whose_getter_draws_does_not_lock_the_host() {
+    let script = "Object.defineProperty(ctx, 'globalAlpha', { get: function () { ctx.beginPath(); return 1; } }); \
+         ctx.fillRect(0, 0, 1, 1); ctx.save(); ctx.restore(); ctx.stroke();";
+    load_or_give_up("a getter that draws", script).expect("loads");
+}
+
+#[test]
 fn a_throwing_timer_does_not_drop_the_timers_queued_behind_it() {
     let html = r##"<head><title>T</title></head>
 <body><canvas id="c" width="4" height="4"></canvas></body>
@@ -2226,6 +2372,92 @@ fn a_stray_closing_tag_does_not_swallow_the_next_tag() {
     effect.update(DT, &mut canvas, &Inputs::default());
     assert!(effect.errors().is_empty(), "reported: {:?}", effect.errors());
     assert_eq!(px8(&canvas, 50, 50), [255, 0, 0], "a stray </script> swallowed the real script");
+}
+
+#[test]
+fn an_error_hook_that_never_returns_does_not_hold_the_effect() {
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>Error.prepareStackTrace = function () { for (;;) {} }; \
+        for (;;) { try { null.x } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>\
+        Error.stackTraceLimit = { valueOf: function () { for (;;) {} } }; Error.stackTraceLimit = {}; \
+        for (;;) { try { null.x } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+    // Setting it is no error, as in a browser that has no such hook.
+    let (_, errors) = run_frames(
+        "'use strict'; Error.prepareStackTrace = function () { return 'mine'; }; \
+         requestAnimationFrame(function () { throw new Error('plain'); });",
+        1,
+    );
+    assert!(errors.len() == 1 && errors[0].contains("plain"), "reported: {errors:?}");
+}
+
+#[test]
+fn an_effect_that_used_all_its_memory_is_still_stopped() {
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>var keep = null; \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (;;) { try { for (;;) {} } catch (e) {} }</script>";
+    assert!(matches!(HtmlEffect::from_source("t", html, &Props::new()), Err(HtmlError::Timeout(_))));
+}
+
+#[test]
+fn an_effect_that_fills_its_memory_again_after_a_stop_is_still_stopped() {
+    // The promise swallows the first stop; the memory given for it is used up before the next.
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas><script>var keep = null; \
+        try { for (;;) { keep = { n: keep, a: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], c: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], d: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }; } } catch (e) {} \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (var i = 0; i < 100; i++) { keep = keep.n; } \
+        new Promise(function () { for (;;) {} }); \
+        try { for (;;) { keep = { n: keep, a: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], c: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], d: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }; } } catch (e) {} \
+        try { for (;;) { keep = { n: keep }; } } catch (e) {} \
+        for (;;) { try { for (;;) {} } catch (e) {} }</script>";
+    let loaded = HtmlEffect::from_source("t", html, &Props::new()).map(|_| ());
+    assert!(matches!(loaded, Err(HtmlError::Timeout(_))), "{loaded:?}");
+}
+
+#[test]
+fn a_long_message_from_a_script_is_cut() {
+    let (_, errors) = run_frames(
+        "var s = 'x'.repeat(1 << 20); console.log.apply(null, Array(200).fill(s)); \
+         requestAnimationFrame(function () { throw s; }); \
+         setTimeout(function () { throw new Error(s); }, 0);",
+        1,
+    );
+    assert_eq!(errors.len(), 1, "reported: {} errors", errors.len());
+    assert!(errors[0].len() < 5000 && errors[0].contains("xxxx"), "kept {} bytes", errors[0].len());
+}
+
+#[test]
+fn a_shape_with_too_many_edges_on_the_same_rows_is_left_out() {
+    // The green square is drawn after it, so the frame went on.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 40000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.lineTo((i * 104729) % 100, 100); ctx.lineTo((i * 1299709) % 100, 0); } \
+         ctx.fillStyle = '#ff0000'; requestAnimationFrame(function () { ctx.fill(); ctx.fillStyle = '#00ff00'; \
+           ctx.fillRect(0, 0, 50, 100); });",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 25, 50), [0, 255, 0]);
+    assert_eq!(px8(&canvas, 75, 50), [0, 0, 0], "the shape was drawn");
+    // Curves that turn twice are three edges each, and a contour left open is closed.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 20000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.bezierCurveTo((i * 104729) % 100, 200, (i * 1299709) % 100, -100, (i * 15485863) % 100, 100); } \
+         ctx.fillStyle = '#ff0000'; ctx.fill();",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [0, 0, 0], "the curves were drawn");
+    // One that a PC draws in time still is.
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); for (var i = 0; i < 2000; i++) { ctx.moveTo((i * 7919) % 100, 0); \
+           ctx.lineTo((i * 104729) % 100, 100); ctx.lineTo((i * 1299709) % 100, 0); } \
+         ctx.fillStyle = '#ff0000'; ctx.fill();",
+        1,
+    );
+    assert!(errors.is_empty(), "reported: {errors:?}");
+    assert_eq!(px8(&canvas, 50, 20), [255, 0, 0]);
 }
 
 #[test]

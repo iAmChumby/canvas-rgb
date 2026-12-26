@@ -285,7 +285,7 @@ Methods:
 | `clearRect(x, y, w, h)` | Clears the rectangle to transparent. |
 | `fillRect(x, y, w, h)` | Fills the rectangle. |
 | `strokeRect(x, y, w, h)` | Strokes the rectangle. |
-| `beginPath()` | Starts a new path. |
+| `beginPath()` | Starts a new path. Call it before each shape: one path holds a million segments, and more are left out. |
 | `closePath()` | Closes the path. |
 | `moveTo(x, y)` | Moves the pen. |
 | `lineTo(x, y)` | Draws a line to the point. |
@@ -296,19 +296,23 @@ Methods:
 | `rect(x, y, w, h)` | Adds a rectangle to the path. |
 | `fill()` | Fills the path. |
 | `stroke()` | Strokes the path. |
-| `save()` | Pushes the drawing state. |
+| `save()` | Pushes the drawing state. The newest 256 are kept. |
 | `restore()` | Pops the drawing state. |
 | `translate(x, y)` | Moves the origin. |
 | `scale(x, y)` | Scales the transform. |
 | `rotate(radians)` | Rotates the transform. |
 | `setTransform(a, b, c, d, e, f)` | Sets the transform. |
 | `resetTransform()` | Clears the transform. |
-| `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. |
+| `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
-| `getImageData(x, y, w, h)` | Reads the pixels back. |
+| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 67 million pixels throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
+
+A shape that reaches more than a million pixels from the canvas is not drawn. A `fillRect` or `clearRect` that is
+not rotated is cut to size and still drawn. A single `fill` or `stroke` with so many segments that it would take
+seconds is left out.
 
 ### Colors
 

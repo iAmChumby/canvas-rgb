@@ -130,6 +130,36 @@ impl Default for State {
     }
 }
 
+/// The most states `save()` keeps. Past it the oldest is forgotten, so an effect that saves every
+/// frame and never restores keeps running and its memory stays bounded.
+pub const MAX_SAVED_STATES: usize = 256;
+
+/// The most segments one path holds; more are left out. The path is kept outside the script's own
+/// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
+const MAX_PATH_SEGMENTS: usize = 1_000_000;
+
+/// The farthest from the canvas, in device pixels, a shape may reach and still be painted. The
+/// rasterizer walks every row from a shape's top, so a farther one takes seconds, and its
+/// arithmetic breaks down past about a billion.
+const MAX_REACH: f32 = 1e6;
+
+/// The most work one `fill` or `stroke` may be: the rows its segments cross, added up. A paint
+/// cannot be stopped once it runs; this many rows take a few seconds, and a shape an effect can
+/// draw at any useful frame rate has a small part of it.
+const MAX_PAINT_ROWS: f32 = 1e7;
+
+/// The most pairs of edges on the same rows one `fill` or `stroke` may have. The rasterizer puts
+/// each edge in its place among all those already on its row, so the time grows with this number.
+/// This many take a few seconds.
+const MAX_EDGE_PAIRS: u64 = 4_000_000_000;
+
+/// How many edges on the same row one segment can make. A curve is cut where it turns up or down,
+/// into three at most, and a stroke has two sides.
+const fn edges_of(curve: bool, stroked: bool) -> u64 {
+    let pieces = if curve { 3 } else { 1 };
+    if stroked { 2 * pieces } else { pieces }
+}
+
 /// The rasterizer: a pixmap plus the state stack and the current path.
 pub struct Context {
     pixmap: Pixmap,
@@ -155,6 +185,47 @@ pub struct Context {
     pub fast_annulus: bool,
     /// How many strokes took the annulus fast path.
     pub fast_strokes: u64,
+}
+
+/// Counts the edges of a path by the rows they cross.
+struct Crowd {
+    top: f32,
+    rows_per_band: f32,
+    /// For each band of rows, the edges that start in it and the ones that end in it.
+    bands: Vec<(u64, u64)>,
+}
+
+impl Crowd {
+    const BANDS: usize = 4096;
+
+    fn new(top: f32, bottom: f32) -> Self {
+        Self {
+            top,
+            rows_per_band: ((bottom - top) / (Self::BANDS - 1) as f32).max(1.0),
+            bands: vec![(0, 0); Self::BANDS],
+        }
+    }
+
+    fn band(&self, y: f32) -> usize {
+        (((y - self.top) / self.rows_per_band) as usize).min(Self::BANDS - 1)
+    }
+
+    fn add(&mut self, top: f32, bottom: f32, edges: u64) {
+        let (first, last) = (self.band(top), self.band(bottom));
+        self.bands[first].0 += edges;
+        self.bands[last].1 += edges;
+    }
+
+    /// Each edge with the ones on the row it starts on, added up.
+    fn pairs(&self) -> u64 {
+        let (mut pairs, mut open) = (0u64, 0u64);
+        for (start, end) in &self.bands {
+            open += start;
+            pairs = pairs.saturating_add(start.saturating_mul(open));
+            open -= end;
+        }
+        pairs
+    }
 }
 
 impl Context {
@@ -261,6 +332,9 @@ impl Context {
     // ------------------------------------------------------------ state
 
     pub fn save(&mut self) {
+        if self.stack.len() >= MAX_SAVED_STATES {
+            self.stack.remove(0);
+        }
         self.stack.push(self.state.clone());
     }
 
@@ -274,16 +348,6 @@ impl Context {
             }
             None => false,
         }
-    }
-
-    /// The current fill style.
-    pub fn fill_style(&self) -> FillStyle {
-        self.state.fill_style.clone()
-    }
-
-    /// The current stroke style.
-    pub fn stroke_style(&self) -> FillStyle {
-        self.state.stroke_style.clone()
     }
 
     pub fn set_fill_style(&mut self, style: FillStyle) {
@@ -311,35 +375,6 @@ impl Context {
 
     pub fn set_composite(&mut self, composite: Composite) {
         self.state.composite = composite;
-    }
-
-    /// The current global alpha.
-    pub fn global_alpha(&self) -> f32 {
-        self.state.global_alpha
-    }
-
-    /// The current line width.
-    pub fn line_width(&self) -> f32 {
-        self.state.line_width
-    }
-
-    /// The current composite operation, as its CSS name.
-    pub fn composite(&self) -> &'static str {
-        match self.state.composite {
-            Composite::SourceOver => "source-over",
-            Composite::Lighter => "lighter",
-            Composite::Copy => "copy",
-            Composite::Source => "source",
-            Composite::Destination => "destination",
-            Composite::DestinationOver => "destination-over",
-            Composite::SourceIn => "source-in",
-            Composite::DestinationIn => "destination-in",
-            Composite::SourceOut => "source-out",
-            Composite::DestinationOut => "destination-out",
-            Composite::SourceAtop => "source-atop",
-            Composite::DestinationAtop => "destination-atop",
-            Composite::Xor => "xor",
-        }
     }
 
     pub fn translate(&mut self, x: f32, y: f32) {
@@ -371,20 +406,30 @@ impl Context {
         self.circle = None;
     }
 
+    fn path_is_full(&self) -> bool {
+        self.path.len() >= MAX_PATH_SEGMENTS
+    }
+
     pub fn close_path(&mut self) {
-        if self.path_has_content {
+        if self.path_has_content && !self.path_is_full() {
             self.path.close();
         }
     }
 
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         self.path.move_to(x, y);
         self.path_has_content = true;
     }
 
     pub fn line_to(&mut self, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         // A `lineTo` with no current point starts a new subpath, as in a browser.
         if !self.path_has_content {
             self.path.move_to(x, y);
@@ -396,6 +441,9 @@ impl Context {
 
     pub fn quadratic_curve_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         if !self.path_has_content {
             self.path.move_to(cx, cy);
         }
@@ -405,6 +453,9 @@ impl Context {
 
     pub fn bezier_curve_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         if !self.path_has_content {
             self.path.move_to(c1x, c1y);
         }
@@ -423,7 +474,7 @@ impl Context {
         end: f32,
         counterclockwise: bool,
     ) {
-        if !radius.is_finite() || radius < 0.0 {
+        if !radius.is_finite() || radius < 0.0 || self.path_is_full() {
             return;
         }
         let mut sweep = end - start;
@@ -515,7 +566,7 @@ impl Context {
         counterclockwise: bool,
     ) {
         self.circle = None;
-        if !radius_x.is_finite() || !radius_y.is_finite() || radius_x < 0.0 || radius_y < 0.0 {
+        if !radius_x.is_finite() || !radius_y.is_finite() || radius_x < 0.0 || radius_y < 0.0 || self.path_is_full() {
             return;
         }
         // Build the ellipse in a unit space and map it with the transform.
@@ -573,6 +624,9 @@ impl Context {
     /// Adds a rectangle as a closed subpath.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.circle = None;
+        if self.path_is_full() {
+            return;
+        }
         // Each rectangle starts fresh (#940): joining it to the previous subpath
         // would stroke a stray line between two rectangles in one path.
         self.path.move_to(x, y);
@@ -607,13 +661,16 @@ impl Context {
                 }
             }
         }
+        let Some(rect) = self.trimmed(rect) else {
+            return;
+        };
         let mut pb = PathBuilder::new();
         pb.push_rect(rect);
         let Some(path) = pb.finish() else {
             return;
         };
         let paint = self.make_paint(&self.state.fill_style.clone());
-        { let t = self.device_transform(); self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None); }
+        self.paint_fill(&path, &paint);
     }
 
     /// The device pixel rectangle `[x0, x1) x [y0, y1)` a user-space rectangle covers, when
@@ -656,13 +713,16 @@ impl Context {
             if self.state.line_width <= 0.0 {
                 stroke.width = 0.0;
             }
-            { let t = self.device_transform(); self.pixmap.stroke_path(&path, &paint, &stroke, t, None); }
+            self.paint_stroke(&path, &paint, &stroke);
         }
     }
 
     pub fn clear_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
         // `clearRect` clears to transparent black regardless of the composite mode.
         let Some(rect) = normalized_rect(x, y, w, h) else {
+            return;
+        };
+        let Some(rect) = self.trimmed(rect) else {
             return;
         };
         let mut pb = PathBuilder::new();
@@ -675,9 +735,106 @@ impl Context {
                 colorspace: ColorSpace::default(),
                 force_hq_pipeline: false,
             };
-            let t = self.device_transform();
-            self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None);
+            self.paint_fill(&path, &paint);
         }
+    }
+
+    /// Whether painting `path`, with a line `width` wide around it, stays within [`MAX_REACH`],
+    /// [`MAX_PAINT_ROWS`] and [`MAX_EDGE_PAIRS`].
+    fn can_paint(&self, path: &tiny_skia::Path, width: f32) -> bool {
+        use tiny_skia::PathSegment as S;
+        let t = self.device_transform();
+        // A miter join reaches at most four half widths out.
+        let grow = 2.0 * width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        let Some(bounds) = path.bounds().transform(t) else {
+            return false;
+        };
+        if [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].iter().any(|edge| edge.abs() + grow > MAX_REACH) {
+            return false;
+        }
+        // Few edges cannot make many pairs, whatever rows they are on. A contour's closing line is
+        // one more.
+        let most = path.len() as u64 * (edges_of(true, width > 0.0) + edges_of(false, width > 0.0));
+        let mut crowd = (most * most > MAX_EDGE_PAIRS).then(|| Crowd::new(bounds.top() - t.ty - grow, bounds.bottom() - t.ty + grow));
+        let row = |p: Point| t.ky * p.x + t.sy * p.y;
+        let mut rows = 0.0f32;
+        let mut count = |curve: bool, ys: &[f32]| {
+            let top = ys.iter().copied().fold(f32::INFINITY, f32::min);
+            let bottom = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            // The rasterizer leaves level lines out of a fill.
+            if width <= 0.0 && top == bottom {
+                return;
+            }
+            if let Some(crowd) = &mut crowd {
+                crowd.add(top - grow, bottom + grow, edges_of(curve, width > 0.0));
+            }
+            // A line has two sides.
+            rows += bottom - top + 1.0 + if width > 0.0 { bottom - top + grow } else { 0.0 };
+        };
+        // The row of the current contour's first point, and of the last point so far.
+        let (mut first, mut last) = (0.0f32, 0.0f32);
+        for segment in path.segments() {
+            match segment {
+                S::MoveTo(p) => {
+                    // A fill closes every contour, also one the script left open.
+                    if width <= 0.0 {
+                        count(false, &[last, first]);
+                    }
+                    (first, last) = (row(p), row(p));
+                }
+                S::LineTo(p) => {
+                    count(false, &[last, row(p)]);
+                    last = row(p);
+                }
+                S::QuadTo(a, p) => {
+                    count(true, &[last, row(a), row(p)]);
+                    last = row(p);
+                }
+                S::CubicTo(a, b, p) => {
+                    count(true, &[last, row(a), row(b), row(p)]);
+                    last = row(p);
+                }
+                S::Close => {
+                    count(false, &[last, first]);
+                    last = first;
+                }
+            }
+        }
+        if width <= 0.0 {
+            count(false, &[last, first]);
+        }
+        rows <= MAX_PAINT_ROWS && crowd.is_none_or(|crowd| crowd.pairs() <= MAX_EDGE_PAIRS)
+    }
+
+    fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {
+        if self.can_paint(path, 0.0) {
+            let t = self.device_transform();
+            self.pixmap.fill_path(path, paint, FillRule::Winding, t, None);
+        }
+    }
+
+    fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
+        if self.can_paint(path, stroke.width) {
+            let t = self.device_transform();
+            self.pixmap.stroke_path(path, paint, stroke, t, None);
+        }
+    }
+
+    /// The part of a rectangle within [`MAX_REACH`], so that a rectangle made huge to cover the
+    /// whole canvas still does. One that is turned or skewed is left as it is.
+    fn trimmed(&self, rect: tiny_skia::Rect) -> Option<tiny_skia::Rect> {
+        let t = self.device_transform();
+        if t.kx != 0.0 || t.ky != 0.0 || t.sx == 0.0 || t.sy == 0.0 {
+            return Some(rect);
+        }
+        let reach = MAX_REACH / 2.0;
+        let side = |lo: f32, hi: f32, scale: f32, move_by: f32| {
+            let (a, b) = ((-reach - move_by) / scale, (reach - move_by) / scale);
+            (lo.max(a.min(b)), hi.min(a.max(b)))
+        };
+        let (left, right) = side(rect.left(), rect.right(), t.sx, t.tx);
+        let (top, bottom) = side(rect.top(), rect.bottom(), t.sy, t.ty);
+        tiny_skia::Rect::from_ltrb(left, top, right, bottom)
     }
 
     /// Fills the current path.
@@ -687,7 +844,7 @@ impl Context {
             return;
         };
         let paint = self.make_paint(&self.state.fill_style.clone());
-        { let t = self.device_transform(); self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, None); }
+        self.paint_fill(&path, &paint);
     }
 
     /// Strokes the current path.
@@ -708,7 +865,7 @@ impl Context {
         if self.state.line_width <= 0.0 {
             stroke.width = 0.0;
         }
-        { let t = self.device_transform(); self.pixmap.stroke_path(&path, &paint, &stroke, t, None); }
+        self.paint_stroke(&path, &paint, &stroke);
     }
 
     /// Strokes the current full circle as an anti-aliased annulus, without tiny-skia's
@@ -810,13 +967,12 @@ impl Context {
     /// `getImageData(x, y, w, h)` in the script's (logical) pixels: RGBA bytes, straight
     /// (not premultiplied) alpha, row-major. Each logical pixel reads the device pixel
     /// under its centre, so the call works at any render scale.
-    pub fn get_image_data(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<u8> {
-        let w = w.max(0) as u32;
-        let h = h.max(0) as u32;
+    pub fn get_image_data(&self, x: i32, y: i32, w: u32, h: u32) -> Vec<u8> {
         let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
         let pixels = self.pixmap.pixels();
         let (sx, sy) = (self.scale_x(), self.scale_y());
-        for row in 0..h {
+        // An image without a column has no byte to read, however many rows it is asked to have.
+        for row in 0..if w == 0 { 0 } else { h } {
             let dy = ((y as f32 + row as f32 + 0.5) * sy).floor() as i32;
             if dy < 0 || dy >= self.height as i32 {
                 continue;
@@ -853,17 +1009,17 @@ impl Context {
         // The device span of logical pixel `i` is [floor(i * s), floor((i + 1) * s)), at least one.
         let span = |i: i32, s: f32| -> (i32, i32) {
             let lo = (i as f32 * s).floor() as i32;
-            let hi = (((i + 1) as f32 * s).floor() as i32).max(lo + 1);
+            let hi = ((i.saturating_add(1) as f32 * s).floor() as i32).max(lo.saturating_add(1));
             (lo, hi)
         };
         for row in 0..img_height {
-            let (y0, y1) = span(y + row as i32, sy);
+            let (y0, y1) = span(y.saturating_add(row as i32), sy);
             let (y0, y1) = (y0.max(0), y1.min(dev_h));
             if y0 >= y1 {
                 continue;
             }
             for col in 0..img_width {
-                let (x0, x1) = span(x + col as i32, sx);
+                let (x0, x1) = span(x.saturating_add(col as i32), sx);
                 let (x0, x1) = (x0.max(0), x1.min(dev_w));
                 if x0 >= x1 {
                     continue;
@@ -1141,12 +1297,12 @@ mod tests {
         ctx.set_global_alpha(0.5);
         for bad in [f32::NAN, f32::INFINITY, 1.5, -1.0] {
             ctx.set_global_alpha(bad);
-            assert_eq!(ctx.global_alpha(), 0.5, "alpha assignment {bad} must be ignored");
+            assert_eq!(ctx.state.global_alpha, 0.5, "alpha assignment {bad} must be ignored");
         }
         ctx.set_line_width(5.0);
         for bad in [0.0, f32::NAN, f32::INFINITY, -2.0] {
             ctx.set_line_width(bad);
-            assert_eq!(ctx.line_width(), 5.0, "line-width assignment {bad} must be ignored");
+            assert_eq!(ctx.state.line_width, 5.0, "line-width assignment {bad} must be ignored");
         }
         // The kept alpha still paints at half strength.
         ctx.set_fill_style(FillStyle::Solid(CssColor::from_rgba8(255, 0, 0, 1.0)));
