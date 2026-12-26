@@ -411,6 +411,19 @@ pub async fn apply_hello(
     crate::api::fans::spawn_boot_color_sync(app);
 }
 
+/// The least time between two lines about a failed heartbeat. The loop reconnects every few
+/// seconds, so a service that keeps refusing would otherwise fill the log (#1057).
+const HEARTBEAT_WARN_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Whether a failed heartbeat gets a log line now, and if so notes the time.
+fn warn_is_due(last: &mut Option<tokio::time::Instant>) -> bool {
+    let due = last.is_none_or(|at| at.elapsed() >= HEARTBEAT_WARN_INTERVAL);
+    if due {
+        *last = Some(tokio::time::Instant::now());
+    }
+    due
+}
+
 /// Keeps one connection to the service alive: greets it, heartbeats it, clears the service
 /// version when it stops answering, and reconnects after [`RECONNECT_INTERVAL`].
 ///
@@ -422,6 +435,8 @@ where
     Fut: std::future::Future<Output = std::io::Result<PipeClient>>,
 {
     let mut down_since = tokio::time::Instant::now();
+    let mut first_beat_logged = false;
+    let mut last_warned: Option<tokio::time::Instant> = None;
     loop {
         if let Ok(mut client) = connect().await {
             let hello = PipeRequest::Hello {
@@ -460,7 +475,8 @@ where
                         match client.request(&PipeRequest::Heartbeat).await {
                             Ok(PipeResponse::Ok) => {
                                 answered += 1;
-                                if answered == 1 {
+                                if !first_beat_logged {
+                                    first_beat_logged = true;
                                     tracing::info!(
                                         ms = said_hello.elapsed().as_millis() as u64,
                                         "the service answered the first heartbeat"
@@ -470,19 +486,23 @@ where
                             // The service answered, but not with "counted": it refused the
                             // beat, and a daemon whose beats are refused is ended as hung.
                             Ok(other) => {
-                                tracing::warn!(
-                                    response = ?other,
-                                    answered,
-                                    "the service did not take a heartbeat; reconnecting"
-                                );
+                                if warn_is_due(&mut last_warned) {
+                                    tracing::warn!(
+                                        response = ?other,
+                                        answered,
+                                        "the service did not take a heartbeat; reconnecting"
+                                    );
+                                }
                                 break;
                             }
                             Err(e) => {
-                                tracing::warn!(
-                                    error = %e,
-                                    answered,
-                                    "a heartbeat got no answer from the service; reconnecting"
-                                );
+                                if warn_is_due(&mut last_warned) {
+                                    tracing::warn!(
+                                        error = %e,
+                                        answered,
+                                        "a heartbeat got no answer from the service; reconnecting"
+                                    );
+                                }
                                 break;
                             }
                         }

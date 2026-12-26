@@ -175,3 +175,50 @@ async fn the_first_answered_heartbeat_and_the_first_unanswered_one_are_in_the_lo
     assert!(text.contains("answered=3"), "the line must say how many beats were answered first: {text}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A service that keeps refusing heartbeats must not fill the log: the loop reconnects every few
+/// seconds, and only one line a minute may come of it (#1057).
+#[tokio::test(start_paused = true)]
+async fn a_service_that_keeps_going_away_gets_one_line_a_minute() {
+    let logs = common::LogBuf::default();
+    let _installed = logs.install();
+
+    const PASSES: usize = 10;
+    let name = unique_pipe("noise");
+    let mut servers: Vec<_> = Vec::new();
+    for i in 0..PASSES {
+        servers.push(
+            ServerOptions::new().first_pipe_instance(i == 0).create(&name).expect("a fake service pipe"),
+        );
+    }
+    let home = temp_home("noise");
+    let mut app = build(&home);
+    app.pipe = Arc::new(StubPipe { mode: SafeStartMode::Normal, last: LastExit::Unknown });
+    let app = Arc::new(app);
+    let mut ends = Vec::new();
+    let mut peers = Vec::new();
+    for server in servers {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        peers.push(tokio::spawn(service_that_stops(server, 1, tx)));
+        ends.push(rx);
+    }
+    let started = tokio::time::Instant::now();
+    let connect_name = name.clone();
+    let loop_task = tokio::spawn(pipe_client::run_pipe_client(app.clone(), move || {
+        let connect_name = connect_name.clone();
+        async move { PipeClient::connect_named(&connect_name).await }
+    }));
+    for end in ends {
+        tokio::time::timeout(Duration::from_secs(600), end).await.expect("every pass is served").ok();
+    }
+    let minutes = started.elapsed().as_secs() / 60;
+    loop_task.abort();
+    let _ = loop_task.await;
+
+    let text = logs.text();
+    let lines = text.matches("a heartbeat got no answer").count() as u64;
+    assert!(lines >= 1, "the first failure left no line: {text}");
+    assert!(lines <= minutes + 1, "{lines} lines in {minutes} min over {PASSES} failures: {text}");
+    assert_eq!(text.matches("answered the first heartbeat").count(), 1, "once per run, not per connection: {text}");
+    let _ = std::fs::remove_dir_all(&home);
+}
