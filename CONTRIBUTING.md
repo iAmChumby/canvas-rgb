@@ -1,5 +1,14 @@
 # Contributing to canvas-rgb
 
+Bug reports and ideas are welcome. I'm not taking pull requests right now, but that could change in
+the future.
+
+- Something broken? [Open an issue](https://github.com/iAmChumby/canvas-rgb/issues/new/choose).
+- Got an idea or a question?
+  [Start a discussion](https://github.com/iAmChumby/canvas-rgb/discussions).
+
+The rest of this file is for working on the code.
+
 canvas-rgb is a Windows 11 app. The code is Rust (a Cargo workspace), with a Tauri 2 tray app and a
 Next.js editor in `app/web`. Use the current stable Rust, as CI does (the Tauri crates need 1.90 or
 newer), and Node.js 22. Start with [README.md](README.md) for what the

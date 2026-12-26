@@ -121,7 +121,8 @@ X6 and an 8BitDo Ultimate 2. The MonsGeek keyboard has its own adapter. Other li
 
 Something wrong on your rig?
 [Open an issue](https://github.com/iAmChumby/canvas-rgb/issues/new/choose) with the steps, what you
-expected and what you saw.
+expected and what you saw. Got an idea or a question?
+[Start a discussion](https://github.com/iAmChumby/canvas-rgb/discussions).
 
 ## Why Canvas exists
 
