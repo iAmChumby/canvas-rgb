@@ -58,11 +58,12 @@ pub struct KnownApp {
 }
 
 /// The fixed list. Process names come from the sources in `.build/reports/system-facts.md`;
-/// an app with no process name there is detected as installed only (DisplayName match).
+/// an app with no process name there is detected as installed only (DisplayName match), and the
+/// text says it could not check whether that app is running.
 pub const KNOWN_APPS: &[KnownApp] = &[
     KnownApp { name: "SignalRGB", processes: &["SignalRgb.exe"], display_names: &["signalrgb"] },
     KnownApp { name: "OpenRGB", processes: &["OpenRGB.exe"], display_names: &["openrgb"] },
-    KnownApp { name: "iCUE", processes: &[], display_names: &["icue"] },
+    KnownApp { name: "iCUE", processes: &["iCUE.exe", "Corsair.Service.exe"], display_names: &["icue"] },
     KnownApp {
         name: "Armoury Crate / Aura",
         processes: &["LightingService.exe", "ArmouryCrate.UserSessionHelper.exe"],
@@ -122,7 +123,10 @@ pub struct AppState {
 /// Whether an app's process was seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Running {
+    /// The process list was read and none of the app's known process names was in it.
     No,
+    /// The process list could not be read, or no process name is known for this app.
+    NotChecked,
     Yes,
     /// OpenRGB whose path could not be read: it may be the copy canvas-rgb runs itself.
     MaybeOwn,
@@ -185,7 +189,11 @@ pub fn collect(
         .map(|app| {
             let installed =
                 display_names.iter().any(|n| app.display_names.iter().any(|d| n.contains(d)));
-            let running = running_state(app, &procs, own_openrgb);
+            let running = if processes_unreadable || app.processes.is_empty() {
+                Running::NotChecked
+            } else {
+                running_state(app, &procs, own_openrgb)
+            };
             AppState { name: app.name, running, installed }
         })
         .collect();
@@ -332,8 +340,9 @@ impl SystemFacts {
                 (Running::Yes, false) => "running",
                 (Running::MaybeOwn, true) => "installed; a copy is running, may be canvas-rgb's own",
                 (Running::MaybeOwn, false) => "running, may be canvas-rgb's own",
-                (Running::No, true) => "installed, not running",
-                (Running::No, false) => continue,
+                (Running::No, true) => "installed, not seen running",
+                (Running::NotChecked, true) => "installed, could not check if it is running",
+                (Running::No | Running::NotChecked, false) => continue,
             };
             lines.push(format!("- {}: {words}", app.name));
         }
@@ -656,13 +665,26 @@ mod tests {
             .subs(Hive::Machine, UNINSTALL_32, &["x"])
             .app(Hive::Machine, UNINSTALL_32, "x", "Logitech G HUB");
         let text = collect(&reg, &FakeProcs(Err(Unreadable)), true, &own()).other_rgb_text(&scrubber(), false);
-        assert!(text.contains("- Logitech G HUB: installed, not running"), "{text}");
+        assert!(text.contains("- Logitech G HUB: installed, could not check if it is running"), "{text}");
         assert!(text.contains("Which apps are running could not be read."), "{text}");
         assert!(!text.contains("none of the known apps found"), "{text}");
         // Nothing found while one root failed: never plain "none".
         let reg = FakeRegistry::default().broken_subs(Hive::Machine, UNINSTALL_64);
         let text = collect(&reg, &FakeProcs(Ok(vec![])), true, &own()).other_rgb_text(&scrubber(), false);
         assert!(text.starts_with("none of the known apps found in what could be read"), "{text}");
+    }
+
+    /// No process name is known for some apps: the text must not claim they are not running.
+    #[test]
+    fn an_app_with_no_known_process_name_is_never_called_not_running() {
+        for app in KNOWN_APPS {
+            let reg = FakeRegistry::default()
+                .subs(Hive::Machine, UNINSTALL_64, &["a"])
+                .app(Hive::Machine, UNINSTALL_64, "a", app.display_names[0]);
+            let text = collect(&reg, &FakeProcs(Ok(vec![])), true, &own()).other_rgb_text(&scrubber(), false);
+            let want = if app.processes.is_empty() { "could not check if it is running" } else { "not seen running" };
+            assert_eq!(text, format!("- {}: installed, {want}", app.name));
+        }
     }
 
     #[test]
@@ -699,7 +721,7 @@ mod tests {
             .app(Hive::User, UNINSTALL_USER, "u", "SteelSeries GG");
         let none = FakeProcs(Ok(vec![]));
         let tray = collect(&reg, &none, true, &own()).other_rgb_text(&scrubber(), false);
-        assert_eq!(tray, "- SteelSeries GG: installed, not running");
+        assert_eq!(tray, "- SteelSeries GG: installed, not seen running");
         let svc = collect(&reg, &none, false, &own()).other_rgb_text(&scrubber(), true);
         assert!(!svc.contains("SteelSeries"), "{svc}");
         assert!(svc.contains("installed for one user only are not checked"), "{svc}");

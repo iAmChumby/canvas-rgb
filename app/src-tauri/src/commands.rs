@@ -135,9 +135,10 @@ pub fn open_service_logs_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
     app.opener().open_path(dir.to_string_lossy().into_owned(), None::<&str>).map_err(scrub_error)
 }
 
-/// What the tray can put in a report when the daemon is down (#1079): its own version, the
+/// What the tray can put in a report without the daemon (#1079): its own version, the
 /// Windows edition and build, and the motherboard, graphics card and known RGB apps it reads
-/// itself. Lights and devices cannot be listed without the service, and the text says so.
+/// itself. Lights and devices cannot be listed here, and the text says so. It does not say the
+/// service is down: the editor's crash screen uses this too, and there the service may be fine.
 #[derive(serde::Serialize)]
 pub struct ReportPrefill {
     pub version: String,
@@ -161,7 +162,7 @@ fn prefill_from(version: String, facts: canvas_diag::system::SystemFacts) -> Rep
     let scrubber = canvas_diag::scrub::Scrubber::from_env();
     let windows = facts.windows.clone().unwrap_or_else(|| "could not be read".to_string());
     let hardware = format!(
-        "{}\n- Lights and devices: not collected because the service is not running",
+        "{}\n- Lights and devices: not collected (this report was made without the background service)",
         facts.hardware_lines(&scrubber)
     );
     ReportPrefill {
@@ -201,7 +202,7 @@ mod prefill_tests {
         assert_eq!(p.windows, "Windows 11 Home 10.0.26300");
         assert!(p.hardware.contains("- Motherboard: ASUSTeK COMPUTER INC. ROG STRIX X670E-E"), "{}", p.hardware);
         assert!(p.hardware.contains("- Graphics card: NVIDIA GeForce RTX 4080"), "{}", p.hardware);
-        assert!(p.hardware.contains("not collected because the service is not running"), "{}", p.hardware);
+        assert!(p.hardware.contains("not collected (this report was made without the background service)"), "{}", p.hardware);
         assert_eq!(p.other_rgb_apps, "- SignalRGB: running, installed");
     }
 

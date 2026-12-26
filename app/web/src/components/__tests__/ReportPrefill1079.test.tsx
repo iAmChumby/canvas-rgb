@@ -14,8 +14,8 @@ const prefill = {
   hardware:
     "- Motherboard: Micro-Star International Co., Ltd. PRO B850-P WIFI (MS-7E56)\n" +
     "- Graphics card: NVIDIA GeForce RTX 5070 Ti; AMD Radeon(TM) Graphics\n" +
-    "- Lights and devices: not collected because the service is not running",
-  other_rgb_apps: "- SignalRGB: installed, not running\n- OpenRGB: running, may be canvas-rgb's own",
+    "- Lights and devices: not collected (this report was made without the background service)",
+  other_rgb_apps: "- SignalRGB: installed, not seen running\n- OpenRGB: running, may be canvas-rgb's own",
 };
 
 vi.mock("next/navigation", () => ({
@@ -46,8 +46,8 @@ describe("Report issue with the service down", () => {
     expect(text).toContain("windows: Windows 11 Home 10.0.26300");
     expect(text).toContain("Motherboard: Micro-Star International Co., Ltd. PRO B850-P WIFI (MS-7E56)");
     expect(text).toContain("Graphics card: NVIDIA GeForce RTX 5070 Ti; AMD Radeon(TM) Graphics");
-    expect(text).toContain("Lights and devices: not collected because the service is not running");
-    expect(text).toContain("SignalRGB: installed, not running");
+    expect(text).toContain("Lights and devices: not collected (this report was made without the background service)");
+    expect(text).toContain("SignalRGB: installed, not seen running");
     expect(text).not.toContain("daemon not running");
     expect(text).not.toContain("Windows_NT");
   });
