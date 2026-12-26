@@ -411,6 +411,19 @@ pub async fn apply_hello(
     crate::api::fans::spawn_boot_color_sync(app);
 }
 
+/// The least time between two of the same line from the reconnect loop. It reconnects every few
+/// seconds, so a service that keeps refusing would otherwise fill the log (#1057).
+const REPEAT_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Whether a repeating line may be logged now, and if so notes the time.
+fn log_is_due(last: &mut Option<tokio::time::Instant>) -> bool {
+    let due = last.is_none_or(|at| at.elapsed() >= REPEAT_LOG_INTERVAL);
+    if due {
+        *last = Some(tokio::time::Instant::now());
+    }
+    due
+}
+
 /// Keeps one connection to the service alive: greets it, heartbeats it, clears the service
 /// version when it stops answering, and reconnects after [`RECONNECT_INTERVAL`].
 ///
@@ -422,6 +435,9 @@ where
     Fut: std::future::Future<Output = std::io::Result<PipeClient>>,
 {
     let mut down_since = tokio::time::Instant::now();
+    let mut first_beat_logged = false;
+    let mut last_warned: Option<tokio::time::Instant> = None;
+    let mut last_up_logged: Option<tokio::time::Instant> = None;
     loop {
         if let Ok(mut client) = connect().await {
             let hello = PipeRequest::Hello {
@@ -436,7 +452,10 @@ where
                     last_exit,
                     safe_start,
                 }) if protocol == canvas_proto::pipe::PROTOCOL_VERSION => {
-                    tracing::info!(protocol, service_version, "the service is up");
+                    // Every reconnect gets here: a connection that keeps failing must not repeat it.
+                    if log_is_due(&mut last_up_logged) {
+                        tracing::info!(protocol, service_version, "the service is up");
+                    }
                     // Help & About shows the service that answered, not a guess (#574 R6).
                     app.set_service_version(service_version.clone());
                     app.service_down_ms.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -447,14 +466,49 @@ where
                     tokio::spawn(async move {
                         apply_hello(&late, start_mode, last_exit, safe_start).await;
                     });
-                    // The heartbeat goes every second.
+                    // The heartbeat goes every second. The service ends a daemon whose
+                    // heartbeats stop, and the daemon's own log is the only place that shows
+                    // from this side whether they were answered (#1057).
+                    let said_hello = tokio::time::Instant::now();
+                    let mut answered: u64 = 0;
                     loop {
                         tokio::time::sleep(Duration::from_millis(
                             canvas_proto::consts::HEARTBEAT_INTERVAL_MS,
                         ))
                         .await;
-                        if client.request(&PipeRequest::Heartbeat).await.is_err() {
-                            break;
+                        match client.request(&PipeRequest::Heartbeat).await {
+                            Ok(PipeResponse::Ok) => {
+                                answered += 1;
+                                if !first_beat_logged {
+                                    first_beat_logged = true;
+                                    tracing::info!(
+                                        ms = said_hello.elapsed().as_millis() as u64,
+                                        "the service answered the first heartbeat"
+                                    );
+                                }
+                            }
+                            // The service answered, but not with "counted": it refused the
+                            // beat, and a daemon whose beats are refused is ended as hung.
+                            Ok(other) => {
+                                if log_is_due(&mut last_warned) {
+                                    tracing::warn!(
+                                        response = ?other,
+                                        answered,
+                                        "the service did not take a heartbeat; reconnecting"
+                                    );
+                                }
+                                break;
+                            }
+                            Err(e) => {
+                                if log_is_due(&mut last_warned) {
+                                    tracing::warn!(
+                                        error = %e,
+                                        answered,
+                                        "a heartbeat got no answer from the service; reconnecting"
+                                    );
+                                }
+                                break;
+                            }
                         }
                         // The service answered: an outage that follows counts from this answer,
                         // not from the connection's start.

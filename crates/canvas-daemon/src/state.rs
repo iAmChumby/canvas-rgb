@@ -946,6 +946,26 @@ impl App {
         }
         *slot = Some(mode);
         drop(slot);
+        // The daemon's own record of the service's answer (#1057). A safe start otherwise leaves
+        // only "output resumed" in the log, and nothing says how the run before ended. Only an
+        // unclean end (a crash, or heartbeats that stopped after the first) or the person's own
+        // choice turns safe start on;
+        // a first heartbeat that never came reads `StartupFailure` and does not.
+        // Every way in goes through here, so the start `Hello` and a late one both log it, once.
+        let reason = record.as_ref().and_then(|r| r.reason);
+        let streak = record.as_ref().map_or(0, |r| r.unclean_streak);
+        match mode {
+            SafeStartMode::Safe => tracing::info!(
+                last_exit = ?last_exit,
+                reason = ?reason,
+                unclean_streak = streak,
+                "this run starts in safe start: the service says the run before ended this way"
+            ),
+            SafeStartMode::Normal => tracing::info!(
+                last_exit = ?last_exit,
+                "this run starts normally: the service says the run before ended this way"
+            ),
+        }
         *self.last_exit.lock().unwrap_or_else(|e| e.into_inner()) = last_exit;
         *self.safe_start.lock().unwrap_or_else(|e| e.into_inner()) = (mode == SafeStartMode::Safe).then(|| {
             let record = record.unwrap_or(SafeStart {
