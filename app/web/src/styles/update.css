@@ -242,7 +242,7 @@
 
 /* The same chip as `.effect-hint code` (motion.css): its padding, radius, ground and colour. */
 .notes-text code {
-  padding: 1px 4px;
+  padding: 1px var(--s1);
   border-radius: var(--r-2xs);
   background: var(--sunk);
   color: var(--dim);
@@ -269,14 +269,14 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--s1);
-  padding-top: 2px;
+  padding-top: var(--s05);
 }
 
 .notes-ref {
   display: inline-flex;
   align-items: center;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 var(--s15);
   border-radius: var(--r-xs);
   background: var(--sunk);
   color: var(--mute);

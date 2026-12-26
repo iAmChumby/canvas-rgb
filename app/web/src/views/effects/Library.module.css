@@ -4,7 +4,7 @@
 
 .searchField {
   display: grid;
-  gap: 4px;
+  gap: var(--s1);
 }
 
 .searchLabel {

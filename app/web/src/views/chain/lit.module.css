@@ -27,7 +27,7 @@
 
 .device {
   display: flex;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .led {

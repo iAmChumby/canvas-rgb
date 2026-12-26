@@ -552,8 +552,8 @@ function GraphicsWithoutBoard({ fans }: { fans: FansStatus }) {
     setSending(false);
   };
   return (
-    <div className="stack" style={{ gap: 6, marginBottom: 12 }} data-slot="fan-gpu-without-board">
-      <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+    <div className="stack" style={{ gap: "var(--s15)", marginBottom: "var(--s3)" }} data-slot="fan-gpu-without-board">
+      <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--s2)" }}>
         <span>Advanced: graphics fans without a motherboard chip</span>
         <Toggle
           label="Control graphics fans without a motherboard fan chip"
@@ -936,7 +936,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         onClose={() => setMoreOpen(false)}
         label="The fan profiles"
       >
-        <div className="stack" style={{ gap: 12 }}>
+        <div className="stack" style={{ gap: "var(--s3)" }}>
           <Button
             size="sm"
             icon={<CopySimple size={14} />}
@@ -1656,7 +1656,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       }
     >
       {isUnavailable(header) ? (
-        <div className="stack" style={{ gap: 6 }}>
+        <div className="stack" style={{ gap: "var(--s15)" }}>
           <p className="mute">
             {header.override_available === false
               ? "You marked this header as not on your board, so there is no mode to set."
@@ -1665,7 +1665,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
           <HeaderAvailability header={header} />
         </div>
       ) : (
-      <div className="stack" style={{ gap: 6 }}>
+      <div className="stack" style={{ gap: "var(--s15)" }}>
         <Segmented<"bios" | "fixed" | "curve">
           label={`${header.label} mode`}
           value={current}

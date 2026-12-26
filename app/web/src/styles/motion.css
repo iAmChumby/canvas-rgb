@@ -419,7 +419,7 @@
 .effect-card-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   /* Never narrower than the name's longest word: the badge and chips wrap under it first. */
   min-width: auto;
   max-width: 100%;
@@ -561,7 +561,7 @@
 
 .load-ticks {
   display: inline-flex;
-  gap: 3px;
+  gap: var(--s05);
 }
 
 .load-tick {
@@ -860,7 +860,7 @@
 .cmdk-group {
   padding: var(--s3) var(--s3) var(--s1);
   color: var(--mute);
-  font-size: var(--t12);
+  font-size: var(--t14);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -974,7 +974,7 @@
 }
 
 .effect-hint code {
-  padding: 1px 4px;
+  padding: 1px var(--s1);
   border-radius: var(--r-2xs);
   background: var(--sunk);
   color: var(--dim);
@@ -992,7 +992,7 @@
 .effect-search input {
   width: 100%;
   height: 32px;
-  padding: 0 var(--s2) 0 30px;
+  padding: 0 var(--s2) 0 var(--s8);
   border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background: var(--sunk);
@@ -1096,9 +1096,9 @@
   left: 8px;
   bottom: 6px;
   font-family: var(--fm);
-  font-size: var(--t12);
+  font-size: var(--t14);
   line-height: 1;
-  padding: 3px 6px;
+  padding: var(--s05) var(--s15);
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--sunk);
@@ -1172,7 +1172,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   color: var(--ok);
   font-size: var(--t14);
 }
@@ -1293,7 +1293,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .rpm-cell .meter {

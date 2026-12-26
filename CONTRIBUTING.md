@@ -85,7 +85,10 @@ changes only at a release. Versions belong to releases, not to fixes: fixes ship
 
 ## UI changes
 
-A UI change needs screenshots of the editor at 1440 px and 900 px wide. Put them in the pull request.
+The rules are in [docs/ui-rules.md](docs/ui-rules.md): spacing, type, window sizes and layout. After a
+web build, run `node tools/ui-check.mjs --shots .build/shots`. It measures the rules at every window
+size and saves a picture of each page. Put the ones you changed in the pull request, at 1440x900 and
+900x600, and open them yourself first. A reviewer opens them too.
 
 ## Effects
 

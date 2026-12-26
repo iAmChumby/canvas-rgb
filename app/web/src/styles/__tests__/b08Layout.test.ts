@@ -21,7 +21,7 @@ const list = read("src/views/devices/devices.module.css");
 describe("the rail's rows reach the window edge (#754)", () => {
   it("takes the rail's left padding away and puts it inside each row", () => {
     expect(css).toMatch(/\.rail \{\n[^}]*padding: var\(--s3\) var\(--s3\) var\(--s3\) 0;/);
-    expect(css).toMatch(/\.rail-link \{\n[^}]*padding: 0 10px 0 calc\(var\(--s3\) \+ 10px\);/);
+    expect(css).toMatch(/\.rail-link \{\n[^}]*padding: 0 var\(--s2\) 0 calc\(var\(--s3\) \+ var\(--s2\)\);/);
   });
 
   it("drops the row's left radius so the edge-to-edge fill is not clipped", () => {
@@ -42,8 +42,8 @@ describe("the mid-width rail draws its labels (#743)", () => {
 });
 
 describe("the type scale names every step the editor uses (#755)", () => {
-  it("defines the caption and title steps beside their neighbours", () => {
-    expect(tokens).toContain("--t12: 12px;");
+  it("defines the title step, and no size under the 14px floor", () => {
+    expect(tokens).not.toMatch(/--t(\d|1[0-3]):/);
     expect(tokens).toContain("--t18: 18px;");
   });
 });
@@ -96,7 +96,7 @@ describe("the tray library wraps in the one vertical scroll (#755)", () => {
 
 describe("the narrow device rows keep their gaps (#754 note)", () => {
   it("puts a gap between the parts of a row that has wrapped", () => {
-    expect(list).toMatch(/@container devs \(max-width: 860px\) \{[\s\S]*?gap: 6px var\(--s2\);/);
+    expect(list).toMatch(/@container devs \(max-width: 860px\) \{[\s\S]*?gap: var\(--s15\) var\(--s2\);/);
   });
 });
 

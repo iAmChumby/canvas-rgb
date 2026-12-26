@@ -19,7 +19,7 @@
 .preset-key {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .preset-more .ibtn {
@@ -35,7 +35,7 @@
   flex: none;
   align-self: stretch;
   width: 1px;
-  margin: 4px var(--s1);
+  margin: var(--s1) var(--s1);
   background: var(--line-2);
 }
 
@@ -201,7 +201,7 @@ button.chip.chip-add:hover {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .preset-menu-list .btn {
@@ -233,7 +233,7 @@ button.chip.chip-add:hover {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-left: 6px;
+  margin-left: var(--s15);
   border-radius: 50%;
   background: var(--modified);
   vertical-align: middle;

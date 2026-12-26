@@ -323,3 +323,6 @@ scroll, so the content was clipped and unreachable.
   below everything the person may be pressing, shares a line that is already there, or lies over
   the page. Measured at 1440x900 and 900x600: ticking a header, writing a curve point, a refused
   write and changing a preset's value move no control.
+  **Class fix:** done. `docs/ui-rules.md` holds the rules, `tools/ui-check.mjs` folds away everything
+  unseen on every page and fails if anything visible moves, and `designTokenGuard.test.ts` refuses a
+  gap typed by hand (about 250 were).

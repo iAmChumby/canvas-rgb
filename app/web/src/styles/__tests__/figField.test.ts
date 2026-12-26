@@ -20,6 +20,6 @@ describe(".fig-field size", () => {
     const base = desktopRule();
     expect(base).not.toBeNull();
     expect(base).not.toMatch(/min-height/);
-    expect(base).toMatch(/padding:\s*3px 6px/);
+    expect(base).toMatch(/padding:\s*var\(--s05\) var\(--s15\)/);
   });
 });

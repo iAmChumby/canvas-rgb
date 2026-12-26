@@ -266,7 +266,7 @@ select,
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   /* The rows start at the window's edge (#754): the 12 px the rail used to pad on the left
      lives inside each row instead, so a pointer thrown at the edge still lands on a row. */
   padding: var(--s3) var(--s3) var(--s3) 0;
@@ -275,11 +275,11 @@ select,
 .rail-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2);
   height: 40px;
   /* The brand is not a row: it keeps the inset the rail's left padding used to give it (#754). */
   margin-left: var(--s3);
-  padding: 0 10px;
+  padding: 0 var(--s2);
   margin-bottom: var(--s2);
   font-size: var(--t15);
   font-weight: 650;
@@ -355,7 +355,7 @@ select,
   height: 36px;
   /* The row's own left padding carries the inset the rail gave up (#754), and its left
      corners are square so the hover fill reaching the window edge is not clipped. */
-  padding: 0 10px 0 calc(var(--s3) + 10px);
+  padding: 0 var(--s2) 0 calc(var(--s3) + var(--s2));
   border-radius: 0 var(--r-md) var(--r-md) 0;
   color: var(--dim);
   text-decoration: none;
@@ -651,7 +651,7 @@ select,
   .strip-mark-icon[data-count] {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--s05);
   }
   .strip-mark-icon[data-count]::after {
     content: attr(data-count);
@@ -874,7 +874,7 @@ select,
   align-items: baseline;
   justify-content: space-between;
   gap: var(--s3);
-  padding: 2px 0;
+  padding: var(--s05) 0;
 }
 
 .strip-details-link-name {
@@ -1153,7 +1153,7 @@ select,
 .banner-icon {
   color: var(--tone);
   display: inline-flex;
-  padding-top: 2px;
+  padding-top: var(--s05);
   flex: none;
 }
 
@@ -1358,7 +1358,7 @@ select,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--s15);
   height: var(--control-h);
   text-decoration: none;
   padding: 0 var(--s3);
@@ -1486,7 +1486,7 @@ a.btn {
 
 .btn-sm {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--s3);
 }
 
 .btn-live {
@@ -1556,8 +1556,8 @@ a.btn {
   position: relative;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--s05);
+  padding: var(--s05);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--sunk);
@@ -1590,7 +1590,7 @@ a.btn {
   align-items: center;
   gap: var(--s1);
   height: 26px;
-  padding: 0 10px;
+  padding: 0 var(--s3);
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
@@ -1621,8 +1621,8 @@ a.btn {
 
 /* An icon-only group: the icon is the label, so the segments are tighter. */
 .seg[data-icons="true"] .seg-item {
-  padding: 0 8px;
-  gap: 5px;
+  padding: 0 var(--s2);
+  gap: var(--s1);
 }
 
 .seg-item[aria-checked="true"] {
@@ -1685,7 +1685,7 @@ a.btn {
   align-items: center;
   gap: var(--s1);
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--s3);
   border: 1px solid var(--control-line);
   border-radius: var(--r-sm);
   background: transparent;
@@ -1744,7 +1744,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   display: inline-flex;
   align-items: center;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 var(--s15);
   border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--dim);
@@ -1874,7 +1874,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   min-width: 160px;
   max-width: 100%;
   height: var(--control-h);
-  padding: 0 10px 0 var(--s3);
+  padding: 0 var(--s3);
   border: 1px solid var(--control-line);
   border-radius: var(--r-md);
   background: var(--raised);
@@ -1944,7 +1944,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   max-width: calc(100vw - 16px);
   overflow: auto;
   margin: 0;
-  padding: 4px;
+  padding: var(--s1);
   list-style: none;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
@@ -1992,7 +1992,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   justify-content: space-between;
   gap: var(--s3);
   min-height: 32px;
-  padding: 4px 10px;
+  padding: var(--s1) var(--s3);
   border-radius: var(--r-sm);
   color: var(--dim);
   font-size: var(--t14);
@@ -2025,7 +2025,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
 
 /* A group heading inside a grouped listbox (#166): not selectable. */
 .listbox-group {
-  padding: 6px 10px 2px;
+  padding: var(--s15) var(--s3) var(--s05);
   color: var(--mute);
   font-size: var(--t14);
   font-weight: 600;
@@ -2050,8 +2050,8 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   width: 100%;
   height: auto;
   min-height: var(--control-h);
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: var(--s15);
+  padding-bottom: var(--s15);
 }
 
 /* #586 R8: a sentence is never ellipsized. The chosen value wraps inside the trigger wherever
@@ -2158,7 +2158,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   flex: 1 1 auto;
   display: grid;
   grid-template-columns: repeat(24, 1fr);
-  gap: 2px;
+  gap: var(--s05);
   height: var(--audio-meter-h);
 }
 
@@ -2191,7 +2191,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
   display: grid;
   grid-template-columns: repeat(32, 1fr);
   align-items: end;
-  gap: 2px;
+  gap: var(--s05);
   min-height: 0;
 }
 
@@ -2316,7 +2316,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
 .picker-hue {
   position: relative;
   height: 26px;
-  padding: 5px 0;
+  padding: var(--s15) 0;
   border: 1px solid var(--line-2);
   border-radius: var(--r-2xs);
   background: var(--hue-ramp);
@@ -2381,7 +2381,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
 .picker-swatches {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 .picker-swatch {
@@ -3457,7 +3457,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .eff-live-note {
-  font-size: var(--t12);
+  font-size: var(--t14);
   color: var(--mute);
 }
 
@@ -3492,7 +3492,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .eff-file {
   color: var(--mute);
-  font-size: var(--t12);
+  font-size: var(--t14);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3521,7 +3521,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   border-radius: var(--r-xs);
   border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   color: var(--warn);
-  font-size: var(--t12);
+  font-size: var(--t14);
 }
 
 /* The code pane: its own box, its own scroll. Its well is --code-bg, white in the light theme,
@@ -3558,7 +3558,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .eff-code-file {
   color: var(--mute);
-  font-size: var(--t12);
+  font-size: var(--t14);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3568,7 +3568,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .eff-code-count {
   margin-left: auto;
   color: var(--mute);
-  font-size: var(--t12);
+  font-size: var(--t14);
   white-space: nowrap;
 }
 
@@ -3633,7 +3633,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   border-top: 1px solid var(--line);
   /* Its rows are never squeezed: a half-said error is worse than a shorter code pane. */
   flex: 0 0 auto;
@@ -3653,7 +3653,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   color: var(--down);
   text-align: left;
   font: inherit;
-  font-size: var(--t12);
+  font-size: var(--t14);
   cursor: default;
 }
 
@@ -3742,7 +3742,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   padding: var(--s1) var(--s2);
   border-left: 2px solid var(--warn);
   color: var(--warn);
-  font-size: var(--t12);
+  font-size: var(--t14);
 }
 
 /* Presets and properties in the side column, under the actions they belong to. They size to
@@ -3762,7 +3762,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .eff-tools-note,
 .eff-empty-props {
   margin: var(--s2) 0 0;
-  font-size: var(--t12);
+  font-size: var(--t14);
   color: var(--mute);
 }
 
@@ -3773,17 +3773,17 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   color: var(--warn);
-  font-size: var(--t12);
+  font-size: var(--t14);
   line-height: 1.35;
 }
 
 /* A user preset whose name a built-in preset now takes (D2.2, A8). */
 .preset-shadowed {
-  margin-left: 6px;
+  margin-left: var(--s15);
   color: var(--warn);
-  font-size: var(--t12);
+  font-size: var(--t14);
   font-weight: 600;
   text-transform: none;
 }
@@ -3851,7 +3851,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .play-on-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   max-height: 46vh;
   overflow: auto;
 }
@@ -3885,7 +3885,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 /* The one line under an effect's controls: they are starting values, not a group's own. */
 .eff-starting-values {
-  margin: 6px 0 0;
+  margin: var(--s15) 0 0;
   font-size: var(--t14);
   line-height: 1.3;
 }
@@ -4423,10 +4423,19 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
      push the Mode column out of the pane. */
   .rd-fans .fan-table .duty-cell .meter {
     width: 44px;
+    min-width: 0;
   }
 
   .rd-fans .fan-name-cell > .fig {
     white-space: normal;
+  }
+}
+
+/* The smallest window (a 740 px page): the figure says the duty, and the bar beside it gives its
+   room to the Mode column, which was cut off. */
+@container page (max-width: 800px) {
+  .rd-fans .fan-table .duty-cell .meter {
+    display: none;
   }
 }
 
@@ -4741,7 +4750,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .hot-warn {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: var(--s15);
   margin-top: var(--s1);
   color: var(--warn);
   font-size: var(--t14);
@@ -4750,7 +4759,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .hot-warn svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: var(--s05);
 }
 
 .rule-warn {
@@ -4788,7 +4797,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .fault-note-icon {
   display: inline-flex;
   flex: none;
-  padding-top: 2px;
+  padding-top: var(--s05);
   color: var(--tone);
 }
 
@@ -5197,7 +5206,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   height: 48px;
   /* The dot sits on the digits' baseline, like a printed point: measured 14.3 px above the
      cell's bottom for --t28 in --fm (.build/digit-baseline.mjs). */
-  padding-bottom: 14px;
+  padding-bottom: var(--s3);
 }
 
 .digit-dot {
@@ -5577,7 +5586,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     grid-template-rows: auto auto;
     align-content: center;
     justify-items: center;
-    gap: 2px;
+    gap: var(--s05);
     height: 52px;
     padding: 0 var(--s1);
     border-radius: 0 var(--r-md) var(--r-md) 0;
@@ -6140,12 +6149,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   }
 }
 
-/* A desktop shell whose page is 641-660 px wide (a 753-772 px window) is the band where the window
-   is not a phone but the head still needs about 661 px to keep Access on one line: the 639 px block
-   above and the 720 px window rules below both miss it, and the Read/Change switches ran up to 20 px
-   past the page (#89). Wrap the head here too, with the same gap and alignment as the 639 px block so
-   pages 639 and 640 look the same; the sections keep their columns. */
-@container page (max-width: 660px) {
+/* The head needs about 760 px to keep Access on one line. Under that it wraps, and the divider that
+   stood between the name and Access goes with it: on a line of its own it divides nothing (#89). The
+   smallest window (900 px) has a 740 px page. */
+@container page (max-width: 760px) {
   .rd-peripherals .peripheral-head {
     flex-wrap: wrap;
   }
@@ -6242,7 +6249,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .peripheral-battery {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
   flex: none;
   color: var(--dim);
   font-size: var(--t14);
@@ -6599,7 +6606,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .pad-readout-pair {
   display: inline-flex;
   align-items: baseline;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .pad-readout-name {
@@ -6645,7 +6652,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .pad-state-dot {
@@ -7172,7 +7179,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
   color: var(--dim);
   font-family: var(--fu);
 }
@@ -7209,11 +7216,11 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rail-deck {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
   margin-bottom: var(--s2);
   /* The deck is a panel, not a row: it keeps the rail's old left inset (#754). */
   margin-left: var(--s3);
-  padding: var(--s2) 10px var(--s3);
+  padding: var(--s2) var(--s2) var(--s3);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--g1);
@@ -7235,16 +7242,16 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rail-deck-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
 }
 
 /* The strip: the running effect's own colours, one cell for each column of the picture. */
 .rail-strip {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 3px;
+  gap: var(--s05);
   height: 48px;
-  padding: 6px;
+  padding: var(--s15);
   box-sizing: border-box;
   border-radius: var(--r-sm);
   background: var(--sunk);
@@ -7287,7 +7294,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 /* The transport: the effect before, the pause, the effect after. */
 .rail-deck-transport {
   display: flex;
-  gap: 6px;
+  gap: var(--s15);
 }
 
 /* The transport keys are keys like every other: a face on a short skirt. */
@@ -7329,7 +7336,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  padding-top: 2px;
+  padding-top: var(--s05);
 }
 
 .rail-bright .slider {
@@ -7361,7 +7368,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rail-meter {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s1);
   min-width: 0;
 }
 
@@ -7384,7 +7391,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .rail-meter-unit {
-  margin-left: 3px;
+  margin-left: var(--s1);
   color: var(--mute);
   font-family: var(--fu);
   font-size: var(--t14);
@@ -7394,7 +7401,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rail-meter-bar {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .rail-meter-seg {
@@ -7416,7 +7423,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   height: 28px;
   /* The engine's line keeps the inset the rows' icons have (#754). */
   margin-left: var(--s3);
-  padding: 0 10px;
+  padding: 0 var(--s2);
   color: var(--mute);
   font-family: var(--fm);
   font-size: var(--t14);
@@ -7829,7 +7836,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .rd-starter-thumbs {
   display: flex;
-  gap: 2px;
+  gap: var(--s05);
   min-width: 0;
 }
 
@@ -7916,7 +7923,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 4px;
+  padding: 1px var(--s1);
   border-radius: var(--r-2xs);
   background: color-mix(in srgb, var(--panel) 85%, transparent);
   color: var(--ink);
@@ -8100,7 +8107,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   text-overflow: ellipsis;
   pointer-events: none;
   white-space: nowrap;
-  padding: 1px 5px;
+  padding: 1px var(--s1);
   border-radius: var(--r-2xs);
   background: var(--a1);
   color: var(--on-accent);
@@ -8202,7 +8209,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .layer-row {
@@ -8269,7 +8276,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: flex;
   align-items: center;
   /* Four gaps: at a 721 px window anything wider cuts the eye key off the row. */
-  gap: 2px;
+  gap: var(--s05);
   margin-left: auto;
 }
 
@@ -8546,7 +8553,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .layer-edit-actions {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .layer-fields {
@@ -8686,8 +8693,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   position: relative;
   display: inline-flex;
   align-items: center;
-  margin-left: -4px;
-  padding: 3px 6px 3px 22px;
+  margin-left: calc(var(--s1) * -1);
+  padding: var(--s05) var(--s15) var(--s05) var(--s6);
   color: var(--dim);
   transition: color var(--dur-fast) var(--ease);
 }
@@ -8701,7 +8708,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   inset: 0;
   display: flex;
   align-items: center;
-  padding: 0 0 0 4px;
+  padding: 0 0 0 var(--s1);
   border: 0;
   border-radius: var(--r-sm);
   background: none;
@@ -8768,9 +8775,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: inline-flex;
   align-items: baseline;
   justify-content: flex-end;
-  gap: 2px;
+  gap: var(--s05);
   min-width: 52px;
-  padding: 3px 6px;
+  padding: var(--s05) var(--s15);
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: none;
@@ -8875,7 +8882,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rd-picker-head p {
   color: var(--mute);
   font-size: var(--t14);
-  margin-top: 2px;
+  margin-top: var(--s05);
 }
 
 .rd-picker .seg {
@@ -9011,7 +9018,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
 }
 
 .rd-add-row {
@@ -9514,7 +9521,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 2px 6px;
+  padding: var(--s05) var(--s15);
   border: 1px solid var(--live);
   border-radius: var(--r-sm);
   background: var(--panel);
@@ -9539,8 +9546,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .rd-drop-rect em {
-  margin: 2px 4px;
-  padding: 1px 4px;
+  margin: var(--s05) var(--s1);
+  padding: 1px var(--s1);
   border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--ink);
@@ -9588,7 +9595,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 /* A mask on the ghost says what it is: the tile alone could be an effect. */
 .rd-drag-ghost-tag {
-  padding: 1px 5px;
+  padding: 1px var(--s1);
   border: 1px solid var(--line-2);
   border-radius: var(--r-xs);
   color: var(--handle-pill-label);
@@ -9826,7 +9833,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .help-hero-note {
-  margin-top: var(--s3);
+  margin: var(--s3) 0;
   color: var(--mute);
   font-size: var(--t14);
   line-height: 1.5;
@@ -9889,7 +9896,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .help-check-icon {
   display: inline-flex;
   flex: none;
-  padding-top: 2px;
+  padding-top: var(--s05);
   color: var(--mute);
 }
 
@@ -9992,6 +9999,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .help-keys {
   display: flex;
   flex-direction: column;
+  gap: var(--s2);
 }
 
 .help-key {
@@ -10003,14 +10011,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   gap: var(--s3);
   padding: var(--s3) var(--s2);
   border-radius: var(--r-sm);
-  border-bottom: 1px solid var(--line);
   text-align: left;
   white-space: normal;
   transition: background var(--dur-fast) var(--ease);
-}
-
-.help-key:last-child {
-  border-bottom: 0;
 }
 
 .help-key:hover {

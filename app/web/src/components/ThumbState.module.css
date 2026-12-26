@@ -17,13 +17,13 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: var(--s05);
   color: var(--dim);
 }
 
 .word {
   position: relative;
-  padding: 0 4px;
+  padding: 0 var(--s1);
   font-family: var(--fm);
   font-size: var(--t14);
   line-height: 1.15;
@@ -34,7 +34,7 @@
   position: absolute;
   left: 8px;
   bottom: 6px;
-  padding: 3px 6px;
+  padding: var(--s05) var(--s15);
   border: 1px solid var(--line-2);
   border-radius: var(--r-sm);
   background: var(--sunk);

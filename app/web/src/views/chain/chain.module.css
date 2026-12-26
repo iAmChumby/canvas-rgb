@@ -49,7 +49,7 @@
 .who {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s05);
   min-width: 0;
 }
 
@@ -98,7 +98,7 @@
 .stepLabel {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
   color: var(--mute);
   font-family: var(--fm);
   font-size: var(--t14);
@@ -331,7 +331,7 @@
 .note {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s15);
   min-height: 20px;
   margin: 0;
   color: var(--dim);
@@ -356,14 +356,14 @@
 
 /* Ghost keys alone in a row: their words, not their padding, line up with the text above. */
 .escapes {
-  margin-left: -10px;
+  margin-left: calc(var(--s3) * -1);
 }
 
 /* The slide's picture: a track of LEDs, the trail white and the last one orange. */
 .track {
   position: relative;
   display: flex;
-  gap: 2px;
+  gap: var(--s05);
   height: 16px;
 }
 
@@ -453,7 +453,7 @@
   grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s2) var(--s3);
-  padding: 7px var(--s3);
+  padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--line);
 }
 
@@ -480,7 +480,7 @@
 }
 
 .unit {
-  margin-left: 4px;
+  margin-left: var(--s1);
   color: var(--mute);
   font-family: var(--fm);
   font-size: var(--t14);
@@ -501,7 +501,7 @@
     ". kind kind";
   align-items: center;
   gap: var(--s2) var(--s3);
-  padding: 8px var(--s3);
+  padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--line);
 }
 
@@ -532,7 +532,7 @@
   display: flex;
   grid-area: leds;
   align-items: center;
-  gap: 4px;
+  gap: var(--s1);
 }
 
 .rowLeds :global(.num) {
@@ -543,7 +543,7 @@
   .row {
     grid-template-columns: 12px minmax(96px, 1fr) auto auto;
     grid-template-areas: "chip name kind leds";
-    padding: 7px var(--s3);
+    padding: var(--s2) var(--s3);
   }
 
   .rowLeds :global(.num) {

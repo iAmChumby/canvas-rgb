@@ -65,6 +65,8 @@ unless they ask you to, and put back what they had when you are done.
 
 ## Other rules
 
+- The editor: `docs/ui-rules.md` has the rules for spacing, layout and window sizes, and the command
+  that checks them. A review of a UI change opens its pictures.
 - Effects: read `docs/effects.md` before you write one. Never commit someone else's effect.
 - Keep paths in anything you publish (issues, pull requests, commit messages, docs) relative to
   the repository root.
