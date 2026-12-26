@@ -12,6 +12,11 @@
   overflow-y: auto;
 }
 
+/* The cards keep their height and the screen scrolls; a flex item would shrink instead. */
+.screen > * {
+  flex: none;
+}
+
 /* The whole window, when there is no frame left to stand in. */
 .window {
   height: 100vh;
