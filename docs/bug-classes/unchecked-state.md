@@ -345,7 +345,8 @@ or acts as if a step worked without checking that it did.
   the refusal guards (`fans_tests.rs`) and the copy naming (`store.rs`). Sibling search in
   `canvas-svc`: `bios-state.json` also falls back to `BiosState::default()` on a parse error and
   is saved later, but it is an internal crash-restore record rebuilt from the live chip before
-  every manual write, and startup restores BIOS regardless, so no user data is lost; left.
+  every manual write, and startup treats a damaged record as proof that every header must go back
+  to BIOS (#1085), so no user data is lost; left.
   `safe-start.json` falls back to `Persisted::default()` and is saved later; its read and parse
   errors are fixed in #638, below. The update marker and `svc-run.json` are never defaulted
   over: a failed read is an error.

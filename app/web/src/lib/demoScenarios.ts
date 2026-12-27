@@ -239,6 +239,9 @@ export const FAN_UNREAD = "fan-unread";
 /** `?state=fan-stopped`: the CPU fan is read at 0 RPM and 0% duty (#279). */
 export const FAN_STOPPED = "fan-stopped";
 
+/** `?state=fan-read-only`: a board whose fan layout nobody confirmed, which canvas-rgb only reads (#1085). */
+export const FAN_READ_ONLY = "fan-read-only";
+
 /** The header the two fan-reading scenarios change. */
 const SCENARIO_HEADER = "cpu_fan";
 
@@ -275,6 +278,10 @@ export function applyFanScenarios(status: FansStatus): FansStatus {
           : h,
       ),
     };
+  }
+  if (has(FAN_READ_ONLY)) {
+    const override_reason = "the fan layout of this motherboard (msi_alt1) is not confirmed yet";
+    next = { ...next, read_only: true, headers: next.headers.map((h) => ({ ...h, on_bios: true, override_reason })) };
   }
   return next;
 }

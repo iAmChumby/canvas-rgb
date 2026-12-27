@@ -68,12 +68,14 @@ export function useRailData(): RailValues {
       : null;
 
     // The fans row says who is in charge of the chip: the BIOS, or the profile that is
-    // running. A chip with no headers under the app's hand has nothing to say.
+    // running. On a board canvas-rgb only reads, that is unknown (#1085). A chip with no headers under the app's hand has nothing to say.
     const fanWord =
       fans && fans.headers.length > 0
-        ? fans.headers.every((h) => h.on_bios)
-          ? "BIOS"
-          : fans.active_profile
+        ? fans.read_only
+          ? "Read only"
+          : fans.headers.every((h) => h.on_bios)
+            ? "BIOS"
+            : fans.active_profile
         : null;
 
     return {

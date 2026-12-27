@@ -50,8 +50,10 @@ Knife lays color on in slabs.
 ## Fans
 
 Curves, fixed speeds or BIOS control on each header, saved as named profiles. If the service shuts
-down, panics or loses a temperature sensor for too long, BIOS gets every fan back. No fan is ever
-driven below its floor. Fan control runs on the NCT6687D chip through the
+down, panics or loses a temperature sensor for too long, BIOS gets back every fan canvas-rgb had
+taken over. On a motherboard whose fan layout nobody has confirmed, canvas-rgb only reads the fan
+chip, and writes to it only to hand back fans it took over, or may have when its record of them
+cannot be trusted. No fan is ever driven below its floor. Fan control runs on the NCT6687D chip through the
 [PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
 (off by default) controls the graphics card's fans alone.
 
@@ -106,7 +108,7 @@ installer\setup.cmd
 
 One admin prompt. The script builds canvas-rgb, downloads OpenRGB and checks its SHA-256 before
 anything runs. Fan control needs PawnIO, which isn't bundled: pass the installer you downloaded
-with `-PawnIoInstaller`. `installer\uninstall.cmd` hands every fan back to BIOS, then removes the
+with `-PawnIoInstaller`. `installer\uninstall.cmd` hands the fans it controls back to BIOS, then removes the
 service, the install folder and the startup entries.
 
 To build the setup wizard yourself, run `tools\build-installer.ps1`. It needs Inno Setup 6, the

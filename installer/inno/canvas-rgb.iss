@@ -97,7 +97,7 @@ Type: files; Name: "{app}\update-running.lock"
 
 [Messages]
 ; Shown by Inno AFTER InitializeUninstall has already stopped canvas-rgb and handed the fans back.
-ConfirmUninstall=canvas-rgb has stopped running and every fan is back on your motherboard's own settings.%n%nRemove %1 and all of its files?
+ConfirmUninstall=canvas-rgb has stopped running and the fans it controlled are back on your motherboard's own settings.%n%nRemove %1 and all of its files?
 
 [Run]
 ; Everything else runs from [Code] in a fixed order. This is the only [Run] entry.
@@ -983,7 +983,7 @@ begin
   else
   begin
     if MsgBox('Remove canvas-rgb now?' + #13#10 + #13#10 +
-        'First it stops running and gives every fan back to your motherboard''s own settings. If that fails, nothing is deleted.',
+        'First it stops running and gives the fans it controls back to your motherboard''s own settings. If that fails, nothing is deleted.',
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
     begin
       Result := False;

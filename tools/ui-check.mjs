@@ -51,6 +51,7 @@ const VIEWS = [
   { name: "fans-ticked", url: "/fans/", steps: [{ click: "Select CPU fan", still: ".fan-table tbody tr" }] },
   { name: "fans-write", url: "/fans/", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
   { name: "fans-refused", url: "/fans/?state=save-error", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
+  { name: "fans-read-only", url: "/fans/?state=fan-read-only" },
   { name: "settings", url: "/settings/" },
   { name: "updates-current", url: "/updates/?update=up-to-date" },
   { name: "updates-available", url: "/updates/?update=available" },

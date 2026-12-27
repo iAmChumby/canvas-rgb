@@ -326,8 +326,12 @@ async fn m3_the_services_record_and_the_live_fan_status_feed_the_status() {
     *app.fans.write().await = Some(fans.clone());
     assert_eq!(app.status().await.unwrap().safe_start.unwrap().fans_on_bios, Some(false));
     fans.headers.iter_mut().for_each(|h| h.on_bios = true);
-    *app.fans.write().await = Some(fans);
+    *app.fans.write().await = Some(fans.clone());
     assert_eq!(app.status().await.unwrap().safe_start.unwrap().fans_on_bios, Some(true));
+    // #1085: a board the service only reads may have its fans held by another program.
+    fans.read_only = true;
+    *app.fans.write().await = Some(fans);
+    assert_eq!(app.status().await.unwrap().safe_start.unwrap().fans_on_bios, None);
 }
 
 struct RecordPipe;

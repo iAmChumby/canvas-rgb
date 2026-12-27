@@ -1011,14 +1011,18 @@ impl App {
     }
 
     /// Whether every fan header is on BIOS control, from the latest fan status. Unknown while
-    /// the service is not answering or has listed no header.
+    /// the service is not answering or has listed no header, and on a board it only reads: another
+    /// program may hold those fans (#1085).
     async fn fans_on_bios(&self) -> Option<bool> {
         if self.service_down_ms.load(Ordering::SeqCst) != 0 {
             return None;
         }
         let fans = self.fans.read().await;
-        let headers = &fans.as_ref()?.headers;
-        (!headers.is_empty()).then(|| headers.iter().all(|h| h.on_bios))
+        let fans = fans.as_ref()?;
+        if fans.headers.iter().any(|h| !h.on_bios) {
+            return Some(false);
+        }
+        (!fans.headers.is_empty() && !fans.read_only).then_some(true)
     }
 
     /// The status snapshot a surface reads, with the fan line the service confirmed.

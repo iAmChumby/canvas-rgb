@@ -87,6 +87,35 @@ describe("a handed-back header's name cell (#114)", () => {
     }
   });
 
+  it("says a board that is only read is read only, and never that it was handed back (#1085)", async () => {
+    window.history.replaceState({}, "", "/fans/?state=fan-read-only");
+    await act(async () => {
+      await refreshFans();
+    });
+    const { container } = render(
+      <>
+        <StripSlotsProvider>
+          <header>
+            <StripSlot kind="title" />
+            <StripSlot kind="actions" />
+          </header>
+          <main className="content">
+            <FansView />
+          </main>
+        </StripSlotsProvider>
+      </>,
+    );
+    await waitFor(() => expect(container.querySelector("td.name-col .fan-handoff")).not.toBeNull());
+    for (const said of container.querySelectorAll("td.name-col .fan-handoff")) {
+      expect(said.textContent).toBe("Read only");
+    }
+    // Every header of such a board says so, also one left on BIOS; the reason stands once, in the panel.
+    expect(container.querySelectorAll("td.name-col .fan-handoff").length).toBe(container.querySelectorAll("td.name-col").length);
+    expect(container.querySelector("td.name-col .fan-reason")).toBeNull();
+    expect(container.querySelector("[data-slot=fan-status]")?.textContent).toContain("canvas-rgb only reads CPU fan: the fan layout of this motherboard");
+    expect(container.textContent).not.toMatch(/back to BIOS/);
+  });
+
   it("no rule makes the name cell nowrap, and the cell is flex-wrap with a width cap and a gap", () => {
     // Every rule that names td.name-col or th.name-col, at any nesting.
     for (const m of css.matchAll(/([^{}]*name-col[^{}]*)\{([^{}]*)\}/g)) {

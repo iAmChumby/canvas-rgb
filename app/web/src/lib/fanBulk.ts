@@ -123,7 +123,8 @@ export async function applyBulk(
     }
     if (isHandedBack(h)) {
       const why = h.override_reason ? `: ${h.override_reason}` : "";
-      out.push({ ...base, state: "skipped", detail: `The fan service handed this header back to BIOS${why}. It was left as it is.` });
+      const said = fans.read_only ? "canvas-rgb only reads this header" : "The fan service handed this header back to BIOS";
+      out.push({ ...base, state: "skipped", detail: `${said}${why}. It was left as it is.` });
       continue;
     }
     if (action.kind === "curve" && action.from === h.id) {

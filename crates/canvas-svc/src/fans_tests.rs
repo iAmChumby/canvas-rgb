@@ -63,21 +63,7 @@ fn rig(config: FansFile, now: Instant) -> Rig {
     Rig { dir, chip, cpu, fans }
 }
 
-const UNCONFIRMED_TEXT: &str = "channel map msi_alt1 not yet confirmed against LibreHardwareMonitor; fans stay on BIOS";
-
-/// While unconfirmed, the only register writes allowed are restores to auto: every write goes to
-/// the fan-mode register, every value written is the auto value (all manual bits clear), and no
-/// duty register is written. On a fresh chip (all bits clear) the auto value is 0.
-fn assert_only_auto_restores(chip: &FakeChip) {
-    let log = chip.writes_log();
-    let duty_regs: Vec<u16> = MSI_ALT1_MAP.channels.iter().filter_map(|c| c.pwm_write_reg).collect();
-    assert!(log.iter().all(|(reg, _)| is_restore_reg(*reg)), "only restore registers: {log:?}");
-    assert!(log.iter().all(|(reg, _)| !duty_regs.contains(reg)), "no duty register: {log:?}");
-    assert!(
-        log.iter().filter(|(reg, _)| *reg != COMMAND_REG).all(|(_, value)| *value == 0),
-        "every mode value is the auto value: {log:?}"
-    );
-}
+const UNCONFIRMED_TEXT: &str = "the fan layout of this motherboard (msi_alt1) is not confirmed yet";
 
 /// The registers a restore to auto may write: the two fan-mode registers, and the command
 /// register for the configuration handshake around a mode change.
@@ -86,7 +72,7 @@ fn is_restore_reg(reg: u16) -> bool {
 }
 
 #[test]
-fn unconfirmed_writes_only_restores_to_auto_and_every_header_says_why() {
+fn unconfirmed_writes_nothing_and_every_header_says_why() {
     let t0 = Instant::now();
     let dir = tempfile::tempdir().unwrap();
     let chip = FakeChip::new(MSI_ALT1_MAP);
@@ -97,8 +83,7 @@ fn unconfirmed_writes_only_restores_to_auto_and_every_header_says_why() {
     // Preparing a mode persists it but applies nothing.
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
     fans.set_profile("Default", t0).unwrap();
-    // Startup's BIOS restore on a fresh chip is the only register traffic.
-    assert_only_auto_restores(&chip);
+    assert!(chip.writes_log().is_empty(), "no register was written: {:?}", chip.writes_log());
     assert!(!chip.manual(SYS_FAN1));
     assert_eq!(chip.register(MODE_REG), 0);
     assert_eq!(chip.register(SYS_MODE_REG), 0);
@@ -123,7 +108,7 @@ fn a_confirmation_for_a_different_map_is_treated_as_unconfirmed() {
     let mut fans = controller_with(&dir, &chip, &cpu, FansFile::default(), t0, Some("default".into()));
     assert!(!fans.writes_allowed());
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
-    assert_only_auto_restores(&chip);
+    assert!(chip.writes_log().is_empty(), "no register was written: {:?}", chip.writes_log());
     assert!(!chip.manual(SYS_FAN1));
 }
 
@@ -171,7 +156,7 @@ fn restore_bios_writes_only_the_mode_register_while_unconfirmed() {
     // `--restore-bios` builds its own chip and never consults chip.toml.
     let before = r.chip.written_regs().len();
     let mut chip = Nct6687::detect(r.chip.clone(), MSI_ALT1_MAP).unwrap();
-    FanController::restore_from_file(r.dir.path(), &mut chip).unwrap();
+    FanController::restore_from_file(r.dir.path(), &mut chip, false).unwrap();
     let after = r.chip.written_regs();
     assert!(after.len() > before, "restore wrote something");
     assert!(after[before..].iter().all(|reg| is_restore_reg(*reg)), "only restore registers: {:?}", &after[before..]);
@@ -510,7 +495,7 @@ fn restore_from_file_hands_every_controllable_header_back() {
     assert!(r.chip.manual(SYS_FAN1) && r.chip.manual(CPU_FAN));
     // Simulates the panic hook or `--restore-bios` with no controller in memory.
     let mut chip = Nct6687::detect(r.chip.clone(), MSI_ALT1_MAP).unwrap();
-    let count = FanController::restore_from_file(r.dir.path(), &mut chip).unwrap();
+    let count = FanController::restore_from_file(r.dir.path(), &mut chip, true).unwrap();
     assert_eq!(count, MSI_ALT1_MAP.channels.iter().filter(|c| c.controllable()).count());
     assert!(!r.chip.manual(SYS_FAN1) && !r.chip.manual(CPU_FAN));
     assert!(!paths::bios_state_path(r.dir.path()).exists());
@@ -3552,7 +3537,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     let mut gpu = crate::fakes::FakeGpuFans::new(1);
     gpu.set_speed(0, 60).unwrap();
     let mut chip = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
-    let res = FanController::restore_from_file(dir.path(), &mut chip);
+    let res = FanController::restore_from_file(dir.path(), &mut chip, true);
     assert!(res.is_err(), "restore_from_file must fail when sys_fan1 was not restored: {res:?}");
     assert!(state_path.exists(), "bios-state.json must be kept when board headers were not restored");
     assert!(!gpu.manual_of(0), "the GPU fan that IS present must still be restored");
@@ -3575,7 +3560,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     gpu_only.headers.insert("gpu_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(30) });
     store::save_bios_state(&state_path, &gpu_only).unwrap();
     let mut chip2 = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
-    assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2).unwrap(), 1);
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2, true).unwrap(), 1);
     assert!(!state_path.exists(), "bios-state.json is removed when every saved header was restored");
 
     // F3: a missing GPU header alone (card replaced or NVML gone) must NOT block uninstall/restore.
@@ -3585,7 +3570,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     let nct = FakeChip::new(MSI_ALT1_MAP);
     let mut board_only = Nct6687::detect(nct.clone(), MSI_ALT1_MAP).unwrap();
     assert!(
-        FanController::restore_from_file(dir.path(), &mut board_only).is_ok(),
+        FanController::restore_from_file(dir.path(), &mut board_only, true).is_ok(),
         "missing GPU header must not block restore_from_file"
     );
     assert!(!state_path.exists(), "bios-state.json must be removed when only a GPU header was missing");
@@ -3700,6 +3685,7 @@ fn issue923_f5_leaving_hold_with_unconfirmed_map_schedules_stuck_retry() {
 
     // Start with unconfirmed map and failing mode writes inside safe start hold.
     chip.set_drop_mode_writes(true);
+    save_record(&dir, &["sys_fan1"]);
     let mut fans = FanController::new(
         dir.path().to_path_buf(),
         Some(Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap())),
@@ -3708,6 +3694,7 @@ fn issue923_f5_leaving_hold_with_unconfirmed_map_schedules_stuck_retry() {
         FansFile::default(),
         None,
     );
+    fans.set_state_trusted(true);
     fans.startup_in_mode(t0, true);
     assert!(fans.hold_active());
     assert!(!header(&fans.status(), "sys_fan1").on_bios);
@@ -3843,10 +3830,10 @@ fn issue923_a_damaged_record_blocks_the_restore_only_without_the_board_chip() {
     std::fs::write(&path, b"{ cut").unwrap();
     let gpu = crate::fakes::FakeGpuFans::new(1);
     let mut gpu_only = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu)));
-    assert!(FanController::restore_from_file(dir.path(), &mut gpu_only).is_err());
+    assert!(FanController::restore_from_file(dir.path(), &mut gpu_only, true).is_err());
     assert!(path.exists());
     let mut board = Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap();
-    assert!(FanController::restore_from_file(dir.path(), &mut board).is_ok());
+    assert!(FanController::restore_from_file(dir.path(), &mut board, true).is_ok());
     assert!(!path.exists());
 }
 
@@ -4150,4 +4137,141 @@ fn issue922_f1_startup_keeps_unconfirmed_entries_in_bios_state() {
     assert!(!after_bios.headers.contains_key("sys_fan1"));
     assert!(after_bios.headers.contains_key("cpu_fan"), "{after_bios:?}");
     assert!(after_bios.headers.contains_key("extra_board_fan"), "{after_bios:?}");
+}
+
+// ---- #1085: an unconfirmed board is written to only to undo what this service did ----
+
+/// Another program holds `header` at a manual speed.
+fn held_by_another_program(chip: &FakeChip, header: usize) {
+    Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap().write_duty_percent(header, 55).unwrap();
+}
+
+fn save_record(dir: &TempDir, headers: &[&str]) {
+    let mut state = store::BiosState::default();
+    for id in headers {
+        state.headers.insert((*id).to_string(), store::SavedHeader { manual: false, duty_percent: Some(40) });
+    }
+    store::save_bios_state(&paths::bios_state_path(dir.path()), &state).unwrap();
+}
+
+/// A controller on an unconfirmed board, not yet started.
+fn unconfirmed_unstarted(dir: &TempDir, chip: &FakeChip) -> FanController {
+    let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
+    FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default(), None)
+}
+
+#[test]
+fn an_unconfirmed_board_with_no_record_gets_no_register_write() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    let before = chip.writes_log().len();
+    let mut fans = controller_with(&dir, &chip, &FakeTemp::new(55.0), FansFile::default(), t0, None);
+    for s in 1..=70 {
+        fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(fans.restore_all("service stop"));
+    assert_eq!(chip.writes_log().len(), before, "no register was written");
+    assert!(chip.manual(SYS_FAN1), "the other program's setting stands");
+}
+
+#[test]
+fn an_unconfirmed_board_hands_back_only_the_recorded_header() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    held_by_another_program(&chip, CPU_FAN);
+    save_record(&dir, &["sys_fan1"]);
+    let mut fans = unconfirmed_unstarted(&dir, &chip);
+    fans.set_state_trusted(true);
+    fans.startup(t0);
+    assert!(!chip.manual(SYS_FAN1), "the recorded header is handed back");
+    assert!(chip.manual(CPU_FAN), "the other program's setting stands");
+    assert!(!paths::bios_state_path(dir.path()).exists(), "the record is gone");
+}
+
+#[test]
+fn an_unconfirmed_board_with_an_unreadable_record_hands_every_header_back() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    held_by_another_program(&chip, CPU_FAN);
+    std::fs::write(paths::bios_state_path(dir.path()), b"{ cut").unwrap();
+    let mut fans = unconfirmed_unstarted(&dir, &chip);
+    fans.set_state_trusted(true);
+    fans.startup(t0);
+    assert!(!chip.manual(SYS_FAN1) && !chip.manual(CPU_FAN), "the file proves a header was taken over");
+}
+
+#[test]
+fn an_unconfirmed_board_with_an_untrusted_record_hands_every_header_back() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    held_by_another_program(&chip, CPU_FAN);
+    save_record(&dir, &["sys_fan1"]);
+    let mut fans = unconfirmed_unstarted(&dir, &chip);
+    fans.set_state_trusted(false);
+    fans.startup(t0);
+    assert!(!chip.manual(SYS_FAN1) && !chip.manual(CPU_FAN));
+}
+
+#[test]
+fn safe_start_on_an_unconfirmed_board_writes_nothing_and_claims_nothing() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    let before = chip.writes_log().len();
+    let mut fans = unconfirmed_unstarted(&dir, &chip);
+    fans.startup_in_mode(t0, true);
+    for s in 1..=70 {
+        fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert_eq!(chip.writes_log().len(), before, "no register was written");
+    assert!(chip.manual(SYS_FAN1));
+    assert_eq!(fans.fans_on_bios(), None);
+    assert!(fans.status().read_only, "the daemon then claims neither way");
+}
+
+#[test]
+fn restore_from_file_on_an_unconfirmed_board_with_no_record_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    let before = chip.writes_log().len();
+    let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, false).unwrap(), 0);
+    assert_eq!(chip.writes_log().len(), before, "no register was written");
+    assert!(chip.manual(SYS_FAN1));
+}
+
+#[test]
+fn restore_from_file_on_an_unconfirmed_board_restores_the_recorded_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    held_by_another_program(&chip, CPU_FAN);
+    save_record(&dir, &["sys_fan1"]);
+    let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, false).unwrap(), 1);
+    assert!(!chip.manual(SYS_FAN1));
+    assert!(chip.manual(CPU_FAN), "the other program's setting stands");
+    assert!(!paths::bios_state_path(dir.path()).exists());
+}
+
+#[test]
+fn restore_from_file_on_an_unconfirmed_board_with_a_damaged_record_restores_every_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    held_by_another_program(&chip, SYS_FAN1);
+    held_by_another_program(&chip, CPU_FAN);
+    std::fs::write(paths::bios_state_path(dir.path()), b"{ cut").unwrap();
+    let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    FanController::restore_from_file(dir.path(), &mut open, false).unwrap();
+    assert!(!chip.manual(SYS_FAN1) && !chip.manual(CPU_FAN));
 }
