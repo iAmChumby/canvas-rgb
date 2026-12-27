@@ -821,8 +821,8 @@ pub(crate) mod tests {
             None,
             BTreeMap::new(),
             FansFile::default(),
-            Some(MSI_ALT1_MAP.name.to_string()),
         );
+        fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
         fans.startup(Instant::now());
         let openrgb = OpenRgbSupervisor::new(
             PathBuf::from("OpenRGB.exe"),
@@ -1688,8 +1688,8 @@ pub(crate) mod tests {
             None,
             BTreeMap::new(),
             FansFile::default(),
-            Some(MSI_ALT1_MAP.name.to_string()),
         );
+        fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
         fans.startup(Instant::now());
         let openrgb = OpenRgbSupervisor::new(
             PathBuf::from("OpenRGB.exe"),
@@ -1723,7 +1723,7 @@ pub(crate) mod tests {
         // Engage both headers while the chip behaves, so the blocking write comes after.
         let mut writer = connect(&name).await;
         greet(&mut writer).await;
-        for header in ["sys_fan5", "sys_fan6"] {
+        for header in ["sys_fan3", "sys_fan4"] {
             let response = round_trip(
                 &mut writer,
                 &PipeRequest::SetHeaderMode { header: header.into(), mode: FanMode::Fixed { percent: 45 } },
@@ -1733,8 +1733,8 @@ pub(crate) mod tests {
         }
         // Both fans accept the write but never move: every readback stays at the BIOS
         // duty (the stuck-readback of issue #129).
-        chip.set_stuck_duty(6, true);
-        chip.set_stuck_duty(7, true);
+        chip.set_stuck_duty(4, true);
+        chip.set_stuck_duty(5, true);
         let writes_at_start = chip.writes();
 
         // The daemon's heartbeat connection, greeted before the write starts; it beats

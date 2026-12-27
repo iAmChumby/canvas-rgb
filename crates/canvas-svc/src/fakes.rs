@@ -69,6 +69,8 @@ struct Sim {
     cfg_open: bool,
     /// The EC checked the last configuration (engine status CHECK_DONE).
     cfg_checked: bool,
+    /// Reads of each channel's duty read register.
+    duty_reads: [u32; CHANNELS],
     writes: u32,
     write_log: Vec<(u16, u8)>,
     /// Every port write, the Super I/O sequence and the page selects included.
@@ -134,6 +136,7 @@ impl FakeChip {
             owned_until: None,
             cfg_open: false,
             cfg_checked: false,
+            duty_reads: [0; CHANNELS],
             writes: 0,
             write_log: Vec::new(),
             port_writes: 0,
@@ -243,6 +246,11 @@ impl FakeChip {
         lock(&self.sim).manual.get(ch).copied().unwrap_or(false)
     }
 
+    /// How many times the duty read register of `ch` has been read.
+    pub fn duty_reads(&self, ch: usize) -> u32 {
+        lock(&self.sim).duty_reads[ch]
+    }
+
     /// Raw duty register value of `ch`.
     pub fn duty_raw(&self, ch: usize) -> u8 {
         lock(&self.sim).duty_raw.get(ch).copied().unwrap_or(0)
@@ -326,7 +334,7 @@ impl Sim {
         self.firmware_owned && self.owned_until.is_none_or(|until| self.clock < until)
     }
 
-    fn ec_read(&self, reg: u16) -> u8 {
+    fn ec_read(&mut self, reg: u16) -> u8 {
         if reg == ENGINE_STS_REG {
             return if self.cfg_open {
                 STS_PHASE
@@ -340,6 +348,7 @@ impl Sim {
             return self.duty_value(ch);
         }
         if let Some(ch) = self.channel_of_pwm_read(reg) {
+            self.duty_reads[ch] += 1;
             return self.reported_duty(ch);
         }
         if let Some((ch, high)) = self.channel_of_rpm(reg) {
@@ -391,7 +400,7 @@ impl Sim {
 
 impl PortIo for FakeChip {
     fn read_port(&mut self, port: u16) -> io::Result<u8> {
-        let sim = lock(&self.sim);
+        let mut sim = lock(&self.sim);
         if port == sim.sio_port + 1 {
             if !sim.present {
                 return Ok(0xFF);

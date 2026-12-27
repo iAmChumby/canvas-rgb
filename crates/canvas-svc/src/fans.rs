@@ -3,23 +3,27 @@
 //!
 //! Rules this module enforces (spec and grill choices G4, the safety body):
 //! - Before the first manual write to a header, its BIOS state is saved to `bios-state.json`.
-//! - Every exit path restores BIOS: `restore_all`, called on stop and at startup. On a board
-//!   whose writes are not allowed, only the headers this service took over (#1085).
+//! - Writes are allowed header by header ([`header_writable`], #1145): every header on the one
+//!   checked board, on a listed board those that passed the fan test there, none elsewhere.
+//! - Every exit path restores BIOS: `restore_all`, called on stop and at startup. A header that
+//!   may not be written goes back only when this service took it over (#1085).
+//! - On a listed board a motherboard header is driven only while a CPU temperature is read.
 //! - A failed write, a failed read, a readback mismatch, or a curve source missing for
 //!   `SENSOR_LOSS_TIMEOUT_MS` hands that header back to BIOS. A handed-back header stays on
 //!   BIOS until the user applies it again.
 //! - Every target is clamped by `runtime_floor` at write time, so no path drives a header below it.
-//! - Startup restores BIOS before any profile is applied: every header on a confirmed board.
+//! - Startup restores BIOS before any profile is applied: every header that may be written.
 //! - A sleep pauses the loop; after a resume the controller waits `RESUME_GRACE` for firmware
 //!   to give the fan controller back, then re-applies the profile (see `SleepState`).
 
-use crate::chip::{FanChip, DEFAULT_MAP};
+use crate::chip::{FanChip, MSI_ALT1_MAP};
 use crate::isa_lock::{is_busy, IsaGuard};
 use crate::paths;
-use crate::store::{self, BiosState, SavedHeader, StoreError};
+use crate::store::{self, BiosState, SavedHeader, StoreError, TestedBoard};
 use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
+use canvas_proto::fan_boards::{board_class, normalize_board, BoardClass};
 use canvas_proto::fans::{
     curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
     validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
@@ -482,6 +486,9 @@ enum ChipFault {
     Busy,
     /// The chip did not do as asked: the header goes back to BIOS.
     Failed(String),
+    /// #1145: a listed board lacks a temperature it needs before a takeover. Nothing was
+    /// written; the header says why and is tried again.
+    NotYet(String),
 }
 
 impl ChipFault {
@@ -497,10 +504,14 @@ impl ChipFault {
 /// What a header that waits for the chip says once it has waited as long as a lost sensor.
 const BUSY_REASON: &str = "another program is using the fan chip";
 
-/// The reason every header reports while the channel map is unconfirmed.
-pub fn unconfirmed_reason(map: &str) -> String {
-    format!("the fan layout of this motherboard ({map}) is not confirmed yet")
-}
+/// Why a header may not be written (#1145), in the person's words.
+pub const RUN_TEST_REASON: &str = "Run the fan test to control this fan.";
+pub const DID_NOT_PASS_REASON: &str = "This fan did not pass the test, so your BIOS controls it.";
+pub const UNLISTED_REASON: &str =
+    "canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown.";
+pub const GPU_WAITS_REASON: &str = "Your graphics card controls this fan until a motherboard fan passes the fan test.";
+/// Why a header on a listed board is not driven without a CPU temperature (#1145).
+pub const NO_CPU_REASON: &str = "No CPU temperature, so this fan stays with your BIOS.";
 
 /// Issue #925: the reason the graphics fans report while there is no motherboard fan chip and
 /// the advanced setting is off.
@@ -513,14 +524,38 @@ pub fn no_board_chip_reason(problem: Option<ChipProblem>) -> String {
     format!("{cause}, so graphics fans stay on automatic. An advanced setting can control them without it.")
 }
 
-/// Whether register writes are allowed: a motherboard chip needs its map confirmed, and with
-/// no motherboard chip only the advanced setting counts (#925). The standard table is only ever
-/// read with (#1130): nothing has been checked against it, so no confirmation opens writes.
-pub(crate) fn writes_for(chip: Option<&dyn FanChip>, confirmed_map: Option<&str>, gpu_fans_without_board: bool) -> bool {
-    chip.is_some_and(|chip| match chip.map_name() {
-        crate::gpu_fans::NVML_ONLY_MAP => gpu_fans_without_board,
-        map => map != DEFAULT_MAP.name && confirmed_map == Some(map),
-    })
+/// Whether header `ch` of `chip` may be written (#1145). With no motherboard chip only the
+/// advanced setting counts (#925). With one: nothing is written through any table but msi_alt1
+/// (#1130); the checked board's headers are all allowed; a listed board's are those that passed
+/// the fan test on that very board; any other board's are none. A graphics fan follows the
+/// motherboard's: allowed as soon as one board header is.
+pub(crate) fn header_writable(
+    chip: &dyn FanChip,
+    ch: usize,
+    board: Option<&str>,
+    tested: Option<&TestedBoard>,
+    gpu_fans_without_board: bool,
+) -> bool {
+    let Some(spec) = chip.channels().get(ch) else { return false };
+    if chip.map_name() == crate::gpu_fans::NVML_ONLY_MAP {
+        return gpu_fans_without_board;
+    }
+    if chip.map_name() != MSI_ALT1_MAP.name || !spec.controllable() {
+        return false;
+    }
+    if is_gpu_header(spec.id) {
+        return chip.channels().iter().enumerate().any(|(other, c)| {
+            !is_gpu_header(c.id) && header_writable(chip, other, board, tested, gpu_fans_without_board)
+        });
+    }
+    match board_class(board) {
+        BoardClass::Owner => true,
+        BoardClass::Listed => tested.is_some_and(|tested| {
+            board.is_some_and(|board| normalize_board(&tested.board) == normalize_board(board))
+                && tested.headers.contains(spec.id)
+        }),
+        BoardClass::Unlisted => false,
+    }
 }
 
 pub struct FanController {
@@ -540,10 +575,11 @@ pub struct FanController {
     /// Board sensors the last refresh could not read because another program had the chip.
     busy_sources: BTreeSet<TempSource>,
     bios_state: BiosState,
-    /// True only when `chip.toml` confirms the map that is detected now, or, with no
-    /// motherboard chip, when the advanced setting is on. Until then no register is written
-    /// by this controller (reads still work).
-    writes_allowed: bool,
+    /// Issue #1145: what the fan test saved in `chip.toml`.
+    tested: Option<TestedBoard>,
+    /// Issue #1145: when the CPU temperature was last really read. Unlike `last_good` it is
+    /// never moved without a reading.
+    cpu_read_at: Option<Instant>,
     /// Issue #925: the advanced setting, as saved in `chip.toml`.
     gpu_fans_without_board: bool,
     /// Set by the service once the state file passes the owner check.
@@ -589,21 +625,17 @@ pub struct FanController {
 }
 
 impl FanController {
-    /// Builds the controller. `confirmed_map` is the map named in `chip.toml`, if any.
-    /// Call [`FanController::startup`] before the first tick.
+    /// Builds the controller. No header may be written until the board's name is set
+    /// ([`FanController::set_board_product`]), and on a listed board what the fan test found
+    /// ([`FanController::set_tested_board`]). Call [`FanController::startup`] before the first tick.
     pub fn new(
         home: PathBuf,
         chip: Option<Box<dyn FanChip>>,
         chip_error: Option<String>,
         temps: BTreeMap<TempSource, Box<dyn TempReader>>,
         config: FansFile,
-        confirmed_map: Option<String>,
     ) -> Self {
         let headers = chip.as_ref().map_or(0, |c| c.channels().len());
-        let writes_allowed = writes_for(chip.as_deref(), confirmed_map.as_deref(), false);
-        if let Some(c) = chip.as_ref().filter(|_| !writes_allowed) {
-            tracing::warn!(map = c.map_name(), "channel map not confirmed; no register writes will be made");
-        }
         Self {
             home,
             chip,
@@ -618,7 +650,8 @@ impl FanController {
             temp_cache: BTreeMap::new(),
             busy_sources: BTreeSet::new(),
             bios_state: BiosState::default(),
-            writes_allowed,
+            tested: None,
+            cpu_read_at: None,
             gpu_fans_without_board: false,
             state_trusted: false,
             sleep: SleepState::default(),
@@ -645,7 +678,6 @@ impl FanController {
     pub fn set_saved_gpu_fans_without_board(&mut self, enabled: bool) {
         self.gpu_fans_without_board = enabled;
         if self.no_board_chip() {
-            self.writes_allowed = enabled;
             tracing::info!(enabled, "no motherboard fan chip: graphics fan control without it");
         }
     }
@@ -674,12 +706,11 @@ impl FanController {
         let mut state = store::load_chip_state(&path)?;
         state.gpu_fans_without_board = enabled;
         store::save_chip_state(&path, &state)?;
-        self.gpu_fans_without_board = enabled;
+        let was = std::mem::replace(&mut self.gpu_fans_without_board, enabled);
         tracing::info!(enabled, "graphics fan control without a motherboard fan chip saved");
         if !self.no_board_chip() {
             return Ok(());
         }
-        let was = std::mem::replace(&mut self.writes_allowed, enabled);
         if enabled {
             // Asking again for what is already on must not clear a safety hand-back.
             if !was {
@@ -717,6 +748,48 @@ impl FanController {
         }
         self.absent_headers = crate::board::absent_headers_for(product.as_deref());
         self.board_product = product;
+    }
+
+    /// Loads what the fan test saved in `chip.toml` (#1145). Call it before
+    /// [`FanController::startup`].
+    pub fn set_tested_board(&mut self, tested: Option<TestedBoard>) {
+        self.tested = tested;
+    }
+
+    /// Whether this controller may write header `ch` (see [`header_writable`]).
+    pub fn may_write(&self, ch: usize) -> bool {
+        self.chip.as_deref().is_some_and(|chip| {
+            header_writable(chip, ch, self.board_product.as_deref(), self.tested.as_ref(), self.gpu_fans_without_board)
+        })
+    }
+
+    /// Whether every header that could be driven may be written.
+    fn may_write_all(&self) -> bool {
+        self.chip.as_ref().is_some_and(|chip| {
+            chip.channels().iter().enumerate().all(|(ch, spec)| !spec.controllable() || self.may_write(ch))
+        })
+    }
+
+    /// #1145: a motherboard header on a listed board is driven only beside a CPU temperature.
+    /// The checked board keeps a Fixed duty without one, as it did.
+    fn needs_cpu(&self, ch: usize) -> bool {
+        board_class(self.board_product.as_deref()) == BoardClass::Listed
+            && self.chip.as_ref().and_then(|c| c.channels().get(ch)).is_some_and(|spec| !is_gpu_header(spec.id))
+    }
+
+    fn cpu_fresh(&self, now: Instant) -> bool {
+        self.cpu_read_at.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS))
+    }
+
+    /// One reading of a sensor, kept like a tick's.
+    fn read_into_cache(&mut self, source: TempSource, now: Instant) {
+        if let Some(value) = self.read_temp(&source) {
+            if source == TempSource::Cpu {
+                self.cpu_read_at = Some(now);
+            }
+            self.last_good.insert(source.clone(), now);
+            self.temp_cache.insert(source, value);
+        }
     }
 
     /// Loads the per-header `available` overrides saved in `chip.toml` (issue #128).
@@ -953,9 +1026,9 @@ impl FanController {
         Ok(())
     }
 
-    /// Whether this controller may write fan registers (the channel map is confirmed).
+    /// Whether this controller may write any header.
     pub fn writes_allowed(&self) -> bool {
-        self.writes_allowed
+        (0..self.slots.len()).any(|ch| self.may_write(ch))
     }
 
     /// Whether `bios-state.json` passed the owner check. Startup reads it only then.
@@ -1032,7 +1105,7 @@ impl FanController {
             self.enter_hold(now);
             return;
         }
-        if !self.writes_allowed {
+        if !self.writes_allowed() {
             if !restored {
                 self.schedule_stuck_retries(now, false);
             }
@@ -1110,7 +1183,7 @@ impl FanController {
 
     /// Whether `tick` drives this header with a fixed duty or a curve.
     fn driven(&self, ch: usize) -> bool {
-        self.writes_allowed
+        self.may_write(ch)
             && self.slots.get(ch).is_some_and(|slot| slot.manual_since.is_some() && !slot.handed_back)
             && !matches!(self.desired(ch), FanMode::Bios)
             && self
@@ -1133,7 +1206,7 @@ impl FanController {
         }
         self.hold_retry_at = None;
         if self.restore_all("safe start") {
-            self.fans_on_bios = self.writes_allowed.then_some(true);
+            self.fans_on_bios = self.may_write_all().then_some(true);
         } else {
             self.fans_on_bios = Some(false);
             self.hold_retries = self.hold_retries.saturating_add(1);
@@ -1157,7 +1230,7 @@ impl FanController {
             _ if self.state_trusted => store::load_bios_state(&path).ok(),
             _ => None,
         };
-        headers_to_release(chip, self.writes_allowed, record.as_ref(), |ch, id| {
+        headers_to_release(chip, |ch| self.may_write(ch), record.as_ref(), |ch, id| {
             self.bios_state.headers.contains_key(id)
                 || self.slots.get(ch).is_some_and(|slot| slot.manual_since.is_some())
                 || self.stuck.contains(&ch)
@@ -1278,17 +1351,21 @@ impl FanController {
     }
 
     /// Restores BIOS from the saved state. Used by `--restore-bios` and by the panic hook, which
-    /// run without a controller. With `writes_allowed` every controllable header goes back;
-    /// without, only those the saved state names, or every one when it is damaged (#1085).
+    /// run without a controller. A controllable header goes back when `writable` says so or the
+    /// saved state names it, and every one when that state is damaged (#1085).
     /// Returns how many were restored; 0 is a success.
     /// Fails and keeps `bios-state.json` when any saved motherboard header is absent from the
     /// opened chip (for example, the motherboard chip failed to open while NVML worked, #923).
     /// Absent graphics-card headers are logged and dropped so a replaced card or absent NVML
     /// never blocks uninstall.
-    pub fn restore_from_file(home: &std::path::Path, chip: &mut dyn FanChip, writes_allowed: bool) -> io::Result<usize> {
+    pub fn restore_from_file(
+        home: &std::path::Path,
+        chip: &mut dyn FanChip,
+        writable: impl Fn(usize) -> bool,
+    ) -> io::Result<usize> {
         let path = paths::bios_state_path(home);
         let loaded = store::load_bios_state(&path);
-        let held = headers_to_release(chip, writes_allowed, loaded.as_ref().ok(), |_, _| false);
+        let held = headers_to_release(chip, writable, loaded.as_ref().ok(), |_, _| false);
         let count = restore_channels(chip, &held)?;
         let saved = match loaded {
             Ok(saved) => saved,
@@ -1319,7 +1396,7 @@ impl FanController {
     /// Tries every header even if an earlier one fails, and reports all failures at the end (#922).
     pub fn restore_chip_only(chip: &mut dyn FanChip) -> io::Result<usize> {
         // The saved state is not read here: every controllable header is set to auto regardless.
-        let every = headers_to_release(chip, true, None, |_, _| false);
+        let every = headers_to_release(chip, |_| true, None, |_, _| false);
         restore_channels(chip, &every)
     }
 
@@ -1343,7 +1420,7 @@ impl FanController {
     }
 
     fn apply_header(&mut self, ch: usize, now: Instant) {
-        if ch >= self.slots.len() || !self.writes_allowed {
+        if ch >= self.slots.len() || !self.may_write(ch) {
             return;
         }
         self.slots[ch].apply_pending = false;
@@ -1362,7 +1439,7 @@ impl FanController {
                 // released now and never left at its last duty.
                 self.release(ch, "mode set to BIOS during safe start", now);
                 if self.stuck.is_empty() && self.fans_on_bios == Some(false) {
-                    self.fans_on_bios = self.writes_allowed.then_some(true);
+                    self.fans_on_bios = self.may_write_all().then_some(true);
                     self.hold_retry_at = None;
                 }
             } else {
@@ -1392,12 +1469,26 @@ impl FanController {
         match self.desired(ch) {
             FanMode::Bios => self.release(ch, "mode set to BIOS", now),
             _ => {
-                // #924: one turn covers the takeover and the first duty, so another program can
-                // never leave a header manual with no duty written.
+                // #924: one turn covers the takeover and the first duty write, so another program
+                // cannot get between them. It is given back before the readback, which may take
+                // [`READBACK_SETTLE`]. A curve with no reading yet (the checked board at service
+                // start) is still taken here and gets its duty on the first tick.
                 let mut turn = None;
                 if self.slots[ch].manual_since.is_none() {
                     match self.take_over(ch, now) {
                         Ok(taken) => turn = taken,
+                        Err(ChipFault::NotYet(why)) => {
+                            // Nothing was written; tried again each tick. A header still owed to
+                            // BIOS keeps its handback retries first.
+                            if self.stuck.contains(&ch) {
+                                self.slots[ch].stuck_retry_at = Some(now + Duration::from_secs(1));
+                                self.slots[ch].startup_deferred = true;
+                            } else {
+                                self.slots[ch].apply_pending = true;
+                            }
+                            self.slots[ch].override_reason = Some(why);
+                            return;
+                        }
                         Err(ChipFault::Busy) => {
                             // Nothing was written. A header still owed to BIOS keeps its
                             // handback retries, which need no turn, and is applied after them;
@@ -1421,8 +1512,7 @@ impl FanController {
                         }
                     }
                 }
-                self.drive(ch, now);
-                drop(turn);
+                self.drive(ch, now, turn);
             }
         }
     }
@@ -1433,6 +1523,25 @@ impl FanController {
     fn take_over(&mut self, ch: usize, now: Instant) -> Result<Option<Box<dyn IsaGuard>>, ChipFault> {
         if matches!(self.desired(ch), FanMode::Curve { source, .. } if self.busy_sources.contains(&source)) {
             return Err(ChipFault::Busy);
+        }
+        if self.needs_cpu(ch) {
+            self.read_into_cache(TempSource::Cpu, now);
+            if !self.cpu_fresh(now) {
+                return Err(ChipFault::NotYet(NO_CPU_REASON.into()));
+            }
+            // The curve's own reading too: on a board whose duty registers nobody has watched,
+            // a header is never left manual while it waits for its first duty.
+            if let FanMode::Curve { source, .. } = self.desired(ch) {
+                if !self.temp_cache.contains_key(&source) {
+                    self.read_into_cache(source.clone(), now);
+                }
+                if self.busy_sources.contains(&source) {
+                    return Err(ChipFault::Busy);
+                }
+                if !self.temp_cache.contains_key(&source) {
+                    return Err(ChipFault::NotYet(format!("curve source {} unavailable", source_label(&source))));
+                }
+            }
         }
         let chip = self.chip.as_mut().ok_or_else(|| ChipFault::Failed("no fan chip".into()))?;
         let turn = chip.take_turn(ch).map_err(|e| ChipFault::of("take the fan chip", e))?;
@@ -1745,10 +1854,7 @@ impl FanController {
         self.temp_cache.clear();
         self.busy_sources.clear();
         for source in sources {
-            if let Some(value) = self.read_temp(&source) {
-                self.last_good.insert(source.clone(), now);
-                self.temp_cache.insert(source, value);
-            }
+            self.read_into_cache(source, now);
         }
     }
 
@@ -1811,16 +1917,17 @@ impl FanController {
         // Issue #925: graphics fans with no motherboard chip that were switched off but did not
         // confirm automatic are still manual, so their mode and hot limits keep running while
         // the retries go on. A confirmed hand-back clears `manual_since`, so none is taken again.
-        if !self.writes_allowed && !self.no_board_chip() {
+        if !self.writes_allowed() && !self.no_board_chip() {
             return;
         }
         for ch in 0..self.slots.len() {
             let slot = &self.slots[ch];
             if slot.manual_since.is_some() && !slot.handed_back {
-                self.drive(ch, now);
+                self.drive(ch, now, None);
                 // Why it is still manual stays on screen, unless the drive has more to say.
+                let writable = self.may_write(ch);
                 let slot = &mut self.slots[ch];
-                if !self.writes_allowed && slot.override_reason.is_none() {
+                if !writable && slot.override_reason.is_none() {
                     slot.override_reason = Some("could not return to BIOS yet; trying again".into());
                 }
             }
@@ -1844,12 +1951,12 @@ impl FanController {
     }
 
     /// Computes this header's target, clamps it, writes it and reads it back.
-    fn drive(&mut self, ch: usize, now: Instant) {
+    fn drive(&mut self, ch: usize, now: Instant, turn: Option<Box<dyn IsaGuard>>) {
         // A fan driven only until it is confirmed back on automatic (issue #925) keeps the mode it
         // had: a mode or profile picked meanwhile is for later, and a colder source or a lower
         // duty would take away the heat protection this fan still needs.
         let mode = match &self.slots[ch].mode {
-            Some(kept) if !self.writes_allowed => kept.clone(),
+            Some(kept) if !self.may_write(ch) => kept.clone(),
             _ => self.desired(ch),
         };
         let Some(spec) = self.chip.as_ref().and_then(|c| c.channels().get(ch).copied()) else { return };
@@ -1860,6 +1967,11 @@ impl FanController {
         // Issue #255: a mode change restarts the closed loop. The boost is an integral term
         // over the current mode; carrying it across a change would apply one mode's heat
         // history to another.
+        // #1145: the reading is gone, and on this board a duty must never stand without one.
+        if mode != FanMode::Bios && self.needs_cpu(ch) && !self.cpu_fresh(now) {
+            self.hand_back(ch, NO_CPU_REASON.into(), now);
+            return;
+        }
         // Issue #923: the safety latches (hot floor and ceiling) survive edits of the same
         // hot-limit kind (including Fixed <-> CPU curve) and reset only on a kind change.
         let fixed_source = self.fixed_source();
@@ -2060,7 +2172,7 @@ impl FanController {
         // instead of failing and handing the fan back to automatic control.
         let min_duty = self.chip.as_ref().map_or(0, |c| c.min_duty_percent(ch));
         let percent = percent.max(min_duty);
-        match self.write_and_verify(ch, percent) {
+        match self.write_and_verify(ch, percent, turn) {
             Ok(()) => {
                 if let Some(slot) = self.slots.get_mut(ch) {
                     slot.override_reason = reason;
@@ -2072,6 +2184,7 @@ impl FanController {
             // back to BIOS, which needs no turn, when that lasts as long as a lost sensor may.
             Err(ChipFault::Busy) => self.wait_for_the_chip(ch, now),
             Err(ChipFault::Failed(e)) => self.hand_back(ch, format!("write failed: {e}"), now),
+            Err(ChipFault::NotYet(why)) => self.hand_back(ch, why, now),
         }
     }
 
@@ -2094,9 +2207,13 @@ impl FanController {
         }
     }
 
-    fn write_and_verify(&mut self, ch: usize, percent: u8) -> Result<(), ChipFault> {
+    /// `turn` is the takeover's, given back once the duty is written: each read after it takes a
+    /// short turn of its own.
+    fn write_and_verify(&mut self, ch: usize, percent: u8, turn: Option<Box<dyn IsaGuard>>) -> Result<(), ChipFault> {
         let chip = self.chip.as_mut().ok_or_else(|| ChipFault::Failed("no fan chip".into()))?;
-        chip.write_duty_percent(ch, percent).map_err(|e| ChipFault::of(format_args!("write {percent}%"), e))?;
+        let written = chip.write_duty_percent(ch, percent);
+        drop(turn);
+        written.map_err(|e| ChipFault::of(format_args!("write {percent}%"), e))?;
         // The EC applies a new duty a moment after it accepts it (nct6687d: writes "don't take
         // effect immediately" on some MSI boards), so the readback gets READBACK_SETTLE.
         let started = Instant::now();
@@ -2379,6 +2496,26 @@ impl FanController {
         }
     }
 
+    /// What the status says about a header that may not be written.
+    fn locked_reason(&self, header: &str) -> String {
+        let map = self.chip.as_ref().map_or("", |c| c.map_name());
+        if map == crate::gpu_fans::NVML_ONLY_MAP {
+            return no_board_chip_reason(self.chip_problem);
+        }
+        if map != MSI_ALT1_MAP.name || board_class(self.board_product.as_deref()) != BoardClass::Listed {
+            return UNLISTED_REASON.into();
+        }
+        let tested_here = self.tested.as_ref().is_some_and(|tested| {
+            self.board_product.as_deref().is_some_and(|board| normalize_board(&tested.board) == normalize_board(board))
+        });
+        match (is_gpu_header(header), tested_here) {
+            (true, _) => GPU_WAITS_REASON,
+            (false, true) => DID_NOT_PASS_REASON,
+            (false, false) => RUN_TEST_REASON,
+        }
+        .into()
+    }
+
     /// Current status, reading each header live from the chip.
     pub fn status(&mut self) -> FansStatus {
         let headers = match self.chip.as_ref().map(|c| c.channels()) {
@@ -2386,12 +2523,11 @@ impl FanController {
             None => Vec::new(),
         };
         let mut out = Vec::with_capacity(headers.len());
-        let unconfirmed = self.chip.as_ref().map(|c| match c.map_name() {
-            crate::gpu_fans::NVML_ONLY_MAP => no_board_chip_reason(self.chip_problem),
-            map => unconfirmed_reason(map),
-        });
+        let any_writable = self.writes_allowed();
         for (ch, spec) in headers.iter().enumerate() {
             let mode = self.desired(ch);
+            let writable = self.may_write(ch);
+            let locked = (!writable && (spec.controllable() || !any_writable)).then(|| self.locked_reason(spec.id));
             let slot = &self.slots[ch];
             let (rpm, pwm) = match self.chip.as_mut() {
                 Some(chip) => (
@@ -2402,13 +2538,13 @@ impl FanController {
             };
             let available = self.header_available(spec.id);
             let on_bios = !self.stuck.contains(&ch)
-                && (!available || !self.writes_allowed || slot.manual_since.is_none() || matches!(mode, FanMode::Bios));
+                && (!available || !writable || slot.manual_since.is_none() || matches!(mode, FanMode::Bios));
             let override_reason = if !available {
                 None
-            } else if self.writes_allowed || self.stuck.contains(&ch) {
+            } else if self.stuck.contains(&ch) {
                 slot.override_reason.clone()
             } else {
-                unconfirmed.clone()
+                locked.or_else(|| slot.override_reason.clone())
             };
             out.push(FanHeaderStatus {
                 id: spec.id.to_string(),
@@ -2448,7 +2584,7 @@ impl FanController {
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
             gpu_fans_without_board: self.gpu_fans_without_board,
-            read_only: self.chip.is_some() && !self.writes_allowed,
+            read_only: self.chip.is_some() && !any_writable,
             newer_files: self.newer_files.clone(),
         }
     }
@@ -2481,13 +2617,13 @@ fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
     Err("chip still reports manual control after handback".into())
 }
 
-/// The headers to hand back to BIOS. With writes allowed, every controllable one. Without, only
-/// those this service can be shown to have taken over: `record` (`bios-state.json`) names it, or
+/// The headers to hand back to BIOS: each controllable one that `writable` allows, and each
+/// that this service can be shown to have taken over: `record` (`bios-state.json`) names it, or
 /// `held` says so. A record that exists and cannot be read or believed (`None`) proves a header
 /// was taken over without saying which, so then every one goes back (#1085).
 fn headers_to_release(
     chip: &dyn FanChip,
-    writes_allowed: bool,
+    writable: impl Fn(usize) -> bool,
     record: Option<&BiosState>,
     held: impl Fn(usize, &str) -> bool,
 ) -> Vec<usize> {
@@ -2496,7 +2632,7 @@ fn headers_to_release(
         .enumerate()
         .filter(|(ch, spec)| {
             spec.controllable()
-                && (writes_allowed
+                && (writable(*ch)
                     || record.is_none_or(|r| r.headers.contains_key(spec.id))
                     || held(*ch, spec.id))
         })

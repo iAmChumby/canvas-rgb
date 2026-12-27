@@ -52,9 +52,13 @@ Knife lays color on in slabs.
 Curves, fixed speeds or BIOS control on each header, saved as named profiles. If the service shuts
 down, panics or loses a temperature sensor for too long, BIOS gets back every fan canvas-rgb had
 taken over. It takes turns at the fan chip with monitoring programs such as HWiNFO and FanControl;
-one that keeps the chip for over 3 seconds sends the fans back to BIOS until it lets go. On a motherboard whose fan layout nobody has confirmed, canvas-rgb only reads the fan
-chip, and writes to it only to hand back fans it took over, or may have when its record of them
-cannot be trusted. No fan is ever driven below its floor. Fan control runs on the NCT6687D chip through the
+one that keeps the chip for over 3 seconds sends the fans back to BIOS until it lets go.
+
+Which fans canvas-rgb can set depends on the motherboard. On the MSI PRO B850-P WIFI it can set
+every one. On 34 other listed MSI boards it can set only the fans that passed its fan test on that
+board, and drives a motherboard fan only while it can read the CPU temperature. On every other
+board it only reads the fan chip, and writes to it only to hand back fans it took over, or may have
+when its record of them cannot be trusted. No fan is ever driven below its floor. Fan control runs on the NCT6687D chip through the
 [PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
 (off by default) controls the graphics card's fans alone.
 

@@ -184,22 +184,92 @@ pub fn table_to_open(home: &Path, product: Option<&str>) -> RegisterMap {
     }
 }
 
-/// Removes a `bios-state.json` that names another board (a disk moved to another PC): its
-/// headers are not this board's, so nothing is written for them. A record without a name, from
-/// an older version, or a board whose own name cannot be read, is handed back as before.
-fn drop_foreign_record(boot: &Boot, product: Option<&str>) {
-    let path = paths::bios_state_path(boot.home());
+/// The MS code at the end of a board's name, e.g. `ms-7e56`: the number of the board itself,
+/// which a BIOS update that rewords the name keeps.
+fn ms_code(board: &str) -> Option<String> {
+    let board = normalize_board(board);
+    let code = board.strip_suffix(')')?.rsplit_once('(')?.1;
+    (code.starts_with("ms-") && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| code.to_string())
+}
+
+/// Whether a record taken under the name `taken_on` is about the board now called `product`.
+fn same_board(taken_on: &str, product: &str) -> bool {
+    normalize_board(taken_on) == normalize_board(product)
+        || ms_code(taken_on).is_some_and(|code| ms_code(product) == Some(code))
+}
+
+/// The file-safe key a board's set-aside record is kept under.
+fn board_key(board: &str) -> String {
+    ms_code(board).unwrap_or_else(|| {
+        normalize_board(board).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(64).collect()
+    })
+}
+
+/// Sorts the saved records before anything acts on one (#1145). A `bios-state.json` that names
+/// another board (a disk moved to another PC) is set aside: nothing is written for it. It is taken
+/// up again when a board of that MS code, or that name, runs this disk. A rewording of the same
+/// board's name keeps its MS code, so a fan taken before a BIOS update still goes back. A record
+/// without a board name, from an older version, or a board whose own name cannot be read, is
+/// handed back as before.
+fn sort_records(boot: &Boot, product: Option<&str>) {
     let Some(product) = product else { return };
-    if !trusted_file(boot, &path) {
+    let path = paths::bios_state_path(boot.home());
+    let mut current = None;
+    if path.exists() {
+        // An untrusted or damaged record stays where it is; nothing is merged over it.
+        if !trusted_file(boot, &path) {
+            return;
+        }
+        let Ok(record) = store::load_bios_state(&path) else { return };
+        match record.board.clone() {
+            Some(taken_on) if !same_board(&taken_on, product) => {
+                tracing::warn!(record = %taken_on, board = %product, "bios-state.json is from another board: set aside, nothing written for it");
+                set_record_aside(boot, &path, &taken_on, record);
+            }
+            _ => current = Some(record),
+        }
+    }
+    let aside = paths::aside_bios_state_path(boot.home(), &board_key(product));
+    if !aside.exists() || !trusted_file(boot, &aside) {
         return;
     }
-    let Some(taken_on) = store::load_bios_state(&path).ok().and_then(|record| record.board) else { return };
-    if normalize_board(&taken_on) == normalize_board(product) {
+    let Ok(kept) = store::load_bios_state(&aside) else { return };
+    if !kept.board.as_deref().is_some_and(|taken_on| same_board(taken_on, product)) {
         return;
     }
-    tracing::warn!(record = %taken_on, board = %product, "bios-state.json is from another board: dropped, nothing written for it");
-    if let Err(e) = store::remove_bios_state(&path) {
-        tracing::error!(error = %e, "could not remove bios-state.json");
+    tracing::warn!(board = %product, "a record set aside for this board is taken up again");
+    let mut merged = current.unwrap_or_default();
+    merged.board.get_or_insert_with(|| product.to_string());
+    for (id, entry) in kept.headers {
+        merged.headers.entry(id).or_insert(entry);
+    }
+    if let Err(e) = store::save_bios_state(&path, &merged) {
+        tracing::error!(error = %e, "could not take up the set-aside record; it is kept for the next start");
+        return;
+    }
+    if let Err(e) = store::remove_bios_state(&aside) {
+        tracing::error!(error = %e, "could not remove the set-aside record");
+    }
+}
+
+/// Moves `record` out of `bios-state.json`. A rename needs no free space, so a full disk cannot
+/// keep a foreign record in the way.
+fn set_record_aside(boot: &Boot, path: &Path, taken_on: &str, mut record: store::BiosState) {
+    let aside = paths::aside_bios_state_path(boot.home(), &board_key(taken_on));
+    let older = aside.exists().then(|| store::load_bios_state(&aside).ok()).flatten();
+    if let Some(older) = older {
+        for (id, entry) in older.headers {
+            record.headers.insert(id, entry);
+        }
+        if store::save_bios_state(&aside, &record).is_ok() {
+            if let Err(e) = store::remove_bios_state(path) {
+                tracing::error!(error = %e, "could not remove bios-state.json");
+            }
+            return;
+        }
+    }
+    if let Err(e) = std::fs::rename(path, &aside) {
+        tracing::error!(error = %e, "could not set bios-state.json aside");
     }
 }
 
@@ -213,33 +283,28 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     // #128, #1130: read the board name once, before the chip is opened: it picks the table.
     let product = deps.board.base_board_product();
     tracing::info!(class = ?board_class(product.as_deref()), "motherboard checked against the fan board list");
-    let (chip, chip_error, temps, file, confirmed, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
-        drop_foreign_record(boot, product.as_deref());
+    let (chip, chip_error, temps, file, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
+        sort_records(boot, product.as_deref());
         let table = table_to_open(home, product.as_deref());
-        // A table forced for a handback is not this board's: it hands back and takes nothing over.
-        let forced = table.name != map_for(product.as_deref()).name;
         let hardware = (deps.hardware)(table);
         // #580 R13: taken before the move below, so the controller knows an open was tried.
         let (chip_problem, chip_checked) = (hardware.chip_problem, hardware.chip_checked);
         let chip_path = paths::chip_path(home);
-        let chip_state = if trusted_file(boot, &chip_path) {
+        // What the file holds is read below; here only a file that must not be written over.
+        if trusted_file(boot, &chip_path) {
             match store::load_chip_state(&chip_path) {
-                Ok(state) => state,
+                Ok(_) => {}
                 Err(e @ store::StoreError::Schema { found, expected, .. }) if found > expected => {
-                    tracing::error!(error = %e, "the channel map is unconfirmed");
+                    tracing::error!(error = %e, "chip.toml is not read");
                     chip_write_refused = Some(newer_file("chip.toml"));
                     newer_files.insert("chip.toml".to_string(), stamp(&chip_path));
-                    ChipState::unconfirmed()
                 }
                 Err(e) => {
-                    tracing::error!(error = %e, "chip.toml is unreadable; the channel map is unconfirmed");
+                    tracing::error!(error = %e, "chip.toml is unreadable; nothing the fan test saved is used");
                     chip_write_refused = set_aside_unreadable(&chip_path, "chip.toml");
-                    ChipState::unconfirmed()
                 }
             }
-        } else {
-            ChipState::unconfirmed()
-        };
+        }
         let fans_path = paths::fans_path(home);
         let file = if trusted_file(boot, &fans_path) {
             match store::load_fans(&fans_path) {
@@ -260,7 +325,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         } else {
             FansFile::default()
         };
-        (hardware.chip, hardware.chip_error, hardware.temps, file, chip_state.confirmed_map.filter(|_| !forced), hardware.gpu_rated_max_c, chip_problem, chip_checked)
+        (hardware.chip, hardware.chip_error, hardware.temps, file, hardware.gpu_rated_max_c, chip_problem, chip_checked)
     } else {
         let reason = boot.secure_error().unwrap_or("unknown").to_string();
         tracing::error!(
@@ -269,10 +334,10 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         );
         let chip: Option<Box<dyn FanChip>> = None;
         // No chip was opened here: unchecked, so no note and no dismissal is cleared (R13, R4).
-        (chip, Some(format!("machine home not secured: {reason}")), std::collections::BTreeMap::new(), FansFile::default(), None, None, None, false)
+        (chip, Some(format!("machine home not secured: {reason}")), std::collections::BTreeMap::new(), FansFile::default(), None, None, false)
     };
 
-    let mut fans = FanController::new(home.to_path_buf(), chip, chip_error, temps, file, confirmed);
+    let mut fans = FanController::new(home.to_path_buf(), chip, chip_error, temps, file);
     fans.set_chip_open(chip_problem, chip_checked);
     // Issue #627: the unreadable file could not be copied aside, so its write is refused for
     // this run. The chip keeps working from memory.
@@ -301,6 +366,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
             if let Ok(state) = store::load_chip_state(&chip_path) {
                 fans.set_header_overrides(state.header_overrides);
                 fans.set_saved_gpu_fans_without_board(state.gpu_fans_without_board);
+                fans.set_tested_board(state.tested);
             }
         }
     }
@@ -493,6 +559,7 @@ pub fn confirmed_state(existing: Option<ChipState>, name: &str) -> ChipState {
     if let Some(old) = existing {
         state.header_overrides = old.header_overrides;
         state.gpu_fans_without_board = old.gpu_fans_without_board;
+        state.tested = old.tested;
     }
     state
 }
@@ -541,9 +608,10 @@ pub fn restore_bios_now(home: &Path, secure: Box<dyn SecureDir>) -> io::Result<u
     if !boot.secured() {
         tracing::error!(error = ?boot.secure_error(), "restoring BIOS without a secured home (auto-only writes)");
     }
-    let map = table_to_restore(&boot, RealBoardProbe.base_board_product().as_deref());
+    let product = RealBoardProbe.base_board_product();
+    let map = table_to_restore(&boot, product.as_deref());
     let mut chip = hardware::open_chip(map).map_err(io::Error::other)?;
-    restore_bios_with(&boot, chip.as_mut())
+    restore_bios_with(&boot, chip.as_mut(), product.as_deref())
 }
 
 /// The table `--restore-bios` and the panic hook open the chip with. An unsecured home may be a
@@ -551,17 +619,17 @@ pub fn restore_bios_now(home: &Path, secure: Box<dyn SecureDir>) -> io::Result<u
 /// only table ever written.
 pub(crate) fn table_to_restore(boot: &Boot, product: Option<&str>) -> RegisterMap {
     if boot.secured() {
-        drop_foreign_record(boot, product);
+        sort_records(boot, product);
         table_to_open(boot.home(), product)
     } else {
         MSI_ALT1_MAP
     }
 }
 
-/// [`restore_bios_now`] on an open chip. Every header goes back when a trusted, readable
-/// `chip.toml` allows writes, or when `bios-state.json` is there and not trusted. Otherwise only
-/// the headers the saved state names (#1085).
-pub(crate) fn restore_bios_with(boot: &Boot, chip: &mut dyn FanChip) -> io::Result<usize> {
+/// [`restore_bios_now`] on an open chip. A header goes back when this board may write it (its
+/// name, and a trusted, readable `chip.toml`), when the saved state names it (#1085), and every
+/// header does when `bios-state.json` is there and not trusted.
+pub(crate) fn restore_bios_with(boot: &Boot, chip: &mut dyn FanChip, product: Option<&str>) -> io::Result<usize> {
     if !boot.secured() {
         // The home may be a junction: no file operation there, chip writes only.
         return FanController::restore_chip_only(chip);
@@ -569,12 +637,14 @@ pub(crate) fn restore_bios_with(boot: &Boot, chip: &mut dyn FanChip) -> io::Resu
     let chip_path = paths::chip_path(boot.home());
     let state = Some(chip_path)
         .filter(|path| trusted_file(boot, path))
-        .and_then(|path| store::load_chip_state(&path).map_err(|e| tracing::error!(error = %e, "chip.toml is unreadable; the channel map is unconfirmed")).ok())
+        .and_then(|path| store::load_chip_state(&path).map_err(|e| tracing::error!(error = %e, "chip.toml is unreadable; nothing the fan test saved is used")).ok())
         .unwrap_or_else(ChipState::unconfirmed);
-    let writes_allowed = crate::fans::writes_for(Some(&*chip), state.confirmed_map.as_deref(), state.gpu_fans_without_board);
+    let writable: Vec<bool> = (0..chip.channels().len())
+        .map(|ch| crate::fans::header_writable(&*chip, ch, product, state.tested.as_ref(), state.gpu_fans_without_board))
+        .collect();
     let record = paths::bios_state_path(boot.home());
     let distrusted = !matches!(record.try_exists(), Ok(false)) && !trusted_file(boot, &record);
-    FanController::restore_from_file(boot.home(), chip, writes_allowed || distrusted)
+    FanController::restore_from_file(boot.home(), chip, |ch| distrusted || writable[ch])
 }
 
 /// Production restore, with the real ACL step.

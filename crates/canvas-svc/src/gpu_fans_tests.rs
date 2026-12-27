@@ -31,7 +31,10 @@ fn temps() -> BTreeMap<TempSource, Box<dyn TempReader>> {
 
 fn controller(dir: &TempDir, chip: Box<dyn FanChip>, confirmed: Option<String>, t0: Instant) -> FanController {
     let mut fans =
-        FanController::new(dir.path().to_path_buf(), Some(chip), None, temps(), FansFile::default(), confirmed);
+        FanController::new(dir.path().to_path_buf(), Some(chip), None, temps(), FansFile::default());
+    if confirmed.is_some() {
+        fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
+    }
     fans.startup(t0);
     fans
 }
