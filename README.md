@@ -58,6 +58,9 @@ cannot be trusted. No fan is ever driven below its floor. Fan control runs on th
 [PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
 (off by default) controls the graphics card's fans alone.
 
+Curves and hot limits can follow the CPU temperature on AMD and Intel processors, read through the
+same driver. Nobody has tried the Intel reading on an Intel PC with Windows yet.
+
 ## Mouse and controller
 
 The Attack Shark X6 and 8BitDo Ultimate 2 apps can stay closed for good. Canvas sets the X6's DPI,

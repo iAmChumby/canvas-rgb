@@ -1,5 +1,6 @@
 //! PawnIO access: loads `PawnIOLib.dll`, opens a signed PawnIO module by file name, and
-//! exposes the LpcIO module as a [`PortIo`] and the AMDFamily17 module as the CPU Tctl source.
+//! exposes the LpcIO module as a [`PortIo`] and the AMDFamily17 or IntelMSR module as the CPU
+//! temperature source.
 //!
 //! The C entry points (`pawnio_version`, `pawnio_open`, `pawnio_load`, `pawnio_execute`,
 //! `pawnio_close`) and their argument shapes are taken from Hypercolor's
@@ -7,6 +8,8 @@
 //! (`ioctl_select_slot`, `ioctl_find_bars`, `ioctl_pio_inb`, `ioctl_pio_outb`) come from
 //! PawnIO.Modules `LpcIO.p`. The AMD SMN read and its bit layout come from Hypercolor's
 //! `CpuTempReader` and AMD's THM_TCON_CUR_TMP register.
+//! The Intel reading uses `ioctl_read_msr` of PawnIO.Modules `IntelMSR.p` and decodes the two
+//! registers as LibreHardwareMonitor's `IntelCpu.cs` does.
 //!
 //! Nothing here runs in the test suite or on this machine. It compiles, and it is
 //! exercised only by a real-hardware session.
@@ -26,6 +29,7 @@ pub const PAWNIO_HOME_ENV: &str = "CANVAS_RGB_PAWNIO_HOME";
 pub const DEFAULT_PAWNIO_HOME: &str = r"C:\Program Files\PawnIO";
 pub const LPC_MODULE: &str = "LpcIO.bin";
 pub const AMD_MODULE: &str = "AMDFamily17.bin";
+pub const INTEL_MODULE: &str = "IntelMSR.bin";
 
 type PawnVersion = unsafe extern "C" fn(*mut u32) -> i32;
 type PawnOpen = unsafe extern "C" fn(*mut *mut c_void) -> i32;
@@ -226,9 +230,125 @@ impl TempReader for TctlSource {
     }
 }
 
+/// One named call into an opened module, so a test can stand in for PawnIO.
+pub trait Ioctl: Send {
+    fn call(&mut self, name: &str, input: &[u64], output: &mut [u64]) -> io::Result<usize>;
+}
+
+impl Ioctl for Module {
+    fn call(&mut self, name: &str, input: &[u64], output: &mut [u64]) -> io::Result<usize> {
+        Module::call(self, name, input, output)
+    }
+}
+
+/// `IA32_TEMPERATURE_TARGET`: the temperature the processor is rated to (TjMax).
+const MSR_TEMPERATURE_TARGET: u64 = 0x1A2;
+/// `IA32_PACKAGE_THERM_STATUS`: how far the package is below TjMax.
+const MSR_PACKAGE_THERM_STATUS: u64 = 0x1B1;
+
+/// TjMax from `IA32_TEMPERATURE_TARGET`, bits 23:16, when it is one a processor can have.
+pub fn decode_tjmax(msr_1a2: u64) -> Option<f32> {
+    let tjmax = (msr_1a2 >> 16) & 0xFF;
+    (60..=125).contains(&tjmax).then_some(tjmax as f32)
+}
+
+/// Package temperature from `IA32_PACKAGE_THERM_STATUS`: nothing unless bit 31 says the reading
+/// is valid, else `tjmax` less the distance in bits 22:16.
+pub fn decode_package(msr_1b1: u64, tjmax: f32) -> Option<f32> {
+    if msr_1b1 & (1 << 31) == 0 {
+        return None;
+    }
+    let celsius = tjmax - ((msr_1b1 >> 16) & 0x7F) as f32;
+    (celsius >= 0.0).then_some(celsius)
+}
+
+/// Intel package temperature through PawnIO's IntelMSR module. It only ever reads.
+pub struct IntelPackageSource {
+    module: Box<dyn Ioctl>,
+    tjmax: f32,
+}
+
+impl IntelPackageSource {
+    pub fn open(home: &Path) -> Result<Self, PawnIoError> {
+        Self::with(Box::new(Module::open(home, INTEL_MODULE)?))
+    }
+
+    pub fn with(mut module: Box<dyn Ioctl>) -> Result<Self, PawnIoError> {
+        let target = read_msr(module.as_mut(), MSR_TEMPERATURE_TARGET)?;
+        let tjmax = decode_tjmax(target).ok_or_else(|| {
+            PawnIoError::Unavailable(format!("the processor reports no rated temperature ({target:#x})"))
+        })?;
+        Ok(Self { module, tjmax })
+    }
+}
+
+fn read_msr(module: &mut dyn Ioctl, msr: u64) -> io::Result<u64> {
+    let mut out = [0u64; 1];
+    module.call("ioctl_read_msr", &[msr], &mut out)?;
+    Ok(out[0])
+}
+
+impl TempReader for IntelPackageSource {
+    fn read_celsius(&mut self) -> io::Result<f32> {
+        let status = read_msr(self.module.as_mut(), MSR_PACKAGE_THERM_STATUS)?;
+        decode_package(status, self.tjmax).ok_or_else(|| io_other(format!("no valid package reading ({status:#x})")))
+    }
+
+    fn rated_max_c(&self) -> Option<f32> {
+        Some(self.tjmax)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Raw values built from the layout in Intel's SDM (vol. 4) and LibreHardwareMonitor's
+    /// `IntelCpu.cs`: TjMax in bits 23:16, the reading valid in bit 31 and its distance below
+    /// TjMax in bits 22:16. Not captured from a processor.
+    const TARGET_100: u64 = 100 << 16;
+    const VALID: u64 = 0x8000_0000;
+
+    #[test]
+    fn the_package_temperature_is_tjmax_less_the_distance() {
+        assert_eq!(decode_package(VALID | (38 << 16), 100.0), Some(62.0));
+        // The other fields of the register change nothing.
+        assert_eq!(decode_package(0xFFFF_FFFF_8880_0FFF | (38 << 16), 100.0), Some(62.0));
+        assert_eq!(decode_package(38 << 16, 100.0), None, "the valid bit is clear");
+        assert_eq!(decode_package(VALID | (101 << 16), 100.0), None, "below zero");
+    }
+
+    #[test]
+    fn tjmax_is_accepted_only_when_a_processor_can_have_it() {
+        assert_eq!(decode_tjmax(TARGET_100), Some(100.0));
+        assert_eq!(decode_tjmax(TARGET_100 | 0x0A00_1234), Some(100.0));
+        assert_eq!(decode_tjmax(0), None);
+        assert_eq!(decode_tjmax(200 << 16), None);
+    }
+
+    type Calls = Arc<Mutex<Vec<(String, Vec<u64>)>>>;
+
+    struct FakeMsr(Calls);
+
+    impl Ioctl for FakeMsr {
+        fn call(&mut self, name: &str, input: &[u64], output: &mut [u64]) -> io::Result<usize> {
+            self.0.lock().unwrap().push((name.to_string(), input.to_vec()));
+            output[0] = if input[0] == 0x1A2 { TARGET_100 } else { VALID | (45 << 16) };
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn the_reader_only_reads_msrs() {
+        let calls = Calls::default();
+        let mut source = IntelPackageSource::with(Box::new(FakeMsr(Arc::clone(&calls)))).unwrap();
+        assert_eq!(source.read_celsius().unwrap(), 55.0);
+        assert_eq!(source.read_celsius().unwrap(), 55.0);
+        assert_eq!(source.rated_max_c(), Some(100.0), "the processor's own rating");
+        let read = |msr: u64| ("ioctl_read_msr".to_string(), vec![msr]);
+        assert_eq!(*calls.lock().unwrap(), [read(0x1A2), read(0x1B1), read(0x1B1)], "TjMax once, then the package");
+    }
 
     #[test]
     fn tctl_decodes_the_documented_layout() {
