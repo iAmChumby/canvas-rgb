@@ -124,37 +124,30 @@ impl DaemonInputs {
 
     /// Records the resolved value and logs it: one INFO per open, one WARN per
     /// fallback. `opened` is true only when the capture actually opened (N4):
-    /// a failed open logs a distinct line, never "opened".
+    /// a failed open logs a distinct line, never "opened". The device's name and id stay out: a name
+    /// often holds a person's, and the log goes into reports (#1118).
     fn record_resolved(&self, resolved: &ResolvedAudioSource, opened: bool) {
         *self.resolved.lock().unwrap_or_else(|e| e.into_inner()) = resolved.clone();
         match &resolved.fallback {
             Some(canvas_proto::audio::AudioFallback::PickedMissing) => {
                 tracing::warn!(
-                    requested = ?resolved.requested,
-                    endpoint = resolved.endpoint_id.as_deref().unwrap_or("none"),
-                    name = resolved.name.as_deref().unwrap_or("none"),
+                    flow = ?resolved.flow,
                     "the audio capture fell back to the default output: the picked device is not connected (picked_missing)"
                 );
             }
             Some(canvas_proto::audio::AudioFallback::OpenFailed { message }) => {
                 tracing::warn!(
-                    requested = ?resolved.requested,
+                    flow = ?resolved.flow,
                     message = %message,
                     "the audio capture fell back: the picked device could not be opened (open_failed)"
                 );
             }
             None if opened => {
-                tracing::info!(
-                    endpoint = resolved.endpoint_id.as_deref().unwrap_or("none"),
-                    name = resolved.name.as_deref().unwrap_or("none"),
-                    "the audio capture opened the resolved source"
-                );
+                tracing::info!(flow = ?resolved.flow, "the audio capture opened the resolved source");
             }
             None => {
                 tracing::warn!(
-                    requested = ?resolved.requested,
-                    endpoint = resolved.endpoint_id.as_deref().unwrap_or("none"),
-                    name = resolved.name.as_deref().unwrap_or("none"),
+                    flow = ?resolved.flow,
                     "the audio capture could not open the resolved source"
                 );
             }
@@ -580,6 +573,33 @@ mod tests {
 
     fn mic() -> AudioEndpoint {
         AudioEndpoint { id: "mic-id".into(), flow: AudioFlow::Capture, name: "Microphone".into(), is_default: true, state: AudioEndpointState::Active }
+    }
+
+    /// A device's name often holds a person's name, and the log goes into reports (#1118).
+    #[test]
+    fn the_capture_log_never_names_the_audio_device() {
+        use canvas_proto::audio::{AudioFallback, ResolvedAudioSource};
+        let inputs = DaemonInputs::empty();
+        let id = "{0.0.1.00000000}.{deadbeef-1234}";
+        let ((), log) = crate::test_logs::captured(|| {
+            for (fallback, opened) in [
+                (Some(AudioFallback::PickedMissing), false),
+                (Some(AudioFallback::OpenFailed { message: "busy".into() }), false),
+                (None, true),
+                (None, false),
+            ] {
+                let resolved = ResolvedAudioSource {
+                    requested: AudioSource::Endpoint { id: id.into(), flow: AudioFlow::Capture, name_hint: "Anna's AirPods".into() },
+                    endpoint_id: Some(id.into()),
+                    name: Some("Anna's AirPods".into()),
+                    flow: Some(AudioFlow::Capture),
+                    fallback,
+                };
+                inputs.record_resolved(&resolved, opened);
+            }
+        });
+        assert_eq!(log.matches("the audio capture").count(), 4, "{log}");
+        assert!(!log.contains("AirPods") && !log.contains("deadbeef"), "{log}");
     }
 
     #[test]
