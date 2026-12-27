@@ -302,6 +302,14 @@
   color: var(--on-accent);
 }
 
+.docs-root .c-lead + .page-actions {
+  margin-top: var(--s4);
+}
+
+.docs-root .page-actions--phone + * {
+  margin-top: var(--s4);
+}
+
 .docs-root .c-hero .page-actions {
   margin-top: var(--s3);
 }
@@ -1480,7 +1488,8 @@
   max-width: 76ch;
 }
 
-.docs-root .docs-prose > p + p {
+.docs-root .docs-prose > p + p,
+.docs-root .docs-prose > :is(ul, ol) + p {
   margin-top: var(--s3);
 }
 
@@ -1690,6 +1699,10 @@
     -ms-overflow-style: none;
     -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
     mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
+  }
+
+  .docs-root .site-nav-link {
+    padding: 0 4px;
   }
 
   .docs-root .site-nav::-webkit-scrollbar {

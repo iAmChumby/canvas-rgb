@@ -13,6 +13,8 @@ type TreeProps = {
   areaGroups?: AreaGroup[];
   cliGroups?: CliGroup[];
   sections?: Heading[];
+  /** The other guides, listed above this page's own sections. */
+  pages?: Array<{ url: string; title: string }>;
 };
 
 function methodTone(method: string) {
@@ -30,11 +32,11 @@ function pathWithBreaks(routePath: string) {
   ));
 }
 
-export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], sections = [] }: TreeProps) {
+export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], sections = [], pages = [] }: TreeProps) {
   const [filter, setFilter] = useState("");
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const query = filter.trim().toLowerCase();
-  const label = mode === "routes" ? "Routes" : mode === "commands" ? "Commands" : "Sections";
+  const label = mode === "routes" ? "Routes" : mode === "commands" ? "Commands" : pages.length ? "Guides" : "Sections";
 
   // Keep the native disclosure open on desktop widths (and collapsed on narrow screens).
   // CSS ::details-content also keeps the desktop tree visible when scripts are disabled.
@@ -181,6 +183,21 @@ export function DocsTree({ mode, currentUrl, areaGroups = [], cliGroups = [], se
               Run <span className="mono">canvas-rgb --help</span> for the whole list.
             </div>
           </>
+        ) : null}
+
+        {pages.length ? (
+          <div className="a-tree-group">
+            <div className="a-tree-group-title">All guides</div>
+            <ul className="a-tree-list">
+              {pages.map((page) => (
+                <li key={page.url}>
+                  <Link className="a-tree-link" href={page.url} aria-current={currentUrl === page.url ? "page" : undefined}>
+                    <span>{page.title}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
 
         {mode === "sections" ? (

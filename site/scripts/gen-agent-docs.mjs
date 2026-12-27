@@ -16,8 +16,7 @@ function write(file, text) {
 }
 
 function cleanGenerated() {
-  if (!fs.existsSync(docsPublic)) return;
-  // Remove only the files this script owns. Nothing else is allowed in public/docs.
+  // Remove only the files this script owns. Nothing else is allowed in these two folders.
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
@@ -29,7 +28,7 @@ function cleanGenerated() {
       }
     }
   };
-  walk(docsPublic);
+  for (const dir of [docsPublic, path.join(publicDir, "guides")]) if (fs.existsSync(dir)) walk(dir);
 }
 
 function main() {
@@ -50,10 +49,10 @@ function main() {
   write(path.join(docsPublic, "search-index.json"), `${JSON.stringify(searchIndex, null, 2)}\n`);
 
   const index = [
-    "# canvas-rgb developer docs",
+    "# canvas-rgb guides and developer docs",
     "",
-    "The local HTTP API, the command line client and the HTML effect format. Every page has a",
-    "Markdown twin at the same URL with `.md` appended.",
+    "Plain guides for using the app, then the local HTTP API, the command line client and the",
+    "HTML effect format. Every page has a Markdown twin at the same URL with `.md` appended.",
     "",
     "## Pages",
     "",
@@ -74,7 +73,7 @@ function main() {
   write(path.join(publicDir, "llms.txt"), index.join("\n"));
 
   const full = [
-    "# canvas-rgb developer docs, full text",
+    "# canvas-rgb guides and developer docs, full text",
     "",
     `Source: ${BASE_URL}/docs`,
     "",

@@ -890,6 +890,12 @@
     overflow-x: auto;
   }
 
+  /* Six links have to fit a 390 wide phone without scrolling. */
+  .site-nav-link {
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
   .site-hero-inner {
     padding: var(--s6) var(--s4);
   }

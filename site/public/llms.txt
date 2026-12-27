@@ -1,7 +1,7 @@
-# canvas-rgb developer docs
+# canvas-rgb guides and developer docs
 
-The local HTTP API, the command line client and the HTML effect format. Every page has a
-Markdown twin at the same URL with `.md` appended.
+Plain guides for using the app, then the local HTTP API, the command line client and the
+HTML effect format. Every page has a Markdown twin at the same URL with `.md` appended.
 
 ## Pages
 
@@ -189,6 +189,14 @@ Markdown twin at the same URL with `.md` appended.
 - [Complete onboarding](https://iamchumby.github.io/canvas-rgb/docs/cli/setup-complete.md): Says the first-run onboarding is complete.
 - [Quit the daemon](https://iamchumby.github.io/canvas-rgb/docs/cli/quit.md): Quits the daemon. It applies the `on_quit` setting and ends. The daemon may close the connection as it answers; the command still exits 0 when the quit worked.
 - [Writing an effect](https://iamchumby.github.io/canvas-rgb/docs/effects.md): The HTML effect format, the runtime and how to check a file before you install it.
+- [Guides](https://iamchumby.github.io/canvas-rgb/guides.md): Plain guides for using canvas-rgb on your PC. Start with Install.
+- [Install](https://iamchumby.github.io/canvas-rgb/guides/install.md): Get canvas-rgb onto a Windows 11 PC.
+- [First scene](https://iamchumby.github.io/canvas-rgb/guides/first-scene.md): Group your lights and give each group a look.
+- [Effects](https://iamchumby.github.io/canvas-rgb/guides/effects.md): Pick, change and add the moving color patterns.
+- [Fans](https://iamchumby.github.io/canvas-rgb/guides/fans.md): See your fan speeds, and what canvas-rgb will and will not change.
+- [Coming from SignalRGB](https://iamchumby.github.io/canvas-rgb/guides/from-signalrgb.md): What moves over, and what works differently.
+- [Troubleshooting](https://iamchumby.github.io/canvas-rgb/guides/troubleshooting.md): What to try first, and how to report a problem.
+- [Uninstall](https://iamchumby.github.io/canvas-rgb/guides/uninstall.md): Remove canvas-rgb, and decide whether to keep your settings.
 
 ## Machine-readable data
 

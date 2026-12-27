@@ -139,8 +139,10 @@ export function parseMarkdown(text) {
       i++;
       while (i < lines.length) {
         const next = /^\s*([-*+]|\d+\.)\s+(.+)$/.exec(lines[i]);
-        if (!next) break;
-        items.push(next[2].trim());
+        if (next) items.push(next[2].trim());
+        // An indented line carries on the item above it.
+        else if (/^\s{2,}\S/.test(lines[i]) && !/^\s*```/.test(lines[i])) items[items.length - 1] += ` ${lines[i].trim()}`;
+        else break;
         i++;
       }
       blocks.push({ type: "list", ordered, items });

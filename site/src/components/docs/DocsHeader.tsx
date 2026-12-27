@@ -10,7 +10,13 @@ import { DocsSearch } from "./DocsSearch";
 
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
 
+const GUIDE_LINKS = [
+  { href: "/guides", label: "Guides" },
+  { href: "/docs", label: "Developer docs" },
+];
+
 const LINKS = [
+  { href: "/guides", label: "Guides" },
   { href: "/docs", label: "Overview" },
   { href: "/docs/getting-started", label: "Start here" },
   { href: "/docs/api", label: "API" },
@@ -21,14 +27,19 @@ const LINKS = [
 /** The site's header, with the docs navigation and the one search field. */
 export function DocsHeader() {
   const pathname = usePathname() ?? "";
+  const guides = pathname.startsWith("/guides");
   return (
     <header className="site-header">
       <div className="site-header-inner">
-        <Link className="site-brand" href="/docs" aria-label="canvas-rgb docs home">
+        <Link
+          className="site-brand"
+          href={guides ? "/guides" : "/docs"}
+          aria-label={guides ? "canvas-rgb guides home" : "canvas-rgb docs home"}
+        >
           <Wordmark />
         </Link>
         <nav className="site-nav" aria-label="Documentation">
-          {LINKS.map((link) => {
+          {(guides ? GUIDE_LINKS : LINKS).map((link) => {
             const active = link.href === "/docs" ? pathname === "/docs" : pathname.startsWith(link.href);
             return (
               <Link

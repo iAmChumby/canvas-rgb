@@ -1102,5 +1102,53 @@
     "hint": "Guides",
     "href": "/docs/effects",
     "keywords": "writing an effect guides the html effect format, the runtime and how to check a file before you install it. /docs/effects"
+  },
+  {
+    "title": "Guides",
+    "hint": "User guides",
+    "href": "/guides",
+    "keywords": "guides user guides plain guides for using canvas-rgb on your pc. start with install. /guides"
+  },
+  {
+    "title": "Install",
+    "hint": "User guides",
+    "href": "/guides/install",
+    "keywords": "install user guides get canvas-rgb onto a windows 11 pc. /guides/install"
+  },
+  {
+    "title": "First scene",
+    "hint": "User guides",
+    "href": "/guides/first-scene",
+    "keywords": "first scene user guides group your lights and give each group a look. /guides/first-scene"
+  },
+  {
+    "title": "Effects",
+    "hint": "User guides",
+    "href": "/guides/effects",
+    "keywords": "effects user guides pick, change and add the moving color patterns. /guides/effects"
+  },
+  {
+    "title": "Fans",
+    "hint": "User guides",
+    "href": "/guides/fans",
+    "keywords": "fans user guides see your fan speeds, and what canvas-rgb will and will not change. /guides/fans"
+  },
+  {
+    "title": "Coming from SignalRGB",
+    "hint": "User guides",
+    "href": "/guides/from-signalrgb",
+    "keywords": "coming from signalrgb user guides what moves over, and what works differently. /guides/from-signalrgb"
+  },
+  {
+    "title": "Troubleshooting",
+    "hint": "User guides",
+    "href": "/guides/troubleshooting",
+    "keywords": "troubleshooting user guides what to try first, and how to report a problem. /guides/troubleshooting"
+  },
+  {
+    "title": "Uninstall",
+    "hint": "User guides",
+    "href": "/guides/uninstall",
+    "keywords": "uninstall user guides remove canvas-rgb, and decide whether to keep your settings. /guides/uninstall"
   }
 ]

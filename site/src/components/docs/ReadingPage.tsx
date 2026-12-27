@@ -12,17 +12,19 @@ export function ReadingPage({
   board,
   noteTitle,
   note,
+  pages,
 }: {
   page: DocsPage;
   breadcrumb: string[];
   board?: ReactNode;
   noteTitle?: string;
   note?: string;
+  pages?: Array<{ url: string; title: string }>;
 }) {
   const outline = page.headings.filter((heading) => heading.level === 2);
   return (
     <div className="a-shell docs-shell" data-page="reading">
-      <DocsTree mode="sections" currentUrl={page.url} sections={outline} />
+      <DocsTree mode="sections" currentUrl={page.url} sections={outline} pages={pages} />
       <main className="a-doc docs-doc">
         <div className="a-breadcrumb">
           {breadcrumb.map((part, index) => (

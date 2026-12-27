@@ -73,7 +73,7 @@ export interface DocsPage {
   title: string;
   summary: string;
   group: string;
-  kind: "home" | "reading" | "api-overview" | "route" | "cli-overview" | "command" | "effects";
+  kind: "home" | "reading" | "api-overview" | "route" | "cli-overview" | "command" | "effects" | "guides" | "guide";
   markdown: string;
   mdPath: string;
   headings: Heading[];
@@ -102,7 +102,8 @@ export function areaKeyFor(area: string): AreaKey;
 export function routeSlug(routePath: string): string;
 export function routeTitle(entry: RouteEntry): string;
 export function readFrontMatter(text: string): { meta: Record<string, string>; body: string };
-export const sources: Record<"home" | "gettingStarted" | "cli" | "effects", { file: string; title: string; summary: string; order: number; body: string }>;
+export const sources: Record<"home" | "gettingStarted" | "cli" | "effects", { title: string; summary: string; body: string }>;
+export const guides: Array<{ slug: string; url: string; title: string; summary: string; order: number; body: string }>;
 export const apiDoc: { entries: unknown[]; types: Record<string, { fields: Field[]; values?: EnumValue[]; note?: string }> };
 export const routeEntries: RouteEntry[];
 export const routeBySlug: Map<string, RouteEntry>;

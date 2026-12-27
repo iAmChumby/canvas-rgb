@@ -163,6 +163,6 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 
 ## Guides
 
-- [API getting started](/docs/getting-started): the token, the guards and two short requests.
+- [API getting started](/docs/getting-started): the token, the guards, and a first request that turns your lights blue.
 - [CLI reference](/docs/cli): the same operations from a terminal.
 - [Writing an effect](/docs/effects): the file format and the runtime.

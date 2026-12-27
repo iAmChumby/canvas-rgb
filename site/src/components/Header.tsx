@@ -27,6 +27,9 @@ export function Header({ home = true }: { home?: boolean }) {
               {s.label}
             </a>
           ))}
+          <a className="site-nav-link" href={`${BASE}/guides`}>
+            Guides
+          </a>
           <a className="site-nav-link" href={`${BASE}/docs`}>
             Docs
           </a>

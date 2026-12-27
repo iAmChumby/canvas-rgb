@@ -11,8 +11,10 @@ export function Footer() {
           <a href={`${REPO}/blob/main/NOTICE`}>NOTICE</a> lists the code and research it builds
           on.
         </p>
+        <p>canvas-rgb is not affiliated with or endorsed by SignalRGB.</p>
         <p>
           <a href={`${BASE}/code-signing`}>Code signing policy</a> ·{" "}
+          <a href={`${BASE}/guides`}>Guides</a> ·{" "}
           <a href={DOCS}>Developer docs</a> · Built by Luke.
         </p>
       </div>
