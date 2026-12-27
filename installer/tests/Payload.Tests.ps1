@@ -138,6 +138,11 @@ try {
     Test-Case 'iss: Inno confirmation text says the service is already stopped' {
         Assert-True ($iss -match 'ConfirmUninstall=.*stopped running') 'honest confirm text'
     }
+    Test-Case 'iss: the program folder goes with an uninstall when it is empty, also when the folder check made it (#1142)' {
+        $dirs = [regex]::Match($iss, '(?s)\r?\n\[Dirs\]\r?\n.*?(?=\r?\n\[)')
+        Assert-True $dirs.Success 'the [Dirs] section is found'
+        Assert-True ($dirs.Value -match '(?m)^Name: "\{app\}"; Flags: uninsalwaysuninstall\r?$') 'the uninstaller always tries {app}'
+    }
     Test-Case 'iss: early failures stop Setup before any copy; late failures give a non-zero exit code' {
         $p = $iss.IndexOf('function PrepareToInstall'); $q = $iss.IndexOf('procedure CurStepChanged')
         $prep = $iss.Substring($p, $q - $p)

@@ -67,6 +67,11 @@ RestartApplications=no
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Dirs]
+; check-install-dir.ps1 makes {app} before Inno copies a file, so Inno takes it for a folder that was already
+; there and would leave it behind, empty (#1142). An uninstall removes it only when nothing is in it.
+Name: "{app}"; Flags: uninsalwaysuninstall
+
 [Files]
 ; Prebuilt binaries (target\release, staged by build-installer.ps1) and the installer scripts.
 Source: "{#PayloadDir}\canvas-rgbd.exe";    DestDir: "{app}"; Flags: ignoreversion
