@@ -344,6 +344,16 @@ Test-Case 'installer: PrepareToInstall runs the check on {app}, gates on its exi
     Assert-True ($iCheck -lt $iDl) 'before the OpenRGB download'
     Assert-True ($iCheck -lt $iStopRun) 'before the step that stops the running install'
 }
+Test-Case 'installer: a Setup that stops in PrepareToInstall removes the install folder only if this run made it (#1099)' {
+    $prep = Get-IssFunction 'function PrepareToInstall'
+    $iNote = $prep.IndexOf("FMadeInstallDir := not DirExists(ExpandConstant('{app}'));")
+    Assert-True ($iNote -ge 0) 'PrepareToInstall notes whether the folder was there'
+    Assert-True ($iNote -lt $prep.IndexOf("check-install-dir.ps1'), '-InstallDir")) 'before the check that makes it'
+    $fail = Get-IssFunction 'function PrepFail'
+    Assert-True ((Get-GuardedStatement $fail 'if FMadeInstallDir') -match 'RemoveDir\(ExpandConstant\(') 'PrepFail removes it under that guard'
+    Assert-True (([regex]::Matches((Remove-IssComments $iss), "RemoveDir\(ExpandConstant\('\{app\}'\)\)")).Count -eq 1) 'nowhere else'
+    Assert-True ($fail -notmatch 'DelTree') 'RemoveDir takes an empty folder only; DelTree would take what is in it'
+}
 Test-Case 'installer: the check is extracted to {tmp} with lib.ps1 and is a dontcopy file' {
     Assert-True ($iss -match 'check-install-dir\.ps1";\s+DestDir: "\{tmp\}"; Flags: dontcopy') 'listed as dontcopy'
     Assert-True ($iss -match "ExtractTemporaryFile\('check-install-dir\.ps1'\)") 'extracted in PrepareToInstall'

@@ -385,9 +385,9 @@ function Get-VcWords([int]$Code) {
 Test-Case 'each cause gets its own true words; only a failed download speaks of the internet' {
     $slow = Get-VcWords 20003
     Assert-True ($slow -match 'did not finish in 15 minutes and may still be running' -and $slow -match 'Wait for it.*restart your PC if needed.*run setup again') $slow
-    Assert-True ($slow -notmatch 'Nothing was changed') "it may still be installing: $slow"
-    Assert-True ((Get-VcWords 20001) -match 'could not download.*Nothing was changed.*internet connection') (Get-VcWords 20001)
-    Assert-True ((Get-VcWords 20002) -match 'not signed by Microsoft, so it was not run\. Nothing was changed') (Get-VcWords 20002)
+    Assert-True ($slow -notmatch 'not installed or changed') "it may still be installing: $slow"
+    Assert-True ((Get-VcWords 20001) -match 'could not download.*not installed or changed.*internet connection') (Get-VcWords 20001)
+    Assert-True ((Get-VcWords 20002) -match 'not signed by Microsoft, so it was not run\. canvas-rgb was not installed or changed') (Get-VcWords 20002)
     Assert-True ((Get-VcWords 1618) -match 'Another installation is running.*Finish it, then run setup again') (Get-VcWords 1618)
     Assert-True ((Get-VcWords 1603) -match '\(code 1603\)') (Get-VcWords 1603)
     foreach ($c in 20002, 20003, 1618, 1603) { Assert-True ((Get-VcWords $c) -notmatch 'internet') "$c blames the connection" }
@@ -421,7 +421,7 @@ Test-Case 'Microsoft''s installer finishing is not enough: the six files must be
         Assert-Equal $r.Code 20004 "after exit $c`: $($r.Out)"
         Assert-True ($r.Out -match 'msvcp140_2\.dll') "the log names it: $($r.Out)"
     }
-    Assert-True ((Get-VcWords 20004) -match 'finished, but some of its files are still missing.*canvas-rgb was not changed.*Restart your PC, then run setup again') (Get-VcWords 20004)
+    Assert-True ((Get-VcWords 20004) -match 'finished, but some of its files are still missing.*not installed or changed.*Restart your PC, then run setup again') (Get-VcWords 20004)
 }
 
 Complete-Tests 'Plan'
