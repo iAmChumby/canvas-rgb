@@ -49,6 +49,8 @@ const FLAG_MEANINGS = {};
 const COMMAND_TITLES = {
   status: "Read daemon status",
   "devices-list": "List devices",
+  "devices-unknown": "List unsupported devices",
+  "devices-request": "Request device support",
   "devices-identify": "Identify a device",
   "devices-zone": "Resize a zone",
   "devices-white-balance-list": "List white balances",
@@ -188,6 +190,7 @@ const FLAG_SOURCES = {
   "devices-identify": ["variant DevicesCommand::Identify"],
   "devices-zone": ["variant DevicesCommand::Zone"],
   "devices-white-balance-set": ["variant WhiteBalanceCommand::Set"],
+  "devices-request": ["variant DevicesCommand::Request"],
   "lights-edit": ["struct LightEditArgs"],
   "lights-flash": ["variant LightsCommand::Flash"],
   "scenes-group-props": ["struct GroupPropsArgs"],

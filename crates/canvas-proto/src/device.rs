@@ -89,3 +89,48 @@ pub struct AdapterCapabilities {
     pub hardware_brightness: bool,
     pub needs_elevation: bool,
 }
+
+/// The bus Windows reported for an unsupported HID device (#1162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceBus {
+    Usb,
+    Bluetooth,
+}
+
+/// One HID interface (interface number, usage page and usage) reported by Windows (#1162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HidInterface {
+    pub interface: i32,
+    pub usage_page: u16,
+    pub usage: u16,
+}
+
+/// One unsupported device from Windows' HID enumeration (#1162).
+///
+/// By construction this type never holds a serial number, a device path, or a container id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UnknownDevice {
+    pub vid: u16,
+    pub pid: u16,
+    pub release: u16,
+    pub interfaces: Vec<HidInterface>,
+    pub product: String,
+    pub bus: DeviceBus,
+    /// `None` when OpenRGB support was not checked; `Some(true)` / `Some(false)` when known.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub in_openrgb: Option<bool>,
+}
+
+/// `GET /api/v1/devices/unknown` (#1162): RGB candidates first, then uncertain devices.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UnknownDevicesResponse {
+    pub devices: Vec<UnknownDevice>,
+    #[serde(default)]
+    pub other: Vec<UnknownDevice>,
+}

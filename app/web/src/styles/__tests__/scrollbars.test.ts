@@ -129,6 +129,8 @@ const SCROLL_PANES = [
   ".screen", // a crashed page scrolls when Report issue opens in a small window (#1079)
   ".state-page", // the daemon-down page scrolls when Report issue opens in a small window (#1079)
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
+  ".dialog", // the unsupported-device request dialog (#1162)
+  ".scroll", // the unsupported-device list pane (#1162)
 ];
 
 /**

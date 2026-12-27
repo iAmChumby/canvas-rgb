@@ -350,6 +350,7 @@ const TABLE: &[Route] = &[
     r("OUTPUT", "GET", routes::OUTPUT, BodyKind::None, IdKind::None),
     r("OUTPUT", "PATCH", routes::OUTPUT, BodyKind::JsonOptional, IdKind::None),
     r("DEVICES", "GET", routes::DEVICES, BodyKind::None, IdKind::None),
+    r("DEVICES_UNKNOWN", "GET", routes::DEVICES_UNKNOWN, BodyKind::None, IdKind::None),
     rp("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"led_count\":1}"),
     rp("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::JsonStrict, IdKind::NotFound, b"{\"zone\":0,\"led\":0}"),
     r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None, IdKind::None),
@@ -1045,6 +1046,7 @@ fn build(home: &Path) -> (axum::Router, Arc<App>, tokio::sync::mpsc::UnboundedRe
     app.effects_dir = home.join("effects");
     app.inputs = Arc::new(DaemonInputs::disabled());
     app.pipe = Arc::new(FakePipe);
+    app.hid_listing = Arc::new(canvas_adapters::inventory::FakeHidListing::default());
     let builder: canvas_daemon::user_effects::Builder = Arc::new(|id: &str, _source: &str| {
         Ok(Box::new(FakeEffect::new(id)) as Box<dyn Effect>)
     });

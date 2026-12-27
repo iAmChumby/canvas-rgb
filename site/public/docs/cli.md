@@ -40,6 +40,8 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
 - [`canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`](/docs/cli/devices-white-balance-set)
 - [`canvas-rgb devices white-balance clear <id>`](/docs/cli/devices-white-balance-clear)
+- [`canvas-rgb devices unknown`](/docs/cli/devices-unknown)
+- [`canvas-rgb devices request <n> [--print]`](/docs/cli/devices-request)
 
 ### lights
 
