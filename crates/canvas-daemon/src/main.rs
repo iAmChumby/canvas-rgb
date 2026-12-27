@@ -113,6 +113,14 @@ const RUNTIME_GRACE: std::time::Duration = std::time::Duration::from_millis(200)
 /// `fakes` is the debug-only fakes mode (#199): every real touchpoint is
 /// gated on it (see `canvas_daemon::fakes`); the non-fakes path is unchanged.
 async fn daemon_main(fakes: bool) -> Exit {
+    // First of all, before anything reads or writes the settings: a copy of them when the version
+    // changed, and the restore a rollback asked for (#1104). Neither failing stops the start.
+    if let Err(e) =
+        canvas_daemon::version_backup::on_start(&canvas_daemon::paths::home(), &canvas_daemon::version())
+    {
+        tracing::warn!(error = %e, "the settings copy or restore for this version failed");
+    }
+
     // A snapshot before anything is changed (G10).
     if let Err(e) = canvas_daemon::storage::snapshot(&canvas_daemon::paths::home(), "startup") {
         tracing::warn!(error = %e, "could not take the startup snapshot");

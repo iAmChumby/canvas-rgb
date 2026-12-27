@@ -101,6 +101,11 @@ own leaves the file as it is and does not save over it, so that a person can go 
 
 A new field may keep the schema number. A new enum value or a changed meaning raises it.
 
+A version that has this also copies the settings into `version-backups` whenever the version changes,
+and going back restores only the copy made at the last change away from that version. A version from
+before this makes no copy and keeps no record, so after going down to one and up again, the next copy
+is filed under the last version that did keep one, though it holds what the older version changed.
+
 ## Updates: the signing key and `latest.json`
 
 The tray checks for a newer release by itself (once a day, or from Settings) and installs it when the

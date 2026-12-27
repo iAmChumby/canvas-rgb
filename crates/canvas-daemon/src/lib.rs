@@ -50,6 +50,7 @@ pub mod transient;
 pub mod token;
 pub mod unit;
 pub mod user_effects;
+pub mod version_backup;
 pub mod writer;
 
 #[cfg(test)]
