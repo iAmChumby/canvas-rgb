@@ -9,3 +9,4 @@ Plain guides for using canvas-rgb on your PC. Start with Install.
 - [Coming from SignalRGB](https://iamchumby.github.io/canvas-rgb/guides/from-signalrgb): What moves over, and what works differently.
 - [Troubleshooting](https://iamchumby.github.io/canvas-rgb/guides/troubleshooting): What to try first, and how to report a problem.
 - [Uninstall](https://iamchumby.github.io/canvas-rgb/guides/uninstall): Remove canvas-rgb, and decide whether to keep your settings.
+- [Porting from SignalRGB](https://iamchumby.github.io/canvas-rgb/guides/porting-from-signalrgb): Fix a SignalRGB effect that does not work in canvas-rgb.

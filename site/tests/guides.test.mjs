@@ -11,10 +11,10 @@ const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(site, "..");
 const read = (file) => fs.readFileSync(path.join(repo, file), "utf8").replace(/\r\n/g, "\n");
 
-const SLUGS = ["install", "first-scene", "effects", "fans", "from-signalrgb", "troubleshooting", "uninstall"];
+const SLUGS = ["install", "first-scene", "effects", "fans", "from-signalrgb", "troubleshooting", "uninstall", "porting-from-signalrgb"];
 const guide = (slug) => read(`site/content/guides/${slug}.md`);
 
-test("all seven guides exist, in order, with a title and a summary", () => {
+test("all eight guides exist, in order, with a title and a summary", () => {
   assert.deepEqual(data.guides?.map((g) => g.slug), SLUGS);
   for (const g of data.guides) {
     assert.ok(g.title && g.summary, `${g.slug} needs a title and a summary`);

@@ -1192,5 +1192,11 @@
     "hint": "User guides",
     "href": "/guides/uninstall",
     "keywords": "uninstall user guides remove canvas-rgb, and decide whether to keep your settings. /guides/uninstall"
+  },
+  {
+    "title": "Porting from SignalRGB",
+    "hint": "User guides",
+    "href": "/guides/porting-from-signalrgb",
+    "keywords": "porting from signalrgb user guides fix a signalrgb effect that does not work in canvas-rgb. /guides/porting-from-signalrgb"
   }
 ]

@@ -41,6 +41,7 @@ const VIEWS = [
   { name: "scenes", url: "/" },
   { name: "scenes-group", url: "/", steps: [{ clickIn: "[data-testid=group-row]" }] },
   { name: "effects", url: "/effects/" },
+  { name: "effects-new", url: "/effects/?state=html,stock", steps: [{ click: "New effect" }, { click: "HTML effect" }] },
   { name: "effects-preset", url: "/effects/", steps: [{ clickIn: ".preset-chips" }, { key: "ArrowRight", on: ".rd-eff-inspector [role=slider]", still: ".rd-eff-inspector [role=slider]" }] },
   { name: "effects-stack", url: "/effects/?stack=Sunset%20glow&state=complete,stack" },
   { name: "effects-import-taken", url: "/effects/?state=import-name-taken", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },

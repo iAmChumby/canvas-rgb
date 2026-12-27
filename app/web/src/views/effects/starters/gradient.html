@@ -1,0 +1,91 @@
+<!-- Original canvas-rgb template. SPDX-License-Identifier: Apache-2.0 -->
+<head>
+  <title>Gradient</title>
+  <meta description="Moving two-color blend across the lights." />
+  <meta property="colorA" label="First color" type="color" default="#00c8ff" />
+  <meta property="colorB" label="Second color" type="color" default="#ff2e7a" />
+  <meta property="background" label="Background" type="color" default="#000000" />
+  <meta property="speed" label="Speed" type="number" min="0" max="100" default="25" />
+  <meta property="width" label="Band width" type="number" min="15" max="100" default="55" />
+  <meta property="direction" label="Direction" type="combobox" values="Horizontal,Vertical,Diagonal" default="Horizontal" />
+</head>
+<body style="margin: 0; padding: 0">
+  <canvas id="stage" width="320" height="200"></canvas>
+</body>
+<script>
+  // Property values arrive as globals; read them inside draw() so edits apply immediately.
+  var colorA = "#00c8ff";
+  var colorB = "#ff2e7a";
+  var background = "#000000";
+  var speed = 25;
+  var width = 55;
+  var direction = "Horizontal";
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width;
+  var H = canvas.height;
+  var phase = 0;
+  var lastMs = 0;
+
+  // Turn a #rrggbb hex string into [r, g, b] numbers so we can fade colors cleanly.
+  function hexToRgb(hex) {
+    var clean = String(hex).replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var n = parseInt(clean, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgba(rgb, alpha) {
+    return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha + ")";
+  }
+
+  // Draw one frame as a repeating linear gradient moving steadily along the chosen axis.
+  function draw(nowMs) {
+    var dt = lastMs ? Math.min(0.1, (nowMs - lastMs) / 1000) : 0;
+    lastMs = nowMs;
+    phase = (phase + dt * (speed / 100) * 0.45) % 1;
+
+    // Pick the gradient line to match the direction property.
+    var x0 = 0, y0 = 0, x1 = W, y1 = 0;
+    if (direction === "Vertical") {
+      x1 = 0;
+      y1 = H;
+    } else if (direction === "Diagonal") {
+      y1 = H;
+    }
+
+    var rgbA = hexToRgb(colorA);
+    var rgbB = hexToRgb(colorB);
+    var soft = Math.max(0.15, Math.min(1, width / 100));
+
+    // Paint the dark base first so fading bands sit on true black for LEDs.
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, W, H);
+
+    // Sixteen evenly spaced stops shifted by phase give a smooth, seamless wave.
+    var grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    var stops = 16;
+    for (var i = 0; i <= stops; i++) {
+      var pos = i / stops;
+      var angle = (pos - phase) * Math.PI * 2;
+      var mix = 0.5 + 0.5 * Math.sin(angle);
+      var r = Math.round(rgbA[0] * mix + rgbB[0] * (1 - mix));
+      var g = Math.round(rgbA[1] * mix + rgbB[1] * (1 - mix));
+      var b = Math.round(rgbA[2] * mix + rgbB[2] * (1 - mix));
+      // Smooth cosine pulse deepens the blend softly with no sharp crease.
+      var pulse = 0.5 + 0.5 * Math.cos(angle * 2);
+      var bright = Math.pow(0.32 + 0.68 * pulse, 1 / (0.65 + soft * 0.7));
+      grad.addColorStop(pos, rgba([r, g, b], Math.min(1, bright)));
+    }
+
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    window.requestAnimationFrame(draw);
+  }
+
+  window.requestAnimationFrame(draw);
+</script>

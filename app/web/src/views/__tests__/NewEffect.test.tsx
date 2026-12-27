@@ -264,6 +264,25 @@ describe("a new effect", () => {
     setState("html,stock");
   });
 
+  it("picks Particles from the templates and opens the editor without saving anything (#1161)", async () => {
+    await mount();
+    const imports = ((globalThis as { __imports?: { file_name: string; replace: boolean }[] }).__imports ??= []);
+    imports.length = 0;
+    const chooser = await newEffect();
+    fireEvent.click(within(chooser).getByRole("button", { name: /Particles/ }));
+    await screen.findByTestId("effect-code");
+    const field = screen.getByLabelText("Name") as HTMLInputElement;
+    expect(field.value).toBe("Particles");
+    const code = await source();
+    expect(code).toContain("<title>Particles</title>");
+    expect(code).toContain("SPDX-License-Identifier: Apache-2.0");
+    expect(code).not.toMatch(/ctx\.(rotate|scale|translate)\s*\(/);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(imports).toHaveLength(0);
+  });
+
   // Last: saving a second effect titled "Ink Drop" would leave two "Copy Ink Drop" rows
   // for the chooser tests above, which look the original up by that name.
   it("shows a free file name and saves without asking when the plain one is taken", async () => {

@@ -150,6 +150,8 @@ jobs:
               - '.cargo/**'
               # The tile quality test measures the strips the editor ships.
               - 'app/web/public/demo-thumbs/**'
+              # It also checks the Fire template there (#1161).
+              - 'app/web/src/views/effects/starters/**'
             installer:
               - 'installer/**'
               # installer/tests/Detect.Tests.ps1 reads these to check the installer and the

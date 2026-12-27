@@ -1,7 +1,57 @@
-// Starting points for a new effect (D2.3): the blank file, and the names a copy gets.
+// Starting points for a new effect (D2.3, #1161): the blank file, the four editable HTML
+// starter templates, and the names a copy gets.
 //
 // The blank is the file docs/effects.md shows: one canvas, two properties and a draw loop that
 // moves. It is deliberately small enough to read in the pane before the first keystroke.
+
+import { STARTER_SOURCES } from "@/views/effects/starterEffects.generated";
+
+export interface StarterEffect {
+  key: "gradient" | "particles" | "fire" | "sound-reactive";
+  title: string;
+  summary: string;
+  fileName: string;
+  source: string;
+  thumb: string;
+  needsAudio?: boolean;
+}
+
+/** The four editable HTML starter templates offered in New effect (#1161). */
+export const STARTER_EFFECTS: ReadonlyArray<StarterEffect> = [
+  {
+    key: "gradient",
+    title: "Gradient",
+    summary: "Moving two-color blend",
+    fileName: STARTER_SOURCES.gradient.fileName,
+    source: STARTER_SOURCES.gradient.source,
+    thumb: STARTER_SOURCES.gradient.thumb,
+  },
+  {
+    key: "particles",
+    title: "Particles",
+    summary: "Drifting glowing sparks",
+    fileName: STARTER_SOURCES.particles.fileName,
+    source: STARTER_SOURCES.particles.source,
+    thumb: STARTER_SOURCES.particles.thumb,
+  },
+  {
+    key: "fire",
+    title: "Fire",
+    summary: "Rising ember columns",
+    fileName: STARTER_SOURCES.fire.fileName,
+    source: STARTER_SOURCES.fire.source,
+    thumb: STARTER_SOURCES.fire.thumb,
+  },
+  {
+    key: "sound-reactive",
+    title: "Sound-reactive",
+    summary: "Bars that follow PC audio; glows softly when silent",
+    fileName: STARTER_SOURCES["sound-reactive"].fileName,
+    source: STARTER_SOURCES["sound-reactive"].source,
+    thumb: STARTER_SOURCES["sound-reactive"].thumb,
+    needsAudio: true,
+  },
+];
 
 /** What New effect > Blank opens: the minimal file from docs/effects.md. */
 export const BLANK_EFFECT = `<!doctype html>

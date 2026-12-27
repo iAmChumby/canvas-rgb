@@ -48,7 +48,7 @@ import { PatternTile, emptyPattern } from "@/views/effects/PatternTile";
 import { StackBuilder } from "@/views/effects/StackBuilder";
 import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
-import { BLANK_EFFECT, blankFileName, copyFileName, fileStem, freeName, titleOf, withTitle } from "@/views/effects/blankEffect";
+import { BLANK_EFFECT, blankFileName, copyFileName, fileNameForName, fileStem, freeName, titleOf, withTitle, type StarterEffect } from "@/views/effects/blankEffect";
 import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
@@ -1012,6 +1012,22 @@ export function EffectsView() {
     const failed = editFailed;
     setEditError(null);
     if (failed) startEdit(failed.id);
+  };
+
+  /** New HTML effect > Start from a template (#1161): opens the starter source without saving. */
+  const startTemplate = (template: StarterEffect) => {
+    setNewOpen(false);
+    setNewError(null);
+    setEditorTarget({
+      id: null,
+      name: template.title,
+      fileName: fileNameForName(template.title, libraryIds),
+      source: template.source,
+      props: {},
+      schema: null,
+      presets: [],
+      userPresets: [],
+    });
   };
 
   /** New from code > Blank (D2.3): the minimal file the docs show. */
@@ -2038,6 +2054,7 @@ export function EffectsView() {
           effects={effects ?? []}
           busy={newBusy}
           error={newError}
+          onTemplate={startTemplate}
           onBlank={startBlank}
           onCopy={startCopy}
           onCancel={() => setNewOpen(false)}

@@ -89,7 +89,7 @@ const SCROLL_PANES = [
   ".rd-effects .rd-eff-gallery",
   ".eff-edit-side",
   ".eff-errors",
-  ".eff-choose-list",
+  ".eff-choose-grid",
   ".rd-devices .rd-dev-list",
   ".rd-fans .rd-headers .table-scroll",
   ".rd-fans .rd-fans-right",
