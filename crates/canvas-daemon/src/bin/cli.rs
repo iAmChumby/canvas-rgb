@@ -119,8 +119,10 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
     if !report.errors.is_empty() {
         problems.push("the script reported an error while the frames were rendered".to_string());
     }
-    if let Some(tile) = &tile {
-        problems.extend(tile.problems.iter().map(|p| format!("tile: {p}")));
+    match &tile {
+        Some(tile) => problems.extend(tile.problems.iter().map(|p| format!("tile: {p}"))),
+        // With no tile, nothing else would say what was ignored.
+        None => problems.extend(report.warnings.iter().cloned()),
     }
 
     let report_json = serde_json::json!({
@@ -158,6 +160,8 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
             "sheet": t.sheet,
         })),
         "errors": report.errors,
+        "warnings": report.warnings,
+        "diagnostics": report.diagnostics,
         "problems": problems,
     });
 

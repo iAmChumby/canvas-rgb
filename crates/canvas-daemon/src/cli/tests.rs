@@ -484,7 +484,8 @@ fn a_timed_out_check_is_reported_in_plain_words() {
 </script>"##;
     let error = check_source(runaway, None).expect_err("a runaway top-level script times out");
     assert!(!error.starts_with("timeout: "), "the runtime's prefix leaked: {error}");
-    assert!(error.contains("took too long to load"), "a plain sentence is shown: {error}");
+    assert!(error.contains("the effect took too long to load"), "says the effect, not the draft: {error}");
+    assert!(!error.contains("the draft"), "must not say the draft: {error}");
     assert!(error.contains("stopped"), "the sentence says the script was stopped: {error}");
 }
 
@@ -501,7 +502,8 @@ fn a_timed_out_tile_check_is_reported_in_plain_words() {
     let file = TempFile::new("loop-tile", runaway);
     let error = check_tile(&file.path(), None).expect_err("a runaway top-level script times out");
     assert!(!error.contains("timeout:"), "the runtime's prefix leaked: {error}");
-    assert!(error.contains("took too long to load"), "a plain sentence is shown: {error}");
+    assert!(error.contains("the effect took too long to load"), "says the effect, not the draft: {error}");
+    assert!(!error.contains("the draft"), "must not say the draft: {error}");
     assert!(error.contains("stopped"), "the sentence says the script was stopped: {error}");
 }
 
@@ -4598,4 +4600,64 @@ fn config_export_prints_json_when_asked() {
         Output::Text(format!("wrote {name}\n"))
     );
     let _ = std::fs::remove_file(&file);
+}
+
+/// #1136: two scripts, so a position counted from the script's start is far from the file's.
+/// The throw is on line 9 of the file and line 3 of the second script.
+const SECOND_SCRIPT_THROWS: &str = r##"<head><title>Two</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+</script>
+<p></p>
+<script>
+  function draw() {
+    ctx.roundRect(0, 0, 4, 4);
+  }
+  requestAnimationFrame(draw);
+</script>"##;
+
+#[test]
+fn a_frame_error_names_its_line_in_the_file() {
+    let report = check_source(SECOND_SCRIPT_THROWS, None).expect("the source loads");
+    assert!(report.errors[0].starts_with("line 9, col "), "{:?}", report.errors);
+    let first = &report.diagnostics[0];
+    assert_eq!((first.line, first.kind), (Some(9), "missing_api"));
+}
+
+#[test]
+fn a_load_error_names_its_line_in_the_file() {
+    let throws = "<head><title>T</title></head>\n<body><canvas id=\"c\"></canvas></body>\n<script>\n  var a = 1;\n  missing();\n</script>";
+    let error = check_source(throws, None).expect_err("it does not load");
+    assert!(error.starts_with("line 5, col ") && error.contains("missing"), "{error}");
+
+    let syntax = "<title>S</title>\r\n\r\n<script>var a = 1;\r\nvar b = ;\r\n</script>";
+    let error = check_source(syntax, None).expect_err("it does not load");
+    assert!(error.starts_with("line 4, col ") && error.contains("SyntaxError"), "{error}");
+
+    // On the tag's own line the column counts from the start of the line, not of the script.
+    let inline = "<title>I</title>\n<script>missing();</script>";
+    let error = check_source(inline, None).expect_err("it does not load");
+    assert!(error.starts_with("line 2, col 9: "), "{error}");
+}
+
+/// The function that throws is in the first script and the frame that calls it in the second:
+/// the line is the thrower's.
+#[test]
+fn an_error_from_an_earlier_script_s_function_names_that_script_s_line() {
+    let source = "<title>X</title>\n<script>\nfunction boom() {\n  throw new Error('boom');\n}\n</script>\n<script>\nboom();\n</script>";
+    let error = check_source(source, None).expect_err("it does not load");
+    assert!(error.starts_with("line 4, col "), "{error}");
+}
+
+#[test]
+fn an_ignored_part_and_an_oversized_canvas_name_their_lines() {
+    let ignored = MOVING.replace("default=\"#ffcc00\"", "default=\"none\"");
+    let file = TempFile::new("ignored-line", &ignored);
+    let tile = check_tile(&file.path(), None).expect("the effect loads");
+    assert!(tile.problems.iter().any(|p| p.starts_with("line 3: the <meta property=\"tint\">")), "{:?}", tile.problems);
+
+    let huge = "<title>H</title>\n\n<canvas width=\"9000\" height=\"10\"></canvas>\n<script></script>";
+    let error = check_source(huge, None).expect_err("it does not load");
+    assert!(error.starts_with("line 3: parse:"), "{error}");
 }

@@ -371,6 +371,15 @@ times, and whether the picture moves and whether it is more than one flat color.
 reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
 too.
 
+A script error and an ignored part of the file are reported with the line and column in the
+file, the ones an editor shows. With `--json`, `diagnostics` holds each with `severity`,
+`message`, `line`, `column` and `kind`. An error the script gives no position for (a thrown
+string, a frame that ran too long) has no line.
+
+In a checkout, `tools/check-signalrgb-batch.ps1 -Dir <folder> -Cli <canvas-rgb>` checks a folder
+of effects and counts which missing features come up most. It prints counts only. Keep the folder
+outside git (under `.build/`): someone else's effect never goes into the repository.
+
 It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
 prints how lit it is, whether every row and column is lit, and how much the loop jumps
 where it restarts, next to the bar.
