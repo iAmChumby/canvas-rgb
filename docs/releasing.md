@@ -137,8 +137,8 @@ policy decides which refs may deploy.
 | `test-build` | `test-build.yml`'s `sign` job, and no other job | branch rule `main`, and no tag rule | `UPDATE_SIGNING_KEY` |
 
 **What that does and does not protect.** Every job that names neither environment is out of reach of
-the key: the two build jobs, the `publish` job, the site's dispatch job and the experimental publisher
-cannot read it, whatever a workflow file says. The policy itself reads the ref name, and nothing else.
+the key: the two build jobs, the `publish` job and the site's dispatch job cannot read it, whatever a
+workflow file says. The policy itself reads the ref name, and nothing else.
 For `test-build` that is the whole boundary: only `main` may deploy, so who can push to `main` is who
 decides what gets signed. For `release` it is weaker than it looks. `v*` is a name pattern: any person
 with push access can create a tag named `v9.9.9`, the workflow runs from that tag, the sign job's ref
@@ -150,14 +150,6 @@ GitHub refuses the deployment when the run's `GITHUB_REF` matches no rule of tha
 ([deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags)),
 and a job that does not name the environment cannot read the secret at all
 ([environment secrets](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#environment-secrets)).
-
-`test-build.yml` is also called by the experimental publisher, and a reusable workflow receives a
-secret only when its caller names it: the caller passes the name, and the sign job's environment
-secret is the value that wins, because an environment secret takes precedence over a repository
-secret of the same name
-([reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#using-inputs-and-secrets-in-a-reusable-workflow)).
-Once the repository secret is deleted (step 6 below), a caller that names it can only ever get the
-environment's value, and only from `main`.
 
 The environments and the ruleset are **repository settings**, not files: an admin does all of the
 following, in this order. A repository that references an environment it does not have gets one
@@ -174,7 +166,6 @@ closed, and nothing signs.
 3. Create `test-build` the same way, with a branch policy: the `PUT` of step 1 with
    `environments/test-build`, then
    `gh api --method POST repos/iAmChumby/canvas-rgb/environments/test-build/deployment-branch-policies -f name=main -f type=branch`.
-   Create `experimental` (the experimental publisher's environment, which holds no secret) the same way.
 4. Put the key in `release` and `test-build`, from the backup kept outside the repo: `gh secret set UPDATE_SIGNING_KEY --env release`,
    then `gh secret set UPDATE_SIGNING_KEY --env test-build` (each prompts for the value).
 5. Add the tag ruleset, the real boundary: only the repository admin role may create, update or delete
@@ -267,85 +258,23 @@ non-zero on any refusal.
 
 **Test builds.** `.github/workflows/test-build.yml` runs by hand only (Actions, Test build, Run workflow);
 its `sign` job runs only for `main`, and it names the `test-build` environment, whose branch rule is
-`main` alone, so GitHub refuses it from any other ref. The experimental publisher below calls the same
-workflow, so there is one build and one signing path: the caller passes the secret's name in, which a
-reusable workflow requires, and the sign step reads the environment's value.
+`main` alone, so GitHub refuses it from any other ref.
 Trust boundary: anything the `build` job runs (npm lifecycle scripts, cargo build scripts) can end up signed with the
 release key, and a signed build installs as SYSTEM with no prompt, so dispatch test builds only from `main`. A dev
 version is newer than the release it follows, so the service accepts it once. It builds the installer at `<major>.<minor>.<patch+1>-dev.<UTC timestamp>` (set in the
 runner only, never committed), signs it in a separate job with the same key, and uploads
 `canvas-rgb-setup-<version>.exe`, its `.sha256` and its `.sig` as the workflow artifact
 `canvas-rgb-test-build-<version>` (kept 14 days). It makes no tag and no release, and no job has
-`contents: write`. The stable feed never offers it (GitHub's `latest` skips pre-releases and the tray ignores
-them on that feed); install it with the `update` command above on a PC running an older build, or publish it to
-the experimental feed below.
+`contents: write`. The update feed never offers it (GitHub's `latest` skips pre-releases and the tray ignores
+them); install it with the `update` command above on a PC running an older build.
 
-The dev part is the UTC time the build ran, `yyyyMMddHHmmss`, so it is one number for every workflow and a build
-made later is a newer version whichever workflow made it. It was the run number before, and that counted up in
-each workflow on its own: a manual test build at `-dev.50` was newer than a publish at `-dev.3`, so a PC on the
-first ignored the second.
+The dev part is the UTC time the build ran, `yyyyMMddHHmmss`, so a build made later is a newer version. The run
+number would not do: it restarts in every workflow.
 
 **After a restart.** The tray reads one feed, the stable one. An offer found before the tray restarts is looked
 for again once soon after the restart. That look leaves a failed install's message alone, keeps Later for the same
 version, and when it fails it neither forgets the offer nor counts as the day's check. People who are up to date
 are checked on the daily schedule alone, and a failed daily check counts for the day.
-
-Who may publish: experimental builds are signed with the release key and install as SYSTEM with no prompt on every
-PC that turned the switch on, so the trust boundary of test builds applies to every publish. A build is published
-only from `main`, by a person or the agent grind Luke approved (2026-11-05, tracking #215), never by a push
-trigger.
-
-**Publishing an experimental build.** `.github/workflows/experimental.yml` writes to the `experimental`
-pre-release. It runs by hand only (Actions, Experimental build, Run workflow), from `main` only: every job checks
-`github.ref == 'refs/heads/main'`, so a dispatch from any other branch builds nothing, signs nothing and
-publishes nothing. There is no push, schedule or pull request trigger, and two publishes never overlap: the
-group is `experimental` and a newer one waits for the older one.
-
-The publish job runs in the `experimental` environment, and that environment's deployment branch policy allows
-`main` alone. GitHub refuses a deployment from any other branch itself, whatever the workflow file says, so the
-token that can write the release is behind a door only `main` opens.
-
-Who may dispatch it: a person, or the agent grind Luke approved for #215 (2026-11-05). Only `main`'s code is
-signed, because the build job runs the project's own code and the sign job signs what it made.
-
-What it publishes: it calls `test-build.yml` as a reusable workflow, so the build and the signing are the ones a
-test build uses, at `<major>.<minor>.<patch+1>-dev.<UTC timestamp>`. The `sign` job of that workflow names the
-`test-build` environment (the key's boundary, above), writes
-`latest.json` with `tools/make-update-manifest.ps1 -Experimental` (the dev version, the lines waiting in
-`changelog.d/` as the notes, and the installer's address on the `experimental` release) and puts it in the signed
-artifact, but only when the caller passed the `experimental` input: a manual test build writes no feed. The
-publish job then runs no project code at all (it checks out nothing), reads the four files out of that artifact,
-and uploads them, in this order:
-
-1. `canvas-rgb-setup-<version>.exe`, the installer;
-2. `canvas-rgb-setup-<version>.exe.sha256`, its checksum;
-3. `canvas-rgb-setup-<version>.exe.sig`, its signature;
-4. `latest.json`, the feed.
-
-`latest.json` goes last on purpose: the tray reads it, and it must never name a file that is not up yet. The
-assets carry the version, so one publish's feed names its own files and never another's, and a publish that stops
-halfway leaves the previous feed and its files in place. The assets of the publish before it are deleted
-afterwards, so the release holds one build.
-
-The release is a pre-release and never the latest one: GitHub's `latest` is the stable feed, and a dev build
-there would be offered to every PC. The tag is `experimental`, not `v*`, so `release.yml` never runs on it. The
-tag is the rolling handle: it is created at the first publish and stays; each publish's release body names the
-version and the commit it was built from.
-
-Checking that it worked:
-
-```
-gh release view experimental --json assets,isPrerelease
-gh release download experimental --pattern latest.json --dir . --clobber
-```
-
-The first names the assets and says `isPrerelease: true`. The second writes the feed the tray reads to
-`latest.json` in the current folder: its `version` is the dev version that was signed, and its `url` points at the
-installer on the release. A PC with the **Experimental builds** switch on offers that version on its next check.
-
-Rolling back: delete the release (`gh release delete experimental`) and the feed answers with nothing, so the tray
-offers nothing from it. Installed copies stay as they are: the switch never downgrades. Publish again to put a
-build back.
 
 **If the key is lost or leaks.** Installed copies trust only that key, so a new key cannot reach
 them through the updater:

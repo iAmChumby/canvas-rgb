@@ -21,45 +21,16 @@ name: Test build
 # they made with the release key, so a signed build is code that installs as SYSTEM with no prompt. A push
 # trigger would sign every main commit; a person starts this one, from main, when a test build is wanted.
 #
-# The experimental publisher (#203) calls this workflow, so a signed test build is built and signed in
-# one place. The caller passes the secret's name in, which a reusable workflow requires, and the sign
-# job's environment secret is the value it reads; the build job never sees it. The github context
-# belongs to the caller, so the guards below (main only) are the caller's: a publish from main builds
-# and signs exactly what a manual test build would.
-#
-# The dev version is one source for both paths: the UTC clock at the moment the build job runs. The
-# run number counts up in every workflow on its own, so a manual test build (-dev.50) and a publish
-# (-dev.3) each counted from one, and a PC on the higher one ignored the lower. The timestamp is
-# yyyyMMddHHmmss, a number with no leading zero, so semver compares it as a number: a later build is
-# a newer version, whichever workflow made it.
+# The dev version is the UTC clock at the moment the build job runs, yyyyMMddHHmmss: a number with no
+# leading zero, so semver compares it as a number and a later build is a newer version. The run number
+# would not do: it restarts in every workflow.
 on:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      # The experimental publisher (#203) sets this. A manual dispatch of this workflow never sets
-      # it, so a manual test build writes no feed and its artifact is the three files it always was.
-      experimental:
-        description: Write latest.json for the experimental feed (#203). A manual test build never sets it.
-        type: boolean
-        default: false
-    secrets:
-      # A reusable workflow gets a secret only if its caller names it, so the publisher passes this
-      # name. The value the sign job reads is the `test-build` environment secret, which takes
-      # precedence over a repository secret of the same name (GitHub: Reuse workflows, "Using inputs
-      # and secrets in a reusable workflow"). required: true fails the run when a caller forgets it.
-      UPDATE_SIGNING_KEY:
-        required: true
-    outputs:
-      version:
-        description: The dev version this build signed (X.Y.Z-dev.N).
-        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
 
-# A newer run replaces one still running; they would only pile up on the runners. The group names the
-# workflow that is running, and in a called workflow that is the caller, so a manual test build and an
-# experimental publish (which calls this workflow) never cancel each other.
+# A newer run replaces one still running; they would only pile up on the runners.
 concurrency:
   group: ${{ github.workflow }}-test-build
   cancel-in-progress: true
@@ -88,10 +59,9 @@ jobs:
         run: |
           $cargo = Get-Content Cargo.toml -Raw
           if ($cargo -notmatch '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"(\d+)\.(\d+)\.(\d+)"') { throw 'Cargo.toml has no plain x.y.z workspace version' }
-          # The UTC clock, not the run number: the run number restarts in every workflow, so a
-          # manual test build and a publish each counted from one and a PC on the higher number
-          # ignored the lower. The timestamp is one number for both, with no leading zero, so
-          # semver compares it as a number and a later build is a newer version.
+          # The UTC clock, not the run number (which restarts when a workflow is renamed or
+          # replaced): a number with no leading zero, so semver compares it as a number and a
+          # later build is a newer version.
           $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
           $v = "$($Matches[1]).$($Matches[2]).$([int]$Matches[3] + 1)-dev.$stamp"
           pwsh -NoProfile -File tools/set-version.ps1 $v
@@ -159,7 +129,7 @@ jobs:
   #
   # The key is the UPDATE_SIGNING_KEY secret of the `test-build` environment (#234), and this is the only
   # job that names that environment: no other job of this file can read the key, whatever the file says.
-  # The environment allows `main` alone, so a manual run or a call is signed only from main's code; who
+  # The environment allows `main` alone, so a run is signed only from main's code; who
   # can push to main is that boundary, and a branch cannot reach it.
   sign:
     needs: build
@@ -171,18 +141,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Only the signer pin, the manifest script and the changelog: nothing that builds the
-      # project. The manifest script and the changelog are what release.yml's sign job checks out
-      # too, and they are read only when the caller asked for an experimental publish.
+      # Only the signer pin: nothing that builds the project.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             tools/signer
-            tools/make-update-manifest.ps1
-            tools/changelog.ps1
-            CHANGELOG.md
-            changelog.d
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -229,39 +193,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "signer sign failed ($LASTEXITCODE)" }
           if (-not (Test-Path "$($exe.FullName).sig")) { throw 'no .sig file was written' }
 
-      # The feed of the experimental publisher (#203): the manifest the rolling pre-release
-      # carries. It is written here, in the job that holds the key and knows what it signed, and
-      # only when the caller asked for an experimental publish. A manual test build writes no feed,
-      # so its artifact is the three files it has always been.
-      - name: Write latest.json
-        if: inputs.experimental == true
-        shell: pwsh
-        timeout-minutes: 5
-        env:
-          DEV_VERSION: ${{ needs.build.outputs.version }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $v = $env:DEV_VERSION
-          if ($v -notmatch '^\d+\.\d+\.\d+-dev\.\d+$') { throw "not a dev version: $v" }
-          $exe = "canvas-rgb-setup-$v.exe"
-          if (-not (Test-Path "dist/$exe.sig")) { throw "the signed build is missing dist/$exe.sig" }
-          # The address of the asset on the rolling pre-release. The tray refuses anything that is
-          # not https on github.com or GitHub's asset hosts.
-          $url = "https://github.com/$env:GH_REPO/releases/download/experimental/$exe"
-          pwsh -NoProfile -File tools/make-update-manifest.ps1 -Version $v -SigFile "dist/$exe.sig" -OutFile dist/latest.json -NotesFile dist/release-notes.md -Url $url -Experimental
-          if ($LASTEXITCODE -ne 0) { throw 'make-update-manifest.ps1 failed' }
-          Get-Content dist/latest.json
-          # The body of the rolling release: what this build is, and what is in it (the lines
-          # waiting in changelog.d/, which is what the feed's notes are too). It is written here, so the
-          # publish job runs no project code beside the write token.
-          $notes = [System.IO.File]::ReadAllText('dist/release-notes.md')
-          $header = "Experimental build $v, built from main at $env:GITHUB_SHA.`n`nSigned with the release key, like a release. The tray offers it to the PCs that turned the Experimental builds switch on, and the service installs it as SYSTEM, with no prompt.`n`n"
-          [System.IO.File]::WriteAllText('dist/body.md', $header + $notes, (New-Object System.Text.UTF8Encoding($false)))
-
       # The one artifact to download: installer, checksum and signature, named for the dev version.
-      # The feed and the release body ride along when the caller asked for an experimental publish;
-      # a manual test build has neither, so its artifact holds the three files it always did.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canvas-rgb-test-build-${{ needs.build.outputs.version }}
@@ -269,8 +201,5 @@ jobs:
             dist/canvas-rgb-setup-*.exe
             dist/canvas-rgb-setup-*.exe.sha256
             dist/canvas-rgb-setup-*.exe.sig
-            dist/latest.json
-            dist/release-notes.md
-            dist/body.md
           retention-days: 14
           if-no-files-found: error
