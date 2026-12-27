@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tiny_skia::{
     BlendMode, ColorSpace, FillRule, FilterQuality, GradientStop, IntRect, LineCap, LineJoin,
-    LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, PremultipliedColorU8,
-    RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,
+    LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, PixmapPaint, Point,
+    PremultipliedColorU8, RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 /// Default canvas size when the file declares none.
@@ -26,7 +26,19 @@ pub enum FillStyle {
     Solid(CssColor),
     Linear(LinearGradientSpec),
     Radial(RadialGradientSpec),
+    Conic(ConicGradientSpec),
 }
+
+#[derive(Debug, Clone)]
+pub struct ConicGradientSpec {
+    pub start_angle: f64,
+    pub x: f32,
+    pub y: f32,
+    pub stops: Vec<(f32, CssColor)>,
+}
+
+/// Maximum device pixel area allocated for one conic gradient backing pixmap (4096 x 4096).
+const MAX_CONIC_PIXELS: u64 = 16_777_216;
 
 #[derive(Debug, Clone)]
 pub struct LinearGradientSpec {
@@ -997,8 +1009,10 @@ impl Context {
         let Some(path) = pb.finish() else {
             return;
         };
-        let paint = self.make_paint(&self.state.fill_style.clone());
-        self.paint_fill(&path, &paint);
+        let style = self.state.fill_style.clone();
+        self.with_paint(&style, &path, 0.0, |ctx, paint| {
+            ctx.paint_fill(&path, paint);
+        });
     }
 
     /// The device pixel rectangle `[x0, x1) x [y0, y1)` a user-space rectangle covers, when
@@ -1035,9 +1049,12 @@ impl Context {
         pb.line_to(x, y + h);
         pb.line_to(x, y);
         if let Some(path) = pb.finish() {
-            let paint = self.make_paint(&self.state.stroke_style.clone());
+            let style = self.state.stroke_style.clone();
             let stroke = self.make_stroke();
-            self.paint_stroke(&path, &paint, &stroke);
+            let grow = stroke_pad(&stroke);
+            self.with_paint(&style, &path, grow, |ctx, paint| {
+                ctx.paint_stroke(&path, paint, &stroke);
+            });
         }
     }
 
@@ -1313,8 +1330,10 @@ impl Context {
         let Some(path) = self.path.clone().finish() else {
             return;
         };
-        let paint = self.make_paint(&self.state.fill_style.clone());
-        self.paint_fill(&path, &paint);
+        let style = self.state.fill_style.clone();
+        self.with_paint(&style, &path, 0.0, |ctx, paint| {
+            ctx.paint_fill(&path, paint);
+        });
     }
 
     /// Strokes the current path.
@@ -1330,9 +1349,12 @@ impl Context {
         let Some(path) = self.path.clone().finish() else {
             return;
         };
-        let paint = self.make_paint(&self.state.stroke_style.clone());
+        let style = self.state.stroke_style.clone();
         let stroke = self.make_stroke();
-        self.paint_stroke(&path, &paint, &stroke);
+        let grow = stroke_pad(&stroke);
+        self.with_paint(&style, &path, grow, |ctx, paint| {
+            ctx.paint_stroke(&path, paint, &stroke);
+        });
     }
 
     /// Captures the cropped source region for `drawImage`, handling negative, zero,
@@ -1572,6 +1594,8 @@ impl Context {
                     None => Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
                 }
             }
+            // Conic gradients are rendered via `with_paint`, which keeps their backing pixmap alive.
+            FillStyle::Conic(_) => Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
         };
         Paint {
             shader,
@@ -1580,6 +1604,114 @@ impl Context {
             colorspace: ColorSpace::default(),
             force_hq_pipeline: false,
         }
+    }
+
+    fn with_paint<R>(
+        &mut self,
+        style: &FillStyle,
+        path: &tiny_skia::Path,
+        extra_grow: f32,
+        draw: impl FnOnce(&mut Self, &Paint<'_>) -> R,
+    ) -> R {
+        if let FillStyle::Conic(spec) = style {
+            if let Some((pixmap, pattern_tx)) = self.conic_gradient_pixmap(spec, path, extra_grow) {
+                let paint = Paint {
+                    shader: Pattern::new(
+                        pixmap.as_ref(),
+                        SpreadMode::Pad,
+                        FilterQuality::Nearest,
+                        1.0,
+                        pattern_tx,
+                    ),
+                    blend_mode: self.state.composite.to_blend(),
+                    anti_alias: true,
+                    colorspace: ColorSpace::default(),
+                    force_hq_pipeline: false,
+                };
+                return draw(self, &paint);
+            }
+            let paint = Paint {
+                shader: Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
+                blend_mode: self.state.composite.to_blend(),
+                anti_alias: true,
+                colorspace: ColorSpace::default(),
+                force_hq_pipeline: false,
+            };
+            return draw(self, &paint);
+        }
+        let paint = self.make_paint(style);
+        draw(self, &paint)
+    }
+
+    fn conic_gradient_pixmap(
+        &self,
+        spec: &ConicGradientSpec,
+        path: &tiny_skia::Path,
+        extra_grow: f32,
+    ) -> Option<(Pixmap, Transform)> {
+        if !spec.start_angle.is_finite() || !spec.x.is_finite() || !spec.y.is_finite() {
+            return None;
+        }
+        let stops = sorted_gradient_stops(&spec.stops);
+        if stops.is_empty() {
+            return None;
+        }
+        let t = self.device_transform();
+        let inv = t.invert()?;
+        if ![inv.sx, inv.kx, inv.ky, inv.sy, inv.tx, inv.ty]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let bounds = path.bounds().transform(t)?;
+        let scale = (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        let grow = (extra_grow * scale + 1.0).max(1.0);
+        let x0 = (bounds.left() - grow).floor().max(0.0) as u32;
+        let y0 = (bounds.top() - grow).floor().max(0.0) as u32;
+        let x1 = (bounds.right() + grow).ceil().min(self.width as f32).max(0.0) as u32;
+        let y1 = (bounds.bottom() + grow).ceil().min(self.height as f32).max(0.0) as u32;
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let bw = x1 - x0;
+        let bh = y1 - y0;
+        if (bw as u64).checked_mul(bh as u64)? > MAX_CONIC_PIXELS {
+            return None;
+        }
+        let mut pixmap = Pixmap::new(bw, bh)?;
+        let alpha = self.state.global_alpha.clamp(0.0, 1.0);
+        let cx = spec.x as f64;
+        let cy = spec.y as f64;
+        let start = spec.start_angle;
+        let tau = std::f64::consts::TAU;
+        let pixels = pixmap.pixels_mut();
+        for ly in 0..bh {
+            let dy_dev = y0 as f32 + ly as f32 + 0.5;
+            for lx in 0..bw {
+                let dx_dev = x0 as f32 + lx as f32 + 0.5;
+                let mut pt = Point::from_xy(dx_dev, dy_dev);
+                inv.map_point(&mut pt);
+                let dx = pt.x as f64 - cx;
+                let dy = pt.y as f64 - cy;
+                let mut rel = (dy.atan2(dx) - start).rem_euclid(tau);
+                if rel >= tau {
+                    rel = 0.0;
+                }
+                let pos = (rel / tau) as f32;
+                let c = sample_stops(&stops, pos);
+                let a = (c.a * alpha).clamp(0.0, 1.0);
+                let r = (c.r * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let g = (c.g * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let b = (c.b * a * 255.0).round().clamp(0.0, 255.0) as u8;
+                let ab = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+                if let Some(px) = PremultipliedColorU8::from_rgba(r, g, b, ab) {
+                    pixels[(ly * bw + lx) as usize] = px;
+                }
+            }
+        }
+        let pattern_tx = inv.pre_concat(Transform::from_translate(x0 as f32, y0 as f32));
+        Some((pixmap, pattern_tx))
     }
 
     // ------------------------------------------------------------ image data
@@ -1927,26 +2059,64 @@ fn to_skia_color(c: CssColor, alpha: f32) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba(c.r, c.g, c.b, a).unwrap_or(tiny_skia::Color::TRANSPARENT)
 }
 
+fn stroke_pad(stroke: &Stroke) -> f32 {
+    (stroke.miter_limit.max(2.0) * 0.5 + 1.0) * stroke.width.max(1.0)
+}
+
+fn sorted_gradient_stops(stops: &[(f32, CssColor)]) -> Vec<(f32, CssColor)> {
+    let mut out: Vec<(f32, CssColor)> = stops
+        .iter()
+        .copied()
+        .filter(|&(pos, c)| {
+            pos.is_finite() && c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite()
+        })
+        .map(|(pos, c)| (pos.clamp(0.0, 1.0), c))
+        .collect();
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+fn sample_stops(stops: &[(f32, CssColor)], pos: f32) -> CssColor {
+    let first = stops[0];
+    if pos <= first.0 {
+        return first.1;
+    }
+    let last = stops[stops.len() - 1];
+    if pos >= last.0 {
+        return last.1;
+    }
+    for pair in stops.windows(2) {
+        let (p0, c0) = pair[0];
+        let (p1, c1) = pair[1];
+        if pos >= p0 && pos <= p1 {
+            let span = p1 - p0;
+            if span <= 0.0 {
+                return c1;
+            }
+            let t = (pos - p0) / span;
+            return CssColor {
+                r: c0.r + (c1.r - c0.r) * t,
+                g: c0.g + (c1.g - c0.g) * t,
+                b: c0.b + (c1.b - c0.b) * t,
+                a: c0.a + (c1.a - c0.a) * t,
+            };
+        }
+    }
+    last.1
+}
+
 /// Gradient stops in `tiny-skia` form, with the global alpha folded into each color.
 /// Stops are sorted by offset first (#940): a script may add them in any order, and
 /// tiny-skia clamps each stop up to the previous stop's position, which would flatten
 /// an out-of-order gradient to one colour. A stop with a non-finite offset or colour
 /// channel never reaches the painter.
 fn gradient_stops(stops: &[(f32, CssColor)], alpha: f32) -> Vec<GradientStop> {
-    let mut stops: Vec<(f32, CssColor)> = stops
-        .iter()
-        .copied()
-        .filter(|&(pos, c)| {
-            pos.is_finite() && c.r.is_finite() && c.g.is_finite() && c.b.is_finite() && c.a.is_finite()
-        })
-        .collect();
-    stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    stops
-        .iter()
-        .map(|&(pos, c)| {
+    sorted_gradient_stops(stops)
+        .into_iter()
+        .map(|(pos, c)| {
             let a = (c.a * alpha).clamp(0.0, 1.0);
             GradientStop::new(
-                pos.clamp(0.0, 1.0),
+                pos,
                 tiny_skia::Color::from_rgba(c.r, c.g, c.b, a)
                     .unwrap_or(tiny_skia::Color::TRANSPARENT),
             )

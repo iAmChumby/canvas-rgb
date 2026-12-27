@@ -9,9 +9,9 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) "canvas-rgb-batch-$PID"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $fake = "$dir-cli.ps1"
 
-[IO.File]::WriteAllText((Join-Path $dir 'good.html'), '<script>ctx.fillRect(0,0,1,1); // ctx.createConicGradient(0,0,0)</script>')
-[IO.File]::WriteAllText((Join-Path $dir 'missing.html'), '<script>ctx.createConicGradient(0,0,0); ctx.drawImage(a); ctx.shadowBlur = 4; var x = list.filter(f);</script>')
-[IO.File]::WriteAllText((Join-Path $dir 'still.html'), '<script>document.querySelectorAll("canvas"); ctx.createConicGradient(0,0,0); canvas.getContext("webgl2"); ctx.lineCap = "round";</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'good.html'), '<script>ctx.fillRect(0,0,1,1); // ctx.createPattern(a, "repeat")</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'missing.html'), '<script>ctx.createPattern(a, "repeat"); ctx.createConicGradient(0,0,0); ctx.drawImage(a); ctx.shadowBlur = 4; var x = list.filter(f);</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'still.html'), '<script>document.querySelectorAll("canvas"); ctx.createPattern(a, "repeat"); canvas.getContext("webgl2"); ctx.lineCap = "round";</script>')
 [IO.File]::WriteAllText((Join-Path $dir 'black.html'), '<script>black()</script>')
 [IO.File]::WriteAllText((Join-Path $dir 'throws.html'), '<script>secretName();</script>')
 [IO.File]::WriteAllText((Join-Path $dir 'silent.html'), '<script>ok()</script>')
@@ -32,14 +32,15 @@ try {
     $script:out = (& $batch -Dir $dir -Cli $fake) -join "`n"
 
     Test-Case 'features are counted by how many effects use them, comments aside' {
-        Assert-True ($out.Contains('| createConicGradient | 2 of 6 |')) $out
-        Assert-True ($out.Contains('| document.querySelectorAll | 1 of 6 |')) $out
+        Assert-True ($out.Contains('| createPattern | 2 of 6 |')) $out
         Assert-True ($out.Contains('| WebGL | 1 of 6 |')) $out
+        Assert-True (-not $out.Contains('| createConicGradient |')) 'createConicGradient is now supported'
+        Assert-True (-not $out.Contains('| document.querySelectorAll |')) 'document.querySelectorAll is now supported'
         Assert-True (-not $out.Contains('| drawImage |')) 'drawImage is now supported'
         Assert-True (-not $out.Contains('| shadows |')) 'shadows are now supported'
         Assert-True (-not $out.Contains('| line settings')) 'line settings are now supported'
         Assert-True (-not $out.Contains('| filter |')) 'an array filter is not the canvas filter'
-        Assert-True ($out.IndexOf('| createConicGradient |') -lt $out.IndexOf('| WebGL |')) 'the most used comes first'
+        Assert-True ($out.IndexOf('| createPattern |') -lt $out.IndexOf('| WebGL |')) 'the most used comes first'
     }
     Test-Case 'results are counted, with still and black pictures as their own rows, and no answer is unknown' {
         Assert-True ($out.Contains('| runs with no script error | 3 of 6 |')) $out
