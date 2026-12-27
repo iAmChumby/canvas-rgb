@@ -170,7 +170,8 @@ pub fn canvas_line(html: &str) -> Option<u32> {
 fn queued_callbacks(globals: &rquickjs::Object<'_>) -> rquickjs::Result<usize> {
     let frames = globals.get::<_, rquickjs::Array<'_>>(js::RAF_SLOT)?;
     let timers = globals.get::<_, rquickjs::Array<'_>>(js::TIMEOUT_SLOT)?;
-    Ok(frames.len() + timers.len())
+    let intervals = globals.get::<_, rquickjs::Array<'_>>(js::INTERVAL_SLOT)?;
+    Ok(frames.len() + timers.len() + intervals.len())
 }
 
 /// The most distinct error messages an instance keeps.
@@ -738,49 +739,100 @@ impl HtmlEffect {
                 }
             }
 
-            // Drain the zero-delay timers. The queue is swapped for an empty one first, so a
-            // timer that queues another runs in the next frame rather than being dropped.
+            // Drain due timeouts. The queue is swapped for an empty one first, so a timer
+            // that queues another runs in the next frame rather than being dropped.
+            let now_ms = self.time * 1000.0;
             let timers = globals.get::<_, rquickjs::Array<'_>>(js::TIMEOUT_SLOT)?;
             let count = timers.len();
-            // No queued timers (the usual case): nothing to swap, so no allocation.
-            if count == 0 {
-                return Ok(first_error);
-            }
-            let fresh = rquickjs::Array::new(ctx.clone())?;
-            globals.set(js::TIMEOUT_SLOT, fresh.clone())?;
-            let now_ms = self.time * 1000.0;
-            for i in 0..count {
-                // Each entry is `[due_ms, callback]`. One that is not due yet goes back on the
-                // queue for a later frame.
-                let entry = timers.get::<rquickjs::Array<'_>>(i)?;
-                let due = entry.get::<f64>(0)?;
-                if due > now_ms {
-                    fresh.set(fresh.len(), entry)?;
-                    continue;
-                }
-                let timer = entry.get::<Value<'_>>(1)?;
-                if let Some(func) = timer.as_function() {
+            if count > 0 {
+                let fresh = rquickjs::Array::new(ctx.clone())?;
+                globals.set(js::TIMEOUT_SLOT, fresh.clone())?;
+                globals.set(js::TIMEOUT_RUNNING_SLOT, timers.clone())?;
+                for i in 0..count {
+                    // Each entry is `[id, due_ms, callback]`. One cleared during this frame holds `null`.
+                    let entry = timers.get::<rquickjs::Array<'_>>(i)?;
+                    let timer = entry.get::<Value<'_>>(2)?;
+                    let Some(func) = timer.as_function() else {
+                        continue;
+                    };
+                    let due = entry.get::<f64>(1)?;
+                    if due > now_ms {
+                        fresh.set(fresh.len(), entry)?;
+                        continue;
+                    }
                     let queued_before = queued_callbacks(&globals)?;
                     if let Err(e) = func.call::<_, Value<'_>>(()) {
                         let queued_its_next_run = queued_callbacks(&globals)? > queued_before;
-                        // A throwing callback is reported, but the entries behind it stay
-                        // queued for the next frame instead of being dropped.
                         for k in i + 1..count {
                             let rest = timers.get::<rquickjs::Array<'_>>(k)?;
-                            fresh.set(fresh.len(), rest)?;
+                            if rest.get::<Value<'_>>(2)?.is_function() {
+                                fresh.set(fresh.len(), rest)?;
+                            }
                         }
                         if self.runtime.deadline.timed_out() {
-                            // The stopped timer itself runs again on a later frame
-                            // (#921), behind the entries already queued, unless the
-                            // retries are used up or it had queued its next run before
-                            // it stalled, as for a frame callback above.
-                            if retry_timed_out && !queued_its_next_run {
+                            if retry_timed_out && !queued_its_next_run && entry.get::<Value<'_>>(2)?.is_function() {
                                 fresh.set(fresh.len(), entry)?;
                             }
                             return Err(e);
                         }
                         let message = thrown_message(&ctx, &e);
-                        return Ok(first_error.or(Some(message)));
+                        first_error.get_or_insert(message);
+                        break;
+                    }
+                }
+            }
+
+            // Fire due intervals, capped at 1 catch-up firing per frame so a pause never bursts.
+            let intervals = globals.get::<_, rquickjs::Array<'_>>(js::INTERVAL_SLOT)?;
+            let icount = intervals.len();
+            if icount > 0 {
+                let fresh_intervals = rquickjs::Array::new(ctx.clone())?;
+                globals.set(js::INTERVAL_SLOT, fresh_intervals.clone())?;
+                globals.set(js::INTERVAL_RUNNING_SLOT, intervals.clone())?;
+                for i in 0..icount {
+                    // Each entry is `[id, next_due_ms, interval_ms, callback]`.
+                    let entry = intervals.get::<rquickjs::Array<'_>>(i)?;
+                    let cb = entry.get::<Value<'_>>(3)?;
+                    let Some(func) = cb.as_function() else {
+                        continue;
+                    };
+                    let due = entry.get::<f64>(1)?;
+                    if due > now_ms {
+                        fresh_intervals.set(fresh_intervals.len(), entry)?;
+                        continue;
+                    }
+                    let interval_ms = entry.get::<f64>(2)?;
+                    let mut next_due = due + interval_ms;
+                    if next_due <= now_ms {
+                        next_due = now_ms + interval_ms;
+                    }
+                    entry.set(1, next_due)?;
+                    let queued_before = queued_callbacks(&globals)?;
+                    if let Err(e) = func.call::<_, Value<'_>>(()) {
+                        let queued_its_next_run = queued_callbacks(&globals)? > queued_before;
+                        let still_live = entry.get::<Value<'_>>(3)?.is_function();
+                        if self.runtime.deadline.timed_out() {
+                            for k in i + 1..icount {
+                                let rest = intervals.get::<rquickjs::Array<'_>>(k)?;
+                                if rest.get::<Value<'_>>(3)?.is_function() {
+                                    fresh_intervals.set(fresh_intervals.len(), rest)?;
+                                }
+                            }
+                            if retry_timed_out && !queued_its_next_run && still_live {
+                                fresh_intervals.set(fresh_intervals.len(), entry)?;
+                            }
+                            return Err(e);
+                        }
+                        if still_live {
+                            fresh_intervals.set(fresh_intervals.len(), entry)?;
+                        }
+                        let message = thrown_message(&ctx, &e);
+                        first_error.get_or_insert(message);
+                        continue;
+                    }
+                    // Keep the interval active unless its own callback called `clearInterval`.
+                    if entry.get::<Value<'_>>(3)?.is_function() {
+                        fresh_intervals.set(fresh_intervals.len(), entry)?;
                     }
                 }
             }

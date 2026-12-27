@@ -120,6 +120,10 @@ pub struct State {
     pub miter_limit: f32,
     pub line_dash: Vec<f32>,
     pub line_dash_offset: f32,
+    pub shadow_blur: f32,
+    pub shadow_color: CssColor,
+    pub shadow_offset_x: f32,
+    pub shadow_offset_y: f32,
     pub composite: Composite,
     /// The current transformation matrix.
     pub transform: Transform,
@@ -142,6 +146,10 @@ impl Default for State {
             miter_limit: 10.0,
             line_dash: Vec::new(),
             line_dash_offset: 0.0,
+            shadow_blur: 0.0,
+            shadow_color: CssColor::TRANSPARENT,
+            shadow_offset_x: 0.0,
+            shadow_offset_y: 0.0,
             composite: Composite::SourceOver,
             transform: Transform::identity(),
             clip_mask: None,
@@ -210,6 +218,12 @@ pub const MAX_CLIP_BYTES: usize = 32 * 1024 * 1024;
 
 /// The most segments `setLineDash` accepts in one call.
 pub const MAX_LINE_DASH: usize = 1024;
+
+/// Maximum allowed `shadowBlur` in logical pixels.
+pub const MAX_SHADOW_BLUR: f32 = 64.0;
+
+/// Maximum scratch pixel count allowed for one shadow blur pass (16 MB RGBA).
+const MAX_SHADOW_PIXELS: usize = 4 * 1024 * 1024;
 
 /// The most segments one path holds; more are left out. The path is kept outside the script's own
 /// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
@@ -584,6 +598,38 @@ impl Context {
         }
     }
 
+    pub fn set_shadow_blur(&mut self, blur: f32) {
+        if blur.is_finite() && blur >= 0.0 {
+            self.state.shadow_blur = blur.min(MAX_SHADOW_BLUR);
+        }
+    }
+
+    pub fn set_shadow_color(&mut self, color: CssColor) {
+        self.state.shadow_color = color;
+    }
+
+    pub fn set_shadow_offset_x(&mut self, x: f32) {
+        if x.is_finite() {
+            self.state.shadow_offset_x = x;
+        }
+    }
+
+    pub fn set_shadow_offset_y(&mut self, y: f32) {
+        if y.is_finite() {
+            self.state.shadow_offset_y = y;
+        }
+    }
+
+    /// True when drawing casts a visible shadow. When false, drawing takes the exact
+    /// unshadowed fast path with zero extra allocations.
+    #[inline]
+    pub fn has_shadow(&self) -> bool {
+        self.state.shadow_color.a > 0.0
+            && (self.state.shadow_blur > 0.0
+                || self.state.shadow_offset_x != 0.0
+                || self.state.shadow_offset_y != 0.0)
+    }
+
     /// Intersects the current clip region with the current path using `fill_rule`.
     /// Enforces [`MAX_CLIP_DEPTH`] and [`MAX_CLIP_BYTES`] before allocating any mask.
     pub fn clip(&mut self, fill_rule: FillRule) -> Result<(), String> {
@@ -926,7 +972,7 @@ impl Context {
         };
         // A solid fill of whole device pixels is fully covered inside, so it is written pixel
         // by pixel in the browser's arithmetic (this is the full-canvas background every frame).
-        if self.state.clip_mask.is_none() {
+        if self.state.clip_mask.is_none() && !self.has_shadow() {
             if let FillStyle::Solid(c) = self.state.fill_style {
                 if self.state.composite == Composite::SourceOver {
                     if let Some((x0, y0, x1, y1)) = self.device_pixel_rect(&rect) {
@@ -999,7 +1045,7 @@ impl Context {
         if self.empty {
             return;
         }
-        // `clearRect` clears to transparent black regardless of the composite mode.
+        // `clearRect` clears to transparent black regardless of composite mode or shadow.
         let Some(rect) = normalized_rect(x, y, w, h) else {
             return;
         };
@@ -1016,7 +1062,11 @@ impl Context {
                 colorspace: ColorSpace::default(),
                 force_hq_pipeline: false,
             };
-            self.paint_fill(&path, &paint);
+            if self.can_paint(&path, 0.0) {
+                let t = self.device_transform();
+                let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+                self.pixmap.fill_path(&path, &paint, FillRule::Winding, t, mask);
+            }
         }
     }
 
@@ -1111,19 +1161,130 @@ impl Context {
     }
 
     fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {
-        if self.can_paint(path, 0.0) {
-            let t = self.device_transform();
-            let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
-            self.pixmap.fill_path(path, paint, FillRule::Winding, t, mask);
+        if !self.can_paint(path, 0.0) {
+            return;
         }
+        let t = self.device_transform();
+        if self.has_shadow() {
+            if let Some(bounds) = path.bounds().transform(t) {
+                self.draw_shadow_for_region(bounds, |scratch, st| {
+                    scratch.fill_path(path, paint, FillRule::Winding, st, None);
+                });
+            }
+        }
+        let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+        self.pixmap.fill_path(path, paint, FillRule::Winding, t, mask);
     }
 
     fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
-        if self.can_paint(path, stroke.width) {
-            let t = self.device_transform();
-            let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
-            self.pixmap.stroke_path(path, paint, stroke, t, mask);
+        if !self.can_paint(path, stroke.width) {
+            return;
         }
+        let t = self.device_transform();
+        if self.has_shadow() {
+            if let Some(bounds) = path.bounds().transform(t) {
+                let scale = (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+                let grow = (stroke.miter_limit.max(2.0) * 0.5 + 1.0) * stroke.width.max(1.0) * scale;
+                if let Some(expanded) = tiny_skia::Rect::from_ltrb(
+                    bounds.left() - grow,
+                    bounds.top() - grow,
+                    bounds.right() + grow,
+                    bounds.bottom() + grow,
+                ) {
+                    self.draw_shadow_for_region(expanded, |scratch, st| {
+                        scratch.stroke_path(path, paint, stroke, st, None);
+                    });
+                }
+            }
+        }
+        let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+        self.pixmap.stroke_path(path, paint, stroke, t, mask);
+    }
+
+    /// Renders a cropped shadow alpha mask for `bounds` (device coords), applies a
+    /// separable 2-pass box blur when `shadow_blur > 0`, tints with `shadow_color`,
+    /// and composites onto `self.pixmap` shifted by the logical shadow offsets.
+    fn draw_shadow_for_region(
+        &mut self,
+        bounds: tiny_skia::Rect,
+        draw_fn: impl FnOnce(&mut Pixmap, Transform),
+    ) {
+        let scale_x = self.scale_x();
+        let scale_y = self.scale_y();
+        let scale_avg = ((scale_x + scale_y) * 0.5).max(0.0);
+        let blur_px = (self.state.shadow_blur * scale_avg).max(0.0);
+        let radius = if blur_px > 0.0 {
+            (blur_px * 0.55).round().max(1.0) as usize
+        } else {
+            0
+        };
+        let pad = radius.saturating_mul(2).saturating_add(if radius > 0 { 2 } else { 0 });
+        let ox = self.state.shadow_offset_x * scale_x;
+        let oy = self.state.shadow_offset_y * scale_y;
+        let ox_i = ox.round() as i32;
+        let oy_i = oy.round() as i32;
+        let pad_i = pad as i32;
+
+        let min_x = (bounds.left().floor() as i32).saturating_sub(pad_i).max((-ox_i).saturating_sub(pad_i));
+        let min_y = (bounds.top().floor() as i32).saturating_sub(pad_i).max((-oy_i).saturating_sub(pad_i));
+        let max_x = (bounds.right().ceil() as i32).saturating_add(pad_i).min((self.width as i32).saturating_sub(ox_i).saturating_add(pad_i));
+        let max_y = (bounds.bottom().ceil() as i32).saturating_add(pad_i).min((self.height as i32).saturating_sub(oy_i).saturating_add(pad_i));
+        if min_x >= max_x || min_y >= max_y {
+            return;
+        }
+        let bw = (max_x - min_x) as usize;
+        let bh = (max_y - min_y) as usize;
+        if bw.checked_mul(bh).is_none_or(|p| p == 0 || p > MAX_SHADOW_PIXELS) {
+            return;
+        }
+        let Some(mut scratch) = Pixmap::new(bw as u32, bh as u32) else {
+            return;
+        };
+        let st = self.device_transform().post_translate(-(min_x as f32), -(min_y as f32));
+        draw_fn(&mut scratch, st);
+
+        let mut alpha: Vec<u8> = scratch.pixels().iter().map(|p| p.alpha()).collect();
+        if alpha.iter().all(|&a| a == 0) {
+            return;
+        }
+        if radius > 0 {
+            let mut tmp = vec![0u8; bw * bh];
+            box_blur_h(&alpha, &mut tmp, bw, bh, radius);
+            box_blur_v(&tmp, &mut alpha, bw, bh, radius);
+            box_blur_h(&alpha, &mut tmp, bw, bh, radius);
+            box_blur_v(&tmp, &mut alpha, bw, bh, radius);
+        }
+
+        let sc = self.state.shadow_color;
+        let pixels = scratch.pixels_mut();
+        for (dst, &a_byte) in pixels.iter_mut().zip(&alpha) {
+            let a = (a_byte as f32 / 255.0 * sc.a).clamp(0.0, 1.0);
+            let a8 = (a * 255.0).round() as u8;
+            if a8 == 0 {
+                *dst = PremultipliedColorU8::TRANSPARENT;
+            } else {
+                let r = (sc.r * a * 255.0).round().clamp(0.0, a8 as f32) as u8;
+                let g = (sc.g * a * 255.0).round().clamp(0.0, a8 as f32) as u8;
+                let b = (sc.b * a * 255.0).round().clamp(0.0, a8 as f32) as u8;
+                *dst = PremultipliedColorU8::from_rgba(r, g, b, a8)
+                    .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+            }
+        }
+
+        let paint = PixmapPaint {
+            opacity: 1.0,
+            blend_mode: self.state.composite.to_blend(),
+            quality: FilterQuality::Nearest,
+        };
+        let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+        self.pixmap.draw_pixmap(
+            min_x + ox_i,
+            min_y + oy_i,
+            scratch.as_ref(),
+            &paint,
+            Transform::identity(),
+            mask,
+        );
     }
 
     /// The part of a rectangle within [`MAX_REACH`], so that a rectangle made huge to cover the
@@ -1296,6 +1457,31 @@ impl Context {
             blend_mode: self.state.composite.to_blend(),
             quality: FilterQuality::Nearest,
         };
+        if self.has_shadow() {
+            let w = snap.pixmap.width() as f32;
+            let h = snap.pixmap.height() as f32;
+            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| {
+                let mut p = Point::from_xy(x, y);
+                transform.map_point(&mut p);
+                p
+            });
+            let left = corners.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+            let top = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+            let right = corners.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+            let bottom = corners.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+            if let Some(bounds) = tiny_skia::Rect::from_ltrb(left, top, right, bottom) {
+                let shadow_paint = PixmapPaint {
+                    opacity: paint.opacity,
+                    blend_mode: BlendMode::SourceOver,
+                    quality: FilterQuality::Nearest,
+                };
+                let src_ref = snap.pixmap.as_ref();
+                self.draw_shadow_for_region(bounds, |scratch, st| {
+                    let t = st.pre_concat(local);
+                    scratch.draw_pixmap(0, 0, src_ref, &shadow_paint, t, None);
+                });
+            }
+        }
         let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
         self.pixmap.draw_pixmap(0, 0, snap.pixmap.as_ref(), &paint, transform, mask);
     }
@@ -1308,6 +1494,7 @@ impl Context {
     fn stroke_circle_fast(&mut self, cx: f32, cy: f32, r: f32) -> bool {
         if !self.fast_annulus
             || self.state.clip_mask.is_some()
+            || self.has_shadow()
             || !self.state.line_dash.is_empty()
             || self.state.composite != Composite::SourceOver
             || self.state.line_width.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
@@ -1484,6 +1671,51 @@ impl Context {
                     }
                 }
             }
+        }
+    }
+}
+
+/// One horizontal running-sum box blur pass over an alpha plane.
+fn box_blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    let win = (radius * 2 + 1) as u32;
+    let w_i = w as isize;
+    let r_i = radius as isize;
+    for y in 0..h {
+        let row = y * w;
+        let mut sum = 0u32;
+        for dx in -r_i..=r_i {
+            let x = dx.clamp(0, w_i - 1) as usize;
+            sum += src[row + x] as u32;
+        }
+        dst[row] = ((sum + win / 2) / win) as u8;
+        for x in 1..w {
+            let add_x = (x as isize + r_i).min(w_i - 1) as usize;
+            let rem_x = (x as isize - r_i - 1).max(0) as usize;
+            sum += src[row + add_x] as u32;
+            sum -= src[row + rem_x] as u32;
+            dst[row + x] = ((sum + win / 2) / win) as u8;
+        }
+    }
+}
+
+/// One vertical running-sum box blur pass over an alpha plane.
+fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    let win = (radius * 2 + 1) as u32;
+    let h_i = h as isize;
+    let r_i = radius as isize;
+    for x in 0..w {
+        let mut sum = 0u32;
+        for dy in -r_i..=r_i {
+            let y = dy.clamp(0, h_i - 1) as usize;
+            sum += src[y * w + x] as u32;
+        }
+        dst[x] = ((sum + win / 2) / win) as u8;
+        for y in 1..h {
+            let add_y = (y as isize + r_i).min(h_i - 1) as usize;
+            let rem_y = (y as isize - r_i - 1).max(0) as usize;
+            sum += src[add_y * w + x] as u32;
+            sum -= src[rem_y * w + x] as u32;
+            dst[y * w + x] = ((sum + win / 2) / win) as u8;
         }
     }
 }

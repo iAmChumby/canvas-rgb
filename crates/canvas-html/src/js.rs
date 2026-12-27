@@ -33,7 +33,7 @@ use crate::raster::{
 };
 use rquickjs::function::Opt;
 use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tiny_skia::{FillRule, LineCap, LineJoin};
 
@@ -322,8 +322,18 @@ pub const RAF_RUNNING_SLOT: &str = "__rafRunning";
 /// The most callbacks one frame may queue. A browser has no limit, but a script that queues
 /// several new functions in each callback multiplies its own work every frame.
 pub const MAX_QUEUED_FRAMES: usize = 64;
-/// The global the queued zero-delay timers are stored in.
+/// The global the queued timers are stored in. Each entry is `[id, due_ms, callback]`.
 pub const TIMEOUT_SLOT: &str = "__timeouts";
+/// The timers of the frame in progress. One canceled during the frame holds `null` as its callback.
+pub const TIMEOUT_RUNNING_SLOT: &str = "__timeoutsRunning";
+/// The global the active intervals are stored in. Each entry is `[id, next_due_ms, interval_ms, callback]`.
+pub const INTERVAL_SLOT: &str = "__intervals";
+/// The intervals of the frame in progress. One canceled during the frame holds `null` as its callback.
+pub const INTERVAL_RUNNING_SLOT: &str = "__intervalsRunning";
+/// Maximum combined active timeouts and intervals per effect.
+pub const MAX_TIMERS: usize = 128;
+/// Minimum effective interval in milliseconds (one frame at 60 Hz).
+pub const MIN_INTERVAL_MS: f64 = 16.0;
 /// The global holding the per-context save/restore snapshot stack name (#940).
 pub const STATE_STACK_SLOT: &str = "__stateStack";
 /// The global holding queued `DOMContentLoaded` and `load` listeners.
@@ -331,7 +341,7 @@ pub const EVENT_LISTENERS_SLOT: &str = "__eventListeners";
 
 /// The values behind the context's state accessors. `save` and `restore` copy them directly:
 /// what is in them was checked when the script assigned it.
-const STATE_FIELDS: [&str; 10] = [
+const STATE_FIELDS: [&str; 14] = [
     "__fillStyle",
     "__strokeStyle",
     "__globalAlpha",
@@ -341,6 +351,10 @@ const STATE_FIELDS: [&str; 10] = [
     "__miterLimit",
     "__lineDashOffset",
     "__lineDash",
+    "__shadowBlur",
+    "__shadowColor",
+    "__shadowOffsetX",
+    "__shadowOffsetY",
     "__globalCompositeOperation",
 ];
 
@@ -394,6 +408,9 @@ pub fn setup<'js>(
     globals.set(RAF_SLOT, Array::new(ctx.clone()))?;
     globals.set(RAF_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
+    globals.set(TIMEOUT_RUNNING_SLOT, Array::new(ctx.clone()))?;
+    globals.set(INTERVAL_SLOT, Array::new(ctx.clone()))?;
+    globals.set(INTERVAL_RUNNING_SLOT, Array::new(ctx.clone()))?;
     // `save` and `restore` on the main canvas find their stack here, so the script may not put
     // another value in its place. Offscreen canvases each get their own private `__stateStack`.
     ctx.eval::<(), _>("Object.defineProperty(this, '__ctxStateStack', { value: [] });")?;
@@ -521,6 +538,13 @@ pub fn setup<'js>(
     )?;
     // Whether a style value may be assigned to fillStyle/strokeStyle: a colour string
     // the parser accepts, or one of this runtime's gradient objects (#940).
+    let valid_color = Function::new(ctx.clone(), |value: Value<'js>| -> rquickjs::Result<bool> {
+        let Some(text) = value.as_string() else {
+            return Ok(false);
+        };
+        Ok(crate::color::parse(&text.to_string().unwrap_or_default()).is_some())
+    })?;
+    globals.set("__validColor", valid_color)?;
     let valid_style = Function::new(ctx.clone(), |value: Value<'js>| -> rquickjs::Result<bool> {
         if let Some(text) = value.as_string() {
             let text = text.to_string().unwrap_or_default();
@@ -624,6 +648,10 @@ pub fn setup<'js>(
              context.__miterLimit = 10; \
              context.__lineDashOffset = 0; \
              context.__lineDash = []; \
+             context.__shadowBlur = 0; \
+             context.__shadowColor = 'rgba(0, 0, 0, 0)'; \
+             context.__shadowOffsetX = 0; \
+             context.__shadowOffsetY = 0; \
              context.__globalCompositeOperation = 'source-over'; \
              context.__stateStack.length = 0; \
            } \
@@ -655,6 +683,18 @@ pub fn setup<'js>(
              lineDashOffset: { enumerable: true, configurable: true, \
                get: function () { return this.__lineDashOffset; }, \
                set: function (v) { var n = +v; if (Number.isFinite(n)) { this.__lineDashOffset = n; } } }, \
+             shadowBlur: { enumerable: true, configurable: true, \
+               get: function () { return this.__shadowBlur; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n) && n >= 0) { this.__shadowBlur = n > 64 ? 64 : n; } } }, \
+             shadowColor: { enumerable: true, configurable: true, \
+               get: function () { return this.__shadowColor; }, \
+               set: function (v) { if (__validColor(v)) { this.__shadowColor = v; } } }, \
+             shadowOffsetX: { enumerable: true, configurable: true, \
+               get: function () { return this.__shadowOffsetX; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n)) { this.__shadowOffsetX = n; } } }, \
+             shadowOffsetY: { enumerable: true, configurable: true, \
+               get: function () { return this.__shadowOffsetY; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n)) { this.__shadowOffsetY = n; } } }, \
              globalCompositeOperation: { enumerable: true, configurable: true, \
                get: function () { return this.__globalCompositeOperation; }, \
                set: function (v) { if (composites.indexOf(v) >= 0) { this.__globalCompositeOperation = v; } } } \
@@ -809,24 +849,82 @@ pub fn setup<'js>(
     })?;
     date.set("now", date_now)?;
 
-    // `setTimeout(fn, delay)` queues the callback with a due time in a JavaScript array;
-    // the host runs the entries whose due time has arrived each frame.
+    // `setTimeout`, `clearTimeout`, `setInterval`, and `clearInterval` share a single
+    // numeric ID space and a combined cap of `MAX_TIMERS`, driven by the effect clock.
+    let next_timer_id = Arc::new(AtomicU32::new(1));
     let timer_host = host.clone();
-    let set_timeout = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<()> {
+    let tid = next_timer_id.clone();
+    let set_timeout = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<u32> {
         let c = this.0.ctx().clone();
         let globals = c.globals();
         let queue = globals.get::<_, Array<'js>>(TIMEOUT_SLOT)?;
-        // The entry is `[due_ms, callback]`, due on the effect clock; the host runs it on the
-        // first frame at or after that time. A missing, negative or NaN delay is 0, as in browsers.
+        let intervals = globals.get::<_, Array<'js>>(INTERVAL_SLOT)?;
+        if queue.len() + intervals.len() >= MAX_TIMERS {
+            return Err(Exception::throw_range(
+                &c,
+                &format!("timer limit reached ({MAX_TIMERS} active timers)"),
+            ));
+        }
+        let id = tid.fetch_add(1, Ordering::Relaxed);
         let delay = delay.0.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
         let now = timer_host.lock().map(|h| h.now_ms).unwrap_or(0.0);
-        let entry = Array::new(c.clone())?;
-        entry.set(0, now + delay)?;
-        entry.set(1, cb)?;
+        let entry = Array::new(c)?;
+        entry.set(0, id)?;
+        entry.set(1, now + delay)?;
+        entry.set(2, cb)?;
         queue.set(queue.len(), entry)?;
-        Ok(())
+        Ok(id)
     })?;
     globals.set("setTimeout", set_timeout)?;
+
+    let interval_host = host.clone();
+    let tid = next_timer_id;
+    let set_interval = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<u32> {
+        let c = this.0.ctx().clone();
+        let globals = c.globals();
+        let queue = globals.get::<_, Array<'js>>(TIMEOUT_SLOT)?;
+        let intervals = globals.get::<_, Array<'js>>(INTERVAL_SLOT)?;
+        if queue.len() + intervals.len() >= MAX_TIMERS {
+            return Err(Exception::throw_range(
+                &c,
+                &format!("timer limit reached ({MAX_TIMERS} active timers)"),
+            ));
+        }
+        let id = tid.fetch_add(1, Ordering::Relaxed);
+        let interval = delay
+            .0
+            .filter(|d| d.is_finite() && *d >= MIN_INTERVAL_MS)
+            .unwrap_or(MIN_INTERVAL_MS);
+        let now = interval_host.lock().map(|h| h.now_ms).unwrap_or(0.0);
+        let entry = Array::new(c)?;
+        entry.set(0, id)?;
+        entry.set(1, now + interval)?;
+        entry.set(2, interval)?;
+        entry.set(3, cb)?;
+        intervals.set(intervals.len(), entry)?;
+        Ok(id)
+    })?;
+    globals.set("setInterval", set_interval)?;
+
+    // `clearTimeout` and `clearInterval` share the ID space (per HTML spec).
+    ctx.eval::<(), _>(format!(
+        "(function (window) {{ \
+           function clearById(id) {{ \
+             id = +id; \
+             if (!Number.isFinite(id)) {{ return; }} \
+             var tq = window.{TIMEOUT_SLOT}; \
+             for (var i = 0; i < tq.length; i++) {{ if (tq[i][0] === id) {{ tq.splice(i, 1); return; }} }} \
+             var tr = window.{TIMEOUT_RUNNING_SLOT}; \
+             for (var i = 0; i < tr.length; i++) {{ if (tr[i][0] === id) {{ tr[i][2] = null; return; }} }} \
+             var iq = window.{INTERVAL_SLOT}; \
+             for (var i = 0; i < iq.length; i++) {{ if (iq[i][0] === id) {{ iq.splice(i, 1); return; }} }} \
+             var ir = window.{INTERVAL_RUNNING_SLOT}; \
+             for (var i = 0; i < ir.length; i++) {{ if (ir[i][0] === id) {{ ir[i][3] = null; return; }} }} \
+           }} \
+           window.clearTimeout = clearById; \
+           window.clearInterval = clearById; \
+         }})(this);"
+    ).as_str())?;
 
     Ok(())
 }
@@ -865,11 +963,17 @@ struct ScriptState {
     line_join: Option<String>,
     miter_limit: Option<f64>,
     line_dash_offset: Option<f64>,
+    shadow_blur: Option<f64>,
+    shadow_color: Option<CssColor>,
+    shadow_offset_x: Option<f64>,
+    shadow_offset_y: Option<f64>,
     composite: Option<String>,
 }
 
 impl ScriptState {
     fn read(obj: &Object<'_>) -> rquickjs::Result<Self> {
+        let shadow_color = read::<String>(obj, "shadowColor")?
+            .and_then(|s| crate::color::parse(&s));
         Ok(Self {
             alpha: read(obj, "globalAlpha")?,
             line_width: read(obj, "lineWidth")?,
@@ -877,6 +981,10 @@ impl ScriptState {
             line_join: read(obj, "lineJoin")?,
             miter_limit: read(obj, "miterLimit")?,
             line_dash_offset: read(obj, "lineDashOffset")?,
+            shadow_blur: read(obj, "shadowBlur")?,
+            shadow_color,
+            shadow_offset_x: read(obj, "shadowOffsetX")?,
+            shadow_offset_y: read(obj, "shadowOffsetY")?,
             composite: read(obj, "globalCompositeOperation")?,
         })
     }
@@ -911,6 +1019,18 @@ impl ScriptState {
         }
         if let Some(offset) = self.line_dash_offset {
             raster.set_line_dash_offset(offset as f32);
+        }
+        if let Some(blur) = self.shadow_blur {
+            raster.set_shadow_blur(blur as f32);
+        }
+        if let Some(color) = self.shadow_color {
+            raster.set_shadow_color(color);
+        }
+        if let Some(ox) = self.shadow_offset_x {
+            raster.set_shadow_offset_x(ox as f32);
+        }
+        if let Some(oy) = self.shadow_offset_y {
+            raster.set_shadow_offset_y(oy as f32);
         }
         if let Some(composite) = self.composite.as_deref().and_then(crate::raster::Composite::parse_known) {
             raster.set_composite(composite);
@@ -1611,6 +1731,10 @@ fn make_context_2d<'js>(
     obj.set("lineJoin", "miter")?;
     obj.set("miterLimit", 10.0f64)?;
     obj.set("lineDashOffset", 0.0f64)?;
+    obj.set("shadowBlur", 0.0f64)?;
+    obj.set("shadowColor", "rgba(0, 0, 0, 0)")?;
+    obj.set("shadowOffsetX", 0.0f64)?;
+    obj.set("shadowOffsetY", 0.0f64)?;
     obj.set("globalCompositeOperation", "source-over")?;
 
     define_context_methods(&ctx, &obj, raster, deadline);
