@@ -6,7 +6,7 @@ Markdown twin at the same URL with `.md` appended.
 ## Pages
 
 - [Developer docs](https://iamchumby.github.io/canvas-rgb/docs.md): The local API, the command line client and the effect file format.
-- [API getting started](https://iamchumby.github.io/canvas-rgb/docs/getting-started.md): The token, the guards and two short requests to the loopback API.
+- [API getting started](https://iamchumby.github.io/canvas-rgb/docs/getting-started.md): The token, the guards and turn your lights blue with the loopback API.
 - [API reference](https://iamchumby.github.io/canvas-rgb/docs/api.md): Every local API route, grouped by area, with its body and answer shapes.
 - [About](https://iamchumby.github.io/canvas-rgb/docs/api/about.md): Reports the app version, build, Windows edition, service version and how the previous run ended.
 - [About report](https://iamchumby.github.io/canvas-rgb/docs/api/about-report.md): Returns the scrubbed support report the editor shows and copies, with the fields the bug report template fills.
