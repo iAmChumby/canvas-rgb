@@ -44,6 +44,7 @@ import type { HotKind } from "@/proto/HotKind";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { TempSource } from "@/proto/TempSource";
 import type { TempReading } from "@/proto/TempReading";
+import { FixLink } from "@/components/FixLink";
 import { PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
 import { Toggle } from "@/components/Toggle";
@@ -222,6 +223,7 @@ export function FansView() {
           hint={`No answer for ${downFor}. Nothing here has confirmed what the fans are doing now.`}
           error={fansError}
           onRetry={() => void retryFans()}
+          keys={<FixLink problem="fans_not_working" />}
         />
         {known.length > 0 && (
           <Panel title="Last reading">

@@ -18,6 +18,7 @@ import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
 import { RawLogsPanel } from "@/components/RawLogsPanel";
 import { ReportIssue } from "@/components/ReportIssue";
+import { TroubleshootPanel } from "@/components/TroubleshootPanel";
 import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -158,6 +159,7 @@ export function HelpView() {
       });
   }, []);
 
+
   // An error's Save diagnostics link lands on the panel, which is below the fold.
   useEffect(() => {
     if (window.location.hash !== "#diag-panel") return;
@@ -189,6 +191,10 @@ export function HelpView() {
       <PageTitle title="Help and About" />
       <div className="help-scroll">
         <div className="help-grid">
+          {/* First: a person who came here with a problem starts here (#1140). */}
+          <Panel title="Fix a problem" className="help-fix">
+            <TroubleshootPanel takesLinks />
+          </Panel>
           <div className="help-main">
             <Panel className="help-hero">
               <div className="help-brand">
