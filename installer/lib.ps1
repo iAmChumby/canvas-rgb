@@ -1768,6 +1768,83 @@ function Install-VcRuntime {
     }
 }
 
+# ---------------------------------------------------------------- setup report (#1099)
+
+# Removes names, paths, addresses, ids and devices from a log before a person posts it. Errs toward
+# removing: a lost word costs a question, a kept name cannot be taken back. Step 2's shared rules
+# replace these.
+function ConvertTo-ScrubbedText {
+    param([string]$Text, [string[]]$Names = @())
+    $ic = [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    # Path separators: \ , / and the doubled \\ of JSON.
+    $sep = '(?:\\+|/+)'
+    # A user name and password in any address, the JSON form http:\/\/ included. Before emails: the
+    # end of a password and a host look like one.
+    $t = [regex]::Replace($Text, '(?<=:(?:\\?/){2})[^/\\\s"'']*@', '<credentials>@')
+    # A network path goes whole, before any other rule can cut it up: a share and the folders under it
+    # can hold any name, spaces included, so all of it goes up to a character no path has. "\\" is one
+    # when something other than a path comes before it: a drive ("C:\\" in JSON) or a folder name does
+    # not. "//" needs a share, and after ":" only file: counts, so web addresses and comments stay.
+    $lead = '(?:(?<=^|[\s"''=(\[<,;:|{])(?<!(?<![A-Za-z])[A-Za-z]:)(?<lead>\\{4}|\\{2})|(?<=^|[\s"''=(\[<,;|{]|file:)(?<lead>//)(?=[^/\\\s]+/))'
+    $server = '[\p{L}\p{Nd}_][^\\/\s"''<>\]),;|]*'
+    $rest = '(?:(?<sep>\\{1,4}|/)[^"<>|:*?\r\n]*)?'
+    $t = [regex]::Replace($t, "$lead$server$rest", {
+        param($m)
+        $out = $m.Groups['lead'].Value + '<server>'
+        if ($m.Groups['sep'].Success) { $out += $m.Groups['sep'].Value + '<share>' }
+        return $out
+    }, [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, Multiline')
+    # A company's OneDrive folder carries its name.
+    $t = [regex]::Replace($t, '(?<=OneDrive - )[^\\/\r\n"''|:*?]+', '<company>', $ic)
+    $t = [regex]::Replace($t, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '<email>')
+    # \\?\ device and interface paths (not \\?\C:\ long paths, which the rules below cover), and instance ids.
+    $t = [regex]::Replace($t, '\\{2,4}\?\\{1,2}(?![A-Za-z]:)[^\s"'']*', '<device>')
+    $t = [regex]::Replace($t, '\b(?:USB|HID|USBSTOR|BTHENUM|SWD|DISPLAY)(?:\\{1,2}|#)[^\s"'',;]+', '<device>', $ic)
+    $t = [regex]::Replace($t, '\bS-1-(?:5-21|12-1)(?:-\d+)+', '<sid>')
+    $t = [regex]::Replace($t, '\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b', '<mac>', $ic)
+    $t = [regex]::Replace($t, '(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?:%\w+)?(?![\w:])', '<ip>', $ic)
+    $octet = '(?:25[0-5]|2[0-4]\d|1?\d?\d)'
+    # Numbers after "...ersion:" are a file's version, which a report needs.
+    $version = '(?<!ersion(?: of (?:our|existing) file)?\s*[:=]?\s*"?v?)'
+    $t = [regex]::Replace($t, "(?<![\d.])$version(?!127\.|0\.0\.0\.0)(?:$octet\.){3}$octet(?![\d]|\.\d)", '<ip>', $ic)
+    # Longest first, so "Jane Doe" goes before "Jane". Whole words only.
+    foreach ($n in @($Names | Where-Object { $_ -and $_.Trim().Length -ge 2 } | Sort-Object Length -Descending)) {
+        $t = [regex]::Replace($t, '(?<![\p{L}\p{Nd}])' + [regex]::Escape($n.Trim()) + '(?![\p{L}\p{Nd}])', '<name>', $ic)
+    }
+    # Any profile folder, listed or not: other accounts and 8.3 short names.
+    $t = [regex]::Replace($t, "(?<=${sep}Users${sep})(?!<name>|Public(?![\w ])|Default(?![\w ]))[^\\/\r\n`"<>|:*?]+", '<name>', $ic)
+    return $t
+}
+
+# True when the desktop's shell runs in this session as the same account: it opens things as the
+# signed-in person, even when an administrator program asks. Run as another account, what that
+# account asks the shell to open may not show. Split out so a test can say which it is.
+function Test-SessionShell {
+    $session = (Get-Process -Id $PID).SessionId
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($p in Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue) {
+        if ($p.SessionId -eq $session -and ($p | Invoke-CimMethod -MethodName GetOwnerSid).Sid -eq $me) { return $true }
+    }
+    return $false
+}
+
+# The few lines of a setup log that say why it failed, short enough for Setup's pages: from the last
+# line with FAILED: or STOP:, else the end of the log.
+function Get-LogReason {
+    param([string]$Path)
+    $where = 'The whole log is kept in %ProgramData%\canvas-rgb\logs\setup.'
+    $lines = @()
+    if (Test-Path -LiteralPath $Path) { $lines = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_.Trim() }) }
+    if ($lines.Count -eq 0) { return $where }
+    $first = [Math]::Max(0, $lines.Count - 4)
+    for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+        if ($lines[$i] -cmatch 'FAILED:|STOP:') { $first = $i; break }
+    }
+    $text = @($lines[$first..($lines.Count - 1)] | Select-Object -First 4) -join "`r`n"
+    if ($text.Length -gt 400) { $text = $text.Substring(0, 400) + '...' }
+    return "$text`r`n$where"
+}
+
 # ---------------------------------------------------------------- detection (read-only, used by the Inno wizard)
 
 # Uninstall-key entries whose DisplayName matches -NameLike. Roots are registry paths (tests pass HKCU temp keys).

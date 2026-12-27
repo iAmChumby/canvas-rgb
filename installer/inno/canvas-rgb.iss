@@ -46,6 +46,8 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
+; A failed run's log is kept and can go in a report (#1099).
+SetupLogging=yes
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\app\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\canvas-rgb.exe
@@ -77,6 +79,8 @@ Source: "{#PayloadDir}\installer\detect.ps1";         DestDir: "{tmp}"; Flags: d
 Source: "{#PayloadDir}\installer\stop-canvas.ps1";    DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\fetch-openrgb.ps1";  DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\install-vcredist.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#PayloadDir}\installer\setup-report.ps1";   DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#PayloadDir}\installer\log-reason.ps1";     DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\check-install-dir.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\restart-canvas.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\openrgb.lock.json";  DestDir: "{tmp}"; Flags: dontcopy
@@ -136,6 +140,7 @@ var
   FFailText: String;
   FRestartNeeded: Boolean;  // the Visual C++ runtime asked for a restart (#1098)
   FPrepError: String;       // why PrepareToInstall stopped Setup, for the /UPDATE result file
+  FMadeInstallDir: Boolean; // {app} was not there before the install-folder check made it (#1099)
   FPurge: String;           // ' -PurgeConfig' or empty
   FStoppedRunningService: Boolean;  // the first step stopped a running service (#60)
   FStopStepRan: Boolean;            // this run ran stop-canvas.ps1, so a restart-failed marker is its own (#77)
@@ -331,6 +336,22 @@ begin
       Result := Copy(Result, 2, MaxInt);
     if Length(Result) > 1200 then Result := '...' + Copy(Result, Length(Result) - 1199, 1200);
   end;
+end;
+
+// Why a script failed, short enough for the page and the box: log-reason.ps1 picks the lines.
+// lib.ps1 is already in {tmp}; PrepareToInstall put it there.
+function LogReason(const LogPath: String): String;
+var
+  Code: Integer;
+  OutPath: String;
+  Text: AnsiString;
+begin
+  Result := 'The log is kept in ' + '%ProgramData%\canvas-rgb\logs\setup' + '.';
+  OutPath := ExpandConstant('{tmp}\canvas-rgb-reason.txt');
+  DeleteFile(OutPath);
+  ExtractTemporaryFile('log-reason.ps1');
+  if RunPs(ExpandConstant('{tmp}\log-reason.ps1'), '-LogFile "' + LogPath + '" -OutFile "' + OutPath + '"', False, Code) and (Code = 0) and LoadStringFromFile(OutPath, Text) then
+    Result := Utf8Decode(Text);
 end;
 
 // An existing script install lives where its InstallLocation says. Inno installs are found by UsePreviousAppDir.
@@ -546,9 +567,12 @@ begin
     Result := Result + Space + 'Leave it as it is.' + NewLine;
 end;
 
-// Remembers why Setup stopped before copying, then returns it for PrepareToInstall.
+// Remembers why Setup stopped before copying, then returns it for PrepareToInstall. An install folder
+// this run made is taken away again, so "nothing was changed" holds: RemoveDir takes an empty folder
+// only, and another try runs the folder check again (#46).
 function PrepFail(const Text: String): String;
 begin
+  if FMadeInstallDir then RemoveDir(ExpandConstant('{app}'));
   FPrepError := Text;
   Result := Text;
 end;
@@ -623,17 +647,17 @@ var
 begin
   Lead := 'Setup needs Microsoft''s Visual C++ runtime';
   if Code = 20001 then
-    Result := Lead + ' and could not download it. Nothing was changed. Check your internet connection and run setup again.'
+    Result := Lead + ' and could not download it. canvas-rgb was not installed or changed. Check your internet connection and run setup again.'
   else if Code = 20002 then
-    Result := Lead + '. The file it downloaded is not signed by Microsoft, so it was not run. Nothing was changed. Run setup again later.'
+    Result := Lead + '. The file it downloaded is not signed by Microsoft, so it was not run. canvas-rgb was not installed or changed. Run setup again later.'
   else if Code = 20003 then
     Result := Lead + '. Microsoft''s installer did not finish in 15 minutes and may still be running. Wait for it to finish, restart your PC if needed, then run setup again.'
   else if Code = 20004 then
-    Result := Lead + '. Microsoft''s installer finished, but some of its files are still missing. canvas-rgb was not changed. Restart your PC, then run setup again.'
+    Result := Lead + '. Microsoft''s installer finished, but some of its files are still missing. canvas-rgb was not installed or changed. Restart your PC, then run setup again.'
   else if Code = 1618 then
-    Result := Lead + '. Another installation is running on this PC. Nothing was changed. Finish it, then run setup again.'
+    Result := Lead + '. Another installation is running on this PC. canvas-rgb was not installed or changed. Finish it, then run setup again.'
   else
-    Result := Lead + ' and could not install it (code ' + IntToStr(Code) + '). canvas-rgb was not changed. Run setup again.';
+    Result := Lead + ' and could not install it (code ' + IntToStr(Code) + '). canvas-rgb was not installed or changed. Run setup again.';
 end;
 
 // Before any file is copied: fetch and verify OpenRGB (nothing is changed if this fails), then stop a running install.
@@ -642,6 +666,9 @@ var
   Code: Integer;
   Dl, Log, DirLog, Args: String;
 begin
+  // A wizard can come here again after Back: nothing from the earlier try counts.
+  FMadeInstallDir := False;
+  FPrepError := '';
   Result := '';
   Log := ExpandConstant('{tmp}\canvas-rgb-prepare.log');
   ExtractTemporaryFile('lib.ps1');
@@ -661,7 +688,7 @@ begin
   if IsServiceUpdateRun then Args := Args + ' -ServiceUpdate';
   if not RunPs(ExpandConstant('{tmp}\preflight.ps1'), Args, False, Code) or (Code <> 0) then
   begin
-    Result := PrepFail('Setup found a problem before copying anything. Nothing was changed.' + #13#10 + #13#10 + LogTail(Log));
+    Result := PrepFail('Setup found a problem before copying anything. canvas-rgb was not installed or changed.' + #13#10 + #13#10 + LogReason(Log));
     Exit;
   end;
 
@@ -671,9 +698,10 @@ begin
   // takes over a thing; it names the folder and what is wrong.
   WizardForm.PreparingLabel.Caption := 'Checking the install folder...';
   DirLog := ExpandConstant('{tmp}\canvas-rgb-dircheck.log');
+  FMadeInstallDir := not DirExists(ExpandConstant('{app}'));
   if not RunPs(ExpandConstant('{tmp}\check-install-dir.ps1'), '-InstallDir "' + ExpandConstant('{app}') + '" -Mode Install -LogFile "' + DirLog + '"', False, Code) or (Code <> 0) then
   begin
-    Result := PrepFail('Setup cannot use this install folder, and nothing was copied.' + #13#10 + #13#10 + LogTail(DirLog));
+    Result := PrepFail('Setup cannot use this install folder, and nothing was copied.' + #13#10 + #13#10 + LogReason(DirLog));
     Exit;
   end;
 
@@ -681,12 +709,12 @@ begin
   Dl := ExpandConstant('{tmp}\openrgb-dl');
   if not RunPs(ExpandConstant('{tmp}\fetch-openrgb.ps1'), '-OutDir "' + Dl + '"', False, Code) or (Code <> 0) then
   begin
-    Result := PrepFail('Setup could not download the lighting component (OpenRGB), or it did not pass its safety check (code ' + IntToStr(Code) + '). Nothing was changed. Check your internet connection and run setup again.');
+    Result := PrepFail('Setup could not download the lighting component (OpenRGB), or it did not pass its safety check (code ' + IntToStr(Code) + '). canvas-rgb was not installed or changed. Check your internet connection and run setup again.');
     Exit;
   end;
   if not LoadStringFromFile(Dl + '\zip-path.txt', FOpenRgbZip) then
   begin
-    Result := PrepFail('The lighting component (OpenRGB) download left no file behind. Nothing was changed.');
+    Result := PrepFail('The lighting component (OpenRGB) download left no file behind. canvas-rgb was not installed or changed.');
     Exit;
   end;
 
@@ -708,7 +736,7 @@ begin
   begin
     // Nothing was copied: the checks above all ran before a single file was touched. What was
     // stopped and what was not is in the log.
-    Result := PrepFail('Setup could not close everything it has to replace (code ' + IntToStr(Code) + '). Nothing was copied.' + #13#10 + #13#10 + LogTail(Log));
+    Result := PrepFail('Setup could not close everything it has to replace (code ' + IntToStr(Code) + '). Nothing was copied.' + #13#10 + #13#10 + LogReason(Log));
     Exit;
   end;
 
@@ -825,7 +853,7 @@ begin
   if (not Ran) or (Code <> 0) then
   begin
     FFailCode := 10;
-    FFailText := 'Setup could not finish installing the background part of canvas-rgb (code ' + IntToStr(Code) + '). It may not be running, and your account settings were not set up. Run this setup again.' + #13#10 + #13#10 + LogTail(Log);
+    FFailText := 'Setup could not finish installing the background part of canvas-rgb (code ' + IntToStr(Code) + '). It may not be running, and your account settings were not set up. Run this setup again.' + #13#10 + #13#10 + LogReason(Log);
     SuppressibleMsgBox(FFailText, mbError, MB_OK, IDOK);
     Exit;
   end;
@@ -885,19 +913,85 @@ begin
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
+var
+  Restart: String;
 begin
   if (CurPageID = wpFinished) and (FFailCode <> 0) then
   begin
+    Restart := '';
+    if FRestartNeeded then Restart := 'Restart your PC to finish setting up canvas-rgb.' + #13#10 + #13#10;
     WizardForm.FinishedHeadingLabel.Caption := 'canvas-rgb setup did not finish';
-    WizardForm.FinishedLabel.Caption := FFailText;
+    WizardForm.FinishedLabel.Caption := Restart + FFailText;
+    // The label keeps the height of Inno's own short text, and cut off what came after it.
+    WizardForm.FinishedLabel.AdjustHeight;
   end;
-  if (CurPageID = wpFinished) and FRestartNeeded then
+  if (CurPageID = wpFinished) and FRestartNeeded and (FFailCode = 0) then
   begin
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + #13#10 + 'Restart your PC to finish setting up canvas-rgb.';
     // The launch checkbox sits below the label, so it moves down with it.
     WizardForm.FinishedLabel.AdjustHeight;
     WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
   end;
+end;
+
+// Copies this run's logs, and the report script, into the protected canvas-rgb data folder (#1099):
+// {tmp} is deleted at the end, and another account could not read it. True when they are there.
+function KeepSetupLogs: Boolean;
+var
+  Code: Integer;
+begin
+  Result := False;
+  try
+    ExtractTemporaryFile('lib.ps1');
+    ExtractTemporaryFile('setup-report.ps1');
+    Result := RunPs(ExpandConstant('{tmp}\setup-report.ps1'), '-Collect -LogDir "' + ExpandConstant('{tmp}') +
+      '" -SetupLog "' + ExpandConstant('{log}') + '"', False, Code) and (Code = 0);
+  except
+    // Setup is ending with a failure already. Without the logs, no report is offered.
+    Result := False;
+  end;
+end;
+
+// Setup exits 5 when the copy was cancelled, or Abort was chosen in a Retry box, and says so only in
+// its log. Read from the kept copy: Setup holds its own log open.
+function CopyWasCancelled: Boolean;
+var
+  Text: AnsiString;
+begin
+  Result := LoadStringFromFile(ExpandConstant('{commonappdata}\canvas-rgb\logs\setup\setup.log'), Text) and
+    (Pos('User canceled the installation process.', String(Text)) > 0);
+end;
+
+// Only for a run someone is watching. The report is made as the person, and nothing is sent.
+procedure OfferSetupReport;
+var
+  Code, FailCode: Integer;
+  Home: String;
+  Ran: Boolean;
+begin
+  if SuppressibleMsgBox('Setup did not finish. Make a report you can post on GitHub? Nothing is sent by itself.',
+      mbConfirmation, MB_YESNO, IDNO) <> IDYES then Exit;
+  // Setup's own codes: 10 and 11 from the steps after the copy, 7 stopped before it, 4 during it.
+  FailCode := FFailCode;
+  if FailCode = 0 then
+    if FPrepError <> '' then FailCode := 7
+    else if CopyWasCancelled then FailCode := 5
+    else FailCode := 4;
+  Home := ExpandConstant('{commonappdata}\canvas-rgb');
+  // token: ExecAsOriginalUser, so the folder lands on the person's own Desktop. When Setup was started
+  // as administrator it is still elevated: the script then writes beside itself, not on the Desktop, and
+  // opens nothing itself (exit 3 or the shell).
+  Ran := RunPs(Home + '\setup-report\setup-report.ps1', '-LogDir "' + Home + '\logs\setup" -Version "{#AppVersion}" -Code ' +
+      IntToStr(FailCode) + ' -Open', True, Code);
+  if Ran and (Code = 3) then
+    // Exit 3 comes from an elevated run only, and that one writes into the protected folder.
+    SuppressibleMsgBox('The report is in ' + Home + '\setup-report\canvas-rgb setup report. To post it, open this address in your browser:' + #13#10 + #13#10 +
+      'https://github.com/iAmChumby/canvas-rgb/issues/new?template=setup_report.yml&version={#AppVersion}&code=' + IntToStr(FailCode), mbInformation, MB_OK, IDOK)
+  else if Ran and (Code = 4) then
+    SuppressibleMsgBox('The report was made, in the "canvas-rgb setup report" folder on your Desktop, but your browser did not start. To post it, open this address yourself:' + #13#10 + #13#10 +
+      'https://github.com/iAmChumby/canvas-rgb/issues/new?template=setup_report.yml&version={#AppVersion}&code=' + IntToStr(FailCode), mbInformation, MB_OK, IDOK)
+  else if (not Ran) or (Code <> 0) then
+    SuppressibleMsgBox('The report could not be made. The setup logs are in ' + Home + '\logs\setup.', mbError, MB_OK, IDOK);
 end;
 
 // /UPDATE only. The tray that started this run is gone (stop-canvas.ps1 ends it), so the outcome goes in a
@@ -909,7 +1003,7 @@ end;
 procedure DeinitializeSetup;
 var
   Code: Integer;
-  Ok: Boolean;
+  Ok, Failed, Kept: Boolean;
   Msg, Exe, Note: String;
   RestartCode: Integer;
 begin
@@ -946,6 +1040,12 @@ begin
     end;
     // Not an update: nothing else would tell the person that canvas-rgb is stopped.
     if (not IsUpdateRun) and (Note <> '') then SuppressibleMsgBox(Note, mbError, MB_OK, IDOK);
+    // A Cancel in the wizard, or Windows 10, is not a failure to report (#1099). The logs are copied
+    // after the restart above, so its log is among them.
+    Failed := (not Ok) and ((FFailText <> '') or (FPrepError <> '') or FCopyStarted);
+    Kept := False;
+    if Failed then Kept := KeepSetupLogs;
+    if Kept and (not WizardSilent) and (not IsUpdateRun) and (not IsServiceUpdateRun) then OfferSetupReport;
     // A run by hand that finished ends what an earlier failed update reported.
     if Ok and (not IsUpdateRun) then DeleteFile(ExpandConstant('{app}\update-result.json'));
     if not IsUpdateRun then Exit;
@@ -956,6 +1056,7 @@ begin
       else if FPrepError <> '' then Msg := FPrepError
       else Msg := 'Setup did not finish.';
       if Note <> '' then Msg := Msg + ' ' + Note;
+      if Kept then Msg := Msg + ' The log is in ' + '%ProgramData%\canvas-rgb\logs\setup' + '.';
     end;
     if Ok and FRestartNeeded then
     begin

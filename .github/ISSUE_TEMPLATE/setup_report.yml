@@ -1,0 +1,38 @@
+name: Setup failed
+description: canvas-rgb setup did not finish.
+labels: ["bug", "area:installer"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems do not go here. See SECURITY.md.
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Setup report
+      description: "Drag setup-report.txt from the folder that opened into this box. Read it first: names and paths were removed by a program, and it can miss some. Names of folders you made yourself can still be in it."
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: canvas-rgb version
+
+  - type: input
+    id: code
+    attributes:
+      label: Setup code
+
+  - type: textarea
+    id: doing
+    attributes:
+      label: What were you doing?
+      description: Optional. A first install, an update, a repair.
+
+  - type: input
+    id: motherboard
+    attributes:
+      label: Motherboard
+      description: Optional.
