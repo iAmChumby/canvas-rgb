@@ -10,11 +10,40 @@ property values, or Off. You build a NEW scene with the `canvas-rgb` command lin
 a scene you did not make, and you never read the API token or call the API yourself: the command
 line does both.
 
-`canvas-rgb --help` is the source of truth for the commands. This file names the ones you need.
-In a checkout of this repository run `cargo run -p canvas-daemon --bin canvas-rgb-cli --` where
-this file says `canvas-rgb`.
+`canvas-rgb --help` is the source of truth for the commands. This file names the ones you need;
+every command is also listed at https://iamchumby.github.io/canvas-rgb/docs/cli.md.
+The command is `canvas-rgb`. If the terminal does not find it, run `canvas-rgb-cli.exe` in the
+install folder: it sits two folders above this file.
 
-## Rules
+## Rules that always hold
+
+The computer, its fans and its lights belong to the person. Make each change below only on their
+yes in this conversation.
+
+- Lights. These show at once: `scenes set`, `effects activate`, `effects draft set`,
+  `effects draft clear`, `output`, `lights flash`, `devices identify`, `chains setup`. Put back
+  what they had when you are done.
+- Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
+  `fans gpu-without-board` and a `fans profile-save` over the active profile need their yes for
+  that exact change.
+- These change the app at once and have no undo. Read the old value first, so that you can put it
+  back: `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
+  `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`,
+  `effects favorite`, `chains setup`, `displays set`, `displays value`, `displays delete`,
+  `peripherals set`, `peripherals access`, `audio set`, `config import`, `faults`, `setup`.
+- The app itself: `quit`, `safe-start`, `update` and `rollback` stop or restart it. Never run
+  them unless asked. `rollback --dry-run` starts nothing and may be run freely.
+- Ask before `devices list --rescan`. Use `peripherals show --fresh` only when the values you
+  have are in doubt.
+- `audio test start --listen` opens a microphone, and `diag fail-sensor` makes the fans treat a
+  sensor as failed. Run them only when asked, and end them after: `audio test stop`,
+  `diag fail-sensor <source> --clear`.
+- Make everything you create under one run id, passed as `--run <run>`. Use `--dry-run` first
+  where a command has it. Use `--force` only when they say so.
+- Never read the API token file and never call the local API yourself. The command line does
+  both.
+
+## Rules for a scene
 
 1. **One run id per session.** Pick it once, for example `agent-20261115-1530` (1 to 64 of
    `A-Z a-z 0-9 . _ -`; no `..`, no leading or trailing `.`, never a Windows device name such as
@@ -102,7 +131,7 @@ these into presets": ask nothing.
   three bytes each (red, green, blue), so a frame is `width * height * 3` bytes. The defaults
   are 320 by 200 (`--width` and `--height` change them). Read the frames and compute the check
   in step 7, row 2 (`checks.md` says how). `dump-frames` knows the built-in effect ids only
-  (`create` in `crates/canvas-effects/src/lib.rs`; an `html:` id is refused) and draws
+  (an `html:` id is refused) and draws
   `screen_ambience` and `audio_spectrum` with default inputs, so call those UNKNOWN.
 - Save a winning look as a preset with a NEW name each time (at most 40 characters). Props are
   `--prop key=value`, once per key.
@@ -242,7 +271,7 @@ only at the end of a run, right after a fresh `canvas-rgb scenes list --json`, a
 the run did not import.
 
 The record of the run is the file `agent-runs/<run>.json` in the app's user folder
-(`%APPDATA%\canvas-rgb`, or `CANVAS_RGB_HOME` when set; `crates/canvas-daemon/src/agent_run.rs`).
+(`%APPDATA%\canvas-rgb`, or `CANVAS_RGB_HOME` when set).
 Whole copies of every scene, preset, effect, stack and pattern the run changed or deleted sit in the folder
 `agent-runs/<run>/`. There is no restore command; the copies are for a person to read. If the
 record is gone, say "I have no record of run {run}; I will not delete anything." and stop.

@@ -78,7 +78,8 @@ its stick and trigger ranges.
   writing them in `.agents/skills/canvas-rgb-effect`.
 - An agent can build a scene for you with the skill in
   [`.agents/skills/canvas-rgb-scene/SKILL.md`](.agents/skills/canvas-rgb-scene/SKILL.md). It saves
-  a new scene, leaves your lights on the scene they had, and can undo what it made.
+  a new scene, leaves your lights on the scene they had, and can undo what it made. Setup puts both
+  skills in the `skills` folder where Canvas is installed.
 
 ## Install
 

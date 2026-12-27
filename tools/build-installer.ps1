@@ -68,7 +68,7 @@ try {
     }
 } finally { Pop-Location }
 
-# Stage the payload: four exes, LICENSE, NOTICE, the installer scripts and the OpenRGB lock.
+# Stage the payload: four exes, LICENSE, NOTICE, the installer scripts, the OpenRGB lock and the skills.
 $dist = Join-Path $repo 'dist'
 $payload = Join-Path $dist 'payload'
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Recurse -Force }
@@ -85,6 +85,8 @@ foreach ($f in 'LICENSE', 'NOTICE') { Copy-Item -LiteralPath (Join-Path $repo $f
 foreach ($f in 'lib.ps1', 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'restart-canvas.ps1', 'fetch-openrgb.ps1', 'install-vcredist.ps1', 'setup-report.ps1', 'log-reason.ps1', 'preflight.ps1', 'detect.ps1', 'check-install-dir.ps1', 'openrgb.lock.json') {
     Copy-Item -LiteralPath (Join-Path $repo "installer\$f") -Destination (Join-Path $payload 'installer')
 }
+# The skills for AI agents, straight from their source (#1135).
+& (Join-Path $PSScriptRoot 'stage-skills.ps1') -Destination (Join-Path $payload 'skills')
 $lock = Test-OpenRgbLock -Path (Join-Path $payload 'installer\openrgb.lock.json')
 if (-not $lock.Ok) { throw $lock.Message }
 Write-Host "payload: $payload"

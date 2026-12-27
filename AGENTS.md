@@ -12,6 +12,28 @@ Two skills live in `.agents/skills/`. Use them by name. If your tool does not li
 - `canvas-rgb-scene`: build a scene, which is groups of lights each playing an effect. It calls
   `canvas-rgb-effect` when a new effect has to be written.
 
+Setup installs the same files for people who have only the app, so a skill names nothing that only
+the source code has; `tools/tests/SkillPointers.Tests.ps1` checks it.
+
+In a checkout, an effect is also done only after you have looked at its tile in the editor. It needs
+no dev server and touches no real device and no installed effect. Build the editor first
+(`tools/ui-capture/README.md`), then, from the repository root in PowerShell:
+
+```powershell
+powershell -NoProfile -File tools/run-fake-daemon.ps1
+$env:CANVAS_RGB_HOME = "$PWD\.build\fake-home"   # point the command line at the fake
+$env:CANVAS_RGB_TEST_API_PORT = '19430'
+cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects import my-effect.html
+$env:UI_CAPTURE_VIEWS = 'effects'
+$env:UI_CAPTURE_VIEWPORTS = '[{"w":1440,"h":900},{"w":900,"h":600}]'   # 900x600 is the smallest window
+node tools/ui-capture/capture-react.mjs
+powershell -NoProfile -File tools/run-fake-daemon.ps1 -Stop
+Remove-Item Env:CANVAS_RGB_HOME, Env:CANVAS_RGB_TEST_API_PORT, Env:UI_CAPTURE_VIEWS, Env:UI_CAPTURE_VIEWPORTS
+```
+
+Open each PNG in `.build/ui-capture/`, light and dark: the tile is not black, cropped or flat, and
+the name and the badge fit at 900. Say which PNGs you looked at.
+
 `.claude/skills/` holds one short pointer per skill, for tools that look only there. Edit the skill
 in `.agents/skills/`; `tools/tests/SkillPointers.Tests.ps1` fails when a pointer drifts from it.
 

@@ -8,11 +8,43 @@ description: Write, port or fix a canvas-rgb effect (a SignalRGB-format HTML eff
 An effect is one HTML file in the SignalRGB format. canvas-rgb runs it in an embedded
 JavaScript engine with a Canvas 2D context written in Rust. No browser is involved.
 
+The command is `canvas-rgb`. If the terminal does not find it, run `canvas-rgb-cli.exe` in the
+install folder: it sits two folders above this file.
+
+## Rules that always hold
+
+The computer, its fans and its lights belong to the person. Make each change below only on their
+yes in this conversation.
+
+- Lights. These show at once: `scenes set`, `effects activate`, `effects draft set`,
+  `effects draft clear`, `output`, `lights flash`, `devices identify`, `chains setup`. Put back
+  what they had when you are done.
+- Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
+  `fans gpu-without-board` and a `fans profile-save` over the active profile need their yes for
+  that exact change.
+- These change the app at once and have no undo. Read the old value first, so that you can put it
+  back: `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
+  `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`,
+  `effects favorite`, `chains setup`, `displays set`, `displays value`, `displays delete`,
+  `peripherals set`, `peripherals access`, `audio set`, `config import`, `faults`, `setup`.
+- The app itself: `quit`, `safe-start`, `update` and `rollback` stop or restart it. Never run
+  them unless asked. `rollback --dry-run` starts nothing and may be run freely.
+- Ask before `devices list --rescan`. Use `peripherals show --fresh` only when the values you
+  have are in doubt.
+- `audio test start --listen` opens a microphone, and `diag fail-sensor` makes the fans treat a
+  sensor as failed. Run them only when asked, and end them after: `audio test stop`,
+  `diag fail-sensor <source> --clear`.
+- Make everything you create under one run id, passed as `--run <run>`. Use `--dry-run` first
+  where a command has it. Use `--force` only when they say so.
+- Never read the API token file and never call the local API yourself. The command line does
+  both.
+
 ## 1. Read the guide first
 
-`docs/effects.md` in the repository is the reference. It holds the file format, every
-property type, the globals rule, the list of supported JavaScript and Canvas 2D calls,
-the list of what is **not** supported, and a complete worked example.
+https://iamchumby.github.io/canvas-rgb/docs/effects.md is the reference. It holds the file
+format, every property type, the list of supported JavaScript and Canvas 2D calls, the list of
+what is **not** supported, and a complete worked example. If you cannot open it, say so, keep to
+the rules in step 2, and let the check in step 3 find the rest.
 
 Read it before writing anything. Do not guess at a call: the runtime supports a
 specific set, and a call it does not have either throws or silently draws nothing.
@@ -43,14 +75,6 @@ canvas-rgb effects check my-effect.html
 The check needs no daemon. It parses the file, renders 120 frames and prints the name,
 the properties, the frame times and whether the picture moves.
 
-In a checkout of this repository the binary has to be built first:
-
-```
-cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects check my-effect.html
-```
-
-(The installed command is `canvas-rgb`; the executable is `canvas-rgb-cli.exe`.)
-
 Fix the file and run the check again until it passes. A check that exits non-zero means
 one of:
 
@@ -70,7 +94,7 @@ effect actually draws.
 ### The library tile has to pass too
 
 The same command renders the effect's library tile (64x40, 24 frames) the way the daemon
-does and scores it against the bar in `docs/effects.md` ("The library tile"): at least 60 %
+does and scores it against the bar in the guide ("The library tile"): at least 60 %
 lit on average, every row and column lit, no jump of more than 10 % where the loop
 restarts. A tile under the bar makes the check exit non-zero. The numbers are printed as
 `tile`, `tile seam` and `tile bar`.
@@ -100,60 +124,33 @@ it: read the problem lines.
 ## 4. Install it
 
 ```
-canvas-rgb effects import my-effect.html
+canvas-rgb effects import my-effect.html --run <run>
 ```
 
 The daemon writes the file into `%APPDATA%\canvas-rgb\effects\`. A file of the same
 name is only overwritten with `--replace`. The effect's id is `html:` plus the file's
 name without the extension.
 
-When a run is in use (the `canvas-rgb-scene` skill gives you its run id), add `--run`:
-
-```
-canvas-rgb effects import my-effect.html --run <run>
-```
-
-The run records the import, so the run can delete the effect later and nothing else. With
+The `canvas-rgb-scene` skill gives you its run id; on your own, pick one as that skill's rule 1
+says, for example `agent-20261115-1530`. The run records the import, so the run can delete the effect later and nothing else. With
 `--run`, `--replace` overwrites only an effect that same run imported, and only while its source
 is still what the run imported (the old file is copied into the run's folder first); it refuses
 any other, one someone else has changed since, one whose source cannot be read, and a file
 `effects list` does not show. Without `--run`, `--replace` is a plain
 overwrite: no record and no copy. Never pass `--replace` while a scene is being built.
 
-## 5. Look at it in the app before calling it done
+## 5. Look at it before calling it done
 
-An effect is done when you have looked at it in the editor, not when the check passes.
-When the `canvas-rgb-scene` skill called you, skip this step: the check's `--png` and the tile
-sheet from step 3 are the proof, open and describe those, and the scene skill reports that how
-the effect looks on the lights is unchecked.
-
-In a checkout, screenshot the Effects view against the fake daemon. It needs no dev server and
-touches neither real devices nor the installed app's effects folder. Build the editor first
-(`tools/ui-capture/README.md`), then, from the repository root in PowerShell:
-
-```powershell
-powershell -NoProfile -File tools/run-fake-daemon.ps1
-$env:CANVAS_RGB_HOME = "$PWD\.build\fake-home"   # point the command line at the fake daemon
-$env:CANVAS_RGB_TEST_API_PORT = '19430'
-cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects import my-effect.html
-$env:UI_CAPTURE_VIEWS = 'effects'
-$env:UI_CAPTURE_VIEWPORTS = '[{"w":1440,"h":900},{"w":900,"h":600}]'   # the editor's minimum window, where tiles are tightest
-node tools/ui-capture/capture-react.mjs
-powershell -NoProfile -File tools/run-fake-daemon.ps1 -Stop
-Remove-Item Env:CANVAS_RGB_HOME, Env:CANVAS_RGB_TEST_API_PORT, Env:UI_CAPTURE_VIEWS, Env:UI_CAPTURE_VIEWPORTS
-```
-
-Open each PNG in `.build/ui-capture/`, light and dark, and look at your effect's tile: it is not
-black, cropped or flat, and the name and the badge fit at 900. Fix what you saw and shoot again. Say
-in your report which PNGs you looked at.
+The check's `--png` and the tile sheet from step 3 are the proof: open them and say what you see.
+How the effect looks on the lights is unchecked until the person looks. It is in the Effects view
+of the app.
 
 ## Porting someone else's effect
 
 - Keep the author's credit in a comment at the top of the file: their name, and where
   the effect came from.
-- Never commit another person's effect into this repository. The repository ships our
-  own effects only. A ported effect is installed on the machine that uses it, and the
-  file stays there.
+- Never publish or share another person's effect. A ported effect is installed on the machine
+  that uses it, and the file stays there.
 - A ported effect may use calls the runtime does not have. Take them out, or replace
   them with something the guide lists, and say what you changed.
 
