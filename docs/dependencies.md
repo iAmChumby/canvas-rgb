@@ -146,6 +146,7 @@ cargo-deny 0.20.2 stays in the same role (CI/build only; MIT OR Apache-2.0, appr
 | tauri-plugin-opener | rust, prod | 2.7.3 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-plugin-single-instance | rust, prod | 2.5.5 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
 | tauri-plugin-updater | rust, prod | 2.14.1 | Apache-2.0 OR MIT | approved (baseline 2026-11-05) |
+| tauri-winres | rust, prod | 0.3.7 | MIT | approved (2026-12-26) |
 | tempfile | rust, dev | 3.27.0 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | thiserror | rust, prod | 2.0.21 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |
 | time | rust, prod | 0.3.55 | MIT OR Apache-2.0 | approved (baseline 2026-11-05) |

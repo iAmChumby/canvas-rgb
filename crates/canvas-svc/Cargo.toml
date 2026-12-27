@@ -20,6 +20,9 @@ path = "src/main.rs"
 name = "bios_curve_probe"
 test = true
 
+[build-dependencies]
+tauri-winres.workspace = true
+
 [dependencies]
 canvas-client.workspace = true
 canvas-proto.workspace = true

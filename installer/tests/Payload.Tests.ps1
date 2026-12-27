@@ -301,6 +301,34 @@ try {
         Assert-True ($b -match '\[switch\]\$TestFailures' -and $b -match "if \(\`$TestFailures\) \{[^}]*'/DTestFailures'") 'build-installer.ps1 -TestFailures'
     }
 
+    Test-Case 'the installer build refuses a program without the canvas-rgb name and version (#1110)' {
+        function New-Exe($Name, $Product, $Ver) {
+            $p = Join-Path $dir $Name
+            Add-Type -OutputAssembly $p -OutputType ConsoleApplication -TypeDefinition @"
+[assembly: System.Reflection.AssemblyProduct("$Product")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$Ver")]
+public static class P$([guid]::NewGuid().ToString('N')) { public static void Main() { } }
+"@
+            return $p
+        }
+        $good = New-Exe 'good.exe' 'canvas-rgb' '1.2.3'
+        $bare = Join-Path $dir 'bare.exe'; Set-Content -LiteralPath $bare -Value 'no resource'
+        Assert-Equal @(Get-ProgramVersionProblems -Paths $good -Version '1.2.3').Count 0
+        foreach ($bad in $bare, (New-Exe 'name.exe' 'canvas-daemon' '1.2.3'), (New-Exe 'old.exe' 'canvas-rgb' '1.2.2')) {
+            $found = @(Get-ProgramVersionProblems -Paths $good, $bad -Version '1.2.3')
+            Assert-Equal $found.Count 1 "$bad : $found"
+            Assert-True ($found[0].StartsWith((Split-Path -Leaf $bad))) "names the file: $found"
+        }
+        $b = Get-Content -LiteralPath (Join-Path $instDir '..\tools\build-installer.ps1') -Raw
+        Assert-True ($b -match 'Get-ProgramVersionProblems -Paths[\s\S]*?throw[\s\S]*?ISCC') 'checked after staging, before Setup is packed'
+        # The two gate lines of the build themselves, run: a problem must stop the build.
+        $gate = [regex]::Match($b, '(?m)^\$unnamed = .*\r?\n.*$').Value
+        Assert-True ($gate.Contains('$unnamed.Count')) "found the gate: $gate"
+        function Get-ProgramVersionProblems { param($Paths, $Version) 'canvas-rgb.exe has no name' }
+        $exes = 'canvas-rgb.exe'; $version = '1.2.3'
+        Assert-Throws { & ([scriptblock]::Create($gate)) } 'programs without the name and version'
+    }
+
     Test-Case 'iss: every payload script the [Code] section runs is a [Files] source' {
         foreach ($f in 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'fetch-openrgb.ps1', 'install-vcredist.ps1', 'preflight.ps1', 'lib.ps1', 'openrgb.lock.json') {
             Assert-True (Test-Path -LiteralPath (Join-Path $instDir $f)) "$f missing from installer\"

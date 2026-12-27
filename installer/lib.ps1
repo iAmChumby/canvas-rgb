@@ -1845,6 +1845,20 @@ function Get-LogReason {
     return "$text`r`n$where"
 }
 
+# ---------------------------------------------------------------- program name and version (#1110)
+
+# One line per program that does not say "canvas-rgb" and this version in its file properties.
+# Windows shows them, and code signing requires them. Used by tools\build-installer.ps1.
+function Get-ProgramVersionProblems {
+    param([string[]]$Paths, [string]$Version)
+    foreach ($p in $Paths) {
+        $v = (Get-Item -LiteralPath $p).VersionInfo
+        if ($v.ProductName -cne 'canvas-rgb' -or $v.ProductVersion -cne $Version) {
+            "$(Split-Path -Leaf $p): ProductName [$($v.ProductName)], ProductVersion [$($v.ProductVersion)], expected canvas-rgb $Version"
+        }
+    }
+}
+
 # ---------------------------------------------------------------- detection (read-only, used by the Inno wizard)
 
 # Uninstall-key entries whose DisplayName matches -NameLike. Roots are registry paths (tests pass HKCU temp keys).
