@@ -1,5 +1,8 @@
 // The peripheral shapes the editor works with, and the words it uses for them.
 
+import type { BatteryKind } from "@/proto/BatteryKind";
+import type { ConnectionAbility } from "@/proto/ConnectionAbility";
+import type { ConnectionKind } from "@/proto/ConnectionKind";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
 import type { PeripheralInfo } from "@/proto/PeripheralInfo";
 import type { ReadProgress } from "@/proto/ReadProgress";
@@ -146,6 +149,57 @@ export function known<V>(values: Readonly<Record<string, V | undefined>>, key: s
   return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : undefined;
 }
 
+/** Plain words for a connection kind (#1155). */
+export function connectionLabel(kind: ConnectionKind): string {
+  switch (kind) {
+    case "receiver_or_cable":
+      return "2.4G receiver or cable";
+    case "receiver":
+      return "2.4G receiver";
+    case "bluetooth":
+      return "Bluetooth";
+    case "cable":
+      return "USB cable";
+    case "dinput":
+      return "DirectInput mode";
+  }
+}
+
+/** What the head says about how the device is connected (#1155). */
+export function connectionStateText(info: Pick<PeripheralInfo, "connected" | "connection">): string {
+  if (!info.connected) return "Not connected";
+  if (info.connection) return `Connected over ${connectionLabel(info.connection)}`;
+  return "Connected";
+}
+
+/** Plain words for how accurately a connection reports the battery (#1155). */
+export function batteryAbilityWord(kind: BatteryKind): string {
+  switch (kind) {
+    case "exact":
+      return "Exact";
+    case "coarse":
+      return "Rough level";
+    case "none":
+      return "No";
+  }
+}
+
+/** The capability entry matching the device's current connection, when known (#1155). */
+export function currentConnectionAbility(
+  info: Pick<PeripheralInfo, "connected" | "connection" | "connections">,
+): ConnectionAbility | null {
+  if (!info.connected || !info.connection || !info.connections?.length) return null;
+  return info.connections.find((c) => c.kind === info.connection) ?? null;
+}
+
+/** True when the current connection is known not to carry settings (#1155). */
+export function connectionLacksSettings(
+  info: Pick<PeripheralInfo, "connected" | "connection" | "connections">,
+): boolean {
+  const ability = currentConnectionAbility(info);
+  return ability !== null && (!ability.read_settings || !ability.change_settings);
+}
+
 /**
  * "Read 3 min ago": when the values on the page were read, from the daemon's `read_at_ms` (Unix
  * ms) and the clock. `stale` is true past `STALE_AFTER_MS`.
@@ -159,4 +213,15 @@ export function readAgo(readAtMs: number, nowMs: number): { text: string; stale:
   else if (minutes < 24 * 60) text = `Read ${Math.floor(minutes / 60)} h ago`;
   else text = `Read ${Math.floor(minutes / (24 * 60))} d ago`;
   return { text, stale: age > STALE_AFTER_MS };
+}
+
+/** Like `readAgo`, naming the connection the values came from when known (#1155). */
+export function readAgoWithConnection(
+  readAtMs: number,
+  nowMs: number,
+  readFrom?: ConnectionKind | null,
+): { text: string; stale: boolean } {
+  const base = readAgo(readAtMs, nowMs);
+  if (!readFrom) return base;
+  return { text: `${base.text}, over ${connectionLabel(readFrom)}`, stale: base.stale };
 }

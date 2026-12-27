@@ -49,7 +49,7 @@ use canvas_adapters::attack_shark_x6::AttackSharkX6;
 use canvas_adapters::ReadSink;
 use canvas_proto::device::DeviceId;
 use canvas_proto::peripheral::{
-    PeripheralAccess, PeripheralInfo, PeripheralSchema, ReadProgress, ReadStage,
+    ConnectionKind, PeripheralAccess, PeripheralInfo, PeripheralSchema, ReadProgress, ReadStage,
 };
 use canvas_proto::props::Props;
 use canvas_proto::traits::{AdapterError, PeripheralAdapter};
@@ -164,6 +164,9 @@ pub struct KeptValues {
     /// Milliseconds since the Unix epoch when the device was last read. A write merged into
     /// the values leaves it alone: it says when the device was last read, not last touched.
     pub read_at_ms: u64,
+    /// Which connection these values were read over (#1155). Absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_from: Option<ConnectionKind>,
     /// The values, keyed by property key.
     pub values: Props,
 }
@@ -271,6 +274,22 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         false
     }
 
+    /// The connection currently in use, when known (#1155).
+    fn current_connection(&self) -> Option<ConnectionKind> {
+        None
+    }
+
+    /// Metadata for a device this adapter owns when it is not connected (#1155).
+    fn offline_info(&self, _device: &DeviceId) -> Option<PeripheralInfo> {
+        None
+    }
+
+    /// The device's full settings schema regardless of the current connection, used to display
+    /// kept values read earlier over another connection (#1155).
+    async fn settings_schema(&mut self, device: &DeviceId) -> Result<PeripheralSchema, AdapterError> {
+        self.describe(device).await
+    }
+
     /// Where this adapter reports the stage of a read, for the adapters whose read takes long
     /// enough to be worth reporting. An adapter that reports nothing keeps this default, and its
     /// read shows as one stage.
@@ -356,6 +375,14 @@ impl Peripheral for canvas_adapters::attack_shark_x6::AttackSharkX6 {
         AttackSharkX6::dpi_stage_from_event(self)
     }
 
+    fn current_connection(&self) -> Option<ConnectionKind> {
+        AttackSharkX6::connection(self)
+    }
+
+    fn offline_info(&self, device: &DeviceId) -> Option<PeripheralInfo> {
+        (*device == self.device_id()).then(|| AttackSharkX6::offline_info(self))
+    }
+
     /// No (#567). The background read lands on an idle mouse, and the person coming back can
     /// wake it in the middle of the burst of feature requests. On 2026-11-26 such a read got the
     /// previous report's frame back for each request, and the receiver was replugged 81 s later
@@ -380,6 +407,22 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
 
     fn settings_recheckable(&self) -> bool {
         self.no_saved_profile().is_some()
+    }
+
+    fn current_connection(&self) -> Option<ConnectionKind> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::connection(self)
+    }
+
+    fn offline_info(&self, device: &DeviceId) -> Option<PeripheralInfo> {
+        (*device == self.device_id())
+            .then(|| canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::offline_info(self))
+    }
+
+    async fn settings_schema(&mut self, device: &DeviceId) -> Result<PeripheralSchema, AdapterError> {
+        if *device != self.device_id() {
+            return Err(AdapterError::UnknownDevice(device.clone()));
+        }
+        Ok(self.full_schema())
     }
 
     /// A pad found with no saved profile is not asked again while the person is away: only
@@ -429,6 +472,9 @@ pub struct PeripheralHub {
     adapters: tokio::sync::Mutex<Vec<Box<dyn Peripheral>>>,
     /// The last enumeration, and when it was taken.
     discovery: tokio::sync::Mutex<Option<Discovery>>,
+    /// Bumped whenever kept values are dropped, so the cached list never keeps a forgotten
+    /// offline entry (#1155).
+    discovery_gen: std::sync::atomic::AtomicU64,
     /// The values the daemon keeps for each device: its last good read, with every write since
     /// merged in. They stay until something makes them stale (a failed write or read, an
     /// access change, the device leaving the enumeration) or a caller asks for a fresh read,
@@ -484,6 +530,8 @@ struct Kept {
     props: Props,
     /// Milliseconds since the Unix epoch when the device was last read. Writes keep it.
     read_at_ms: u64,
+    /// Which connection these values were read over (#1155).
+    read_from: Option<ConnectionKind>,
     /// The number the producing read took when it started (0 for values loaded from the file).
     started_seq: u64,
 }
@@ -509,6 +557,7 @@ impl Drop for ReadingGuard {
 /// One enumeration and the moment it was taken.
 struct Discovery {
     at: Instant,
+    epoch: u64,
     found: Vec<PeripheralInfo>,
 }
 
@@ -706,6 +755,7 @@ impl PeripheralHub {
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
             discovery: tokio::sync::Mutex::new(None),
+            discovery_gen: std::sync::atomic::AtomicU64::new(0),
             progress: Arc::new(StdMutex::new(BTreeMap::new())),
             reads: std::sync::Mutex::new(reads),
             read_seq: std::sync::atomic::AtomicU64::new(0),
@@ -752,6 +802,15 @@ impl PeripheralHub {
             .unwrap_or_else(|e| e.into_inner())
             .get(device)
             .map(|k| (k.props.clone(), k.read_at_ms))
+    }
+
+    /// Like [`PeripheralHub::kept_stamped`], also returning the connection the values came from (#1155).
+    pub fn kept_record(&self, device: &DeviceId) -> Option<(Props, u64, Option<ConnectionKind>)> {
+        self.reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .map(|k| (k.props.clone(), k.read_at_ms, k.read_from))
     }
 
     /// The current `settings_rev` of this device (0 until its kept settings change).
@@ -818,21 +877,24 @@ impl PeripheralHub {
     /// ever opened.
     pub async fn discover(&self) -> Vec<PeripheralInfo> {
         let mut cache = self.discovery.lock().await;
+        let epoch = self.discovery_gen.load(std::sync::atomic::Ordering::SeqCst);
         if let Some(cached) = cache.as_ref() {
-            if cached.at.elapsed() < DISCOVERY_CACHE {
+            if cached.epoch == epoch && cached.at.elapsed() < DISCOVERY_CACHE {
                 return cached.found.clone();
             }
         }
+        let epoch = self.discovery_gen.load(std::sync::atomic::Ordering::SeqCst);
         let found = self.enumerate().await;
-        *cache = Some(Discovery { at: Instant::now(), found: found.clone() });
+        *cache = Some(Discovery { at: Instant::now(), epoch, found: found.clone() });
         found
     }
 
     /// A fresh enumeration, ignoring the cache. Used when a device was not in the last one.
     pub async fn discover_now(&self) -> Vec<PeripheralInfo> {
+        let epoch = self.discovery_gen.load(std::sync::atomic::Ordering::SeqCst);
         let found = self.enumerate().await;
         let mut cache = self.discovery.lock().await;
-        *cache = Some(Discovery { at: Instant::now(), found: found.clone() });
+        *cache = Some(Discovery { at: Instant::now(), epoch, found: found.clone() });
         found
     }
 
@@ -851,18 +913,32 @@ impl PeripheralHub {
                 }
             }
         }
-        // A device that an adapter no longer lists is gone: what was kept for it is stale. An
-        // adapter whose enumeration failed said nothing, so its devices keep their values.
-        let dropped = {
-            let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
-            let before = reads.len();
-            reads.retain(|id, kept| {
-                failed.contains(&kept.adapter.as_str()) || found.iter().any(|info| &info.id == id)
-            });
-            reads.len() != before
-        };
-        if dropped {
-            self.save_kept().await;
+        // Kept values survive unplugging, sleep, connection switches and restarts (#1155):
+        // only turning reading off drops them. Devices that are missing from the live listing
+        // stay listed as not connected so the person can still inspect their kept values.
+        let _ = failed;
+        let kept_ids: Vec<DeviceId> = self
+            .reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for id in kept_ids {
+            if found.iter().any(|info| info.id == id) {
+                continue;
+            }
+            for adapter in adapters.iter() {
+                if let Some(mut info) = adapter.offline_info(&id) {
+                    info.connected = false;
+                    info.connection = None;
+                    info.battery = None;
+                    info.charging = None;
+                    info.settings_rev = self.settings_rev(&id);
+                    found.push(info);
+                    break;
+                }
+            }
         }
         found
     }
@@ -980,6 +1056,19 @@ impl PeripheralHub {
         Ok((schema, adapter.settings_unavailable(), adapter.settings_recheckable()))
     }
 
+    /// Like [`PeripheralHub::describe_reach`], also returning the full settings schema when
+    /// kept values exist so an offline or no-settings connection can still show them disabled (#1155).
+    pub async fn describe_reach_with_kept(
+        &self,
+        device: &DeviceId,
+    ) -> Result<(PeripheralSchema, PeripheralSchema, Option<&'static str>, bool), AdapterError> {
+        let mut adapters = self.adapters.lock().await;
+        let (index, schema) = owner_of(&mut adapters, device).await?;
+        let adapter = &mut adapters[index];
+        let full = adapter.settings_schema(device).await.unwrap_or_else(|_| schema.clone());
+        Ok((schema, full, adapter.settings_unavailable(), adapter.settings_recheckable()))
+    }
+
     /// The device's settings, read from the device now. This is the only path that touches a
     /// device: the person's **Read again** (`?fresh=true`) and the idle background refresh.
     ///
@@ -1057,12 +1146,14 @@ impl PeripheralHub {
         match result {
             Ok(props) => {
                 let read_at_ms = now_unix_ms();
+                let read_from = adapter.current_connection();
                 self.reads.lock().unwrap_or_else(|e| e.into_inner()).insert(
                     device.clone(),
                     Kept {
                         adapter: adapter.name().to_string(),
                         props: props.clone(),
                         read_at_ms,
+                        read_from,
                         started_seq: seq,
                     },
                 );
@@ -1073,8 +1164,9 @@ impl PeripheralHub {
                 Ok((props, read_at_ms))
             }
             Err(error) => {
-                // A failed read leaves nothing kept: the old values may no longer be true.
-                self.forget_read(device).await;
+                // Keep previously read values across sleep, unplugging or connection switches
+                // (#1155): a failed read wrote nothing, so the last good read remains valid to show
+                // with its original timestamp and connection.
                 if device_failure(&error) {
                     let _ = adapter.disconnect().await;
                 }
@@ -1129,11 +1221,12 @@ impl PeripheralHub {
         }
     }
 
-    /// Forgets the kept values of this device: they are stale.
-    async fn forget_read(&self, device: &DeviceId) {
+    /// Forgets the kept values of this device: they are stale (or the person turned reads off).
+    pub async fn forget_read(&self, device: &DeviceId) {
         let removed = self.reads.lock().unwrap_or_else(|e| e.into_inner()).remove(device).is_some();
         if removed {
             self.bump_settings_rev(device);
+            self.discovery_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save_kept().await;
         }
     }
@@ -1242,6 +1335,7 @@ impl PeripheralHub {
                         KeptValues {
                             adapter: kept.adapter.clone(),
                             read_at_ms: kept.read_at_ms,
+                            read_from: kept.read_from,
                             values: kept.props.clone(),
                         },
                     )
@@ -1292,8 +1386,12 @@ impl PeripheralHub {
         let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await?;
         let adapter = adapters[index].as_mut();
+        if let Some(why) = adapter.settings_unavailable() {
+            return Err(AdapterError::Protocol(why.to_string()));
+        }
         if !adapter.is_connected() {
-            self.forget_read(device).await;
+            // Do not drop kept values before connecting (#1155): if the device is unplugged or
+            // asleep, nothing was sent.
             adapter.connect().await?;
         }
         let result = adapter.write_effective(device, props).await;
@@ -1320,10 +1418,8 @@ impl PeripheralHub {
                 }
             }
             Err(error) => {
-                // A refusal before anything was sent (a key the device lacks, a value out of
-                // range, writes off) changed nothing: the kept values stand. A device failure
-                // may have sent part of the write, so how far it got is unknown: they are stale.
-                if device_failure(error) {
+                // Only an I/O failure mid-write may have changed part of the device (#1155).
+                if matches!(error, AdapterError::Io(_)) {
                     self.forget_read(device).await;
                     let _ = adapter.disconnect().await;
                 }
@@ -1547,6 +1643,7 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
                     adapter: values.adapter,
                     props: values.values,
                     read_at_ms: values.read_at_ms,
+                    read_from: values.read_from,
                     started_seq: 0,
                 },
             )
@@ -1714,6 +1811,8 @@ mod tests {
                 serial: String::new(),
                 location: String::new(),
                 connected: true,
+                connection: None,
+                connections: Vec::new(),
             }])
         }
 
@@ -1812,7 +1911,7 @@ mod tests {
         );
         hub.reads.lock().unwrap().insert(
             id.clone(),
-            Kept { adapter: "held".into(), props, read_at_ms: 1, started_seq: 0 },
+            Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, started_seq: 0 },
         );
         let found = hub.discover().await;
         let rev_before = found[0].settings_rev;
@@ -2095,7 +2194,7 @@ mod tests {
             props.insert("dpi".into(), canvas_proto::props::PropValue::Number(value));
             hub.reads.lock().unwrap().insert(
                 id.clone(),
-                Kept { adapter: "held".into(), props, read_at_ms: 1, started_seq: 0 },
+                Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, started_seq: 0 },
             );
         };
 

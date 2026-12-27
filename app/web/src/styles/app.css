@@ -5907,10 +5907,23 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .rd-peri-access {
   display: flex;
   align-items: center;
-  gap: var(--s4);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex: 1 0 100%;
+  gap: var(--s2) var(--s4);
+  margin-left: 0;
+  padding-left: 0;
+  padding-top: var(--s3);
+  border-left: none;
+  border-top: 1px solid var(--line);
+}
+
+.rd-peri-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
   margin-left: auto;
-  padding-left: var(--s4);
-  border-left: 1px solid var(--line);
 }
 
 .rd-peri-toggle {
@@ -5924,9 +5937,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
    tone: the daemon refreshes it when the person is away. */
 .rd-peri-readat {
   display: inline-grid;
+  margin-right: auto;
   color: var(--mute);
   font-size: var(--t14);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -6146,6 +6159,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     margin-left: 0;
     padding-left: 0;
     border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: var(--s3);
     flex: 1 1 100%;
     flex-wrap: wrap;
     gap: var(--s3);
@@ -6155,13 +6170,11 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   /* When the values were read takes a line above the keys: the three keys fill the row. */
   .rd-peri-readat {
     flex: 1 1 100%;
-    justify-items: end;
+    justify-items: start;
   }
 }
 
-/* The head needs about 760 px to keep Access on one line. Under that it wraps, and the divider that
-   stood between the name and Access goes with it: on a line of its own it divides nothing (#89). The
-   smallest window (900 px) has a 740 px page. */
+/* The head keeps Access on its own hairline row beneath the name and connection state. */
 @container page (max-width: 760px) {
   .rd-peripherals .peripheral-head {
     flex-wrap: wrap;
@@ -6171,6 +6184,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     margin-left: 0;
     padding-left: 0;
     border-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: var(--s3);
     flex: 1 1 100%;
     flex-wrap: wrap;
     gap: var(--s3);

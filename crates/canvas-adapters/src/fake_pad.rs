@@ -151,6 +151,8 @@ struct State {
     link: u32,
     /// The pad is not listed at all.
     absent: bool,
+    /// When set, overrides the personality the pad reports (#1155).
+    personality: Option<Personality>,
     /// The report every gamepad read brings, when the pad sends one.
     report: Option<Vec<u8>>,
     /// How many gamepad collections were opened.
@@ -305,6 +307,13 @@ impl FakePad {
         self.lock().absent = !listed;
     }
 
+    /// Switches which connection/personality the fake pad reports (#1155).
+    pub fn set_personality(&self, personality: Personality) {
+        let mut s = self.lock();
+        s.absent = false;
+        s.personality = Some(personality);
+    }
+
     /// How many times the gamepad collection was opened.
     pub fn gamepad_opens(&self) -> usize {
         self.lock().gamepad_opens
@@ -442,10 +451,11 @@ impl State {
 
 impl Opener for FakePad {
     fn personalities(&self) -> Vec<Personality> {
-        if self.lock().absent {
+        let s = self.lock();
+        if s.absent {
             return Vec::new();
         }
-        vec![self.personality]
+        vec![s.personality.unwrap_or(self.personality)]
     }
 
     fn open_vendor(

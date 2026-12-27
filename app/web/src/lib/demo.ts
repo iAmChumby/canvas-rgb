@@ -2449,20 +2449,38 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   }
 
   if (head === "peripherals") {
+    const flags = scenario();
+    const padFirst = flags.has("pad-receiver") || flags.has("pad-bluetooth") || flags.has("pad-offline");
+    const infoFor = (p: DemoPeripheral) => {
+      if (p.info.kind !== "game_controller") return { ...p.info };
+      if (flags.has("pad-bluetooth")) {
+        return { ...p.info, connection: "bluetooth" as const, location: "ble:2dc8:6012", connected: true, battery: 90, charging: false };
+      }
+      if (flags.has("pad-offline")) {
+        return { ...p.info, connection: null, location: "hid:2dc8", connected: false, battery: null, charging: false };
+      }
+      return { ...p.info };
+    };
+    const ordered = padFirst
+      ? [...s.peripherals].sort((a, b) => (a.info.kind === "game_controller" ? -1 : b.info.kind === "game_controller" ? 1 : 0))
+      : s.peripherals;
     if (seg.length === 1 && method === "GET") {
-      return { peripherals: s.peripherals.map((p) => ({ ...p.info })) };
+      return { peripherals: ordered.map(infoFor) };
     }
     const id = seg[1] ?? "";
     const device = s.peripherals.find((p) => p.info.id === id);
     if (!device) {
       fail(404, "not_found", "The device is no longer there. Connect it again, then pick it from the list.");
     }
+    const shownInfo = infoFor(device);
     const access = s.peripheralAccess[id] ?? { reads: false, writes: false };
+    const isPadBt = device.info.kind === "game_controller" && flags.has("pad-bluetooth");
+    const isPadOffline = device.info.kind === "game_controller" && flags.has("pad-offline");
     // The stage of the read that is open: answers at once, like the daemon's route.
     if (seg.length === 3 && seg[2] === "read" && method === "GET") return readProgressNow(id);
     if (seg.length === 2 && method === "GET") {
       const detail: PeripheralDetail = {
-        info: { ...device.info },
+        info: shownInfo,
         schema: device.schema,
         values: {},
         access,
@@ -2471,17 +2489,28 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       seedKeptReads(s.peripherals);
       // A plain GET never reads the device (#127): it answers from what is kept, or says nothing
       // has been read. Only `?fresh=true` (Read again) reads.
-      const readsDevice = access.reads && url.searchParams.get("fresh") === "true";
+      const readsDevice = access.reads && url.searchParams.get("fresh") === "true" && !isPadBt && !isPadOffline;
       // `?state=slow-read`: the read goes through its stages, as a mouse that has to wake does.
       if (readsDevice && slowRead()) {
         readStartedAt.set(id, Date.now());
         await new Promise((resolve) => setTimeout(resolve, SLOW_READ_TOTAL_MS));
         readStartedAt.delete(id);
       }
+      if (isPadBt) {
+        const readAt = keptReads.get(id) ?? Date.now() - SEEDED_AGE_MS;
+        detail.problem =
+          "Over Bluetooth the pad sends its buttons, sticks, triggers and battery only. Its profiles, button map and stick ranges can be read and changed through the 2.4G receiver or a USB cable.";
+        if (access.reads) {
+          detail.values = reportedValues(device.values);
+          detail.read_at_ms = readAt as unknown as bigint;
+          detail.read_from = "receiver_or_cable";
+        }
+        return detail;
+      }
       if (access.reads) {
         if (readsDevice) {
           // A mouse that is asleep answers nothing: the adapter says so.
-          if (scenario().has("asleep") && device.info.kind === "mouse") {
+          if (flags.has("asleep") && device.info.kind === "mouse") {
             detail.problem = "The mouse is asleep. Move it, then try again.";
           } else {
             detail.values = reportedValues(device.values);
@@ -2498,6 +2527,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         const readAt = keptReads.get(id);
         if (readAt !== undefined && detail.problem === null) {
           detail.read_at_ms = readAt as unknown as bigint;
+          detail.read_from = device.info.connection ?? undefined;
         }
       }
       return detail;

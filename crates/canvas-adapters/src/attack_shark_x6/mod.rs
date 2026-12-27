@@ -142,7 +142,8 @@ use self::codec::{Event, Kind, LightChange};
 // The peripheral types and the `PeripheralAdapter` trait live in the spine
 // (`canvas_proto::peripheral`, `canvas_proto::traits`).
 pub use canvas_proto::peripheral::{
-    PeripheralEvent, PeripheralInfo, PeripheralKind, PeripheralSchema, PeripheralSection,
+    BatteryKind, ConnectionAbility, ConnectionKind, PeripheralEvent, PeripheralInfo,
+    PeripheralKind, PeripheralSchema, PeripheralSection,
 };
 pub use canvas_proto::traits::PeripheralAdapter;
 
@@ -157,7 +158,45 @@ pub const PRODUCT_NAME: &str = "2.4G Wireless Device";
 /// The manufacturer string the receiver reports.
 pub const MANUFACTURER: &str = "Beken";
 /// The name of the product canvas-rgb shows.
+/// The adapter name and identity.
 pub const DISPLAY_NAME: &str = "Attack Shark X6";
+
+/// What each connection for the Attack Shark X6 can do (#1155).
+/// Only the 2.4G receiver (`1D57:FA60`) is known and tried; cable and Bluetooth ids are unknown.
+pub fn connections() -> Vec<ConnectionAbility> {
+    vec![
+        ConnectionAbility {
+            kind: ConnectionKind::Receiver,
+            supported: true,
+            buttons_sticks: false,
+            battery: BatteryKind::Exact,
+            read_settings: true,
+            change_settings: true,
+            rings: false,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Cable,
+            supported: false,
+            buttons_sticks: false,
+            battery: BatteryKind::None,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: false,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Bluetooth,
+            supported: false,
+            buttons_sticks: false,
+            battery: BatteryKind::None,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: false,
+        },
+    ]
+}
 
 /// The device this adapter drives itself, for the Help checklist (#580 R10). The name is the one
 /// its device info reports.
@@ -1036,6 +1075,11 @@ impl AttackSharkX6 {
         }
     }
 
+    /// The connection in use right now (#1155).
+    pub fn connection(&self) -> Option<ConnectionKind> {
+        Some(ConnectionKind::Receiver)
+    }
+
     /// The mouse as the hub sees it, from this adapter's own metadata. Public so the daemon's
     /// fakes mode can report the same shape without opening anything (#243).
     pub fn info(&self) -> PeripheralInfo {
@@ -1054,6 +1098,30 @@ impl AttackSharkX6 {
                 self.product_id, CONFIG_USAGE_PAGE
             ),
             connected: self.config.is_some(),
+            connection: Some(ConnectionKind::Receiver),
+            connections: connections(),
+        }
+    }
+
+    /// The mouse's metadata when it is not connected (#1155).
+    pub fn offline_info(&self) -> PeripheralInfo {
+        PeripheralInfo {
+            battery: None,
+            charging: None,
+            settings_rev: 0,
+            id: self.device_id(),
+            name: DISPLAY_NAME.into(),
+            vendor: MANUFACTURER.into(),
+            kind: PeripheralKind::Mouse,
+            adapter: "attack-shark-x6".into(),
+            serial: String::new(),
+            location: format!(
+                "hid:{VENDOR_ID:04x}:{:04x}:usage{:04x}",
+                self.product_id, CONFIG_USAGE_PAGE
+            ),
+            connected: false,
+            connection: None,
+            connections: connections(),
         }
     }
 

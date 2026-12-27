@@ -177,4 +177,139 @@ describe("a connection with no settings", () => {
     expect(screen.queryByText(/XInput mode/)).toBeNull();
     expect(screen.queryByText(/this pad/)).toBeNull();
   });
+
+  it("shows one plain sentence on Bluetooth, kept values disabled with their read time and connection, and the connections table (#1155)", async () => {
+    const readAt = Date.now() - 3 * 60_000;
+    const btPad = pad(
+      "eightbitdo-ultimate-2:2dc8",
+      {
+        info: {
+          id: "eightbitdo-ultimate-2:2dc8",
+          name: "8BitDo Ultimate 2 Wireless",
+          vendor: "8BitDo",
+          kind: "game_controller",
+          adapter: "eightbitdo-ultimate-2",
+          serial: "",
+          location: "ble:2dc8:6012",
+          connected: true,
+          settings_rev: 0,
+          connection: "bluetooth",
+          connections: [
+            { kind: "receiver_or_cable", supported: true, buttons_sticks: true, battery: "coarse", read_settings: true, change_settings: true, rings: true, tried: true },
+            { kind: "bluetooth", supported: true, buttons_sticks: true, battery: "exact", read_settings: false, change_settings: false, rings: false, tried: true },
+            { kind: "dinput", supported: true, buttons_sticks: false, battery: "none", read_settings: false, change_settings: false, rings: false, tried: false },
+          ],
+        },
+        values: { "active-profile": { type: "choice", value: "1" } },
+        read_at_ms: readAt as unknown as bigint,
+        read_from: "receiver_or_cable",
+        problem: WHY,
+      },
+      true,
+    );
+    api.peripherals.mockResolvedValue({ peripherals: [btPad.info] });
+    api.peripheral.mockResolvedValue(btPad);
+    render(<PeripheralsView />);
+    expect(await screen.findAllByText(WHY)).toHaveLength(1);
+    expect(screen.getByText("Connected over Bluetooth")).toBeTruthy();
+    expect(document.querySelector('[data-role="read-at"]')?.textContent).toContain(
+      "Read 3 min ago, over 2.4G receiver or cable",
+    );
+    expect(screen.getByText("What each connection can do")).toBeTruthy();
+    expect(screen.getByText("Not tried")).toBeTruthy();
+    expect(screen.getByText("Rough level")).toBeTruthy();
+    expect(screen.getByText("Exact")).toBeTruthy();
+    expect(screen.getByText("DirectInput mode")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "RGB rings" })).toBeTruthy();
+    expect(screen.queryByText("2.4G receiver (no controller)")).toBeNull();
+    expect(screen.queryByRole("cell", { name: "2.4G receiver" })).toBeNull();
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(true);
+    // RGB rings panel is not shown as active over Bluetooth.
+    expect(screen.queryByText("RGB rings", { selector: "h2, h3" })).toBeNull();
+    // On Bluetooth the table stands above the kept settings sections.
+    const tableHeading = screen.getByText("What each connection can do");
+    const profilesHeading = screen.getByText("Profiles");
+    expect(
+      tableHeading.compareDocumentPosition(profilesHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("places the connections table below settings when the connection can change them (#1155)", async () => {
+    const readAt = Date.now() - 2 * 60_000;
+    const rxPad = pad(
+      "eightbitdo-ultimate-2:2dc8",
+      {
+        info: {
+          id: "eightbitdo-ultimate-2:2dc8",
+          name: "8BitDo Ultimate 2 Wireless",
+          vendor: "8BitDo",
+          kind: "game_controller",
+          adapter: "eightbitdo-ultimate-2",
+          serial: "",
+          location: "hid:2dc8:310b",
+          connected: true,
+          settings_rev: 0,
+          connection: "receiver_or_cable",
+          connections: [
+            { kind: "receiver_or_cable", supported: true, buttons_sticks: true, battery: "coarse", read_settings: true, change_settings: true, rings: true, tried: true },
+            { kind: "receiver", supported: true, buttons_sticks: false, battery: "none", read_settings: false, change_settings: false, rings: false, tried: true },
+            { kind: "bluetooth", supported: true, buttons_sticks: true, battery: "exact", read_settings: false, change_settings: false, rings: false, tried: true },
+            { kind: "dinput", supported: true, buttons_sticks: false, battery: "none", read_settings: false, change_settings: false, rings: false, tried: false },
+          ],
+        },
+        values: { "active-profile": { type: "choice", value: "1" } },
+        read_at_ms: readAt as unknown as bigint,
+        read_from: "receiver_or_cable",
+        problem: null,
+      },
+      true,
+    );
+    api.peripherals.mockResolvedValue({ peripherals: [rxPad.info] });
+    api.peripheral.mockResolvedValue(rxPad);
+    render(<PeripheralsView />);
+    const profilesHeading = await screen.findByText("Profiles");
+    const tableHeading = screen.getByText("What each connection can do");
+    expect(
+      profilesHeading.compareDocumentPosition(tableHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole("cell", { name: "2.4G receiver" })).toBeNull();
+  });
+
+  it("shows Not connected with kept values disabled when unplugged (#1155)", async () => {
+    const readAt = Date.now() - 5 * 60_000;
+    const offlinePad = pad(
+      "eightbitdo-ultimate-2:2dc8",
+      {
+        info: {
+          id: "eightbitdo-ultimate-2:2dc8",
+          name: "8BitDo Ultimate 2 Wireless",
+          vendor: "8BitDo",
+          kind: "game_controller",
+          adapter: "eightbitdo-ultimate-2",
+          serial: "",
+          location: "hid:2dc8",
+          connected: false,
+          settings_rev: 0,
+          connection: null,
+          connections: [
+            { kind: "receiver_or_cable", supported: true, buttons_sticks: true, battery: "coarse", read_settings: true, change_settings: true, rings: true, tried: true },
+          ],
+        },
+        values: { "active-profile": { type: "choice", value: "1" } },
+        read_at_ms: readAt as unknown as bigint,
+        read_from: "receiver_or_cable",
+        problem: null,
+      },
+      true,
+    );
+    api.peripherals.mockResolvedValue({ peripherals: [offlinePad.info] });
+    api.peripheral.mockResolvedValue(offlinePad);
+    render(<PeripheralsView />);
+    expect(await screen.findByText(/Read 5 min ago, over 2\.4G receiver or cable/)).toBeTruthy();
+    expect(screen.getByText("Not connected")).toBeTruthy();
+    expect(toggle("Change settings on this peripheral").disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(toggle("Read settings from this peripheral").disabled).toBe(false);
+  });
 });

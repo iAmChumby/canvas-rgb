@@ -1152,28 +1152,27 @@ async fn fresh_given_twice_is_a_json_validation_error() {
     assert_eq!(fake.log().reads, 1);
 }
 
-/// A fresh read that fails leaves nothing kept: the view open says so and reads nothing, and
-/// the next Read again reads.
+/// A fresh read that fails leaves previously read values kept with their original read time
+/// (#1155): the read wrote nothing, and the failure is still reported in `problem`.
 #[tokio::test]
 async fn a_failed_read_drops_the_kept_values() {
     let fake = FakePeripheral::default();
     let (router, _app, _home) = build(fake.clone());
     let path = reads_on(&router, &fake, false).await;
-    call(&router, "GET", &format!("{path}?fresh=true")).await;
+    let first = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    let read_at = first["read_at_ms"].as_u64().expect("a read time");
     assert_eq!(fake.log().reads, 1);
     fake.0.lock().unwrap().fail_read = 1;
     let (connects, disconnects) = (fake.log().connects, fake.log().disconnects);
     let failed = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
     assert!(failed.get("problem").and_then(|v| v.as_str()).is_some(), "the failure is reported");
+    assert_eq!(failed["read_at_ms"].as_u64(), Some(read_at), "kept read time survives");
     assert_eq!(fake.log().reads, 2);
     // #568: an Io failure closes the device, so the next read opens it again.
     assert_eq!(fake.log().disconnects, disconnects + 1, "an Io read failure closes the device");
     let again = json(call(&router, "GET", &path).await).await;
-    assert_eq!(fake.log().reads, 2, "nothing was kept, and the plain GET still reads nothing");
-    assert!(
-        again.get("problem").and_then(|v| v.as_str()).is_some_and(|p| p.contains("not been read yet")),
-        "the view open says nothing is read yet: {again}"
-    );
+    assert_eq!(fake.log().reads, 2, "the plain GET still reads nothing");
+    assert_eq!(again["read_at_ms"].as_u64(), Some(read_at), "kept values survive the failed read");
     let fresh = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
     assert_eq!(fake.log().reads, 3, "Read again reads");
     assert_eq!(fresh.get("problem"), Some(&serde_json::Value::Null));
@@ -2506,4 +2505,192 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
     fn make_writer(&'a self) -> Logs {
         self.clone()
     }
+}
+
+/// #1155: unplugging a device (missing from enumeration) keeps its values and original read time,
+/// keeps it listed as not connected, and survives a restart. Turning reads off drops them.
+#[tokio::test]
+async fn an_absent_device_keeps_its_values_and_stays_listed_until_reads_turn_off() {
+    use canvas_adapters::eightbitdo_ultimate2::{EightBitDoUltimate2, Personality};
+    use canvas_adapters::fake_pad::ring_fixture_image;
+
+    let pad = FakePad::with_image(ring_fixture_image(), Personality::XInput);
+    let adapter = EightBitDoUltimate2::with_opener(Arc::new(pad.clone()));
+    let id = adapter.device_id().0;
+    let home = TempHome::new();
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Arc::new(
+        App::with_displays(
+            store,
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx,
+            Box::new(canvas_daemon::displays::NoDisplays),
+        )
+        .with_peripherals(vec![Box::new(adapter) as Box<dyn canvas_daemon::peripherals::Peripheral>]),
+    );
+    let router = api::router(app.clone());
+    let path = open_and_read_pad(&router, &id).await;
+    let first = json(call(&router, "GET", &path).await).await;
+    let read_at = first["read_at_ms"].as_u64().expect("a read time");
+    assert_eq!(first["values"]["active-profile"]["value"], "3");
+    assert_eq!(first["read_from"], "receiver_or_cable");
+
+    // Switch to Bluetooth: even before the discovery cache expires, a write sends nothing.
+    pad.set_personality(Personality::Bluetooth);
+    let sent_before_bt_write = pad.sent_reports().len();
+    let early_write = call_with_body(
+        &router,
+        "PATCH",
+        &path,
+        r#"{"profile-3-paddle-1":{"type":"choice","value":"a"}}"#,
+    )
+    .await;
+    assert_eq!(early_write.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pad.sent_reports().len(), sent_before_bt_write, "nothing sent over Bluetooth (warm cache)");
+
+    // After the discovery cache refreshes, detail shows Bluetooth with kept values intact.
+    app.peripherals.discover_now().await;
+    let bt_detail = json(call(&router, "GET", &path).await).await;
+    assert_eq!(bt_detail["info"]["connection"], "bluetooth");
+    assert_eq!(bt_detail["read_at_ms"].as_u64(), Some(read_at));
+    assert_eq!(bt_detail["read_from"], "receiver_or_cable");
+    assert_eq!(bt_detail["values"]["active-profile"]["value"], "3");
+    assert_ne!(bt_detail["schema"]["sections"], serde_json::json!([]));
+    assert!(
+        bt_detail["problem"].as_str().is_some_and(|p| p.contains("Over Bluetooth")),
+        "{bt_detail}"
+    );
+    let write_res = call_with_body(
+        &router,
+        "PATCH",
+        &path,
+        r#"{"profile-3-paddle-1":{"type":"choice","value":"a"}}"#,
+    )
+    .await;
+    assert_eq!(write_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pad.sent_reports().len(), sent_before_bt_write, "nothing sent over Bluetooth");
+
+    // Unplug the pad: the adapter lists nothing, yet the device stays listed as not connected.
+    pad.set_listed(false);
+    app.peripherals.discover_now().await;
+    let list = json(call(&router, "GET", routes::PERIPHERALS).await).await;
+    let rows = list["peripherals"].as_array().expect("peripherals array");
+    let row = rows
+        .iter()
+        .find(|r| r["id"] == id)
+        .expect("a device with kept values stays listed when unplugged");
+    assert_eq!(row["connected"], false);
+
+    let detail = json(call(&router, "GET", &path).await).await;
+    assert_eq!(detail["read_at_ms"].as_u64(), Some(read_at));
+    assert_eq!(detail["read_from"], "receiver_or_cable");
+    assert_eq!(detail["values"]["active-profile"]["value"], "3");
+
+    // CLI shows connection state, read_from, and the capability table.
+    let Output::Text(list_text) = canvas_daemon::cli::peripherals_list(&FakeApi::new(list.clone()), false).unwrap() else {
+        panic!("expected text");
+    };
+    assert!(list_text.contains("Not connected"), "{list_text}");
+    let Output::Text(show_text) = canvas_daemon::cli::peripherals_show(&FakeApi::new(detail.clone()), &id, false, false).unwrap() else {
+        panic!("expected text");
+    };
+    assert!(show_text.contains("Not connected"), "{show_text}");
+    assert!(show_text.contains("2.4G receiver or cable"), "{show_text}");
+    assert!(show_text.contains("What each connection can do"), "{show_text}");
+    assert!(show_text.contains("Not tried"), "{show_text}");
+    assert!(show_text.contains("Rough level"), "{show_text}");
+    assert!(show_text.contains("Exact"), "{show_text}");
+    assert!(show_text.contains("RGB rings"), "{show_text}");
+    assert!(show_text.contains("DirectInput mode"), "{show_text}");
+    assert!(!show_text.contains("2.4G receiver (no controller)"), "{show_text}");
+    assert!(
+        !show_text.lines().any(|l| l.trim_start().starts_with("2.4G receiver ") && !l.contains("or cable")),
+        "idle receiver row is left out of the controller table:\n{show_text}"
+    );
+
+    // Restart the daemon on the same home while the pad is still unplugged: kept values survive.
+    drop(router);
+    let pad2 = FakePad::with_image(ring_fixture_image(), Personality::XInput);
+    pad2.set_listed(false);
+    let adapter2 = EightBitDoUltimate2::with_opener(Arc::new(pad2));
+    let store2 = canvas_daemon::storage::Store::load_from(&home.path);
+    let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+    let app2 = Arc::new(
+        App::with_displays(
+            store2,
+            Arc::new(FakeEngine::default()),
+            Box::new(FakeAdapter::default()),
+            TOKEN.to_string(),
+            "0.1.0-test".to_string(),
+            tx2,
+            Box::new(canvas_daemon::displays::NoDisplays),
+        )
+        .with_peripherals(vec![Box::new(adapter2) as Box<dyn canvas_daemon::peripherals::Peripheral>]),
+    );
+    let router2 = api::router(app2);
+    let restarted = json(call(&router2, "GET", &path).await).await;
+    assert_eq!(restarted["info"]["connected"], false);
+    assert_eq!(restarted["read_at_ms"].as_u64(), Some(read_at));
+    assert_eq!(restarted["read_from"], "receiver_or_cable");
+    assert_eq!(restarted["values"]["active-profile"]["value"], "3");
+
+    // Turn reads off: kept values are dropped.
+    call_with_body(&router2, "PUT", &access_path_of(&id), r#"{"reads":false,"writes":false}"#).await;
+    let after_off = json(call(&router2, "GET", routes::PERIPHERALS).await).await;
+    assert!(
+        after_off["peripherals"].as_array().unwrap().iter().all(|r| r["id"] != id),
+        "turning reads off drops the kept offline entry"
+    );
+}
+
+/// #1155: a transient read failure (sleep or unplug) keeps the previously read values and their
+/// original read time.
+#[tokio::test]
+async fn a_transient_read_failure_keeps_values_and_read_time() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, false).await;
+    let first = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    let read_at = first["read_at_ms"].as_u64().expect("a read time");
+
+    fake.0.lock().unwrap().fail_read = 1;
+    let failed = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    assert!(failed["problem"].as_str().is_some(), "the failure is reported");
+    assert_eq!(failed["read_at_ms"].as_u64(), Some(read_at));
+    assert_eq!(failed["values"]["dpi-stage-1"]["value"], 800.0);
+
+    let (kept_props, kept_at) = app.peripherals.kept_stamped(&fake.id()).expect("values are kept");
+    assert_eq!(kept_at, read_at);
+    assert!(kept_props.contains_key("dpi-stage-1"));
+}
+
+/// #1155: a write attempt while disconnected must not drop kept values before connect fails.
+#[tokio::test]
+async fn a_write_while_disconnected_keeps_values() {
+    let fake = FakePeripheral::default();
+    let (router, app, _home) = build(fake.clone());
+    let path = reads_on(&router, &fake, true).await;
+    let first = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    let read_at = first["read_at_ms"].as_u64().expect("a read time");
+
+    // Simulate unplug/sleep: adapter disconnects and refuses reconnect.
+    fake.0.lock().unwrap().connected = false;
+    fake.0.lock().unwrap().fail_connect = 1;
+    let res = call_with_body(
+        &router,
+        "PATCH",
+        &path,
+        r#"{"dpi-stage-1":{"type":"number","value":1600}}"#,
+    )
+    .await;
+    assert_ne!(res.status(), StatusCode::OK);
+    let (_, kept_at) = app
+        .peripherals
+        .kept_stamped(&fake.id())
+        .expect("kept values survive a failed reconnect on write");
+    assert_eq!(kept_at, read_at);
 }

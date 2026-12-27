@@ -74,26 +74,32 @@ async fn a_failed_enumeration_keeps_the_values_of_that_adapters_devices() {
     assert_eq!(fake.log().reads, 1, "the failed scan is no read");
 }
 
-/// A device that drops out of the enumeration loses its kept values: when it comes back, the
-/// next read is a device read again.
+/// #1155: a device that drops out of the enumeration keeps its kept values until reading is
+/// turned off explicitly.
 #[tokio::test]
-async fn a_device_that_leaves_the_enumeration_loses_its_kept_values() {
+async fn a_device_that_leaves_the_enumeration_keeps_its_kept_values() {
     let fake = FakePeripheral::default();
     let hub = PeripheralHub::new(vec![Box::new(fake.clone()) as Box<dyn Peripheral>]);
     let id = fake.id();
     hub.apply(&id, PeripheralAccess { reads: true, writes: false , extra: Default::default() }).await.unwrap();
     hub.discover().await;
-    hub.read_fresh(&id).await.unwrap();
+    let (_, read_at) = hub.read_fresh_stamped(&id).await.unwrap();
     assert_eq!(fake.log().reads, 1);
     assert!(hub.kept(&id).is_some(), "the read is kept");
-    // The device is unplugged and the enumeration notices; then it is plugged back in.
+    // The device is unplugged and the enumeration notices; kept values and read time stay.
     let found = std::mem::take(&mut fake.0.lock().unwrap().found);
     hub.discover_now().await;
-    assert!(hub.kept(&id).is_none(), "the kept values were dropped with the device");
+    let (_, kept_at) = hub
+        .kept_stamped(&id)
+        .expect("the kept values survive leaving the enumeration");
+    assert_eq!(kept_at, read_at);
+    // Plugged back in: values are still kept until reading is turned off or Read again runs.
     fake.0.lock().unwrap().found = found;
     hub.discover_now().await;
-    hub.read_fresh(&id).await.unwrap();
-    assert_eq!(fake.log().reads, 2, "the values were read again after the device came back");
+    assert_eq!(hub.kept_stamped(&id).map(|(_, t)| t), Some(read_at));
+    // Turning reading off drops them.
+    hub.apply(&id, PeripheralAccess { reads: false, writes: false, extra: Default::default() }).await.unwrap();
+    assert!(hub.kept(&id).is_none(), "turning reading off drops the kept values");
 }
 
 #[tokio::test]

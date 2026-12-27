@@ -885,6 +885,8 @@ impl Default for FakePeripheral {
             serial: String::new(),
             location: "hid:0001:0001:usage0b".into(),
             connected: false,
+            connection: None,
+            connections: Vec::new(),
         }];
         let mut values = Props::new();
         values.insert("dpi-stage-1".into(), PropValue::Number(800.0));

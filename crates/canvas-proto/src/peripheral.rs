@@ -94,6 +94,77 @@ pub enum PeripheralEvent {
     },
 }
 
+/// How a peripheral is connected (or the connection kept values were read over) (#1155).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionKind {
+    /// 2.4G receiver or USB cable (when both report the same id).
+    ReceiverOrCable,
+    /// 2.4G receiver.
+    Receiver,
+    /// Bluetooth LE.
+    Bluetooth,
+    /// USB cable.
+    Cable,
+    /// DirectInput (DInput) mode.
+    #[serde(rename = "dinput")]
+    DInput,
+}
+
+impl ConnectionKind {
+    /// Plain name for this connection, for the command line and logs.
+    pub const fn label(self) -> &'static str {
+        match self {
+            ConnectionKind::ReceiverOrCable => "2.4G receiver or cable",
+            ConnectionKind::Receiver => "2.4G receiver",
+            ConnectionKind::Bluetooth => "Bluetooth",
+            ConnectionKind::Cable => "USB cable",
+            ConnectionKind::DInput => "DirectInput mode",
+        }
+    }
+}
+
+/// How accurately a connection reports the battery (#1155).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum BatteryKind {
+    /// Percent battery reading.
+    Exact,
+    /// Coarse levels only (no percent).
+    Coarse,
+    /// No battery reading.
+    None,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// What one connection for a peripheral can do (#1155).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConnectionAbility {
+    /// Which connection this row describes.
+    pub kind: ConnectionKind,
+    /// False when canvas-rgb does not recognize this connection yet ("Not supported yet").
+    #[serde(default = "default_true")]
+    pub supported: bool,
+    /// True when canvas-rgb reads buttons and sticks over this connection.
+    pub buttons_sticks: bool,
+    /// How accurately the battery is reported over this connection.
+    pub battery: BatteryKind,
+    /// True when settings can be read over this connection.
+    pub read_settings: bool,
+    /// True when settings can be changed over this connection.
+    pub change_settings: bool,
+    /// True when RGB rings can be driven over this connection.
+    pub rings: bool,
+    /// False when nobody has tried this connection on real hardware yet ("Not tried").
+    pub tried: bool,
+}
+
 /// The peripheral as the hub sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -130,6 +201,14 @@ pub struct PeripheralInfo {
     /// the kept values it serves follow the device by themselves. Older clients ignore it.
     #[serde(default)]
     pub settings_rev: u32,
+    /// Which connection is in use right now, when connected (#1155).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub connection: Option<ConnectionKind>,
+    /// What each connection for this device can do (#1155).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ConnectionAbility>>")]
+    pub connections: Vec<ConnectionAbility>,
 }
 
 /// `GET /peripherals`.
@@ -159,6 +238,11 @@ pub struct PeripheralDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub read_at_ms: Option<u64>,
+    /// Issue #1155: which connection `values` were last read over. `None` when nothing has been
+    /// read yet, or from older files / daemons that did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub read_from: Option<ConnectionKind>,
 }
 
 /// Where a long device read is. The read of a peripheral can take seconds (a mouse on its 2.4 GHz
