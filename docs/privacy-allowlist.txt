@@ -17,12 +17,14 @@
 # DownloadFile, curl, winget) are not scanned.
 
 [hosts]
-# Update feed and signed installer (docs/privacy.md, outbound rows 1-3)
+# Update feed and signed installer (docs/privacy.md, outbound rows 1-2)
 github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com
-# Pinned OpenRGB zip downloaded by setup (outbound row 4)
+# Pinned OpenRGB zip downloaded by setup (outbound row 3)
 codeberg.org
+# Microsoft's Visual C++ runtime, downloaded by setup when the PC lacks it (outbound row 4)
+aka.ms
 # Docs site linked from Help & About; the browser opens it, the app never fetches it (row 5)
 iamchumby.github.io
 # OpenRGB's device list, linked from the missing-device checklist; the browser opens it (row 5)
@@ -52,14 +54,14 @@ fetch( = app/web/src/lib/thumb-demo.ts
 # The Credits page reads a bundled same-origin asset; it never names a host.
 fetch( = app/web/src/views/CreditsView.tsx
 # The updater's install path: start_install and fetch(), the signed installer download
-# (docs/privacy.md, outbound row 3).
+# (docs/privacy.md, outbound row 2).
 fetch( = app/src-tauri/src/update/mod.rs
 new WebSocket = app/web/src/lib/preview.ts
 new WebSocket = app/web/src/lib/stackPreview.ts
 new WebSocket = app/web/src/views/scenes/useGroupPreview.ts
 new WebSocket = app/web/src/views/scenes/useLightFeed.ts
 plugin:opener|open_url = app/web/src/lib/host.ts
-# Setup's pinned OpenRGB download. The pin script is shipped but setup never runs it.
+# Setup's pinned OpenRGB download and Microsoft's Visual C++ runtime. The pin script is shipped but setup never runs it.
 Invoke-WebRequest = installer/lib.ps1
 Invoke-WebRequest = installer/pin-openrgb.ps1
 # The Tauri CSP allows the editor's loopback socket scheme.
