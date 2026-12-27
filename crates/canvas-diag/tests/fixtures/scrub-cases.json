@@ -8,5 +8,7 @@
   { "input": "openrgb:ABC:", "expected": "the device:" },
   { "input": "failed on openrgb:ABC", "expected": "failed on the device" },
   { "input": "failed on openrgb:ABC.", "expected": "failed on the device." },
-  { "input": "http://a:b", "expected": "http://a:b" }
+  { "input": "http://a:b", "expected": "http://a:b" },
+  { "input": "OPENRGB:SERIAL-99 failed", "expected": "the device failed" },
+  { "input": "hid:USB\\\\VID_1234\\\\SERIAL refused", "expected": "the device refused" }
 ]

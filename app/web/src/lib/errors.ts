@@ -93,7 +93,7 @@ const CLOSERS = new Set(['"', "'", ",", ";", ")", "]", "}", ">"]);
 function deviceIdEnd(text: string, at: number): number | null {
   if (at > 0 && ID_CHAR.test(text.charAt(at - 1))) return null;
   for (const prefix of ADAPTER_PREFIXES) {
-    if (!text.startsWith(`${prefix}:`, at)) continue;
+    if (text.slice(at, at + prefix.length + 1).toLowerCase() !== `${prefix}:`) continue;
     const start = at + prefix.length + 1;
     let end = start;
     for (; end < text.length; end += 1) {
@@ -103,8 +103,8 @@ function deviceIdEnd(text: string, at: number): number | null {
       // A full stop that ends the sentence, and a colon before prose or at the end, stay in the text.
       if (ch === "." && (next === "" || SPACES.has(next))) break;
       if (ch === ":" && (next === "" || SPACES.has(next))) break;
-      // A backslash escaping a quote in JSON ends the id.
-      if (ch === "\\" && (next === '"' || next === "\\")) break;
+      // Backslashes that escape a quote in JSON end the id; the ones inside `USB\\VID_1` do not.
+      if (ch === "\\" && /^\\+"/.test(text.slice(end))) break;
     }
     if (end > start) return end;
   }
