@@ -67,11 +67,13 @@ same driver. Nobody has tried the Intel reading on an Intel PC with Windows yet.
 
 ## Mouse and controller
 
-Canvas sets the Attack Shark X6's DPI, polling rate, lighting and power options through its 2.4G
-receiver, and maps the 8BitDo Ultimate 2's paddles and buttons with its stick and trigger ranges
-through the receiver or a cable (in XInput mode). Over Bluetooth the Ultimate 2 sends buttons,
-sticks, triggers and battery only; change its settings on the receiver or a cable. For those jobs
-the makers' apps can stay closed. Firmware updates still need them.
+Canvas sets the Attack Shark X6's DPI, polling rate, key response time, lighting and sleep options
+through its 2.4G receiver. For the 8BitDo Ultimate 2 Wireless, Canvas maps the active profile's
+four paddles and sets stick and trigger ranges through the 2.4G receiver or a USB cable (when the
+pad has a saved profile). Over Bluetooth you see its buttons, sticks, triggers and battery; change
+its settings on the receiver or a cable. For those jobs the makers' apps can stay closed. Firmware
+updates, the mouse's button map, and the controller's other buttons and motor strengths still need
+the maker's app. A controller with no saved profile gets its first one from the Peripherals page.
 
 ## For developers
 
