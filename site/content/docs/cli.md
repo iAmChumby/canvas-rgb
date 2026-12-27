@@ -450,7 +450,7 @@ Renders frames locally, without the daemon. `--effect` takes a built-in effect i
 
 `canvas-rgb diag bundle [--out <zip>] [--list]`
 
-Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`.
+Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` lists what a bundle would hold; when no daemon is running it reads locally. It cannot be given with `--out`.
 
 `canvas-rgb diag fail-sensor <source> [--clear]`
 

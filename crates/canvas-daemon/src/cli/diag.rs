@@ -16,7 +16,7 @@ pub enum DiagCommand {
         /// folder, whatever this path says, and the command prints where.
         #[arg(long)]
         out: Option<String>,
-        /// List what the bundle would hold, from the daemon. Needs a daemon.
+        /// List what the bundle would hold. Reads locally if the background service is not running.
         #[arg(long)]
         list: bool,
     },
@@ -101,16 +101,36 @@ pub fn diag_fail_sensor(api: &dyn Api, source: &str, clear: bool, json: bool) ->
 }
 
 /// `canvas-rgb diag bundle [--out <zip>] [--list]`: the daemon's bundle when it answers, a local
-/// bundle when `--out` is given or no daemon is running. A daemon that is up and refuses is an
-/// error, never a silent fallback.
+/// bundle when `--out` is given or no daemon is running (including `--list`). A daemon that is up
+/// and refuses is an error, never a silent fallback.
 pub fn diag_bundle(api: &dyn Api, out: &Option<String>, list: bool, json: bool) -> Result<Output, CliError> {
+    diag_bundle_with_local_list(api, out, list, json, || canvas_diag::bundle::Bundle::new().list())
+}
+
+/// Same as [`diag_bundle`] with the local `--list` reader injected so tests never touch real
+/// app directories.
+pub(crate) fn diag_bundle_with_local_list(
+    api: &dyn Api,
+    out: &Option<String>,
+    list: bool,
+    json: bool,
+    local_list: impl FnOnce() -> canvas_proto::api::DiagBundle,
+) -> Result<Output, CliError> {
     if list && out.is_some() {
         return Err(CliError::Other(
-            "--list asks the daemon what a bundle would hold; give --out or --list, not both".to_string(),
+            "--list asks what a bundle would hold; give --out or --list, not both".to_string(),
         ));
     }
     if list {
-        let answer = api.call("GET", canvas_proto::api::routes::DIAG_BUNDLE, None)?;
+        let answer = match api.call("GET", canvas_proto::api::routes::DIAG_BUNDLE, None) {
+            Ok(answer) => answer,
+            // No background service answered: the token was never sent, so list locally. Any
+            // other failure is the person's to see, never a silent fallback.
+            Err(CliError::NotRunning(_) | CliError::NotTrusted(_)) => {
+                serde_json::to_value(local_list()).map_err(|e| CliError::Other(e.to_string()))?
+            }
+            Err(error) => return Err(error),
+        };
         return Ok(if json {
             Output::Json(answer)
         } else {
