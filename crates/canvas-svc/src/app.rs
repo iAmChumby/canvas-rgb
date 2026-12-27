@@ -115,6 +115,13 @@ fn set_aside_unreadable(path: &Path, what: &str) -> Option<String> {
 
 /// Why a file from a newer version is not written over: it is not damaged, so no copy is made
 /// and the write is refused (#1103).
+/// When the file was written, so that a note about it can tell one from the next.
+fn stamp(path: &Path) -> String {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let since = at.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+    since.map_or_else(String::new, |since| since.as_nanos().to_string())
+}
+
 fn newer_file(what: &str) -> String {
     format!("{what} was saved by a newer canvas-rgb. Update canvas-rgb to change it")
 }
@@ -158,7 +165,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let now = Instant::now();
     let mut chip_write_refused = None;
     let mut fans_write_refused = None;
-    let mut fans_file_newer = false;
+    let mut newer_files = std::collections::BTreeMap::new();
     let (chip, chip_error, temps, file, confirmed, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
         let hardware = (deps.hardware)();
         // #580 R13: taken before the move below, so the controller knows an open was tried.
@@ -170,6 +177,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
                 Err(e @ store::StoreError::Schema { found, expected, .. }) if found > expected => {
                     tracing::error!(error = %e, "the channel map is unconfirmed");
                     chip_write_refused = Some(newer_file("chip.toml"));
+                    newer_files.insert("chip.toml".to_string(), stamp(&chip_path));
                     ChipState::unconfirmed()
                 }
                 Err(e) => {
@@ -189,7 +197,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
                 Err(e @ store::StoreError::Schema { found, expected, .. }) if found > expected => {
                     tracing::error!(error = %e, "fans.toml is not read; starting from defaults");
                     fans_write_refused = Some(newer_file("fans.toml"));
-                    fans_file_newer = true;
+                    newer_files.insert("fans.toml".to_string(), stamp(&fans_path));
                     FansFile::default()
                 }
                 Err(e) => {
@@ -217,9 +225,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     fans.set_chip_open(chip_problem, chip_checked);
     // Issue #627: the unreadable file could not be copied aside, so its write is refused for
     // this run. The chip keeps working from memory.
-    if fans_file_newer {
-        fans.set_fans_file_newer();
-    }
+    fans.set_newer_files(newer_files);
     if let Some(why) = fans_write_refused {
         fans.refuse_fans_writes(why);
     }

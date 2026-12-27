@@ -344,5 +344,19 @@ fn a_newer_fans_toml_is_in_the_status_at_once() {
 
     let status = serde_json::to_value(core.fans.status()).unwrap();
 
-    assert_eq!(status["fans_file_newer"], serde_json::Value::Bool(true), "{status}");
+    assert!(status["newer_files"]["fans.toml"].is_string(), "{status}");
+}
+
+/// #1103: a newer `chip.toml` is in the status too.
+#[test]
+fn a_newer_chip_toml_is_in_the_status_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(paths::chip_path(home.path()), "schema_version = 99\n").unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+    let install = tempfile::tempdir().unwrap();
+    let mut core = build_core(&boot, deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path()));
+
+    let status = serde_json::to_value(core.fans.status()).unwrap();
+
+    assert!(status["newer_files"]["chip.toml"].is_string(), "{status}");
 }

@@ -1023,6 +1023,8 @@ pub struct SetAsideFile {
     pub file: String,
     /// The copy kept beside it, e.g. `"config.toml.20261224-235000.corrupt"`.
     pub copy: String,
+    /// For a file from a newer version, which has no copy: when it was written (#1103).
+    pub stamp: String,
 }
 
 static SET_ASIDE: std::sync::OnceLock<
@@ -1035,6 +1037,11 @@ static SET_ASIDE: std::sync::OnceLock<
 pub fn record_set_aside(path: &Path, copy: &str) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file = file_name(path);
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let stamp = written
+        .filter(|_| copy.is_empty())
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(String::new, |since| since.as_nanos().to_string());
     let mut map = SET_ASIDE
         .get_or_init(Default::default)
         .lock()
@@ -1044,6 +1051,7 @@ pub fn record_set_aside(path: &Path, copy: &str) {
         SetAsideFile {
             file,
             copy: copy.to_string(),
+            stamp,
         },
     );
 }

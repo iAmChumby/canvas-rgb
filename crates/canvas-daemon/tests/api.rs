@@ -1029,7 +1029,7 @@ fn fans_with_hot() -> canvas_proto::fans::FansStatus {
         chip_checked: true,
         gpu_fans_without_board: false,
         read_only: false,
-        fans_file_newer: false,
+        newer_files: Default::default(),
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: Vec::new(),
@@ -2738,7 +2738,7 @@ fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus 
         chip_checked: true,
         gpu_fans_without_board: false,
         read_only: false,
-        fans_file_newer: false,
+        newer_files: Default::default(),
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: headers
@@ -6913,10 +6913,16 @@ async fn a_newer_config_file_leaves_the_services_boot_color_alone() {
 }
 
 #[test]
-fn a_newer_fans_file_is_told_as_a_note() {
-    let mut value = serde_json::to_value(fans_with_hot()).unwrap();
-    value["fans_file_newer"] = true.into();
-    let status: canvas_proto::fans::FansStatus = serde_json::from_value(value).unwrap();
-    let notes = canvas_daemon::faults::build(canvas_proto::api::LinkState::Connected, Some(&status), &[]);
-    assert!(notes.iter().any(|n| n.affected.contains("fans.toml")), "{notes:?}");
+fn a_newer_fans_file_is_told_as_a_note_that_returns_when_the_file_changes() {
+    let notes = |name: &str, stamp: &str| {
+        let mut value = serde_json::to_value(fans_with_hot()).unwrap();
+        value["newer_files"] = serde_json::json!({ name: stamp });
+        let status: canvas_proto::fans::FansStatus = serde_json::from_value(value).unwrap();
+        canvas_daemon::faults::build(canvas_proto::api::LinkState::Connected, Some(&status), &[])
+    };
+    for name in ["fans.toml", "chip.toml"] {
+        let first = notes(name, "1");
+        let note = first.iter().find(|n| n.affected.contains(name)).unwrap_or_else(|| panic!("{name}: {first:?}"));
+        assert!(notes(name, "2").iter().all(|n| n.key != note.key), "{name}: a dismissed note must not hide a later one");
+    }
 }

@@ -170,11 +170,12 @@ pub struct FansStatus {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub read_only: bool,
-    /// Issue #1103: `fans.toml` is from a newer version, so no fan change is saved. An older
-    /// service sends no field and reads false.
+    /// Issue #1103: the service's saved files that are from a newer version, by file name
+    /// (`fans.toml`, `chip.toml`), each with a stamp that changes when the file does. They are
+    /// left as they are. An older service sends no field and reads empty.
     #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub fans_file_newer: bool,
+    #[ts(as = "Option<BTreeMap<String, String>>", optional)]
+    pub newer_files: BTreeMap<String, String>,
 }
 
 /// Why the fan chip cannot be reached (#580).

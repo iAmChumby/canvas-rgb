@@ -47,7 +47,8 @@ gpu_fans_without_board: boolean,
  */
 read_only?: boolean, 
 /**
- * Issue #1103: `fans.toml` is from a newer version, so no fan change is saved. An older
- * service sends no field and reads false.
+ * Issue #1103: the service's saved files that are from a newer version, by file name
+ * (`fans.toml`, `chip.toml`), each with a stamp that changes when the file does. They are
+ * left as they are. An older service sends no field and reads empty.
  */
-fans_file_newer?: boolean, };
+newer_files?: { [key in string]: string }, };
