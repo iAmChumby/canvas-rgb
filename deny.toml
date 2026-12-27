@@ -38,6 +38,10 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; transitive via zbus (Tauri's opener and single-instance plugins) with no fixed version." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; transitive via zbus (Tauri's opener and single-instance plugins) with no fixed version." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; transitive via zbus (Tauri's opener and single-instance plugins) with no fixed version." },
+    # zbus 5: one message with an unknown header field cuts a program off from D-Bus. Fixed in
+    # 6.9.0, and the newest opener (2.7.3) and single-instance (2.5.5) plugins ask for ^5.9.
+    # Remove this when they move to zbus 6.
+    { id = "RUSTSEC-2026-0724", reason = "zbus is Linux-only via Tauri's opener and single-instance plugins; Windows builds never compile it and both plugins pin zbus 5." },
 ]
 
 [licenses]
