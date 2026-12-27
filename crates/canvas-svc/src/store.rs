@@ -2,6 +2,7 @@
 //! crash-restore record `bios-state.json`.
 
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
+use canvas_proto::fan_boards::normalize_board;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -141,8 +142,20 @@ pub struct TestedBoard {
     pub board: String,
     /// The header ids that passed. Empty when none did.
     pub headers: BTreeSet<String>,
+    /// The BIOS the test ran on. A result stands for that one only.
+    #[serde(default)]
+    pub bios_version: String,
     pub app_version: String,
     pub at_ms: u64,
+}
+
+impl TestedBoard {
+    /// Whether this result is about the board and BIOS named here.
+    pub fn stands_for(&self, board: Option<&str>, bios_version: Option<&str>) -> bool {
+        board.is_some_and(|board| normalize_board(&self.board) == normalize_board(board))
+            && !self.bios_version.is_empty()
+            && bios_version == Some(self.bios_version.as_str())
+    }
 }
 
 impl ChipState {

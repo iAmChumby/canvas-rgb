@@ -54,6 +54,7 @@ impl Core {
     /// One pass per second. The fan loop and the OpenRGB supervisor run whether or not a
     /// daemon or tray is connected.
     pub async fn tick(&mut self, now: Instant) {
+        self.fans.note_daemon_beat(self.daemon.last_beat());
         self.fans.tick(now);
         if self.fans.take_resumed() {
             // The wake is not a heartbeat: the daemon has not said it is up, so this only moves
@@ -148,6 +149,10 @@ impl Core {
                 PipeResponse::Ok
             }
             PipeRequest::SetBootColor { color } => ok_or(self.fans.set_boot_color(color)),
+            // #1146: a failed CPU sensor takes away the fan test's stop for a hot CPU.
+            PipeRequest::FailSensor { failed: true, .. } if self.fans.test_active() => {
+                fan_error(FanError::Conflict("A fan test is running. Try again when it ends.".into()))
+            }
             PipeRequest::FailSensor { source, failed } => {
                 self.fans.set_sensor_failed(source, failed);
                 PipeResponse::Ok

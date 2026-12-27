@@ -33,6 +33,8 @@ pub mod winsvc;
 #[cfg(test)]
 mod app_tests;
 #[cfg(test)]
+mod fan_test_tests;
+#[cfg(test)]
 mod fans_tests;
 #[cfg(test)]
 mod gpu_only_tests;

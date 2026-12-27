@@ -223,6 +223,11 @@ pub trait FanChip: Send {
     }
     /// Board sensor in degrees C, `None` for an unknown name.
     fn read_board_temp(&mut self, name: &str) -> io::Result<Option<f32>>;
+    /// The fan-mode registers, whole, as `(register, value)`.
+    /// No default: a wrapper that forgot to forward it would silently drop the fan test's checks.
+    fn mode_registers(&mut self) -> io::Result<Vec<(u16, u8)>>;
+    /// Whether nobody has the chip's configuration window open or asked for.
+    fn config_idle(&mut self) -> io::Result<bool>;
 }
 
 fn bad_channel(channel: usize) -> io::Error {
@@ -514,6 +519,18 @@ impl<P: PortIo> FanChip for Nct6687<P> {
         let whole = self.ec_read(reg)?;
         let half = self.ec_read(reg + 1)?;
         Ok(Some(f32::from(whole) + if half & 0x80 != 0 { 0.5 } else { 0.0 }))
+    }
+
+    fn mode_registers(&mut self) -> io::Result<Vec<(u16, u8)>> {
+        let _turn = self.turn()?;
+        Ok(vec![(MODE_REG, self.ec_read(MODE_REG)?), (SYS_MODE_REG, self.ec_read(SYS_MODE_REG)?)])
+    }
+
+    /// The engine reads "locked" whenever no window is open (see [`Nct6687::cfg_finish`]), so
+    /// what says somebody is at work is an open window or a pending request.
+    fn config_idle(&mut self) -> io::Result<bool> {
+        let _turn = self.turn()?;
+        Ok(self.ec_read(ENGINE_STS_REG)? & STS_PHASE == 0 && self.ec_read(COMMAND_REG)? & CMD_REQUEST == 0)
     }
 }
 

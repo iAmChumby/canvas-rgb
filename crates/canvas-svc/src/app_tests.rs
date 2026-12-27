@@ -43,6 +43,9 @@ impl SecureDir for RecordingSecure {
 struct FakeBoard(Option<&'static str>);
 
 impl crate::board::BoardProbe for FakeBoard {
+    fn bios_version(&self) -> Option<String> {
+        self.0.map(|_| crate::fakes::FAKE_BIOS.to_string())
+    }
     fn base_board_product(&self) -> Option<String> {
         self.0.map(str::to_string)
     }
@@ -514,6 +517,7 @@ fn built_with(home: &Path, board: &'static str, chip_toml: Option<store::ChipSta
 fn tested_on(board: &str, header: &str) -> store::ChipState {
     let mut state = store::ChipState::unconfirmed();
     state.tested = Some(store::TestedBoard {
+        bios_version: crate::fakes::FAKE_BIOS.into(),
         board: board.to_ascii_lowercase(),
         headers: [header.to_string()].into(),
         app_version: "1".into(),

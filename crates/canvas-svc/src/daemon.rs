@@ -760,6 +760,11 @@ impl DaemonSupervisor {
         }
     }
 
+    /// When the launched daemon was last heard from (the fan test stops without it, #1146).
+    pub fn last_beat(&self) -> Option<Instant> {
+        self.heartbeat_clock().at
+    }
+
     /// The machine woke: the daemon's clock starts again from here (#163).
     ///
     /// This is not a heartbeat. The daemon has not said it is up, so nothing is measured and the
