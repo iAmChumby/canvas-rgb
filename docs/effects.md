@@ -253,6 +253,7 @@ The host adds these:
 | --- | --- |
 | `window` | The global object. |
 | `window.innerWidth`, `window.innerHeight` | The effect canvas' logical width and height. |
+| `engine.audio` | PC sound levels while playing: `level` (`-100` to `0` dB), `density` (`0` to `1`), and `freq` (a `Float32Array` of 200 whole numbers from `0` to `100`). See [Audio (`engine.audio`)](#audio-engineaudio). |
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
 | `document.createElement("canvas")` | Creates an offscreen canvas (default 300x150). Total offscreen pixels are capped at 32 MB per effect, and each edge at 4096. Any other tag throws an error. |
 | `document.body`, `document.documentElement` | Minimal objects with read-only `clientWidth`, `clientHeight`, `offsetWidth` and `offsetHeight` matching the canvas size, plus an ignored `style` object. `document.body.appendChild(node)` does nothing and returns `node`. |
@@ -272,6 +273,41 @@ The host adds these:
 
 Scripts run in sloppy mode, like a browser page, so an undeclared `i` in a `for` loop
 is fine.
+
+### Audio (`engine.audio`)
+
+This effect listens to your PC's audio level and frequency bars while it plays. No sound
+is recorded or sent anywhere. If no audio device is connected, it sees silence.
+
+| Property | Range | Silence | Meaning |
+| --- | --- | --- | --- |
+| `engine.audio.level` | `-100` to `0` | `-100` | Overall level in dB. |
+| `engine.audio.density` | `0` to `1` | `0` | Spectral spread: near `0` for a pure tone, near `1` for broadband noise. |
+| `engine.audio.freq` | 200 whole numbers, `0` to `100` | 200 zeros | `Float32Array` of 200 frequency bins (fits `new Int8Array(engine.audio.freq)`). |
+
+`engine.audio.width` is not implemented (it is not part of SignalRGB's public LightScript
+audio reference). `NaN` and infinite values never reach a script.
+
+What turns audio capture on:
+
+- `<meta needs="audio" />` in the `<head>` (or comma-separated in `needs`, such as
+  `<meta needs="screen, audio" />`).
+- Executable script code referencing `engine.audio`, `engine?.audio`,
+  `window.engine.audio`, or `globalThis.engine.audio` (including inside template
+  literal `${...}` expressions).
+
+What does **not** turn audio capture on (the effect receives silence instead unless
+`<meta needs="audio" />` is added):
+
+- Mentions in HTML comments, `//` or `/* */` comments, quoted strings, template
+  literal text, or regex literals.
+- Bracket access (`engine["audio"]`, `engine['audio']`), destructuring
+  (`const { audio } = engine`), or aliases (`const e = engine; e.audio`).
+
+Audio capture starts only while at least one playing effect needs audio and stops as soon
+as the last such effect stops. Each effect gets its own `engine.audio` object and array;
+changing or replacing `engine`, `engine.audio`, or `engine.audio.freq` affects only that
+effect.
 
 ### The Canvas 2D context
 

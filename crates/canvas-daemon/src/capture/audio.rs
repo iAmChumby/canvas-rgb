@@ -103,8 +103,15 @@ pub fn magnitudes_with_rate(samples: &[f32], centers: &[f32], sample_rate: u32) 
     }
     let size = samples.len().next_power_of_two().max(64);
 
-    let mut planner = FftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(size);
+    // Cache the standard 2048-point FFT plan so the 30 Hz publish loop does not
+    // rebuild an `FftPlanner` on every call.
+    static FFT_PLAN_2048: std::sync::OnceLock<Arc<dyn rustfft::Fft<f32>>> =
+        std::sync::OnceLock::new();
+    let fft = if size == FFT_SIZE {
+        Arc::clone(FFT_PLAN_2048.get_or_init(|| FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE)))
+    } else {
+        FftPlanner::<f32>::new().plan_fft_forward(size)
+    };
     let mut buffer: Vec<Complex<f32>> = samples
         .iter()
         .take(size)
@@ -2229,5 +2236,63 @@ mod tests {
         assert!(bands.iter().all(|b| *b == 0.0), "silent bands: {bands:?}");
         let published = shared.latest_at(t0).expect("a silent spectrum is published");
         assert!(published.magnitudes.iter().all(|m| *m == 0.0));
+    }
+
+    #[test]
+    fn cached_fft_matches_previous_magnitudes() {
+        let centers = band_centers();
+        let samples: Vec<f32> = (0..FFT_SIZE)
+            .map(|i| {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                0.6 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+                    + 0.3 * (2.0 * std::f32::consts::PI * 1000.0 * t).sin()
+                    + 0.1 * (2.0 * std::f32::consts::PI * 4000.0 * t).sin()
+            })
+            .collect();
+
+        // Reference computation matching the original uncached FftPlanner path.
+        let size = samples.len().next_power_of_two().max(64);
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(size);
+        let mut buffer: Vec<Complex<f32>> = samples.iter().map(|s| Complex::new(*s, 0.0)).collect();
+        buffer.resize(size, Complex::new(0.0, 0.0));
+        for (i, c) in buffer.iter_mut().enumerate() {
+            let w = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / size as f32).cos());
+            c.re *= w;
+            c.im *= 0.0;
+        }
+        fft.process(&mut buffer);
+        let bin_hz = SAMPLE_RATE as f32 / size as f32;
+        let half = size / 2;
+        let gain = size as f32 * 0.25;
+        let mut edges = Vec::with_capacity(centers.len() + 1);
+        edges.push(0.0f32);
+        for pair in centers.windows(2) {
+            edges.push((pair[0] + pair[1]) / 2.0);
+        }
+        edges.push(f32::INFINITY);
+        let reference: Vec<f32> = (0..centers.len())
+            .map(|index| {
+                let (low, high) = (edges[index], edges[index + 1]);
+                let mut peak = 0.0f32;
+                for (bin, value) in buffer.iter().enumerate().take(half).skip(1) {
+                    let hz = bin as f32 * bin_hz;
+                    if hz >= low && hz < high {
+                        peak = peak.max(value.norm());
+                    }
+                }
+                db_mapped(peak / gain)
+            })
+            .collect();
+
+        let got = magnitudes_with_rate(&samples, &centers, SAMPLE_RATE);
+        assert_eq!(got.len(), reference.len());
+        for (i, (a, b)) in got.iter().zip(reference.iter()).enumerate() {
+            assert!(
+                (a - b).abs() < 1e-5,
+                "band {i}: got {a}, expected {b} (diff {})",
+                (a - b).abs()
+            );
+        }
     }
 }

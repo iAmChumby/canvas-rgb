@@ -338,6 +338,44 @@ pub const MIN_INTERVAL_MS: f64 = 16.0;
 pub const STATE_STACK_SLOT: &str = "__stateStack";
 /// The global holding queued `DOMContentLoaded` and `load` listeners.
 pub const EVENT_LISTENERS_SLOT: &str = "__eventListeners";
+/// Private non-writable globals holding the original `engine.audio` object and its
+/// backing `Float32Array(200)` so replacing `engine` or `engine.audio` only breaks
+/// the script itself.
+const AUDIO_OBJ_SLOT: &str = "__engineAudioObj";
+const AUDIO_FREQ_SLOT: &str = "__engineAudioFreq";
+
+/// Updates the effect's private `engine.audio` backing object and 200-bin
+/// `Float32Array` in place without allocating. Exceptions caused by a script
+/// freezing or overriding properties on `engine.audio` are swallowed so the
+/// script can only break itself.
+pub fn set_audio(ctx: &Ctx<'_>, frame: &crate::audio::AudioFrame) {
+    let globals = ctx.globals();
+    if let Ok(freq) = globals.get::<_, TypedArray<'_, f32>>(AUDIO_FREQ_SLOT) {
+        let byte_len = crate::audio::FREQ_BINS * std::mem::size_of::<f32>();
+        if let Some(mut raw) = freq.as_raw() {
+            if raw.len() == byte_len {
+                // SAFETY: `freq` is alive for the duration of this call on the JS thread,
+                // and writing bytes avoids any `f32` alignment assumption on the buffer.
+                let dst = unsafe { raw.as_mut() };
+                for (chunk, sample) in dst.as_chunks_mut::<4>().0.iter_mut().zip(frame.freq.iter()) {
+                    chunk.copy_from_slice(&sample.to_ne_bytes());
+                }
+            }
+        }
+    } else {
+        let _ = ctx.catch();
+    }
+    if let Ok(obj) = globals.get::<_, Object<'_>>(AUDIO_OBJ_SLOT) {
+        if obj.set("level", frame.level).is_err() {
+            let _ = ctx.catch();
+        }
+        if obj.set("density", frame.density).is_err() {
+            let _ = ctx.catch();
+        }
+    } else {
+        let _ = ctx.catch();
+    }
+}
 
 /// The values behind the context's state accessors. `save` and `restore` copy them directly:
 /// what is in them was checked when the script assigned it.
@@ -464,6 +502,26 @@ pub fn setup<'js>(
     globals.set("window", globals.clone())?;
     globals.set("innerWidth", width)?;
     globals.set("innerHeight", height)?;
+
+    // SignalRGB-compatible `engine.audio`, initialized to clean silence. Each effect
+    // gets its own object and Float32Array(200), so mutating or replacing `engine`,
+    // `engine.audio`, or `freq` affects only this effect.
+    let silence = crate::audio::AudioFrame::silence();
+    let audio_freq = TypedArray::<f32>::new_copy(ctx.clone(), silence.freq)?;
+    let audio_obj = Object::new(ctx.clone())?;
+    audio_obj.set("level", silence.level)?;
+    audio_obj.set("density", silence.density)?;
+    audio_obj.set("freq", audio_freq.clone())?;
+    let engine_obj = Object::new(ctx.clone())?;
+    engine_obj.set("audio", audio_obj.clone())?;
+    globals.set("engine", engine_obj)?;
+    globals.set("__tmpAudioObj", audio_obj)?;
+    globals.set("__tmpAudioFreq", audio_freq)?;
+    ctx.eval::<(), _>(format!(
+        "Object.defineProperty(this, '{AUDIO_OBJ_SLOT}', {{ value: __tmpAudioObj, writable: false, configurable: false, enumerable: false }}); \
+         Object.defineProperty(this, '{AUDIO_FREQ_SLOT}', {{ value: __tmpAudioFreq, writable: false, configurable: false, enumerable: false }}); \
+         delete this.__tmpAudioObj; delete this.__tmpAudioFreq;"
+    ).as_str())?;
 
     // `Math.random` is replaced with a seeded generator, so a run is reproducible.
     let math = globals.get::<_, Object<'js>>("Math")?;
