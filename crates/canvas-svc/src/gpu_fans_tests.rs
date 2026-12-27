@@ -197,9 +197,9 @@ fn without_the_nct_chip_the_map_is_never_confirmed_and_nothing_is_written() {
     fans.tick(t0);
     assert!(gpu.speed_calls().is_empty(), "no speed is written");
     assert!(!gpu.manual_of(0));
-    // The handback still runs.
-    fans.restore_all("test");
-    assert_eq!(gpu.default_calls(), [0, 1]);
+    // Nothing was taken over, so there is nothing to hand back (#1085).
+    assert!(fans.restore_all("test"));
+    assert!(gpu.default_calls().is_empty());
 }
 
 #[test]
@@ -268,4 +268,15 @@ fn issue923_a138_gpu_minimum_above_30_clamps_instead_of_handing_back() {
     low.set_min_max_fan_speed(Some((20, 100)));
     let chip = composite(&nct, &low);
     assert_eq!(chip.min_duty_percent(GPU_FAN1), 30);
+}
+
+#[test]
+fn an_unconfirmed_board_leaves_the_graphics_fans_alone() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let nct = FakeChip::new(MSI_ALT1_MAP);
+    let gpu = FakeGpuFans::new(2);
+    let mut fans = controller(&dir, Box::new(composite(&nct, &gpu)), None, t0);
+    assert!(fans.restore_all("service stop"));
+    assert!(gpu.default_calls().is_empty(), "no graphics fan was touched: {:?}", gpu.default_calls());
 }

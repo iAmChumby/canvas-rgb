@@ -3,12 +3,13 @@
 //!
 //! Rules this module enforces (spec and grill choices G4, the safety body):
 //! - Before the first manual write to a header, its BIOS state is saved to `bios-state.json`.
-//! - Every exit path restores BIOS: `restore_all`, called on stop and at startup.
+//! - Every exit path restores BIOS: `restore_all`, called on stop and at startup. On a board
+//!   whose writes are not allowed, only the headers this service took over (#1085).
 //! - A failed write, a failed read, a readback mismatch, or a curve source missing for
 //!   `SENSOR_LOSS_TIMEOUT_MS` hands that header back to BIOS. A handed-back header stays on
 //!   BIOS until the user applies it again.
 //! - Every target is clamped by `runtime_floor` at write time, so no path drives a header below it.
-//! - Startup restores BIOS on every header before any profile is applied.
+//! - Startup restores BIOS before any profile is applied: every header on a confirmed board.
 //! - A sleep pauses the loop; after a resume the controller waits `RESUME_GRACE` for firmware
 //!   to give the fan controller back, then re-applies the profile (see `SleepState`).
 
@@ -488,7 +489,7 @@ pub fn no_board_chip_reason(problem: Option<ChipProblem>) -> String {
 
 /// Whether register writes are allowed: a motherboard chip needs its map confirmed, and with
 /// no motherboard chip only the advanced setting counts (#925).
-fn writes_for(chip: Option<&dyn FanChip>, confirmed_map: Option<&str>, gpu_fans_without_board: bool) -> bool {
+pub(crate) fn writes_for(chip: Option<&dyn FanChip>, confirmed_map: Option<&str>, gpu_fans_without_board: bool) -> bool {
     chip.is_some_and(|chip| match chip.map_name() {
         crate::gpu_fans::NVML_ONLY_MAP => gpu_fans_without_board,
         map => confirmed_map == Some(map),
@@ -958,7 +959,7 @@ impl FanController {
         }
     }
 
-    /// Restores BIOS on every header, then applies the active profile. A `bios-state.json`
+    /// Restores BIOS (see [`FanController::restore_all`]), then applies the active profile. A `bios-state.json`
     /// left by an earlier run is logged as an unclean exit.
     pub fn startup(&mut self, now: Instant) {
         self.startup_in_mode(now, false);
@@ -977,8 +978,8 @@ impl FanController {
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "cannot read bios-state.json; restoring every header anyway"),
         }
-        // Restore-to-auto is allowed even while unconfirmed: a header must never stay manual
-        // because the map is unconfirmed. Applying the profile is not.
+        // A header this service took over goes back even while unconfirmed: it must never stay
+        // manual because the map is unconfirmed. Applying the profile is not allowed then.
         let restored = self.restore_all("startup: BIOS before any profile");
         if safe {
             // The hold goes on also after a failed restore: it keeps retrying, and the profile
@@ -991,7 +992,7 @@ impl FanController {
             if !restored {
                 self.schedule_stuck_retries(now, false);
             }
-            tracing::warn!("channel map unconfirmed: BIOS restored, profile not applied");
+            tracing::warn!("channel map unconfirmed: fans left as they are, profile not applied");
             return;
         }
         if !restored {
@@ -1080,14 +1081,17 @@ impl FanController {
     }
 
     /// One restore attempt, due when `now` reaches the retry time. The result is what the
-    /// banner reports: `Some(true)` only when every controllable header went back to BIOS.
+    /// banner reports: `Some(true)` only when every controllable header went back to BIOS, and
+    /// `None` when writes are not allowed and there was nothing to hand back (#1085).
     fn try_release(&mut self, now: Instant) {
         if self.hold_retry_at.is_some_and(|at| now < at) {
             return;
         }
         self.hold_retry_at = None;
+        // Nothing to hand back on a board nobody confirmed: what its fans are doing is unknown.
+        let untouched = self.chip.is_some() && !self.writes_allowed && self.headers_held().is_empty();
         if self.restore_all("safe start: BIOS for every header") {
-            self.fans_on_bios = Some(true);
+            self.fans_on_bios = (!untouched).then_some(true);
         } else {
             self.fans_on_bios = Some(false);
             self.hold_retries = self.hold_retries.saturating_add(1);
@@ -1101,23 +1105,42 @@ impl FanController {
         }
     }
 
-    /// Returns every controllable header to BIOS control, then clears the saved state.
+    /// The headers [`FanController::restore_all`] hands back (see [`headers_to_release`]).
+    fn headers_held(&self) -> Vec<usize> {
+        let Some(chip) = self.chip.as_deref() else { return Vec::new() };
+        let path = paths::bios_state_path(&self.home);
+        // `None`: the file is there and cannot be read or believed.
+        let record = match path.try_exists() {
+            Ok(false) => Some(BiosState::default()),
+            _ if self.state_trusted => store::load_bios_state(&path).ok(),
+            _ => None,
+        };
+        headers_to_release(chip, self.writes_allowed, record.as_ref(), |ch, id| {
+            self.bios_state.headers.contains_key(id)
+                || self.slots.get(ch).is_some_and(|slot| slot.manual_since.is_some())
+                || self.stuck.contains(&ch)
+        })
+    }
+
+    /// Returns headers to BIOS control, then clears the saved state: every controllable header
+    /// when writes are allowed, otherwise only those this service took over (#1085).
     /// Failures are logged per header; the rest still get restored. Writes only the fan-mode
     /// register, and only to clear a header's manual bit (auto), so it runs while unconfirmed.
-    /// Returns true only when every controllable header and every motherboard header named in
+    /// Returns true only when every header it had to hand back and every motherboard header named in
     /// `bios-state.json` was confirmed back on BIOS by a read. Missing graphics-card headers are
     /// logged and dropped so a replaced card or absent NVML never blocks restore (#923). With no
     /// chip, a missing motherboard header, or after any failure, `bios-state.json` stays on disk
     /// and the result is false.
     pub fn restore_all(&mut self, reason: &str) -> bool {
         let mut any_failed = self.chip.is_none();
+        let held = self.headers_held();
         let mut released: Vec<(usize, &'static str)> = Vec::new();
         let mut failed: Vec<(usize, &'static str, Option<u8>, String)> = Vec::new();
         let mut missing_board = Vec::new();
         let mut missing_gpu = Vec::new();
         if let Some(chip) = self.chip.as_mut() {
             for (ch, spec) in chip.channels().iter().enumerate() {
-                if !spec.controllable() {
+                if !held.contains(&ch) {
                     continue;
                 }
                 match return_to_bios(chip.as_mut(), ch) {
@@ -1209,16 +1232,20 @@ impl FanController {
         true
     }
 
-    /// Restores BIOS for the headers the saved state names. Used by `--restore-bios`
-    /// and by the panic hook, which run without a controller. Returns how many were restored.
+    /// Restores BIOS from the saved state. Used by `--restore-bios` and by the panic hook, which
+    /// run without a controller. With `writes_allowed` every controllable header goes back;
+    /// without, only those the saved state names, or every one when it is damaged (#1085).
+    /// Returns how many were restored; 0 is a success.
     /// Fails and keeps `bios-state.json` when any saved motherboard header is absent from the
     /// opened chip (for example, the motherboard chip failed to open while NVML worked, #923).
     /// Absent graphics-card headers are logged and dropped so a replaced card or absent NVML
     /// never blocks uninstall.
-    pub fn restore_from_file(home: &std::path::Path, chip: &mut dyn FanChip) -> io::Result<usize> {
-        let count = Self::restore_chip_only(chip)?;
+    pub fn restore_from_file(home: &std::path::Path, chip: &mut dyn FanChip, writes_allowed: bool) -> io::Result<usize> {
         let path = paths::bios_state_path(home);
-        let saved = match store::load_bios_state(&path) {
+        let loaded = store::load_bios_state(&path);
+        let held = headers_to_release(chip, writes_allowed, loaded.as_ref().ok(), |_, _| false);
+        let count = restore_channels(chip, &held)?;
+        let saved = match loaded {
             Ok(saved) => saved,
             // Every motherboard header was just handed back, so a damaged record hides nothing.
             Err(e) if chip.channels().iter().any(|c| c.controllable() && !is_gpu_header(c.id)) => {
@@ -1247,30 +1274,8 @@ impl FanController {
     /// Tries every header even if an earlier one fails, and reports all failures at the end (#922).
     pub fn restore_chip_only(chip: &mut dyn FanChip) -> io::Result<usize> {
         // The saved state is not read here: every controllable header is set to auto regardless.
-        let mut count = 0;
-        let mut failures = Vec::new();
-        for (ch, spec) in chip.channels().iter().enumerate() {
-            if !spec.controllable() {
-                continue;
-            }
-            match return_to_bios(chip, ch) {
-                Ok(()) => {
-                    count += 1;
-                    tracing::info!(header = spec.id, "restored BIOS control");
-                }
-                Err(e) => {
-                    tracing::error!(header = spec.id, error = %e, "could not restore BIOS control");
-                    failures.push(format!("{}: {e}", spec.id));
-                }
-            }
-        }
-        if !failures.is_empty() {
-            return Err(io::Error::other(format!(
-                "could not restore BIOS control on {}",
-                failures.join("; ")
-            )));
-        }
-        Ok(count)
+        let every = headers_to_release(chip, true, None, |_, _| false);
+        restore_channels(chip, &every)
     }
 
     fn desired(&self, ch: usize) -> FanMode {
@@ -2327,6 +2332,53 @@ fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
         }
     }
     Err("chip still reports manual control after handback".into())
+}
+
+/// The headers to hand back to BIOS. With writes allowed, every controllable one. Without, only
+/// those this service can be shown to have taken over: `record` (`bios-state.json`) names it, or
+/// `held` says so. A record that exists and cannot be read or believed (`None`) proves a header
+/// was taken over without saying which, so then every one goes back (#1085).
+fn headers_to_release(
+    chip: &dyn FanChip,
+    writes_allowed: bool,
+    record: Option<&BiosState>,
+    held: impl Fn(usize, &str) -> bool,
+) -> Vec<usize> {
+    chip.channels()
+        .iter()
+        .enumerate()
+        .filter(|(ch, spec)| {
+            spec.controllable()
+                && (writes_allowed
+                    || record.is_none_or(|r| r.headers.contains_key(spec.id))
+                    || held(*ch, spec.id))
+        })
+        .map(|(ch, _)| ch)
+        .collect()
+}
+
+/// Hands the given headers to auto, trying each even if an earlier one fails (#922).
+fn restore_channels(chip: &mut dyn FanChip, channels: &[usize]) -> io::Result<usize> {
+    let specs = chip.channels();
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for &ch in channels {
+        let id = specs[ch].id;
+        match return_to_bios(chip, ch) {
+            Ok(()) => {
+                count += 1;
+                tracing::info!(header = id, "restored BIOS control");
+            }
+            Err(e) => {
+                tracing::error!(header = id, error = %e, "could not restore BIOS control");
+                failures.push(format!("{id}: {e}"));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(io::Error::other(format!("could not restore BIOS control on {}", failures.join("; "))));
+    }
+    Ok(count)
 }
 
 fn is_gpu_header(id: &str) -> bool {

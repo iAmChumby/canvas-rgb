@@ -444,20 +444,34 @@ pub fn check_confirmation_with_nct_error(
 }
 
 /// `--restore-bios` and the panic hook. Secures the home first, then restores BIOS from the
-/// saved state. If securing fails, the restore still runs: it only writes the fan-mode
-/// register to auto, and never spawns or drives a fan.
+/// saved state (see [`restore_bios_with`]). If securing fails, the restore still runs on every
+/// header: it only writes the fan-mode register to auto, and never spawns or drives a fan.
 pub fn restore_bios_now(home: &Path, secure: Box<dyn SecureDir>) -> io::Result<usize> {
     let boot = secure_boot(home, secure);
     if !boot.secured() {
         tracing::error!(error = ?boot.secure_error(), "restoring BIOS without a secured home (auto-only writes)");
     }
     let mut chip = hardware::open_chip().map_err(io::Error::other)?;
-    if boot.secured() {
-        FanController::restore_from_file(home, chip.as_mut())
-    } else {
+    restore_bios_with(&boot, chip.as_mut())
+}
+
+/// [`restore_bios_now`] on an open chip. Every header goes back when a trusted, readable
+/// `chip.toml` allows writes, or when `bios-state.json` is there and not trusted. Otherwise only
+/// the headers the saved state names (#1085).
+pub(crate) fn restore_bios_with(boot: &Boot, chip: &mut dyn FanChip) -> io::Result<usize> {
+    if !boot.secured() {
         // The home may be a junction: no file operation there, chip writes only.
-        FanController::restore_chip_only(chip.as_mut())
+        return FanController::restore_chip_only(chip);
     }
+    let chip_path = paths::chip_path(boot.home());
+    let state = Some(chip_path)
+        .filter(|path| trusted_file(boot, path))
+        .and_then(|path| store::load_chip_state(&path).map_err(|e| tracing::error!(error = %e, "chip.toml is unreadable; the channel map is unconfirmed")).ok())
+        .unwrap_or_else(ChipState::unconfirmed);
+    let writes_allowed = crate::fans::writes_for(Some(&*chip), state.confirmed_map.as_deref(), state.gpu_fans_without_board);
+    let record = paths::bios_state_path(boot.home());
+    let distrusted = !matches!(record.try_exists(), Ok(false)) && !trusted_file(boot, &record);
+    FanController::restore_from_file(boot.home(), chip, writes_allowed || distrusted)
 }
 
 /// Production restore, with the real ACL step.

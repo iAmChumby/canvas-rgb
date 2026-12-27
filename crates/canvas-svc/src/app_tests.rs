@@ -261,3 +261,37 @@ fn a_malformed_chip_toml_is_copied_aside_before_a_confirmation_replaces_it() {
     let copy = chip_file.with_file_name("chip.toml.corrupt");
     assert_eq!(fs::read(&copy).unwrap(), original, "the unreadable file's bytes are kept beside it");
 }
+
+// ---- #1085: `--restore-bios` and the panic hook read chip.toml to know what they may write ----
+
+/// Runs `--restore-bios` against a fake chip with `cpu_fan` and `sys_fan1` manual, and says
+/// which of the two are still manual afterwards.
+fn restore_bios_on(chip_toml: Option<&[u8]>, record: Option<&[u8]>) -> (bool, bool) {
+    let home = tempfile::tempdir().unwrap();
+    if let Some(bytes) = chip_toml {
+        fs::write(paths::chip_path(home.path()), bytes).unwrap();
+    }
+    if let Some(bytes) = record {
+        fs::write(paths::bios_state_path(home.path()), bytes).unwrap();
+    }
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
+    open.write_duty_percent(0, 55).unwrap();
+    open.write_duty_percent(2, 55).unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+    crate::app::restore_bios_with(&boot, &mut open).unwrap();
+    (chip.manual(0), chip.manual(2))
+}
+
+#[test]
+fn restore_bios_hands_every_header_back_on_a_confirmed_board() {
+    let confirmed = format!("schema_version = 1\nconfirmed_map = \"{}\"\n", MSI_ALT1_MAP.name);
+    assert_eq!(restore_bios_on(Some(confirmed.as_bytes()), None), (false, false));
+}
+
+#[test]
+fn restore_bios_with_an_unreadable_chip_toml_hands_back_only_what_was_recorded() {
+    let record = br#"{"headers":{"sys_fan1":{"manual":false,"duty_percent":40}}}"#;
+    assert_eq!(restore_bios_on(Some(b"not toml ["), Some(record)), (true, false));
+    assert_eq!(restore_bios_on(None, None), (true, true), "nothing recorded: nothing written");
+}
