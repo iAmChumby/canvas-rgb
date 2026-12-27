@@ -95,6 +95,7 @@ impl Service {
             chip_checked: true,
             gpu_fans_without_board: false,
             read_only: false,
+            newer_files: Default::default(),
         }
     }
 }

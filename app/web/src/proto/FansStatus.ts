@@ -45,4 +45,10 @@ gpu_fans_without_board: boolean,
  * fan layout (or only the graphics fans are there and their setting is off). What runs them
  * is then unknown. An older service sends no field and reads false.
  */
-read_only?: boolean, };
+read_only?: boolean, 
+/**
+ * Issue #1103: the service's saved files that are from a newer version, by file name
+ * (`fans.toml`, `chip.toml`), each with a stamp that changes when the file does. They are
+ * left as they are. An older service sends no field and reads empty.
+ */
+newer_files?: { [key in string]: string }, };

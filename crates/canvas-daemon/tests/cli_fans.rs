@@ -64,6 +64,7 @@ impl Service {
             chip_checked: true,
             gpu_fans_without_board: self.2.load(std::sync::atomic::Ordering::SeqCst),
             read_only: false,
+            newer_files: Default::default(),
         }
     }
 }

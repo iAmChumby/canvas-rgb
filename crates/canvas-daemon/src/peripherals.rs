@@ -1506,6 +1506,15 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
         tracing::warn!(path = %path.display(), "peripheral-values.json is empty; nothing is kept");
         return Ok(BTreeMap::new());
     }
+    // Looked at before the typed read: a newer format may have another shape (#1103).
+    #[derive(serde::Deserialize)]
+    struct Format {
+        format: u64,
+    }
+    if serde_json::from_slice::<Format>(bytes).is_ok_and(|f| f.format > u64::from(KEPT_FORMAT)) {
+        crate::storage::record_set_aside(path, "");
+        return Err(std::io::Error::other(crate::storage::newer_words("peripheral-values.json")));
+    }
     let file: KeptValuesFile = match serde_json::from_slice(bytes) {
         Ok(file) => file,
         Err(error) => {
@@ -2159,5 +2168,21 @@ mod tests {
         );
         assert!(!words.contains("2dc8") && !words.contains("0x81"), "{words}");
         assert!(words.starts_with(char::is_uppercase), "{words}");
+    }
+
+    /// #1103: values kept by a newer version are not copied aside and written over.
+    #[test]
+    fn a_newer_kept_values_file_is_left_alone() {
+        for (n, text) in [r#"{"format":99,"devices":{}}"#, r#"{"format":99,"devices":"a new shape"}"#].iter().enumerate() {
+            let dir = std::env::temp_dir().join(format!("canvas-rgb-kept-newer-{n}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("peripheral-values.json");
+            std::fs::write(&path, text).unwrap();
+            assert!(load_kept_values(&path).is_err(), "it must block the writes: {text}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), *text);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no copy is made");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

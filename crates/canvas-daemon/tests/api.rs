@@ -1029,6 +1029,7 @@ fn fans_with_hot() -> canvas_proto::fans::FansStatus {
         chip_checked: true,
         gpu_fans_without_board: false,
         read_only: false,
+        newer_files: Default::default(),
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: Vec::new(),
@@ -2737,6 +2738,7 @@ fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus 
         chip_checked: true,
         gpu_fans_without_board: false,
         read_only: false,
+        newer_files: Default::default(),
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: None,
         headers: headers
@@ -6870,3 +6872,57 @@ async fn effects_edit_still_refuses_65_hand_added_properties() {
     assert!(!canvas_daemon::storage::Store::load_from(&home.path).effects.saved.contains_key("aurora"), "nothing saved on disk");
 }
 
+
+// ---- Issue #1103: a config.toml from a newer version ----
+
+fn home_with_newer_config() -> (TempHome, canvas_daemon::storage::Store) {
+    let home = TempHome::new();
+    std::fs::write(home.path.join(canvas_proto::config::CONFIG_FILE), "schema_version = 99\n").unwrap();
+    let store = canvas_daemon::storage::Store::load_from(&home.path);
+    (home, store)
+}
+
+#[tokio::test]
+async fn an_export_refused_for_a_newer_file_says_to_update_not_to_restart() {
+    let (home, store) = home_with_newer_config();
+    let (router, _app, _home, _service) =
+        build_with_model_service_in(home, store, ConfigAnswer::Config, std::time::Duration::from_secs(5));
+    let response = router.oneshot(request("GET", routes::CONFIG_EXPORT)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let message = json(response).await["message"].as_str().unwrap_or_default().to_string();
+    assert!(message.contains("Update canvas-rgb"), "{message}");
+    assert!(!message.contains("estart"), "{message}");
+}
+
+#[tokio::test]
+async fn a_newer_config_file_leaves_the_services_boot_color_alone() {
+    let (home, store) = home_with_newer_config();
+    let (_router, app, _home, service) =
+        build_with_model_service_in(home, store, ConfigAnswer::Config, std::time::Duration::from_secs(5));
+    let color = Some(boot_colour(0x1b, 0x2c, 0x3d));
+    service.config.lock().unwrap().boot_color = color;
+    canvas_daemon::pipe_client::apply_hello(
+        &app,
+        canvas_proto::api::SafeStartMode::Normal,
+        canvas_proto::api::LastExit::Unknown,
+        None,
+    )
+    .await;
+    assert!(!wait_until(|| pushes_since(&service, 0) > 0).await, "the fan config was pushed");
+    assert_eq!(service.config.lock().unwrap().boot_color, color);
+}
+
+#[test]
+fn a_newer_fans_file_is_told_as_a_note_that_returns_when_the_file_changes() {
+    let notes = |name: &str, stamp: &str| {
+        let mut value = serde_json::to_value(fans_with_hot()).unwrap();
+        value["newer_files"] = serde_json::json!({ name: stamp });
+        let status: canvas_proto::fans::FansStatus = serde_json::from_value(value).unwrap();
+        canvas_daemon::faults::build(canvas_proto::api::LinkState::Connected, Some(&status), &[])
+    };
+    for name in ["fans.toml", "chip.toml"] {
+        let first = notes(name, "1");
+        let note = first.iter().find(|n| n.affected.contains(name)).unwrap_or_else(|| panic!("{name}: {first:?}"));
+        assert!(notes(name, "2").iter().all(|n| n.key != note.key), "{name}: a dismissed note must not hide a later one");
+    }
+}

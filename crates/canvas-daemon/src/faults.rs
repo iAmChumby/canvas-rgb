@@ -122,11 +122,49 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
     })
 }
 
+/// One of the service's saved files is from a newer version (#1103). No copy of the person's
+/// settings holds these files, so only an update helps.
+fn newer_service_note(file: &str, stamp: &str, dismissed: &[String]) -> Fault {
+    let affected = format!("{file} {}.", crate::storage::NEWER);
+    let fix = if file == "chip.toml" {
+        "It is left as it is, and canvas-rgb does not control the fans until it is updated."
+    } else {
+        "It is left as it is, and fan changes are not saved. Update canvas-rgb."
+    };
+    note(
+        FaultKind::SavedFileSetAside,
+        None,
+        &format!("{file}\0\0{stamp}"),
+        NoteWords { affected: &affected, cause: None, fix, ignore_if: None },
+        dismissed,
+    )
+}
+
 /// One note for a saved file that was copied aside in this run (#909 A-200). The key includes both
 /// the file name and the copy name, so a different copy made later raises a new note even if an
 /// older one was dismissed. Only bare file names enter the words, never a full path.
 fn saved_file_note(entry: &crate::storage::SetAsideFile, dismissed: &[String]) -> Fault {
-    let cause_code = format!("{}\0{}", entry.file, entry.copy);
+    let cause_code = if entry.copy.is_empty() {
+        format!("{}\0\0{}", entry.file, entry.stamp)
+    } else {
+        format!("{}\0{}", entry.file, entry.copy)
+    };
+    // No copy name: the file is from a newer version and was left where it is (#1103).
+    if entry.copy.is_empty() {
+        let affected = format!("{} {}.", entry.file, crate::storage::NEWER);
+        return note(
+            FaultKind::SavedFileSetAside,
+            None,
+            &cause_code,
+            NoteWords {
+                affected: &affected,
+                cause: None,
+                fix: &format!("It is left as it is, and changes to it are not saved. {}", crate::storage::NEWER_HELP),
+                ignore_if: None,
+            },
+            dismissed,
+        );
+    }
     let affected = format!("{} could not be read and was reset.", entry.file);
     let fix = format!(
         "The old file is kept as {} in the canvas-rgb settings folder. Check it there if you need your old settings back, or dismiss this note.",
@@ -161,6 +199,12 @@ pub fn build_with_files(
 ) -> Vec<Fault> {
     let mut out = Vec::new();
     if let Some(fans) = fans {
+        for (file, stamp) in &fans.newer_files {
+            // Only the two files the service keeps; the words never carry anything else.
+            if matches!(file.as_str(), "fans.toml" | "chip.toml") {
+                out.push(newer_service_note(file, stamp, dismissed));
+            }
+        }
         if let Some(fault) = fan_note(fans, dismissed) {
             out.push(fault);
         }
@@ -319,10 +363,12 @@ mod tests {
         let first = crate::storage::SetAsideFile {
             file: "config.toml".into(),
             copy: "config.toml.20261224-235000.corrupt".into(),
+            stamp: String::new(),
         };
         let second = crate::storage::SetAsideFile {
             file: "config.toml".into(),
             copy: "config.toml.20261225-000100.corrupt".into(),
+            stamp: String::new(),
         };
         let notes = build_with_files(LinkState::Connected, None, std::slice::from_ref(&first), &[]);
         assert_eq!(notes.len(), 1);
@@ -334,5 +380,28 @@ mod tests {
         let newer = build_with_files(LinkState::Connected, None, &[second], std::slice::from_ref(&notes[0].key));
         assert_ne!(notes[0].key, newer[0].key);
         assert!(!newer[0].dismissed);
+    }
+}
+
+#[cfg(test)]
+mod newer_note_tests {
+    /// #1103: dismissing the note for a newer file does not hide it for a later one.
+    #[test]
+    fn a_changed_newer_file_raises_a_new_note() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-newer-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(canvas_proto::config::CONFIG_FILE);
+        let key = |seconds: u64| {
+            std::fs::write(&path, "schema_version = 99\n").unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)).unwrap();
+            drop(file);
+            let _store = crate::storage::Store::load_from(&dir);
+            let files = crate::storage::set_aside_in(&dir);
+            super::build_with_files(canvas_proto::api::LinkState::Connected, None, &files, &[])[0].key.clone()
+        };
+        assert_ne!(key(1_000_000), key(2_000_000));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

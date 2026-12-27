@@ -290,6 +290,12 @@ pub fn restore_files_from_snapshot(home: &Path, snapshot: &str) -> io::Result<()
         ));
     }
     let skipped = snapshot_skips(&from)?;
+    // None of the three goes back while one of them is from a newer version (#1103).
+    for name in COMMITTED_FILES {
+        if !skipped.contains(*name) && storage::is_newer_file(home, name) {
+            return Err(io::Error::other(storage::newer_words(name)));
+        }
+    }
     let mut restores: Vec<(std::path::PathBuf, Vec<u8>)> = Vec::new();
     let mut removals: Vec<std::path::PathBuf> = Vec::new();
     for name in COMMITTED_FILES {

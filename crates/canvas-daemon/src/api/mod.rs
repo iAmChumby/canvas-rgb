@@ -424,6 +424,9 @@ impl ApiFailure {
         if error.contains("could not be read at start") {
             self.message = self.message.replace(WRITE_NEXT_STEP, RESTART_STEP);
         }
+        if error.contains(crate::storage::NEWER) {
+            self.message = self.message.replace(WRITE_NEXT_STEP, NEWER_STEP);
+        }
         self.details = Some(error);
         self
     }
@@ -436,6 +439,10 @@ pub(crate) const WRITE_NEXT_STEP: &str = "Close any program that has canvas-rgb'
 /// The next step when canvas-rgb will not write a file until it has started again.
 const RESTART_STEP: &str = "canvas-rgb could not read it when it started, so it will not write over \
      it. Restart canvas-rgb, then try again.";
+
+/// The next step when the file is from a newer version of canvas-rgb (#1103).
+const NEWER_STEP: &str = "A newer canvas-rgb saved it, so it is left as it is. Update canvas-rgb, \
+     or go back to the copy from before the update.";
 
 /// The sentence a failed save answers with. `what` finishes "Couldn't ...".
 pub(crate) fn unwritten(what: &str) -> String {

@@ -365,7 +365,7 @@ async fn a_kept_values_file_of_another_format_is_copied_aside_and_ignored() {
     let home = TempHome::new();
     let id = fake.id().0.clone();
     let other = format!(
-        r#"{{"format":999,"devices":{{"{id}":{{"adapter":"fake-peripheral","read_at_ms":1,"values":{{}}}}}}}}"#
+        r#"{{"format":0,"devices":{{"{id}":{{"adapter":"fake-peripheral","read_at_ms":1,"values":{{}}}}}}}}"#
     );
     std::fs::write(home.path.join("peripheral-values.json"), &other).expect("the file is written");
     let (router, _app, home) = build_in(fake.clone(), home.path.clone(), home);

@@ -26,6 +26,14 @@ fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
     move |source| StoreError::Io { path: path.to_path_buf(), source }
 }
 
+/// The schema a TOML file names when it is above `expected`. Read before the typed parse: a newer
+/// file may hold shapes this build cannot parse, and it must not be treated as damaged (#1103).
+fn newer_schema(text: &str, expected: u32) -> Option<u32> {
+    let value = toml::from_str::<toml::Value>(text).ok()?;
+    let found = value.get("schema_version")?.as_integer()?;
+    (found > i64::from(expected)).then(|| u32::try_from(found).unwrap_or(u32::MAX))
+}
+
 /// Writes `bytes` to a temp file in the same directory, flushes it, then renames it over
 /// `path`. A reader sees the old file or the new one, never a partial write.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
@@ -80,6 +88,9 @@ pub fn load_fans(path: &Path) -> Result<Option<FansFile>, StoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => return Err(StoreError::Io { path: path.to_path_buf(), source }),
     };
+    if let Some(found) = newer_schema(&text, FANS_SCHEMA) {
+        return Err(StoreError::Schema { path: path.to_path_buf(), found, expected: FANS_SCHEMA });
+    }
     let file: FansFile = toml::from_str(&text)
         .map_err(|e| StoreError::Parse { path: path.to_path_buf(), message: e.to_string() })?;
     if file.schema_version != FANS_SCHEMA {
@@ -136,6 +147,9 @@ pub fn load_chip_state(path: &Path) -> Result<ChipState, StoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ChipState::unconfirmed()),
         Err(source) => return Err(StoreError::Io { path: path.to_path_buf(), source }),
     };
+    if let Some(found) = newer_schema(&text, CHIP_SCHEMA) {
+        return Err(StoreError::Schema { path: path.to_path_buf(), found, expected: CHIP_SCHEMA });
+    }
     let state: ChipState = toml::from_str(&text)
         .map_err(|e| StoreError::Parse { path: path.to_path_buf(), message: e.to_string() })?;
     if state.schema_version != CHIP_SCHEMA {

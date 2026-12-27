@@ -657,6 +657,68 @@ pub fn read_parsed<T: DeserializeOwned + SchemaVersioned>(
     read_parsed_inner(path, schema_version, expected, false)
 }
 
+/// What every refusal and note about a file from a newer format says of it (#1103). `logged` in
+/// the API looks for it, so a save answers with a next step that can work.
+pub(crate) const NEWER: &str = "was saved by a newer canvas-rgb";
+
+/// What helps with a newer file. A restart does not.
+pub(crate) const NEWER_HELP: &str = "Update canvas-rgb, or go back to the copy from before the update.";
+
+/// The whole sentence about `name`.
+pub(crate) fn newer_words(name: &str) -> String {
+    format!("{name} {NEWER}. It is left as it is, and changes to it are not saved. {NEWER_HELP}")
+}
+
+/// The schema this build writes for a saved file, or `None` for a file with no schema.
+fn schema_of(name: &str) -> Option<u32> {
+    use canvas_proto::{config, pattern, stack};
+    Some(match name {
+        CONFIG_FILE => CONFIG_SCHEMA,
+        ZONES_FILE => ZONES_SCHEMA,
+        EFFECTS_FILE => EFFECTS_SCHEMA,
+        DISPLAYS_FILE => DISPLAYS_SCHEMA,
+        PERIPHERALS_FILE => PERIPHERALS_SCHEMA,
+        LIGHTS_FILE => LIGHTS_SCHEMA,
+        SCENES_FILE => SCENES_SCHEMA,
+        FANS_LAST_FILE => config::FANS_SCHEMA,
+        stack::STACKS_FILE => stack::STACKS_SCHEMA,
+        pattern::PATTERNS_FILE => pattern::PATTERNS_SCHEMA,
+        _ => return None,
+    })
+}
+
+/// Whether these bytes name a schema above `expected`. Read loosely, before the typed parse: a
+/// newer file may hold shapes this build cannot parse, and that must not make it "damaged".
+fn is_newer_schema(path: &Path, bytes: &[u8], expected: u32) -> bool {
+    let bytes = without_bom(bytes);
+    let found = if path.extension().is_some_and(|e| e == "toml") {
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Value>(text).ok())
+            .and_then(|value| value.get("schema_version").and_then(toml::Value::as_integer))
+            .and_then(|found| u64::try_from(found).ok())
+    } else {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .and_then(|value| value.get("schema_version").and_then(serde_json::Value::as_u64))
+    };
+    found.is_some_and(|found| found > u64::from(expected))
+}
+
+/// Whether the file now at `name` in `home` is from a newer format.
+/// A file that cannot be read says nothing here; the write that follows refuses it by itself.
+pub(crate) fn is_newer_file(home: &Path, name: &str) -> bool {
+    let path = home.join(name);
+    let Some(schema) = schema_of(name) else { return false };
+    matches!(paths::read_checked(&path), Ok(Some(bytes)) if is_newer_schema(&path, &bytes, schema))
+}
+
+/// Whether the load found `name` in `home` to be from a newer format: a note with no copy name,
+/// because the file itself is what was kept.
+pub(crate) fn newer_at_load(home: &Path, name: &str) -> bool {
+    set_aside_in(home).iter().any(|entry| entry.file == name && entry.copy.is_empty())
+}
+
 /// [`read_parsed`] for a startup load path that falls back to defaults when a damaged file is
 /// copied aside: records the bare file name and copy name so the app raises a dismissible note
 /// (#909 A-200). Do not call this from mid-run export/import reads.
@@ -709,6 +771,14 @@ fn parse_bytes<T: DeserializeOwned + SchemaVersioned>(
     if is_blank(bytes) {
         tracing::warn!(path = %path.display(), "{expected} is empty; starting from defaults");
         return Ok(ParsedBytes::Empty);
+    }
+    if is_newer_schema(path, bytes, schema_version) {
+        let words = newer_words(&file_name(path));
+        tracing::warn!(path = %path.display(), "{words}");
+        if record {
+            record_set_aside(path, "");
+        }
+        return Err(StorageError::Newer(words));
     }
     let parsed: Result<T, _> = if path.extension().is_some_and(|e| e == "toml") {
         match std::str::from_utf8(bytes) {
@@ -787,7 +857,7 @@ fn load_checked<T: DeserializeOwned + SchemaVersioned>(
         Ok(ParsedBytes::Empty) => Loaded::Empty,
         Ok(ParsedBytes::Damaged) => Loaded::Quarantined,
         Err(e) => {
-            tracing::error!(path = %path.display(), error = %e, "{expected} could not be copied aside; it is left alone");
+            tracing::error!(path = %path.display(), error = %e, "{expected} is left alone and nothing is written over it");
             Loaded::Unreadable
         }
     }
@@ -953,6 +1023,8 @@ pub struct SetAsideFile {
     pub file: String,
     /// The copy kept beside it, e.g. `"config.toml.20261224-235000.corrupt"`.
     pub copy: String,
+    /// For a file from a newer version, which has no copy: when it was written (#1103).
+    pub stamp: String,
 }
 
 static SET_ASIDE: std::sync::OnceLock<
@@ -965,6 +1037,11 @@ static SET_ASIDE: std::sync::OnceLock<
 pub fn record_set_aside(path: &Path, copy: &str) {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let file = file_name(path);
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let stamp = written
+        .filter(|_| copy.is_empty())
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(String::new, |since| since.as_nanos().to_string());
     let mut map = SET_ASIDE
         .get_or_init(Default::default)
         .lock()
@@ -974,6 +1051,7 @@ pub fn record_set_aside(path: &Path, copy: &str) {
         SetAsideFile {
             file,
             copy: copy.to_string(),
+            stamp,
         },
     );
 }
@@ -1895,6 +1973,12 @@ impl Store {
             tracing::warn!(lights = ?orphans, "the app's own leftovers of devices the daemon never drives were removed");
         }
         match scenes {
+            // The lights are unknown under a newer lights file, so no scene save is allowed: the
+            // scenes would be saved as this run sees them, without the lights they name (#1103).
+            Loaded::Parsed(_) if newer_at_load(&self.home, LIGHTS_FILE) => {
+                self.scenes_blocked = true;
+                self.scenes = crate::scenes::default_scenes(&self.lights);
+            }
             Loaded::Parsed(mut scenes) => {
                 // A group that loses its only member is dropped by the repair's empty-group rule.
                 let mut orphaned = false;
@@ -2243,6 +2327,9 @@ impl Store {
     /// the first run's sizing) checks here first.
     pub(crate) fn ensure_writable(&self, name: &str) -> std::io::Result<()> {
         if self.blocked.contains(name) {
+            if newer_at_load(&self.home, name) {
+                return Err(std::io::Error::other(newer_words(name)));
+            }
             return Err(std::io::Error::other(format!(
                 "{name} exists but could not be read at start, so it is not written over"
             )));
@@ -2311,6 +2398,9 @@ impl Store {
     /// instead of its own copy.
     pub(crate) fn may_write_scenes_files(&self, name: &str, blocked: bool) -> std::io::Result<()> {
         if blocked {
+            if newer_at_load(&self.home, name) {
+                return Err(std::io::Error::other(newer_words(name)));
+            }
             return Err(std::io::Error::other(format!(
                 "{name} (or the scenes it belongs with) could not be read at start, so it is not written"
             )));
@@ -2734,8 +2824,13 @@ fn unreadable_for_import(name: &str, error: std::io::Error) -> ImportError {
 /// file can be read.
 fn refuse_unreadable_files(home: &Path, names: &[&str]) -> Result<(), ImportError> {
     for name in names {
-        match paths::read_checked(&home.join(*name)) {
+        let path = home.join(*name);
+        match paths::read_checked(&path) {
             Err(e) => return Err(unreadable_for_import(name, e)),
+            // A file from a newer version is never written over (#1103).
+            Ok(Some(bytes)) if schema_of(name).is_some_and(|v| is_newer_schema(&path, &bytes, v)) => {
+                return Err(ImportError::Blocked(newer_words(name)));
+            }
             // A file that is there but does not parse is one the load could not move aside
             // (`Loaded::Unreadable`): the store holds it as blocked, so the import must not write
             // over it either. One whose copy is already beside it as `*.corrupt` was handled by
@@ -3049,6 +3144,9 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("parse: {0}")]
     Parse(String),
+    /// The file is from a newer format; the text is [`newer_words`].
+    #[error("{0}")]
+    Newer(String),
 }
 
 impl From<StorageError> for std::io::Error {
@@ -3056,6 +3154,7 @@ impl From<StorageError> for std::io::Error {
         match e {
             StorageError::Io(e) => e,
             StorageError::Parse(m) => std::io::Error::new(std::io::ErrorKind::InvalidData, m),
+            StorageError::Newer(m) => std::io::Error::new(std::io::ErrorKind::Unsupported, m),
         }
     }
 }
@@ -5691,5 +5790,129 @@ power = "running"
         assert!(!is_startup_snapshot("20260101-120000-pre-import-startup"));
         assert!(!is_startup_snapshot("20260101-120000-startup-"));
         assert!(!is_startup_snapshot("not-a-stamp-startup"));
+    }
+
+    /// Issue #1103: every saved file from a newer format stays byte for byte, whatever is saved.
+    #[test]
+    fn a_file_saved_by_a_newer_version_is_left_as_it_is_and_its_save_refuses() {
+        let dir = temp_home("newer-all");
+        let files = [
+            (CONFIG_FILE, "schema_version = 2\nfuture = \"x\"\n"),
+            (ZONES_FILE, r#"{"schema_version":2,"sizes":"a new shape"}"#),
+            (EFFECTS_FILE, r#"{"schema_version":2}"#),
+            (DISPLAYS_FILE, r#"{"schema_version":2}"#),
+            (PERIPHERALS_FILE, r#"{"schema_version":2}"#),
+            (FANS_LAST_FILE, "schema_version = 2\n"),
+            (LIGHTS_FILE, r#"{"schema_version":2,"lights":[]}"#),
+            (SCENES_FILE, r#"{"schema_version":2,"active":"s","scenes":[]}"#),
+            (canvas_proto::stack::STACKS_FILE, r#"{"schema_version":2,"stacks":[]}"#),
+            (canvas_proto::pattern::PATTERNS_FILE, r#"{"schema_version":2,"patterns":[]}"#),
+        ];
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+
+        let mut store = Store::load_from(&dir);
+        store.scenes_pending = None;
+        assert!(store.scenes_blocked && store.lights_blocked, "the scenes files are held");
+        assert!(store.save_config().is_err(), "config.toml");
+        assert!(store.save_zones().is_err(), "zones.json");
+        assert!(store.save_effects().is_err(), "effects.json");
+        assert!(store.save_displays().is_err(), "displays.json");
+        assert!(store.save_peripherals().is_err(), "peripherals.json");
+        assert!(store.save_scenes().is_err(), "scenes.json");
+        assert!(store.save_lights().is_err(), "lights.json");
+        let blocked = store.blocked.contains(FANS_LAST_FILE);
+        assert!(save_fans_last(&dir, &FansFile::default(), blocked).is_err(), "fans.last.toml");
+        let error = store.save_config().unwrap_err().to_string();
+        assert!(error.contains("config.toml was saved by a newer canvas-rgb"), "{error}");
+
+        let stacks = crate::stacks::Stacks::new(&dir);
+        stacks.reload_with(&Default::default());
+        assert!(stacks.save().is_err(), "stacks.json");
+        let patterns = crate::patterns::Patterns::new(&dir);
+        patterns.reload();
+        assert!(patterns.unreadable(), "patterns.json is held");
+
+        for (name, text) in files {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text, "{name} is as it was");
+        }
+        let notes = crate::faults::build_with_files(
+            canvas_proto::api::LinkState::Connected,
+            None,
+            &set_aside_in(&dir),
+            &[],
+        );
+        let note = notes
+            .iter()
+            .find(|n| n.affected == "scenes.json was saved by a newer canvas-rgb.")
+            .unwrap_or_else(|| panic!("the person is told: {notes:?}"));
+        assert_eq!(note.fix, format!("It is left as it is, and changes to it are not saved. {NEWER_HELP}"));
+        assert_eq!(notes.len(), files.len(), "one note a file: {notes:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Schema 0 is not from a newer version: it is still copied aside and replaced.
+    #[test]
+    fn a_file_with_an_older_schema_number_is_still_copied_aside_and_replaced() {
+        let dir = temp_home("older-schema");
+        std::fs::write(dir.join(EFFECTS_FILE), r#"{"schema_version":0}"#).unwrap();
+        let store = Store::load_from(&dir);
+        store.save_effects().expect("the save goes through");
+        assert_eq!(set_aside_in(&dir).len(), 1);
+        assert!(!set_aside_in(&dir)[0].copy.is_empty(), "a copy was kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A newer lights.json must not get the older scenes.json that names its lights emptied.
+    #[test]
+    fn a_newer_lights_file_leaves_scenes_json_alone() {
+        let dir = temp_home("newer-lights");
+        let mut lights = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut lights, &[bundle_board()]);
+        let scenes = serde_json::to_string(&crate::scenes::default_scenes(&lights)).unwrap();
+        assert!(scenes.contains("openrgb:board"), "the scene names the lights: {scenes}");
+        std::fs::write(dir.join(LIGHTS_FILE), r#"{"schema_version":2,"lights":[]}"#).unwrap();
+        std::fs::write(dir.join(SCENES_FILE), &scenes).unwrap();
+        let store = Store::load_from(&dir);
+        assert!(store.save_scenes().is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(SCENES_FILE)).unwrap(), scenes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An import writes the whole set, so one newer file refuses all of it.
+    #[test]
+    fn an_import_is_refused_over_a_file_from_a_newer_version() {
+        for (name, text) in [
+            (EFFECTS_FILE, r#"{"schema_version":2}"#),
+            (SCENES_FILE, r#"{"schema_version":2,"active":"s","scenes":[]}"#),
+            (canvas_proto::pattern::PATTERNS_FILE, r#"{"schema_version":2,"patterns":[]}"#),
+        ] {
+            let dir = temp_home("newer-import");
+            std::fs::write(dir.join(name), text).unwrap();
+            let mut bundle = export_bundle(&temp_home("newer-import-source"), FansFile::default());
+            // A bundle with a hardware map, so the import would write the scenes files.
+            bundle.lights = Some(crate::scenes::empty_lights());
+            let refused = import_bundle(&dir, &bundle, &[]).expect_err(name);
+            assert!(refused.to_string().contains("saved by a newer canvas-rgb"), "{refused}");
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
+            assert!(!dir.join(CONFIG_FILE).exists(), "nothing else was written");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// An unfinished chain setup's rollback does not put an older snapshot over a newer file.
+    #[test]
+    fn a_chain_rollback_is_refused_over_a_file_from_a_newer_version() {
+        let dir = temp_home("newer-rollback");
+        std::fs::write(dir.join(ZONES_FILE), r#"{"schema_version":1,"sizes":{}}"#).unwrap();
+        std::fs::write(dir.join(LIGHTS_FILE), r#"{"schema_version":1,"lights":[]}"#).unwrap();
+        let folder = snapshot(&dir, "before-chain-commit").unwrap();
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        let newer = r#"{"schema_version":2,"lights":[]}"#;
+        std::fs::write(dir.join(LIGHTS_FILE), newer).unwrap();
+        crate::chain_records::restore_files_from_snapshot(&dir, name).expect_err("refused");
+        assert_eq!(std::fs::read_to_string(dir.join(LIGHTS_FILE)).unwrap(), newer);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
