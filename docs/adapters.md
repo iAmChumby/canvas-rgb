@@ -231,8 +231,9 @@ The list (`GET /peripherals`) carries the battery of an open pad: `Peripheral::b
 and takes byte 14. Nothing is sent for it.
 
 A gamepad read that fails (the pad slept, or the link dropped) closes the connection; a read that
-times out keeps it, because an asleep pad is silent. The list then opens the pad again, once per
-list, while it is listed and its reads are on (#1088).
+times out keeps it, because an asleep pad is silent. A pad that moves between Bluetooth and its
+cable or receiver has its old connection closed too. While the pad is listed, its reads are on and it
+is not open, the list opens it, at most once every 10 seconds (#1088).
 
 The X6 mouse's battery reaches the same field the same way (#937): the hub's passive battery
 read consumes the mouse's status events. The level shows only once the mouse reports it as a

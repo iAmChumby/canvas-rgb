@@ -277,6 +277,11 @@ impl FakePad {
         self.lock().open_error = Some(message.to_string());
     }
 
+    /// The vendor channel opens again.
+    pub fn allow_open(&self) {
+        self.lock().open_error = None;
+    }
+
     /// Every gamepad read brings `report`, as the pad's 120 reports a second over Bluetooth do.
     pub fn send_gamepad(&self, report: &[u8]) {
         self.lock().report = Some(report.to_vec());

@@ -1327,8 +1327,6 @@ pub struct EightBitDoUltimate2 {
     bound: Option<Personality>,
     vendor: VendorHandle,
     gamepad: Option<Box<dyn InputTransport>>,
-    /// A failed gamepad read closed the connection, and nothing has opened or closed it since.
-    lost: bool,
     /// The failing gamepad read was warned about; a report that arrives ends the outage.
     read_warned: bool,
     /// False until a caller turns config writes on. Nothing is written to the hardware while it
@@ -1358,7 +1356,6 @@ impl EightBitDoUltimate2 {
             bound: None,
             vendor: VendorHandle::new(),
             gamepad: None,
-            lost: false,
             read_warned: false,
             writes_enabled: false,
             pace: Pace::default(),
@@ -1405,12 +1402,6 @@ impl EightBitDoUltimate2 {
     /// for the person. `None` when they can, or when no pad has been seen.
     pub fn settings_unavailable(&self) -> Option<&'static str> {
         self.unavailable
-    }
-
-    /// True when a failed gamepad read closed the connection (the pad slept, or its link
-    /// dropped), so the pad should be opened again once it is listed.
-    pub fn connection_lost(&self) -> bool {
-        self.lost
     }
 
     /// Asks the opener which personality comes first, and keeps it together with why it carries
@@ -1877,7 +1868,6 @@ impl EightBitDoUltimate2 {
                     self.vendor.close();
                     self.image = None;
                     self.bound = None;
-                    self.lost = true;
                 }
             }
             out.extend(events);
@@ -1990,7 +1980,6 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
         if !self.vendor.is_open() && self.gamepad.is_none() {
             return Err(self.not_connected());
         }
-        self.lost = false;
         Ok(())
     }
 
@@ -2000,7 +1989,6 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
         self.bound = None;
         self.image = None;
         self.last_xinput = None;
-        self.lost = false;
         self.read_warned = false;
         Ok(())
     }
@@ -2010,8 +1998,16 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
     }
 
     async fn discover(&mut self) -> Result<Vec<PeripheralInfo>, AdapterError> {
-        if self.look().await?.is_none() {
+        let Some(present) = self.look().await? else {
             return Ok(Vec::new());
+        };
+        // The pad moved between Bluetooth and its cable or receiver: the old handle hears
+        // nothing there and may never say so, so it is closed (#1088). A receiver that goes
+        // between idle and linked keeps its handle until the next read, which binds it again.
+        if self.bound.is_some_and(|bound| {
+            bound != present && (bound.reads_gamepad_collection() || present.reads_gamepad_collection())
+        }) {
+            self.disconnect().await?;
         }
         Ok(vec![self.info()])
     }
@@ -2403,6 +2399,32 @@ mod tests {
         s.lock().unwrap().gamepad.push_back(ble_capture::REST.to_vec());
         let events = a.read_events(10).await.unwrap();
         assert!(events.contains(&PeripheralEvent::Battery { level: Some(90), charging: false }), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn a_pad_that_moves_to_or_from_bluetooth_lets_go_of_the_old_handle_1088() {
+        for (from, to) in [
+            (Personality::XInput, Personality::Bluetooth),
+            (Personality::Idle, Personality::Bluetooth),
+            (Personality::Bluetooth, Personality::XInput),
+        ] {
+            let (mut a, s) = rig();
+            s.lock().unwrap().personalities = vec![from];
+            a.connect().await.unwrap();
+            s.lock().unwrap().personalities = vec![to];
+            let found = a.discover().await.unwrap();
+            assert!(!found[0].connected, "{from:?} to {to:?}: the old handle hears nothing");
+            a.connect().await.unwrap();
+            assert_eq!(a.bound, Some(to));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receiver_that_goes_idle_keeps_its_handle_1088() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        s.lock().unwrap().personalities = vec![Personality::Idle];
+        assert!(a.discover().await.unwrap()[0].connected);
     }
 
     #[tokio::test]

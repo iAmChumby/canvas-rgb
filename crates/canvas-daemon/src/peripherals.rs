@@ -15,8 +15,8 @@
 //!
 //! The enumeration never opens anything: the adapters read the HID metadata of the machine and
 //! do no I/O on the device itself. The list (`GET /peripherals`) opens one kind of device: one
-//! with reads on whose connection was lost ([`Peripheral::connection_lost`]). The hub asks an adapter who owns
-//! a device with `describe`, which is metadata only too, so the device that is opened is always
+//! with reads on that comes and goes by itself ([`Peripheral::reopens_when_listed`]). The hub
+//! asks an adapter who owns a device with `describe`, which is metadata only too, so the device that is opened is always
 //! the one the owner asked for.
 //!
 //! # Opening the view reads nothing (#127)
@@ -277,9 +277,9 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         true
     }
 
-    /// True when the device's connection died under the adapter and nothing has opened or
-    /// closed it since. The list opens such a device again (#1088). The default is `false`.
-    fn connection_lost(&self) -> bool {
+    /// True for a device that sleeps, drops its link and comes back by itself, so the list opens
+    /// it whenever its reads are on and it is not open (#1088). The default is `false`.
+    fn reopens_when_listed(&self) -> bool {
         false
     }
 
@@ -371,8 +371,9 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
     }
 
-    fn connection_lost(&self) -> bool {
-        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::connection_lost(self)
+    /// It sleeps after a few idle minutes, and it may be off when the app starts.
+    fn reopens_when_listed(&self) -> bool {
+        true
     }
 
     /// The battery byte of the gamepad report (DInput on a cable, and Bluetooth, #566). Over
@@ -399,6 +400,11 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
 /// At 120 reports a second (Bluetooth) one arrives within about 8 ms.
 pub const BATTERY_READ_MS: i32 = 30;
 
+/// The shortest time between two tries of the list to open one device
+/// ([`Peripheral::reopens_when_listed`]). An open can scan the machine's HID devices and wait on
+/// a pad that is half asleep, and the Peripherals page asks for the list every 3 s.
+pub const REOPEN_AFTER: Duration = Duration::from_secs(10);
+
 /// The adapters the daemon has, and the last enumeration.
 pub struct PeripheralHub {
     /// The adapters. Behind a lock: every call needs `&mut` on the adapter, and a read of a
@@ -422,6 +428,10 @@ pub struct PeripheralHub {
     backoff: std::sync::Mutex<BTreeMap<DeviceId, Backoff>>,
     /// The first wait after a failed background read ([`BACKOFF_BASE`]; a test shortens it).
     backoff_base: Duration,
+    /// When the list last tried to open each device (#1088).
+    reopen_tried: std::sync::Mutex<BTreeMap<DeviceId, Instant>>,
+    /// The wait between those tries ([`REOPEN_AFTER`]; a test shortens it).
+    reopen_after: Duration,
     /// The `reads` of the access each device was last given: only a change of it makes the kept
     /// values stale (the device is opened or closed); a repeat, or a change of `writes`, keeps them.
     reads_applied: std::sync::Mutex<BTreeMap<DeviceId, bool>>,
@@ -681,6 +691,8 @@ impl PeripheralHub {
             read_seq: std::sync::atomic::AtomicU64::new(0),
             backoff: std::sync::Mutex::new(BTreeMap::new()),
             backoff_base: BACKOFF_BASE,
+            reopen_tried: std::sync::Mutex::new(BTreeMap::new()),
+            reopen_after: REOPEN_AFTER,
             reads_applied: std::sync::Mutex::new(BTreeMap::new()),
             kept_path,
             kept_unreadable,
@@ -695,6 +707,12 @@ impl PeripheralHub {
     /// so the doubling can be watched in milliseconds.
     pub fn with_backoff_base(mut self, base: Duration) -> Self {
         self.backoff_base = base;
+        self
+    }
+
+    /// The same hub with another wait between the list's tries to open a device, for the tests.
+    pub fn with_reopen_after(mut self, wait: Duration) -> Self {
+        self.reopen_after = wait;
         self
     }
 
@@ -830,9 +848,9 @@ impl PeripheralHub {
 
     /// The listed devices with their battery, for the ones that are open and whose adapter reads
     /// it from the device's own input reports ([`Peripheral::battery`], #566). Nothing is sent.
-    /// The one device opened here is one whose connection was lost
-    /// ([`Peripheral::connection_lost`]) while its reads are on: it is tried once per list
-    /// (#1088). Any other device that is not open keeps no battery.
+    /// The one kind of device opened here comes and goes by itself
+    /// ([`Peripheral::reopens_when_listed`]): with its reads on it is tried at most once every
+    /// [`REOPEN_AFTER`] (#1088). Any other device that is not open keeps no battery.
     ///
     /// The list never waits for a device: while a read or a write holds the adapters, the list
     /// is answered at once with each device's last battery reading.
@@ -856,22 +874,27 @@ impl PeripheralHub {
             if let Ok((index, _)) = owner_of(&mut adapters, &info.id).await {
                 // The adapter's own state, not the cached list's: the list is up to
                 // `DISCOVERY_CACHE` old.
-                if adapters[index].connection_lost() && self.reads_on(&info.id) {
-                    match adapters[index].connect().await {
-                        Ok(()) => info.connected = true,
-                        // Quiet: a pad that stays away is tried on every list.
-                        Err(error) => {
-                            tracing::debug!(device = %info.id, error = %error, "the lost device did not open");
-                        }
+                let reopens = adapters[index].reopens_when_listed();
+                if reopens && !adapters[index].is_connected() && self.may_reopen(&info.id) {
+                    if let Err(error) = adapters[index].connect().await {
+                        // Quiet: a pad that stays away is tried again and again.
+                        tracing::debug!(device = %info.id, error = %error, "the listed device did not open");
                     }
                 }
                 if !adapters[index].is_connected() {
+                    if reopens {
+                        info.connected = false;
+                    }
                     self.batteries.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
                     continue;
                 }
                 // `battery()` consumes the status events, so the DPI stage it just saw is
                 // readable only afterwards.
                 let reading = adapters[index].battery().await;
+                if reopens {
+                    // The read may have found the handle dead and closed it.
+                    info.connected = adapters[index].is_connected();
+                }
                 let stage = adapters[index].dpi_stage_from_event();
                 {
                     let mut last = self.batteries.lock().unwrap_or_else(|e| e.into_inner());
@@ -898,9 +921,18 @@ impl PeripheralHub {
         found
     }
 
-    /// True when the access last applied to this device has its reads on.
-    fn reads_on(&self, device: &DeviceId) -> bool {
-        self.reads_applied.lock().unwrap_or_else(|e| e.into_inner()).get(device) == Some(&true)
+    /// True when the access last applied to this device has its reads on and the list has not
+    /// tried to open it within the wait. Asking counts as the try.
+    fn may_reopen(&self, device: &DeviceId) -> bool {
+        if self.reads_applied.lock().unwrap_or_else(|e| e.into_inner()).get(device) != Some(&true) {
+            return false;
+        }
+        let mut tried = self.reopen_tried.lock().unwrap_or_else(|e| e.into_inner());
+        if tried.get(device).is_some_and(|at| at.elapsed() < self.reopen_after) {
+            return false;
+        }
+        tried.insert(device.clone(), Instant::now());
+        true
     }
 
     /// What the device has: its sections, its properties and their ranges.
