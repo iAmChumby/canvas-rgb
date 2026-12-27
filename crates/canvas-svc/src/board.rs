@@ -7,6 +7,8 @@
 //! board (CPU fan, one pump/system combo, four system fans), so `SYS_FAN5` and `SYS_FAN6`
 //! do not exist on it. This module carries the one verified entry.
 
+use crate::chip::{RegisterMap, DEFAULT_MAP, MSI_ALT1_MAP};
+use canvas_proto::fan_boards::{board_class, BoardClass, OWNER_BOARD};
 use std::collections::BTreeSet;
 
 /// Where the baseboard name comes from, behind a trait so tests inject it. Production reads
@@ -27,7 +29,7 @@ impl BoardProbe for RealBoardProbe {
 }
 
 /// The board the verified entry belongs to, in normalised form (see [`normalize_product`]).
-pub const MS7E56_NORMALISED: &str = "pro b850-p wifi (ms-7e56)";
+pub const MS7E56_NORMALISED: &str = OWNER_BOARD;
 
 /// Per-board headers the chip has but the board does not route, keyed by normalised board
 /// product. One entry: the MSI PRO B850-P WIFI (MS-7E56) from issue #128 (see the module
@@ -37,9 +39,21 @@ pub const ABSENT_HEADERS: &[(&str, &[&str])] = &[(
     &["sys_fan5", "sys_fan6"],
 )];
 
-/// Trims and lowercases a board product so registry reads compare equal across casing.
-pub fn normalize_product(product: &str) -> String {
-    product.trim().to_ascii_lowercase()
+pub use canvas_proto::fan_boards::normalize_board as normalize_product;
+
+/// The register table for the board that reports `product` (#1130): `msi_alt1` for a board in
+/// [`canvas_proto::fan_boards`] and for any other MSI 800-series board, by LibreHardwareMonitor's
+/// rule for the NCT6687DR (`LpcIO.cs`); the standard table for every other board, and for a name
+/// that could not be read. The `(MS-` code in the name is what says a board is MSI's.
+pub fn map_for(product: Option<&str>) -> RegisterMap {
+    let msi_800 = product.map(normalize_product).is_some_and(|board| {
+        board.contains("(ms-") && ["b840", "b850", "b860", "x870", "z890"].iter().any(|chipset| board.contains(chipset))
+    });
+    if board_class(product) != BoardClass::Unlisted || msi_800 {
+        MSI_ALT1_MAP
+    } else {
+        DEFAULT_MAP
+    }
 }
 
 /// The headers absent on the board that reports `board_product`, or empty for an unknown
@@ -119,6 +133,24 @@ mod tests {
     fn normalises_and_matches_ms7e56() {
         assert_eq!(absent_headers_for(Some("pro b850-p wifi (ms-7e56)")), BTreeSet::from(["sys_fan5".to_string(), "sys_fan6".to_string()]));
         assert_eq!(absent_headers_for(Some("  PRO B850-P WIFI (MS-7E56)  ")), absent_headers_for(Some("pro b850-p wifi (ms-7e56)")));
+    }
+
+    #[test]
+    fn every_listed_board_and_every_msi_800_series_board_gets_msi_alt1() {
+        for (name, code) in canvas_proto::fan_boards::FAN_BOARDS {
+            assert_eq!(map_for(Some(&format!("{name} ({code})"))).name, "msi_alt1", "{name}");
+        }
+        for unlisted in ["MAG B860 TOMAHAWK WIFI (MS-7E40)", "PRO B850 SOMETHING NEW (MS-7F00)"] {
+            assert_eq!(map_for(Some(unlisted)).name, "msi_alt1", "{unlisted}");
+        }
+    }
+
+    #[test]
+    fn every_other_board_and_an_unreadable_name_get_the_standard_table() {
+        for other in ["MAG B650 TOMAHAWK WIFI (MS-7D75)", "ROG STRIX X870-A GAMING WIFI", "Z890 Taichi", ""] {
+            assert_eq!(map_for(Some(other)).name, "default", "{other}");
+        }
+        assert_eq!(map_for(None).name, "default");
     }
 
     #[test]
