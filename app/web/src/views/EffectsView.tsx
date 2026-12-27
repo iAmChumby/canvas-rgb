@@ -30,6 +30,7 @@ import { Segmented } from "@/components/Segmented";
 import { StateDot } from "@/components/Panel";
 import { EffectPreview } from "@/components/EffectPreview";
 import { EmptyState } from "@/components/EmptyState";
+import { NameField } from "@/components/NameField";
 import { Enter, useSuccessPulse } from "@/components/Motion";
 import { Highlighted, matchEffect } from "@/components/Search";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
@@ -46,7 +47,7 @@ import { PatternTile, emptyPattern } from "@/views/effects/PatternTile";
 import { StackBuilder } from "@/views/effects/StackBuilder";
 import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
-import { BLANK_EFFECT, blankFileName, copyFileName, titleOf, withTitle } from "@/views/effects/blankEffect";
+import { BLANK_EFFECT, blankFileName, copyFileName, fileStem, freeName, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
@@ -303,6 +304,8 @@ export function EffectsView() {
   const [importError, setImportError] = useState<Failure | null>(null);
   const [replaceWith, setReplaceWith] = useState<{ fileName: string; html: string } | null>(null);
   // A file is over the page: the drop overlay shows.
+  // A file whose name an effect already has, waiting for another one. `why` is the refusal.
+  const [renaming, setRenaming] = useState<{ file: File; name: string; why: Failure } | null>(null);
   const [dragging, setDragging] = useState(false);
   // The user effect that is about to be deleted.
   /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
@@ -713,13 +716,17 @@ export function EffectsView() {
     await sending;
   };
 
-  /** Sends an HTML effect to the daemon. A clash asks for a replace first. */
-  const sendImport = async (file: File, replace: boolean) => {
+  /**
+   * Sends an HTML effect to the daemon. A clash with a file of the person's asks for a replace
+   * first; a name another effect has asks for another one, which `name` then carries.
+   */
+  const sendImport = async (file: File, replace: boolean, name?: string) => {
     setImporting(true);
     try {
       const html = await file.text();
-      const r = await api.importEffect({ file_name: file.name, html, replace });
+      const r = await api.importEffect({ file_name: file.name, html, replace, ...(name !== undefined && { name }) });
       await refreshAll();
+      setRenaming(null);
       setPicked(r.effect.id);
       setReplaceWith(null);
       setImportError(null);
@@ -732,6 +739,23 @@ export function EffectsView() {
       );
       if (!inLibrary) notify(r.effect.description);
     } catch (e) {
+      const taken = e instanceof ApiFailure && e.code === "name_taken";
+      const fileError =
+        e instanceof ApiFailure &&
+        e.status === 422 &&
+        /^the (effect does not parse:|effect did not finish loading|file was saved, but the effect does not load:|effect is |effects folder already holds )/i.test(
+          e.message,
+        );
+      if (taken || (name !== undefined && e instanceof ApiFailure && e.status === 422 && !fileError)) {
+        // The field stays for as long as the name is the thing to change.
+        const suggested =
+          name ?? freeName(titleOf(await file.text()) || fileStem(file.name), getSnap().effects ?? []);
+        setRenaming({ file, name: suggested, why: caught(e) });
+        setReplaceWith(null);
+        setImportError(null);
+        return;
+      }
+      setRenaming(null);
       if (e instanceof ApiFailure && e.status === 409) {
         setReplaceWith({ fileName: file.name, html: await file.text() });
         setImportError(null);
@@ -823,6 +847,8 @@ export function EffectsView() {
               file_name: keep.file_name,
               html: keep.source,
               replace: false,
+              // The deleted file may have been the person's own copy of a shipped effect.
+              over_shipped: true,
             });
             // The import brings the file back; its starting values, star and presets were
             // deleted with it, so they are replayed onto the new id (#916). A piece that
@@ -2288,9 +2314,42 @@ export function EffectsView() {
         </Popover>
       </div>
 
-      {(replaceWith || importError) && (
-        <div className="import-note" data-tone={replaceWith ? "ask" : "down"}>
-          {replaceWith ? (
+      {(renaming || replaceWith || importError) && (
+        <div className="import-note" data-tone={renaming || replaceWith ? "ask" : "down"} data-name={renaming ? "" : undefined}>
+          {renaming ? (
+            <>
+              <div id="import-taken">
+                <ErrorState compact error={renaming.why} />
+              </div>
+              <AccessKeyRow className="row-wrap">
+                <NameField
+                  label="Name for yours"
+                  caption="Name for yours"
+                  describedBy="import-taken"
+                  value={renaming.name}
+                  onChange={(name) => setRenaming({ ...renaming, name })}
+                  onEnter={() => {
+                    if (renaming.name.trim()) void sendImport(renaming.file, false, renaming.name);
+                  }}
+                  onEscape={() => setRenaming(null)}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  busy={importing}
+                  disabled={!renaming.name.trim()}
+                  data-access-key="i"
+                  aria-keyshortcuts="Alt+I"
+                  onClick={() => void sendImport(renaming.file, false, renaming.name)}
+                >
+                  <KeyLabel text="Import" letter="i" />
+                </Button>
+                <Button variant="ghost" size="sm" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setRenaming(null)}>
+                  <KeyLabel text="Cancel" letter="c" />
+                </Button>
+              </AccessKeyRow>
+            </>
+          ) : replaceWith ? (
             <>
               <span>Replace {replaceWith.fileName}?</span>
               <AccessKeyRow className="row-wrap">

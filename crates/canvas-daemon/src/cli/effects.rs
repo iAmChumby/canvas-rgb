@@ -304,6 +304,10 @@ pub struct ImportArgs {
     /// person at the keyboard uses, with no record and no copy.
     #[arg(long)]
     pub replace: bool,
+    /// Import it under this name instead: the effect's title, and the file's name is made from
+    /// it. The file you give is left as it is. Use it when an effect already has the file's name.
+    #[arg(long, value_name = "NAME", conflicts_with = "replace")]
+    pub name: Option<String>,
     /// The run this import belongs to: its record is `agent-runs/<run>.json` (#377).
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
@@ -460,6 +464,11 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
         .map(|n| n.to_string_lossy().into_owned())
         .ok_or_else(|| CliError::Other(format!("{} has no file name", args.file)))?;
     let html = read_effect_source_file(&args.file)?;
+    // The name the file gets in the folder, which is what the run's record notes.
+    let file_name = match &args.name {
+        Some(name) => crate::user_effects::file_name_for_name(name).map_err(CliError::Other)?,
+        None => file_name,
+    };
 
     let mut record = None;
     let mut replace = args.replace;
@@ -501,7 +510,11 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
         begin_write(&mut started, "import", &file_name)?;
         record = Some(started);
     }
-    let body = serde_json::json!({ "file_name": file_name, "html": html, "replace": replace }).to_string();
+    let mut body = serde_json::json!({ "file_name": file_name, "html": html, "replace": replace });
+    if let Some(name) = &args.name {
+        body["name"] = serde_json::json!(name);
+    }
+    let body = body.to_string();
     let answer = match api.call("POST", canvas_proto::api::routes::EFFECTS_IMPORT, Some(&body)) {
         Ok(answer) => answer,
         Err(e) => {
@@ -513,6 +526,15 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                     "{file_name} is in the effects folder but not among the effects the daemon lists, so it cannot be compared with what run {} imported; nothing changed",
                     args.run.as_deref().unwrap_or_default()
                 )));
+            }
+            if let CliError::Api { status, message, body: Some(answer) } = &e {
+                if answer.get("error").and_then(|v| v.as_str()) == Some(canvas_proto::api::error_codes::NAME_TAKEN) {
+                    return Err(CliError::Api {
+                        status: *status,
+                        message: format!("{message} Give yours another one with --name, for example --name \"My effect\"."),
+                        body: Some(answer.clone()),
+                    });
+                }
             }
             return Err(e);
         }
@@ -528,9 +550,17 @@ pub fn effects_import(api: &dyn Api, args: &ImportArgs, json: bool) -> Result<Ou
                 "the daemon's answer named no effect, so {file_name} is not in the run record; check canvas-rgb effects list"
             )));
         };
-        // The fingerprint is over the text sent: the daemon writes it to the file as it is, and
-        // reading it back could miss an answer, or read what someone else wrote in between.
-        record.note_effect(id, Some(crate::agent_run::fingerprint_text(&html)));
+        // When `--name` is given the daemon rewrites the `<title>`, so read back what it saved
+        // instead of fingerprinting the original input or computing the title a second time.
+        let saved = match &args.name {
+            Some(_) => source_to_compare(api, id, "the run record was not finished").map_err(|e| {
+                CliError::SavedWithoutRecord(format!(
+                    "the effect {id} was imported, but its saved source could not be read back for the run record: {e}"
+                ))
+            })?,
+            None => html,
+        };
+        record.note_effect(id, Some(crate::agent_run::fingerprint_text(&saved)));
         record.finish("import", &file_name);
         record.save().map_err(|e| {
             CliError::SavedWithoutRecord(format!(

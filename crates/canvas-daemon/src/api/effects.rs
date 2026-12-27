@@ -1128,6 +1128,51 @@ pub async fn import_effect(
     crate::unit::on_its_own("importing the effect", import_the_effect(app, request)).await
 }
 
+/// The effect whose name an import would take, when it may not: a built-in one; a shipped one
+/// with no file of its own, unless the caller is saving changes to it; any built-in or shipped
+/// effect whose id, stem or shown name matches ignoring case, spaces, dashes and underscores (on
+/// import only); and any file at all when the person is giving theirs a name.
+fn holder_of_name(file_name: &str, html: &str, on_disk: bool, request: &ImportEffect) -> Option<String> {
+    let stem = file_name.len().checked_sub(".html".len()).and_then(|end| file_name.get(..end))?;
+    if let Some(id) = canvas_proto::EFFECT_IDS.iter().find(|id| id.eq_ignore_ascii_case(stem)) {
+        return Some(id.to_string());
+    }
+    if on_disk && request.name.is_some() {
+        return Some(format!("{}{stem}", crate::user_effects::USER_EFFECT_PREFIX));
+    }
+    if on_disk && request.name.is_none() {
+        return None;
+    }
+    let saving_shipped =
+        crate::user_effects::is_stock_stem(stem) && request.over_shipped == Some(true) && request.name.is_none();
+    let self_stock = saving_shipped.then(|| format!("{}{stem}", crate::user_effects::USER_EFFECT_PREFIX));
+    for candidate in [Some(stem.to_string()), canvas_html::title(html)].into_iter().flatten() {
+        if let Some(holder) = crate::user_effects::our_effect_named(&candidate) {
+            if self_stock.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&holder)) {
+                continue;
+            }
+            return Some(holder);
+        }
+    }
+    None
+}
+
+/// The refusal for a name another effect has.
+fn name_taken(app: &App, id: &str) -> ApiFailure {
+    let name = find_schema(&app.user_effects, &app.stacks, &app.patterns, id)
+        .map(|schema| schema.name)
+        .or_else(|| {
+            app.user_effects.schemas().into_iter().find(|s| s.id.eq_ignore_ascii_case(id)).map(|s| s.name)
+        })
+        .unwrap_or_else(|| id.trim_start_matches(crate::user_effects::USER_EFFECT_PREFIX).to_string());
+    ApiFailure::new(
+        axum::http::StatusCode::CONFLICT,
+        canvas_proto::api::error_codes::NAME_TAKEN,
+        format!("An effect is already called {name}."),
+    )
+    .with_hint("Import yours under another name.")
+}
+
 /// The import itself, on its own task: the write and the follow-up stay after the request leaves.
 async fn import_the_effect(
     app: Arc<App>,
@@ -1137,10 +1182,20 @@ async fn import_the_effect(
     // a new name gets the new-name length rule, an existing one only the safety rules.
     // Neither check joins the request to a path before it passes.
 
-    if request.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
+    // A name of the person's own makes the file name and the title, and never replaces.
+    let (file_name, html, replace) = match &request.name {
+        Some(name) => (
+            crate::user_effects::file_name_for_name(name).map_err(ApiFailure::validation)?,
+            canvas_html::with_title(&request.html, name.trim()),
+            false,
+        ),
+        None => (request.file_name.clone(), request.html.clone(), request.replace),
+    };
+
+    if html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
         return Err(ApiFailure::validation(format!(
             "the effect is {} bytes; the limit is {}",
-            request.html.len(),
+            html.len(),
             canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
         )));
     }
@@ -1153,26 +1208,36 @@ async fn import_the_effect(
     // case: on NTFS two names that differ only in case are the same file, and the
     // clash must be found the same way on every file system. The comparison is on the
     // name alone, so no request text reaches a path.
-    let existing = crate::user_effects::existing_file(&app.effects_dir, &request.file_name);
-    if existing.is_some() && !request.replace {
+    let existing = crate::user_effects::existing_file(&app.effects_dir, &file_name);
+    if let Some(holder) = holder_of_name(&file_name, &html, existing.is_some(), &request) {
+        return Err(name_taken(&app, &holder));
+    }
+    if existing.is_some() && !replace {
         return Err(ApiFailure::conflict(format!(
-            "{} is already installed; ask for a replace to overwrite it",
-            request.file_name
+            "{file_name} is already installed; ask for a replace to overwrite it"
+        )));
+    }
+    if existing.is_none()
+        && crate::user_effects::effect_file_count(&app.effects_dir) >= crate::user_effects::MAX_EFFECT_FILES
+    {
+        return Err(ApiFailure::validation(format!(
+            "the effects folder already holds {} effects; delete one first",
+            crate::user_effects::MAX_EFFECT_FILES
         )));
     }
     // The length rule is for a NEW name only. A file already in the folder may have a
     // longer name (it imported before the rule), and replacing it must keep working.
     if existing.is_none() {
-        crate::user_effects::check_new_file_name(&request.file_name)
+        crate::user_effects::check_new_file_name(&file_name)
             .map_err(ApiFailure::validation)?;
     } else {
-        crate::user_effects::check_file_name(&request.file_name).map_err(ApiFailure::validation)?;
+        crate::user_effects::check_file_name(&file_name).map_err(ApiFailure::validation)?;
     }
     // The file that is really written: the one that is there, or the one that is asked
     // for.
     let path = existing
         .clone()
-        .unwrap_or_else(|| app.effects_dir.join(&request.file_name));
+        .unwrap_or_else(|| app.effects_dir.join(&file_name));
     // The id comes from the file's name, so it is the id the loader gives it.
     let id = path
         .file_stem()
@@ -1189,7 +1254,7 @@ async fn import_the_effect(
     // even inside that longer load has not loaded; saving it would only buy the same load
     // every retry, so it is refused and nothing is written (#75).
     let parse_id = id.clone();
-    let parse_html = request.html.clone();
+    let parse_html = html.clone();
     let parse_with = app.user_effects.clone();
     let parsed = tokio::task::spawn_blocking(move || parse_with.check_import(&parse_id, &parse_html))
         .await
@@ -1215,23 +1280,22 @@ async fn import_the_effect(
     // The write. A new file is created with a link, so a file that appears between the
     // check and the write is never overwritten.
     // The file write syncs to disk, so it runs on a blocking thread, never on a runtime worker.
-    let replace = request.replace;
-    let html = request.html.clone();
+    let written_html = html.clone();
     let write_path = path.clone();
     let written = tokio::task::spawn_blocking(move || {
         if replace {
-            crate::user_effects::write_atomic(&write_path, html.as_bytes())
+            crate::user_effects::write_atomic(&write_path, written_html.as_bytes())
         } else {
-            crate::user_effects::write_atomic_new(&write_path, html.as_bytes())
+            crate::user_effects::write_atomic_new(&write_path, written_html.as_bytes())
         }
     })
     .await
     .map_err(|e| ApiFailure::internal(format!("the effect file write did not finish: {e}")))?;
     if let Err(e) = written {
-        return Err(if !request.replace && e.kind() == std::io::ErrorKind::AlreadyExists {
+        return Err(if !replace && e.kind() == std::io::ErrorKind::AlreadyExists {
             ApiFailure::conflict(format!(
                 "{} appeared while the effect was being imported; ask for a replace to overwrite it",
-                request.file_name
+                file_name
             ))
         } else {
             import_write_failure(&path, e)
@@ -1289,10 +1353,10 @@ async fn import_the_effect(
         .into_iter()
         .find(|(p, _)| p.file_name() == path.file_name())
         .map(|(_, error)| error);
-    let file_name = path
+    let stem_name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_else(|| request.file_name.clone());
+        .unwrap_or_else(|| file_name.clone());
     let busy = |name: String| {
         (
             name.clone(),
@@ -1301,7 +1365,7 @@ async fn import_the_effect(
         )
     };
     let (name, description, needs) = match waiting {
-        Some(error) if error.ends_with("it will be tried again") => busy(file_name),
+        Some(error) if error.ends_with("it will be tried again") => busy(stem_name.clone()),
         // The file is in the folder but the loader refused it for a reason of its own
         // (a duplicate id, say): say so.
         Some(error) => {
@@ -1311,7 +1375,7 @@ async fn import_the_effect(
         }
         None => match app.user_effects.schemas().into_iter().find(|s| s.id == id) {
             Some(schema) => (schema.name, schema.description, schema.needs),
-            None => busy(file_name),
+            None => busy(stem_name.clone()),
         },
     };
 

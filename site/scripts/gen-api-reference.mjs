@@ -935,6 +935,8 @@ const FIELD_MEANINGS = {
   "ImportEffect.file_name": "The file name to save it as: letters, digits, space, `-`, `_` and `.`, ending in `.html`. No folders. The name is refused when it holds `..`, when it starts or ends with a space or a dot, when the part before the first dot is a name Windows reserves, or when it would carry a built-in effect's id.",
   "ImportEffect.html": "The file's contents, at most 1 MiB of bytes.",
   "ImportEffect.replace": "True overwrites a user effect of the same name; without it a file of that name is refused with a conflict.",
+  "ImportEffect.name": "A name of your own for the effect. It becomes the title and the file's name. An import with a name never replaces a file; a name in use is refused as `name_taken`.",
+  "ImportEffect.over_shipped": "True writes a file under a shipped effect's name when there is none yet, which saves your changes to that effect. Without it the name is refused as `name_taken`.",
   "ImportEffectResponse.effect": "The effect that was imported.",
   "ImportEffectResponse.replaced": "True when an existing file was overwritten.",
   "InputNeeds.audio": "True when the effect needs audio input.",

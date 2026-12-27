@@ -136,7 +136,7 @@ pub const MAX_SAVED_STATES: usize = 256;
 
 /// The most segments one path holds; more are left out. The path is kept outside the script's own
 /// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
-const MAX_PATH_SEGMENTS: usize = 1_000_000;
+const MAX_PATH_SEGMENTS: usize = 200_000;
 
 /// The farthest from the canvas, in device pixels, a shape may reach and still be painted. The
 /// rasterizer walks every row from a shape's top, so a farther one takes seconds, and its
