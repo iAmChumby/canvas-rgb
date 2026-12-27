@@ -1,0 +1,43 @@
+name: Issue triage (draft only)
+
+# Reads a new or edited public issue and writes a classification-only draft summary and artifact.
+# Strictly read-only: no secrets, no auto-comments, no auto-labels, no downloads, and no issue text
+# interpolated into shell commands or copied into the public summary/artifact.
+on:
+  issues:
+    types: [opened, edited]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue number to classify (digits only)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Classify issue without echoing untrusted text
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: node tools/triage-issue.mjs --out triage-out/triage-draft.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: triage-draft
+          path: triage-out/triage-draft.md
+          retention-days: 14
+          if-no-files-found: error
