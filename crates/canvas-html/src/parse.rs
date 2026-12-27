@@ -50,6 +50,8 @@ pub struct ParsedEffect {
     pub thumbnail_line: Option<u32>,
     /// The file line of the canvas tag.
     pub canvas_line: Option<u32>,
+    /// True when a `<meta needs="...">` tag explicitly opts into `audio`.
+    pub needs_audio: bool,
 }
 
 /// A place in the effect file: the line and column an editor shows, both counted from 1.
@@ -170,6 +172,14 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
             "meta" => {
                 let attrs = parse_attrs(raw);
                 let tag = MetaTag { attrs };
+                if let Some(needs) = tag.attr("needs") {
+                    if needs
+                        .split(',')
+                        .any(|token| token.trim().eq_ignore_ascii_case("audio"))
+                    {
+                        out.needs_audio = true;
+                    }
+                }
                 if tag.attr("property").is_some() {
                     out.meta_lines.push(lines.position(html, tag_start).line);
                     out.metas.push(tag);
