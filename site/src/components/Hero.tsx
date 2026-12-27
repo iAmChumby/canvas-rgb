@@ -2,7 +2,6 @@ import { ButtonLink } from "@editor/components/Button";
 import { HeroWordmark } from "./HeroWordmark";
 
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
-const RELEASES = "https://github.com/iAmChumby/canvas-rgb/releases/latest";
 
 export function Hero() {
   return (
@@ -18,7 +17,7 @@ export function Hero() {
           of the memory.
         </p>
         <div className="site-hero-actions">
-          <ButtonLink href={RELEASES} variant="primary">
+          <ButtonLink href="#hardware" variant="primary">
             Download
           </ButtonLink>
           <ButtonLink href={REPO}>Source</ButtonLink>

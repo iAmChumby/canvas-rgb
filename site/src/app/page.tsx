@@ -3,6 +3,7 @@ import { Hero } from "../components/Hero";
 import { Proof } from "../components/Proof";
 import { Features } from "../components/Features";
 import { AppShot } from "../components/AppShot";
+import { Hardware } from "../components/Hardware";
 import { Install } from "../components/Install";
 import { Thanks } from "../components/Thanks";
 import { Footer } from "../components/Footer";
@@ -16,6 +17,7 @@ export default function Page() {
         <Proof />
         <Features />
         <AppShot />
+        <Hardware />
         <Install />
         <Thanks />
       </main>
