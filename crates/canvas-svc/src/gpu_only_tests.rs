@@ -383,7 +383,7 @@ fn the_setting_changes_nothing_beside_a_motherboard_chip() {
     let gpu = FakeGpuFans::new(1);
     let board = FakeChip::new(MSI_ALT1_MAP);
     let chip = CompositeChip::new(Some(Box::new(Nct6687::detect(board.clone(), MSI_ALT1_MAP).unwrap())), Some(Box::new(gpu.clone())));
-    let mut fans = crate::fans::FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), Default::default(), None);
+    let mut fans = crate::fans::FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), Default::default());
     let now = Instant::now();
     fans.startup(now);
     let reason = fans.status().headers[0].override_reason.clone();

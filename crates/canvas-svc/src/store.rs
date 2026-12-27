@@ -3,7 +3,7 @@
 
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -110,10 +110,9 @@ pub fn save_fans(path: &Path, file: &FansFile) -> Result<(), StoreError> {
 
 pub const CHIP_SCHEMA: u32 = 1;
 
-/// `chip.toml`: the channel map the operator confirmed against LibreHardwareMonitor on this
-/// board (`canvas-rgb-svc.exe --confirm-channel-map <name>`). Until a confirmation names the
-/// map that is detected, the service makes no register writes that drive fans. Carries also
-/// the per-header overrides for issue #128 (see below).
+/// `chip.toml`: what this PC's owner and the fan test saved about the fan chip. Which headers
+/// may be written follows the board's name and `tested` (#1145); `confirmed_map` is kept for
+/// older versions and unlocks nothing here. Also carries the per-header overrides for issue #128.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChipState {
     pub schema_version: u32,
@@ -128,15 +127,31 @@ pub struct ChipState {
     /// chip. Missing means off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gpu_fans_without_board: bool,
+    /// Issue #1145: the headers that passed the fan test, and the board they passed on.
+    /// `confirmed_map` unlocks nothing here, and this field is unknown to older versions, so
+    /// going back to one unlocks nothing that the test found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<TestedBoard>,
+}
+
+/// What the fan test found on one board (#1145).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestedBoard {
+    /// The board's name, as [`canvas_proto::fan_boards::normalize_board`] writes it.
+    pub board: String,
+    /// The header ids that passed. Empty when none did.
+    pub headers: BTreeSet<String>,
+    pub app_version: String,
+    pub at_ms: u64,
 }
 
 impl ChipState {
     pub fn unconfirmed() -> Self {
-        Self { schema_version: CHIP_SCHEMA, confirmed_map: None, header_overrides: BTreeMap::new(), gpu_fans_without_board: false }
+        Self { schema_version: CHIP_SCHEMA, confirmed_map: None, header_overrides: BTreeMap::new(), gpu_fans_without_board: false, tested: None }
     }
 
     pub fn confirmed(map: &str) -> Self {
-        Self { schema_version: CHIP_SCHEMA, confirmed_map: Some(map.to_string()), header_overrides: BTreeMap::new(), gpu_fans_without_board: false }
+        Self { schema_version: CHIP_SCHEMA, confirmed_map: Some(map.to_string()), header_overrides: BTreeMap::new(), gpu_fans_without_board: false, tested: None }
     }
 }
 
