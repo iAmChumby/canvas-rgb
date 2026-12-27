@@ -10,6 +10,7 @@ pub mod consts;
 pub mod device;
 pub mod display;
 pub mod elevation;
+pub mod fan_boards;
 pub mod fans;
 pub mod geometry;
 pub mod layout;

@@ -73,7 +73,7 @@ impl Pc {
 
     fn start_secured_by(&self, secure: Box<dyn SecureDir>) -> Core {
         let (gpu, temp, cpu) = (self.gpu.clone(), self.temp.clone(), self.cpu.clone());
-        let hardware = move || {
+        let hardware = move |_| {
             let mut temps: BTreeMap<TempSource, Box<dyn TempReader>> =
                 BTreeMap::from([(TempSource::Gpu, Box::new(temp) as Box<dyn TempReader>)]);
             if let Some(cpu) = cpu {
@@ -97,6 +97,7 @@ impl Pc {
                 launcher: Box::new(FakeLauncher(FakeProcesses::new())),
                 adapter: Box::new(|| Box::new(canvas_adapters::openrgb::OpenRgbAdapter::new("127.0.0.1", 1))),
                 install_dir: self.install.path().to_path_buf(),
+                board: Box::new(NoBoard),
                 hardware: Box::new(hardware),
                 updates: None,
             },
@@ -445,4 +446,13 @@ fn a_mode_or_profile_picked_while_a_hand_back_is_pending_never_slows_a_hot_fan()
         core.fans.tick(now + Duration::from_secs(s));
     }
     assert_eq!(pc.manual(), [false, false], "handed back once the card confirms");
+}
+
+/// No motherboard name: this PC's registry is never read.
+struct NoBoard;
+
+impl crate::board::BoardProbe for NoBoard {
+    fn base_board_product(&self) -> Option<String> {
+        None
+    }
 }
