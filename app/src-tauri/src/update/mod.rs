@@ -823,8 +823,8 @@ impl Controller {
         }
     }
 
-    /// Called by the tray's poll once the daemon has answered: runs the automatic check when due.
-    /// Blocking, so call it off the UI thread.
+    /// Called by the tray's poll once the daemon has answered, or about a minute after start if
+    /// it never does: runs the automatic check when due. Blocking, so call it off the UI thread.
     pub fn tick<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.auto_due(OffsetDateTime::now_utc()) {
             tauri::async_runtime::block_on(self.check(app, false));

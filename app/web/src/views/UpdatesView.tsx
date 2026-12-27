@@ -4,7 +4,8 @@ import { ErrorState } from "@/components/ErrorState";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight } from "@phosphor-icons/react";
 import { Button, Swap } from "@/components/Button";
-import { Panel, StateDot } from "@/components/Panel";
+import { Field, Panel, StateDot } from "@/components/Panel";
+import { Toggle } from "@/components/Toggle";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { UpdatesShape } from "@/components/LoadShapes";
 import {
@@ -15,11 +16,12 @@ import {
   updateCheckNow,
   updateDismissUpdated,
   updateInstall,
+  updateSetAuto,
   updateSkip,
 } from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
 import { BUNDLED_RELEASES, whatsNewReleases } from "@/lib/releaseHistory";
-import { patchSnap, refreshUpdate, useSnap } from "@/lib/store";
+import { patchSnap, refreshUpdate, serviceDown, useSnap } from "@/lib/store";
 import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateFrom";
 import { sendUpdate } from "@/lib/updateActions";
 import {
@@ -174,7 +176,9 @@ function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateSta
 
 export function UpdatesView() {
   const u = useSnap((s) => s.update);
+  const down = useSnap(serviceDown);
   const [err, setErr] = useState<Failure | null>(null);
+  const [autoErr, setAutoErr] = useState<Failure | null>(null);
   // The tray has not answered for this long: the page says so, instead of waiting for good.
   const [silent, setSilent] = useState(false);
   // How many times the page has asked the tray. Every ask gets its own deadline: a Try again
@@ -356,6 +360,23 @@ export function UpdatesView() {
                 </span>
               </div>
               {err && <ErrorState compact error={err} />}
+            </Panel>
+          )}
+          {/* The switch lives in Settings, which cannot open while the background service is down;
+              the tray still checks then, so it is here too (#1087). */}
+          {down && acts && (
+            <Panel title="Automatic check">
+              <Field label="Check automatically" hint="At start, then once a day">
+                <Toggle
+                  label="Check for updates automatically"
+                  checked={u.auto_check}
+                  onChange={(v) => {
+                    setAutoErr(null);
+                    void sendUpdate(() => updateSetAuto(v)).then(setAutoErr);
+                  }}
+                />
+              </Field>
+              {autoErr && <ErrorState compact error={autoErr} />}
             </Panel>
           )}
         </div>

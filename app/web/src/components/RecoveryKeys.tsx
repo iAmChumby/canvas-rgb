@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Copy, FolderOpen, DownloadSimple, ArrowSquareOut } from "@phosphor-icons/react";
-import { Button } from "@/components/Button";
+import { ArrowCircleUp, Copy, FolderOpen, DownloadSimple, ArrowSquareOut } from "@phosphor-icons/react";
+import { Button, ButtonLink } from "@/components/Button";
 import { ErrorState, KeyRow } from "@/components/ErrorState";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { ReportIssue } from "@/components/ReportIssue";
 import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
-import { isDemo, openLogsFolder, openServiceLogsFolder, reportPrefill } from "@/lib/host";
+import { canUpdate, isDemo, openLogsFolder, openServiceLogsFolder, reportPrefill } from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
 import type { AboutReport } from "@/proto/AboutReport";
 
@@ -60,6 +60,11 @@ export function RecoveryKeys({
   return (
     <div className="recovery-keys">
       <div className="recovery-keys-row">
+        {canUpdate() ? (
+          <ButtonLink href="/updates/" size="sm" variant="ghost" icon={<ArrowCircleUp size={15} />}>
+            Check for updates
+          </ButtonLink>
+        ) : null}
         <KeyRow
           icon={FolderOpen}
           label="Open logs folder"

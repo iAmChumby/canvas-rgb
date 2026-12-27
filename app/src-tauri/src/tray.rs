@@ -263,6 +263,17 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// How long to wait before running the automatic update check if the background service has not
+/// answered yet (#1087). An automatic check that fails uses up the day's check, and the network
+/// may still be coming up right after sign-in.
+const CHECK_WITHOUT_DAEMON: Duration = Duration::from_secs(60);
+
+/// Whether the poll may run the automatic update check now: at once once the daemon has
+/// answered, or after [`CHECK_WITHOUT_DAEMON`] if it never does (#1087).
+fn may_check_for_updates(daemon_answered: bool, since_start: Duration) -> bool {
+    daemon_answered || since_start >= CHECK_WITHOUT_DAEMON
+}
+
 /// Starts the background poll. Call once, after `build`. This process starting is an open,
 /// unless the installer's `--after-update` relaunch (`may_ask_service` false — an update must
 /// not undo a Quit the person chose before updating): an open whose polls the daemon does not
@@ -276,6 +287,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
     let (wake, woken) = std::sync::mpsc::channel();
     *app.state::<TrayState>().wake_poll.lock().unwrap_or_else(|p| p.into_inner()) = Some(wake);
     std::thread::spawn(move || {
+        let started = Instant::now();
         let mut daemon_answered = false;
         loop {
             let answered = refresh(&app);
@@ -294,8 +306,9 @@ pub fn start<R: Runtime>(app: AppHandle<R>, may_ask_service: bool) {
                 state.start_ask.lock().unwrap_or_else(|p| p.into_inner()).accepted();
             }
             daemon_answered |= answered;
-            // The automatic update check starts after the first successful poll, then runs when due.
-            if daemon_answered {
+            // The automatic update check starts after the first successful poll, or after
+            // CHECK_WITHOUT_DAEMON if the daemon never answers, then runs when due.
+            if may_check_for_updates(daemon_answered, started.elapsed()) {
                 update::controller(&app).tick(&app);
             }
             let _ = woken.recv_timeout(POLL_INTERVAL);
@@ -1458,6 +1471,13 @@ mod tests {
         };
         assert_eq!(menu_item_text(&offered, "update-check-status"), None);
         assert!(!tooltip(&offered).contains("Up to date"), "{}", tooltip(&offered));
+    }
+
+    #[test]
+    fn the_update_check_stops_waiting_for_a_service_that_never_answers() {
+        assert!(may_check_for_updates(true, Duration::ZERO), "an answer starts it at once, as before");
+        assert!(!may_check_for_updates(false, Duration::from_secs(59)));
+        assert!(may_check_for_updates(false, Duration::from_secs(60)));
     }
 
     #[test]
