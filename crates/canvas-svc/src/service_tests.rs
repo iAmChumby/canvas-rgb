@@ -643,3 +643,33 @@ async fn a_wake_seen_from_the_tick_gap_restarts_the_boot_color_watch() {
     core.tick(woke).await;
     assert!(core.openrgb.boot_pending(), "the watch window ended at the wake");
 }
+
+/// The fan test runs only while the background app answers, and the core's tick is what tells the
+/// fan controller when it last did (#1146).
+#[tokio::test]
+async fn issue1146_the_tick_tells_the_fan_test_when_the_daemon_was_last_heard() {
+    let home = tempfile::tempdir().unwrap();
+    let chip_box: Box<dyn FanChip> =
+        Box::new(Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap());
+    let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
+        BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
+    let mut fans =
+        FanController::new(home.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default());
+    fans.set_board_product(Some("MAG X870 TOMAHAWK WIFI (MS-7E51)".into()));
+    fans.set_bios_version(Some("1.A70".into()));
+    fans.set_state_trusted(true);
+    let t0 = Instant::now();
+    fans.startup(t0);
+    let mut core = core_with_fans(fans, &home);
+    core.tick(t0).await;
+    assert!(core.fans.test_start(t0).is_err(), "no daemon has been heard");
+    let later = t0 + Duration::from_secs(1);
+    core.daemon.on_heartbeat(later);
+    core.tick(later).await;
+    core.fans.test_start(later).expect("the tick passed the beat on");
+    let fail = PipeRequest::FailSensor { source: TempSource::Cpu, failed: true };
+    let answer = core.handle(fail.clone(), later);
+    assert!(matches!(answer, PipeResponse::Error { .. }), "no failed sensor during a test: {answer:?}");
+    core.fans.test_cancel(later);
+    assert_eq!(core.handle(fail, later), PipeResponse::Ok);
+}
