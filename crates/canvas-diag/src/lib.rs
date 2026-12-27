@@ -6,6 +6,7 @@
 //! callers; no second copy of any of this code exists.
 
 pub mod bundle;
+pub mod diagnose;
 pub mod paths;
 pub mod scrub;
 pub mod service_logs;

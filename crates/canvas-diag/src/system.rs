@@ -37,15 +37,25 @@ pub trait Registry {
 
 /// One running process: its file name and, only for OpenRGB, its full path when Windows
 /// would give it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proc {
     pub name: String,
     pub path: Option<String>,
+    pub pid: u32,
+    /// The id of the process that started this one. Windows reuses ids, so it may name a later,
+    /// unrelated process.
+    pub parent: u32,
+    /// When it started, as Windows file time; read only where a parent has to be proven.
+    pub created: Option<u64>,
 }
 
 /// The process-list seam.
 pub trait Processes {
     fn running(&self) -> Result<Vec<Proc>, Unreadable>;
+    /// The process id the service manager gives for the running canvas-rgb service.
+    fn service_pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// One app of the fixed list.
@@ -184,6 +194,7 @@ pub fn collect(
         Err(Unreadable) => (Vec::new(), true),
     };
 
+    let service_pid = processes.service_pid();
     let apps = KNOWN_APPS
         .iter()
         .map(|app| {
@@ -192,7 +203,7 @@ pub fn collect(
             let running = if processes_unreadable || app.processes.is_empty() {
                 Running::NotChecked
             } else {
-                running_state(app, &procs, own_openrgb)
+                running_state(app, &procs, own_openrgb, service_pid)
             };
             AppState { name: app.name, running, installed }
         })
@@ -204,7 +215,22 @@ fn norm_path(p: &str) -> String {
     p.replace('/', "\\").to_lowercase()
 }
 
-fn running_state(app: &KnownApp, procs: &[Proc], own_openrgb: &[String]) -> Running {
+/// The Windows service's program file.
+const SERVICE_EXE: &str = "canvas-rgb-svc.exe";
+
+/// Whether the running canvas-rgb service started `child`. Windows shows a normal user no path for
+/// the service's SYSTEM programs, but it does show who started them. A parent id is only an id: the
+/// process holding it must be the service and must have started no later than the child.
+fn started_by_service(child: &Proc, procs: &[Proc], service_pid: Option<u32>) -> bool {
+    let Some(service) = service_pid.filter(|pid| *pid == child.parent) else { return false };
+    procs.iter().any(|p| {
+        p.pid == service
+            && p.name.eq_ignore_ascii_case(SERVICE_EXE)
+            && matches!((p.created, child.created), (Some(parent), Some(child)) if parent <= child)
+    })
+}
+
+fn running_state(app: &KnownApp, procs: &[Proc], own_openrgb: &[String], service_pid: Option<u32>) -> Running {
     let own: Vec<String> = own_openrgb.iter().map(|p| norm_path(p)).collect();
     let mut state = Running::No;
     for p in procs {
@@ -215,6 +241,7 @@ fn running_state(app: &KnownApp, procs: &[Proc], own_openrgb: &[String]) -> Runn
             match &p.path {
                 Some(path) if own.contains(&norm_path(path)) => continue,
                 Some(_) => return Running::Yes,
+                None if started_by_service(p, procs, service_pid) => continue,
                 None => state = Running::MaybeOwn,
             }
         } else {
@@ -415,8 +442,17 @@ pub struct RealRegistry;
 pub struct RealProcesses;
 
 #[cfg(windows)]
+pub(crate) use real::{service_started, service_status};
+
+#[cfg(not(windows))]
+pub(crate) fn service_started() -> Option<std::time::SystemTime> {
+    None
+}
+
+#[cfg(windows)]
 mod real {
     use super::*;
+    use std::time::Duration;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -425,6 +461,11 @@ mod real {
     use windows::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
         HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, REG_EXPAND_SZ, REG_VALUE_TYPE,
+    };
+    use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT,
+        SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS_PROCESS,
     };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -527,7 +568,97 @@ mod real {
         }
     }
 
+    /// What the service manager says about one service: `Ok(None)` when it is not installed.
+    pub(crate) fn service_status(name: &str) -> Result<Option<SERVICE_STATUS_PROCESS>, Unreadable> {
+        let name = wide(name);
+        // SAFETY: `name` is NUL-terminated, both handles are closed here, and the buffer is exactly
+        // the structure `SC_STATUS_PROCESS_INFO` fills.
+        unsafe {
+            let manager = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT).map_err(|_| Unreadable)?;
+            let answer = match OpenServiceW(manager, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS) {
+                Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(None),
+                Err(_) => Err(Unreadable),
+                Ok(service) => {
+                    let mut status = SERVICE_STATUS_PROCESS::default();
+                    let mut needed = 0u32;
+                    let buffer = std::slice::from_raw_parts_mut(
+                        std::ptr::addr_of_mut!(status).cast::<u8>(),
+                        std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+                    );
+                    let read = QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, Some(buffer), &mut needed);
+                    let _ = CloseServiceHandle(service);
+                    read.map_err(|_| Unreadable).map(|()| Some(status))
+                }
+            };
+            let _ = CloseServiceHandle(manager);
+            answer
+        }
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQuerySystemInformation(class: u32, info: *mut std::ffi::c_void, length: u32, needed: *mut u32) -> i32;
+    }
+
+    /// Every process's start time, by (id, parent id). The system process table, because a normal
+    /// user may not open a SYSTEM process to ask it. Empty when the table cannot be read.
+    fn start_times() -> std::collections::HashMap<(u32, u32), u64> {
+        const PROCESS_TABLE: u32 = 5;
+        const LENGTH_MISMATCH: i32 = 0xC000_0004_u32 as i32;
+        // Offsets in the 64-bit SYSTEM_PROCESS_INFORMATION.
+        const CREATE_TIME: usize = 32;
+        const PROCESS_ID: usize = 80;
+        const PARENT_ID: usize = 88;
+        let mut out = std::collections::HashMap::new();
+        let mut buffer = vec![0u64; 64 * 1024];
+        for _ in 0..4 {
+            let mut needed = 0u32;
+            let length = (buffer.len() * 8) as u32;
+            // SAFETY: the buffer is `length` bytes and `needed` is a valid out-parameter.
+            let status = unsafe { NtQuerySystemInformation(PROCESS_TABLE, buffer.as_mut_ptr().cast(), length, &mut needed) };
+            if status == LENGTH_MISMATCH {
+                buffer = vec![0u64; needed as usize / 8 + 8 * 1024];
+                continue;
+            }
+            if status != 0 {
+                break;
+            }
+            // SAFETY: the same memory as bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), length as usize) };
+            let word = |at: usize| bytes.get(at..at + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+            let mut entry = 0usize;
+            while let (Some(created), Some(pid), Some(parent)) =
+                (word(entry + CREATE_TIME), word(entry + PROCESS_ID), word(entry + PARENT_ID))
+            {
+                out.insert((pid as u32, parent as u32), created);
+                let next = bytes.get(entry..entry + 4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes);
+                if next == 0 {
+                    break;
+                }
+                entry += next as usize;
+            }
+            break;
+        }
+        out
+    }
+
+    /// When the running canvas-rgb service started.
+    pub(crate) fn service_started() -> Option<std::time::SystemTime> {
+        // Seconds between 1601, where Windows file time starts, and 1970.
+        const TO_UNIX: u64 = 11_644_473_600;
+        let pid = RealProcesses.service_pid()?;
+        let started = start_times().into_iter().find(|((p, _), _)| *p == pid)?.1;
+        let unix = Duration::from_nanos((started % 10_000_000) * 100)
+            + Duration::from_secs((started / 10_000_000).checked_sub(TO_UNIX)?);
+        Some(std::time::UNIX_EPOCH + unix)
+    }
+
     impl Processes for RealProcesses {
+        fn service_pid(&self) -> Option<u32> {
+            let status = service_status(canvas_proto::consts::SERVICE_NAME).ok().flatten()?;
+            (status.dwCurrentState == SERVICE_RUNNING && status.dwProcessId != 0).then_some(status.dwProcessId)
+        }
+
         fn running(&self) -> Result<Vec<Proc>, Unreadable> {
             unsafe {
                 let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|_| Unreadable)?;
@@ -543,12 +674,25 @@ mod real {
                     // A path is asked for only when the name is OpenRGB's, to tell canvas-rgb's
                     // own copy from another one.
                     let path = if name.eq_ignore_ascii_case("OpenRGB.exe") { image_path(entry.th32ProcessID) } else { None };
-                    out.push(Proc { name, path });
+                    out.push(Proc {
+                        name,
+                        path,
+                        pid: entry.th32ProcessID,
+                        parent: entry.th32ParentProcessID,
+                        created: None,
+                    });
                     if Process32NextW(snapshot, &mut entry).is_err() {
                         break;
                     }
                 }
                 let _ = CloseHandle(snapshot);
+                // Start times are only needed to prove who started an OpenRGB with no path.
+                if out.iter().any(|p| p.path.is_none() && p.name.eq_ignore_ascii_case("OpenRGB.exe")) {
+                    let times = start_times();
+                    for p in &mut out {
+                        p.created = times.get(&(p.pid, p.parent)).copied();
+                    }
+                }
                 Ok(out)
             }
         }
@@ -634,7 +778,7 @@ mod tests {
         }
     }
     fn proc(name: &str) -> Proc {
-        Proc { name: name.into(), path: None }
+        Proc { name: name.into(), ..Proc::default() }
     }
     fn scrubber() -> Scrubber {
         Scrubber::new(Some(r"C:\Users\alice".into()), Some("alice".into()), Some("ALICE-PC".into()))
@@ -701,10 +845,10 @@ mod tests {
 
     #[test]
     fn canvas_rgbs_own_openrgb_is_not_other_software() {
-        let own_proc = Proc { name: "OpenRGB.exe".into(), path: Some(OWN.to_lowercase().replace('\\', "/")) };
+        let own_proc = Proc { name: "OpenRGB.exe".into(), path: Some(OWN.to_lowercase().replace('\\', "/")), ..Proc::default() };
         let facts = collect(&FakeRegistry::default(), &FakeProcs(Ok(vec![own_proc])), true, &own());
         assert_eq!(facts.other_rgb_text(&scrubber(), false), "none of the known apps found");
-        let other = Proc { name: "OpenRGB.exe".into(), path: Some(r"D:\Tools\OpenRGB\OpenRGB.exe".into()) };
+        let other = Proc { name: "OpenRGB.exe".into(), path: Some(r"D:\Tools\OpenRGB\OpenRGB.exe".into()), ..Proc::default() };
         let text = collect(&FakeRegistry::default(), &FakeProcs(Ok(vec![other])), true, &own())
             .other_rgb_text(&scrubber(), false);
         assert_eq!(text, "- OpenRGB: running");
