@@ -76,12 +76,10 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
     expect(document.getElementById(controls!)?.getAttribute("data-anatomy")).toBe("error-state");
   });
 
-  it("keeps the logs key's name outside the tray and says why it is disabled", () => {
+  it("offers Save diagnostics and no raw log folder (#1119)", () => {
     render(<ErrorState error={refusal} />);
-    const logs = screen.getByRole("button", { name: "Open logs folder" }) as HTMLButtonElement;
-    expect(logs.disabled).toBe(true);
-    expect(logs.getAttribute("data-tip")).toBe("Tray app only");
-    expect(screen.getByText("Tray app only")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /logs/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Save diagnostics" }).getAttribute("href")).toMatch(/\/help\/?#diag-panel/);
   });
 });
 

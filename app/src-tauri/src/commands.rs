@@ -1,4 +1,4 @@
-//! Commands the editor invokes (G9) and the tray's "Open logs folder" item.
+//! Commands the editor invokes (G9).
 
 use canvas_proto::api::DiagBundle;
 use canvas_proto::consts;
@@ -173,8 +173,7 @@ fn prefill_from(version: String, facts: canvas_diag::system::SystemFacts) -> Rep
     }
 }
 
-/// Shared by the command and the tray item.
-pub fn open_logs<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+fn open_logs<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let dir = consts::user_log_dir();
     // No folder in the error: a refused create must not name a person's profile path (#576).
     std::fs::create_dir_all(&dir).map_err(|_| "Could not create the log folder.".to_string())?;

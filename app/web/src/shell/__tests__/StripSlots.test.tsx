@@ -7,6 +7,7 @@ import PageError from "@/app/error";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/devices/",
+  useRouter: () => ({ push: () => undefined, replace: () => undefined }),
 }));
 
 // The strip's two slots (R2): a page draws its title and its own actions into the status strip.

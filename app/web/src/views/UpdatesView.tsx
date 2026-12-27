@@ -1,4 +1,5 @@
 "use client";
+import { SaveDiagnosticsLink } from "@/components/SaveDiagnosticsLink";
 import { ErrorState } from "@/components/ErrorState";
 
 import { useEffect, useRef, useState } from "react";
@@ -10,8 +11,6 @@ import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { UpdatesShape } from "@/components/LoadShapes";
 import {
   canUpdate,
-  openLogsFolder,
-  tauriHost,
   updateCancel,
   updateCheckNow,
   updateDismissUpdated,
@@ -353,20 +352,8 @@ export function UpdatesView() {
                   <span className="mute upd-note upd-note-line">Skip is off while the update runs.</span>
                 )}
                 {isSkipped(u) && !wentBack && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
-                {u.phase.kind === "install_failed" && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={tauriHost() === null}
-                    onClick={() => {
-                      setErr(null);
-                      openLogsFolder().catch((e: unknown) => setErr(caught(e)));
-                    }}
-                  >
-                    Open logs folder
-                  </Button>
-                )}
-                {(!acts || (u.phase.kind === "install_failed" && tauriHost() === null)) && (
+                {u.phase.kind === "install_failed" && <SaveDiagnosticsLink />}
+                {!acts && (
                   <span className="mute upd-note">Tray app only</span>
                 )}
                 <GoBack u={u} />

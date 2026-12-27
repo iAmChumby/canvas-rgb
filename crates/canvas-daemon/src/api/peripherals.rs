@@ -245,7 +245,7 @@ pub async fn put_peripheral_access(
             |store, _stored| {
                 store.save_peripherals().map_err(|e| {
                     ApiFailure::internal(
-                        "The change could not be saved. In Settings, choose Open logs folder to see why.",
+                        "The change could not be saved. Save diagnostics in Help and About to report why.",
                     )
                     .logged(e)
                 })
