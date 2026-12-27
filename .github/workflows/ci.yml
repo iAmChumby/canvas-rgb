@@ -318,8 +318,9 @@ jobs:
         run: node tools/ui-check.mjs --mutate --sizes 900x600
 
       # Playwright comes from tools/poison-compare/js; the runner's own Chrome stands in for a
-      # downloaded Chromium.
+      # downloaded Chromium. It installs after a red spacing check too: the checks below still run then.
       - name: Install Playwright
+        if: success() || failure()
         working-directory: tools/poison-compare/js
         timeout-minutes: 5
         run: npm ci
@@ -328,6 +329,7 @@ jobs:
       # primary action, a value or a sentence short. The shard count comes from the matrix, so the
       # shards add up to the whole check while `shard` is the matrix's only dimension.
       - name: Check the bar (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+        if: success() || failure()
         timeout-minutes: 10
         run: node tools/bar-check.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 

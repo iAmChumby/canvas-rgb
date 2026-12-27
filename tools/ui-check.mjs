@@ -205,10 +205,18 @@ function inPage() {
     return hits;
   }
 
-  const ready = () => {
-    if (document.readyState !== "complete" || document.fonts.status !== "loaded") return false;
-    if (document.querySelector('[data-state="loading"], [aria-busy="true"]') || cards().length === 0) return false;
-    return document.getAnimations().every((a) => a.playState === "finished" || a.effect?.getTiming().iterations === Infinity);
+  /** What the page is still waiting for, in words; empty when it has settled. */
+  const waiting = () => {
+    const why = [];
+    if (document.readyState !== "complete") why.push(`document ${document.readyState}`);
+    if (document.fonts.status !== "loaded") why.push(`fonts ${document.fonts.status}`);
+    for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) why.push(`loading ${name(e)}`);
+    if (cards().length === 0) why.push("no card");
+    for (const a of document.getAnimations()) {
+      if (a.playState === "finished" || a.effect?.getTiming().iterations === Infinity) continue;
+      why.push(`${a.playState} animation ${a.animationName ?? a.transitionProperty ?? ""} on ${a.effect?.target ? name(a.effect.target) : "nothing"}`);
+    }
+    return why;
   };
 
   const pick = (step) => {
@@ -217,7 +225,7 @@ function inPage() {
     return [...document.querySelectorAll("button, [role=checkbox], [role=radio], a")].find((b) => drawn(b) && (b.getAttribute("aria-label") ?? b.textContent).trim() === step.click);
   };
   window.__ui = {
-    ready,
+    waiting,
     count: () => cards().length,
     measure: () => [...deadSpace(), ...indents()],
     /** Brings the step's control into view, focuses it, and notes where the thing that must stay is. */
@@ -281,8 +289,10 @@ async function run() {
     };
     const settle = async (what) => {
       const until = Date.now() + WAIT_MS;
-      while (!(await js("!!window.__ui && window.__ui.ready()").catch(() => false))) {
-        if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s`);
+      for (;;) {
+        const why = await js('window.__ui ? window.__ui.waiting() : ["the page to load"]').catch((e) => [e.message]);
+        if (why.length === 0) return;
+        if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
         await sleep(50);
       }
     };
