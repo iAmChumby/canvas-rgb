@@ -272,6 +272,10 @@
 @media (max-height: 700px) {
   .state-page { padding-top: var(--s4); }
   .state-page .state-page-icon { display: none; }
+  .state-page .state-page-inner,
+  .state-page .recovery-keys { gap: var(--s2); }
+  .state-page .state-page-actions,
+  .state-page .state-page-keys { margin-top: 0; }
 }
 
 .state-page-icon {

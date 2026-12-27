@@ -11,6 +11,7 @@ use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime};
+use tauri_plugin_opener::OpenerExt;
 
 use canvas_proto::api::{
     routes, ActivateEffect, Conflict, EffectsResponse, FanProfileName, PatchOutput, Power,
@@ -883,6 +884,8 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
         }
     }
     items.extend::<Vec<Box<dyn IsMenuItem<R>>>>(vec![
+        // Needs neither the background service nor the app window (#1141).
+        Box::new(MenuItem::with_id(app, "save-diagnostics", "Save diagnostics", true, None::<&str>)?),
         Box::new(MenuItem::with_id(app, "update-check", "Check for updates", true, None::<&str>)?),
         Box::new(PredefinedMenuItem::separator(app)?),
         Box::new(MenuItem::with_id(app, "quit", "Quit canvas-rgb", true, None::<&str>)?),
@@ -1021,10 +1024,25 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 });
             }
             "update-check" => update::check_in_background(app),
+            "save-diagnostics" => save_diagnostics(app),
             "quit" => close::request(app, close::Then::Quit),
             _ => {}
         }
     }
+}
+
+/// Records how a menu action ended, then refreshes the tray and tells the editor.
+fn finish_action<R: Runtime>(app: &AppHandle<R>, what: &'static str, outcome: Result<(), String>) {
+    if let Err(e) = &outcome {
+        log::append(&format!("{what} failed: {e}"));
+    }
+    {
+        let state = app.state::<TrayState>();
+        let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
+        apply_action_outcome(&mut slot, what, outcome.as_ref().map(|_| ()).map_err(String::as_str));
+    }
+    refresh(app);
+    editor::notify_state_changed(app);
 }
 
 /// Runs a daemon call off the UI thread, then refreshes the tray and tells the editor.
@@ -1034,18 +1052,7 @@ where
 {
     let app = app.clone();
     std::thread::spawn(move || {
-        let outcome = call(api::client());
-        let err_text = outcome.as_ref().err().map(ToString::to_string);
-        if let Some(ref e) = err_text {
-            log::append(&format!("{what} failed: {e}"));
-        }
-        {
-            let state = app.state::<TrayState>();
-            let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
-            apply_action_outcome(&mut slot, what, err_text.as_deref().map_or(Ok(()), Err));
-        }
-        refresh(&app);
-        editor::notify_state_changed(&app);
+        finish_action(&app, what, call(api::client()).map_err(|e| e.to_string()));
     });
 }
 
@@ -1066,6 +1073,42 @@ pub(crate) fn quit<R: Runtime>(app: &AppHandle<R>) {
             handle.exit(0);
         });
     });
+}
+
+/// "Save diagnostics" from the menu: writes the zip and shows it in Explorer. A failure is
+/// said in the menu, as any other menu action's is (#927).
+fn save_diagnostics<R: Runtime>(app: &AppHandle<R>) {
+    // A test stands here: the real save writes into the person's folder and opens Explorer.
+    #[cfg(test)]
+    if let Some(seam) = app.try_state::<SaveSeam>() {
+        return (seam.0)();
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let scrubber = canvas_diag::scrub::Scrubber::from_env();
+        let outcome = saved_and_shown(
+            || {
+                canvas_diag::bundle::Bundle::new()
+                    .write(&scrubber)
+                    .map_err(|e| scrubber.scrub(&e.to_string()))
+                    .map(|zip| zip.path.unwrap_or_default())
+            },
+            |path| app.opener().reveal_item_in_dir(path).map_err(|e| scrubber.scrub(&e.to_string())),
+        );
+        finish_action(&app, "save diagnostics", outcome);
+    });
+}
+
+#[cfg(test)]
+struct SaveSeam(Box<dyn Fn() + Send + Sync>);
+
+/// The zip first, then its folder; a zip that was not written is not looked for.
+fn saved_and_shown(
+    write: impl FnOnce() -> Result<String, String>,
+    reveal: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let path = write()?;
+    reveal(&path).map_err(|e| format!("saved in the canvas-rgb diagnostics folder, which did not open: {e}"))
 }
 
 #[cfg(test)]
@@ -1276,6 +1319,41 @@ mod tests {
     }
 
     /// The text of one top-level menu item, by its id.
+    #[test]
+    fn a_zip_that_was_not_saved_is_not_looked_for_and_the_menu_says_why() {
+        let error = saved_and_shown(|| Err("the disk is full".into()), |_| panic!("nothing to show")).unwrap_err();
+        let mut slot = None;
+        apply_action_outcome(&mut slot, "save diagnostics", Err(&error));
+        assert_eq!(slot.as_deref(), Some("Couldn't save diagnostics: the disk is full"));
+        let mut shown = Vec::new();
+        saved_and_shown(|| Ok("a.zip".into()), |p| {
+            shown.push(p.to_string());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(shown, ["a.zip"]);
+    }
+
+    /// #1141: the menu saves diagnostics also when the background service is down, for a PC
+    /// whose app window will not open.
+    #[test]
+    fn the_menu_has_save_diagnostics_with_and_without_the_service() {
+        assert!(menu_ids(&snap()).contains(&"save-diagnostics".to_string()));
+        assert!(menu_ids(&Snapshot::offline()).contains(&"save-diagnostics".to_string()));
+    }
+
+    #[test]
+    fn picking_save_diagnostics_in_the_menu_saves() {
+        let app = tauri::test::mock_app();
+        let saves = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = saves.clone();
+        app.manage(SaveSeam(Box::new(move || {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })));
+        on_menu_event(app.handle(), "save-diagnostics");
+        assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
     fn menu_item_text(snap: &Snapshot, id: &str) -> Option<String> {
         let app = tauri::test::mock_app();
         let menu = build_menu(app.handle(), snap).unwrap();

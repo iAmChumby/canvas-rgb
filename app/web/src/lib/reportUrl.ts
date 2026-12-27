@@ -11,6 +11,13 @@ export const REPORT_URL_MAX = 6000;
 const ISSUE_NEW = "https://github.com/iAmChumby/canvas-rgb/issues/new";
 const TEMPLATE = "bug_report.yml";
 
+const SHORTENED_WORDS = {
+  "other-rgb-apps": "the other RGB programs",
+  "what-happened": "what happened",
+  windows: "the Windows version",
+  version: "the version",
+};
+
 export interface ReportPrefill {
   /** The exact address the button opens. */
   url: string;
@@ -20,6 +27,8 @@ export interface ReportPrefill {
   droppedHardware: boolean;
   /** True when the check results were cut or left out to fit the budget. */
   shortenedChecks: boolean;
+  /** Everything that was cut or left out, in words for the person. */
+  shortened: string[];
   /** True when `what-happened` was cut to fit the budget. */
   truncated: boolean;
   /** The full text to copy when the URL could not carry all of it. */
@@ -95,16 +104,18 @@ export function buildReportUrl(
     droppedHardware = true;
   }
   let shortenedChecks = false;
+  const shortened = droppedHardware ? ["the hardware list (left out)"] : [];
   if (checks && assemble().length > REPORT_URL_MAX) {
     const marker = " (shortened)";
     const room = REPORT_URL_MAX - (assemble().length - encodedLength(checks)) - encodedLength(marker);
     if (room > 0) fields.checks = cutToEncoded(checks, room) + marker;
     else delete fields.checks;
     shortenedChecks = true;
+    shortened.push("the check results");
   }
   // Cut the optional detail first, then the error text, then the two short facts if an unusual
   // daemon report still does not fit. Each cut is measured on the encoded address.
-  for (const key of ["other-rgb-apps", "what-happened", "windows", "version"]) {
+  for (const key of ["other-rgb-apps", "what-happened", "windows", "version"] as const) {
     if (assemble().length <= REPORT_URL_MAX) break;
     const current = fields[key] ?? "";
     const marker = key === "what-happened" ? " (truncated)" : "";
@@ -112,6 +123,7 @@ export function buildReportUrl(
     const room = Math.max(0, REPORT_URL_MAX - overhead - encodedLength(marker));
     fields[key] = cutToEncoded(current, room) + marker;
     if (key === "what-happened") truncated = true;
+    shortened.push(SHORTENED_WORDS[key]);
   }
 
   return {
@@ -119,6 +131,7 @@ export function buildReportUrl(
     whatHappened: fields["what-happened"] ?? "",
     droppedHardware,
     shortenedChecks,
+    shortened,
     truncated,
     clipboardText: fullClipboard,
   };

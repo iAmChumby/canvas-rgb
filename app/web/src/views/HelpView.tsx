@@ -26,7 +26,7 @@ import { api } from "@/lib/endpoints";
 import { useClipboardCopy } from "@/lib/clipboard";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
-import { openExternal } from "@/lib/host";
+import { openExternal, reportPrefill } from "@/lib/host";
 import { previewActive } from "@/lib/previewMode";
 import { useSnap } from "@/lib/store";
 import { settingsStatus } from "@/lib/updateWords";
@@ -90,6 +90,8 @@ export function HelpView() {
     setLinkFailed(false);
     void openExternal(href).catch(() => linkPlace(undefined, LINK_FAILED, () => setLinkFailed(true)));
   };
+  // The tray's facts, for Report issue when canvas-rgb's own report cannot be read (#1141).
+  const [trayReport, setTrayReport] = useState<AboutReport | null>(null);
   const textRef = useRef<string | null>(null);
   const live = useRef(true);
   const update = useSnap((s) => s.update);
@@ -156,6 +158,9 @@ export function HelpView() {
       })
       .catch((e: unknown) => {
         if (live.current) setFailure(caught(e));
+        void reportPrefill()
+          .then((facts) => live.current && setTrayReport({ markdown: "", ...facts }))
+          .catch(() => {});
       });
   }, []);
 
@@ -332,8 +337,8 @@ export function HelpView() {
             <div id="diag-panel">
               <DiagnosticsPanel />
             </div>
-            <Panel title="Report issue">
-              <ReportIssue report={report} />
+            <Panel title="Report a problem">
+              <ReportIssue report={report ?? trayReport} />
             </Panel>
             <RawLogsPanel />
             {/* #580: one fixed checklist, read on open and on Try again, never on the status

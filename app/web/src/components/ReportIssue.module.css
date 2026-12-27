@@ -6,7 +6,22 @@
   color: var(--ink); font: var(--t14)/1.5 var(--fm);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.short { max-height: 96px; }
+/* A short window: a lower preview on the down screen, so the keys and their result fit. */
+@media (max-height: 700px) {
+  :global(.state-page) .short { min-height: 0; max-height: 56px; }
+}
+.zipLine { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
+/* Two lines from the start: what a press leads to lands in room that is already there. */
+.outcome { display: flex; flex-direction: column; gap: var(--s2); min-height: 2lh; scroll-margin-bottom: var(--s3); }
+.files {
+  list-style: none; margin: 0; padding: var(--s15) var(--s3); max-height: 96px; overflow: auto;
+  border: 1px solid var(--line-2); border-radius: var(--r-sm); font: var(--t14)/1.5 var(--fm); overflow-wrap: anywhere;
+}
+.outcome [role="status"]:empty { position: absolute; }
+.done { display: flex; gap: var(--s2); margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.done svg { flex: none; margin-top: var(--s05); color: var(--ok); }
 .exact { margin: 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .keys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .warn { margin: 0; color: var(--warn); }
-.learn { color: var(--mute); }
+.learn { margin: 0; color: var(--mute); }
