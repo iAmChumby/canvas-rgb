@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { serviceDown, startSync, useSnap, getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, statusRetry } from "@/lib/store";
 import { startHueTint, startPreview, stopPreview } from "@/lib/preview";
 import { startLiveInk } from "@/lib/liveInk";
-import { onNavigate } from "@/lib/host";
+import { canUpdate, onNavigate } from "@/lib/host";
 import { installBrowserGuard } from "@/lib/browserGuard";
 import { hasNavigationGuard, requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
@@ -152,6 +152,9 @@ function Frame({ children }: { children: ReactNode }) {
     setOutage({ keepPage: false, pathname: current });
   }
   const keepPage = daemonDown && outage?.keepPage === true;
+  // The Updates page reads its state from the tray, so it stays open while the background service
+  // is down (#1087). Outside the tray app nothing changes.
+  const keepUpdates = daemonDown && canUpdate() && current === "/updates/";
 
   useEffect(() => startSync(), []);
 
@@ -379,7 +382,7 @@ function Frame({ children }: { children: ReactNode }) {
         <main className="content" id="workspace" tabIndex={-1}>
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
-          {daemonDown && !keepPage ? (
+          {daemonDown && !keepPage && !keepUpdates ? (
             statusFault === "engine" ? (
               <EngineDown
                 onRetry={retryDaemon}
@@ -408,7 +411,7 @@ function Frame({ children }: { children: ReactNode }) {
           {/* The page itself, in the same place whatever the outage does, so it is never
               remounted by the service stopping or answering (#928). While the panel stands
               alone (no guard when the outage began) the page is not drawn, as before. */}
-          {((daemonDown && keepPage) || (!daemonDown && answered)) && (
+          {((daemonDown && (keepPage || keepUpdates)) || (!daemonDown && answered)) && (
             <div className="page-enter" key={current}>
               {children}
             </div>
