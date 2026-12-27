@@ -1,6 +1,6 @@
 //! On-disk config schemas. Every file carries `schema_version`. Writes go to a temp file
 //! in the same directory and are renamed over the target. Before a migration and on every
-//! daemon start, a snapshot goes to `backups\` (last 10 kept, G10).
+//! daemon start, a snapshot goes to `backups\` (the last 10 of these and the last 10 others are kept, G10).
 //!
 //! User files live in `%APPDATA%\canvas-rgb\`. `fans.toml` lives in
 //! `%ProgramData%\canvas-rgb\` and is written only by the service, on the daemon's
