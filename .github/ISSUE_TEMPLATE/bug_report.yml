@@ -5,17 +5,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Security problems do not go here. See SECURITY.md.
-        The output and the log files can hold your machine's names and paths. Read them before you paste.
+        Security problems do not go here. See SECURITY.md. To send logs, use Save diagnostics in canvas-rgb. It makes a zip with personal details removed. Do not add raw log folders.
 
   - type: input
     id: version
     attributes:
       label: canvas-rgb version
-      description: The version in the installer name or in `canvas-rgb status` (the `canvas-rgb` line).
+      description: The version in the installer name or shown in canvas-rgb.
       placeholder: "x.y.z"
     validations:
-      required: true
+      required: false
 
   - type: input
     id: windows
@@ -24,7 +23,7 @@ body:
       description: The Windows edition and build, for example from the winver dialog (run winver).
       placeholder: "Windows 11 Home 10.0.26200"
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: hardware
@@ -36,7 +35,7 @@ body:
         RGB devices:
         GPU:
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: other-rgb-apps
@@ -49,7 +48,7 @@ body:
         OpenRGB: installed / running / not present
         Other:
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: what-happened
@@ -60,11 +59,19 @@ body:
       required: true
 
   - type: textarea
+    id: checks
+    attributes:
+      label: Checks run by canvas-rgb
+      description: Filled in automatically when you report from Fix a problem. Leave blank if you did not run it.
+    validations:
+      required: false
+
+  - type: textarea
     id: expected
     attributes:
       label: What you expected
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: steps
@@ -76,28 +83,12 @@ body:
         2.
         3.
     validations:
-      required: true
-
-  - type: textarea
-    id: status
-    attributes:
-      label: Output of `canvas-rgb status`
-      description: |
-        Run `canvas-rgb status` in PowerShell. The command is the `canvas-rgb.cmd` shim in the install
-        folder's `bin` folder, which runs `canvas-rgb-cli.exe`. Add `--json` for JSON output.
-        Paste the output here. Check it for paths and names you do not want public.
-      render: text
-    validations:
-      required: true
+      required: false
 
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: |
-        The daemon and tray logs are in `%LOCALAPPDATA%\canvas-rgb\logs` (files named `canvas-rgbd.<date>.log`
-        and `tray.log`). The Windows service writes its logs to `%ProgramData%\canvas-rgb\logs`.
-        Attach the relevant lines, or drag the files into this box.
-        Alternative: `canvas-rgb diag bundle` writes a zip of the logs and config files and prints where it is.
-        The API token is never in the bundle. Read the zip before you attach it.
-      render: text
+      description: Drag the zip from Save diagnostics into this box. Personal details are removed from it, but look through it before you post.
+    validations:
+      required: false
