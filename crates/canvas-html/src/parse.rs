@@ -52,6 +52,8 @@ pub struct ParsedEffect {
     pub canvas_line: Option<u32>,
     /// True when a `<meta needs="...">` tag explicitly opts into `audio`.
     pub needs_audio: bool,
+    /// Inline handler from `<body onload="...">`, when present.
+    pub body_onload: Option<String>,
 }
 
 /// A place in the effect file: the line and column an editor shows, both counted from 1.
@@ -192,6 +194,16 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
                     if let Some(d) = tag.attr("description") {
                         if !d.trim().is_empty() {
                             out.description = Some(d.trim().to_string());
+                        }
+                    }
+                }
+            }
+            "body" => {
+                if out.body_onload.is_none() {
+                    let attrs = parse_attrs(raw);
+                    if let Some((_, v)) = attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case("onload")) {
+                        if !v.trim().is_empty() {
+                            out.body_onload = Some(v.clone());
                         }
                     }
                 }

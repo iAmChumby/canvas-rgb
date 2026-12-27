@@ -256,9 +256,11 @@ The host adds these:
 | `window.innerWidth`, `window.innerHeight` | The effect canvas' logical width and height. |
 | `engine.audio` | PC sound levels while playing: `level` (`-100` to `0` dB), `density` (`0` to `1`), and `freq` (a `Float32Array` of 200 whole numbers from `0` to `100`). See [Audio (`engine.audio`)](#audio-engineaudio). |
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
+| `document.getElementsByTagName(tag)` | An array holding the canvas element for `"canvas"`, or an empty array for any other tag. |
+| `document.querySelector(sel)`, `document.querySelectorAll(sel)` | Finds the canvas element for `"canvas"`, `"#<id>"`, or `"canvas#<id>"` (same object as `getElementById`). Any other selector returns `null` or `[]`. |
 | `document.createElement("canvas")` | Creates an offscreen canvas (default 300x150). Total offscreen pixels are capped at 32 MB per effect, and each edge at 4096. Any other tag throws an error. |
-| `document.body`, `document.documentElement` | Minimal objects with read-only `clientWidth`, `clientHeight`, `offsetWidth` and `offsetHeight` matching the canvas size, plus an ignored `style` object. `document.body.appendChild(node)` does nothing and returns `node`. |
-| `addEventListener(type, fn)`, `removeEventListener(type, fn)` | Available on `window`, `document` and every canvas. `"DOMContentLoaded"` and `"load"` run once after the scripts finish (up to 64 listeners total). Every other event (mouse, keyboard, resize and so on) is accepted and never fires. |
+| `document.body`, `document.documentElement` | Minimal objects with read-only `clientWidth`, `clientHeight`, `offsetWidth` and `offsetHeight` matching the canvas size, plus an ignored `style` object. `document.body.appendChild(node)` does nothing and returns `node`. `document.body.onload` aliases `window.onload`. |
+| `addEventListener(type, fn)`, `removeEventListener(type, fn)` | Available on `window`, `document` and every canvas. `"DOMContentLoaded"` and `"load"` run once after the scripts finish (up to 64 listeners total), followed by `window.onload` (including `<body onload="...">` and `document.body.onload`), then a global `onReady()` when the page did not already call or register it. Assigning `window.onload` after load does not run it. Every other event (mouse, keyboard, resize and so on) is accepted and never fires. |
 | `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
 | `canvas.id`, `canvas.width`, `canvas.height`, `canvas.style` | The canvas' own values (`style` is an ignored object). Setting `width` or `height` clears the canvas and resets its 2D context state; edges past 4096 throw a `RangeError`. |
 | `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
@@ -359,6 +361,7 @@ Methods:
 | `resetTransform()` | Clears the transform. |
 | `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
+| `createConicGradient(startAngle, x, y)` | A conic gradient starting at `startAngle` radians (`0` points right, clockwise) around `(x, y)`. Shares the gradient stop limit. |
 | `drawImage(canvas, ...)` | Draws a canvas (3, 5 or 9 arguments), honoring transforms, alpha, compositing and clipping. Non-canvas sources throw a `TypeError`; no network fetch is made. Self-copy with overlap is safe. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
 | `getImageData(x, y, w, h)` | Reads the pixels back. An area over 16.7 million pixels (4096 x 4096) throws a `RangeError`, as does `createImageData`. |

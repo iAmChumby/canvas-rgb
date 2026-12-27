@@ -29,7 +29,8 @@
 
 use crate::color::CssColor;
 use crate::raster::{
-    ClipBudget, Context as RasterContext, FillStyle, LinearGradientSpec, RadialGradientSpec,
+    ClipBudget, ConicGradientSpec, Context as RasterContext, FillStyle, LinearGradientSpec,
+    RadialGradientSpec,
 };
 use rquickjs::function::Opt;
 use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
@@ -218,6 +219,7 @@ impl Drop for GradientData {
 enum GradientGeometry {
     Linear { x0: f32, y0: f32, x1: f32, y1: f32 },
     Radial { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32 },
+    Conic { start_angle: f64, x: f32, y: f32 },
 }
 
 impl GradientData {
@@ -233,6 +235,9 @@ impl GradientData {
             }
             GradientGeometry::Radial { x0, y0, r0, x1, y1, r1 } => {
                 FillStyle::Radial(RadialGradientSpec { x0, y0, r0, x1, y1, r1, stops })
+            }
+            GradientGeometry::Conic { start_angle, x, y } => {
+                FillStyle::Conic(ConicGradientSpec { start_angle, x, y, stops })
             }
         }
     }
@@ -396,7 +401,11 @@ const STATE_FIELDS: [&str; 14] = [
     "__globalCompositeOperation",
 ];
 
-/// True when at least one `DOMContentLoaded` or `load` listener is waiting to run.
+/// True when a `DOMContentLoaded` listener, a `load` listener, `window.onload`,
+/// or a global `onReady` property may need to run after the scripts finish.
+///
+/// Uses `Object.getOwnPropertyDescriptor` inside JS so hostile getters are never
+/// invoked during the presence probe.
 pub fn has_load_events(ctx: &Ctx<'_>) -> bool {
     let globals = ctx.globals();
     let Ok(func) = globals.get::<_, Function<'_>>("__hasLoadEvents") else {
@@ -405,14 +414,16 @@ pub fn has_load_events(ctx: &Ctx<'_>) -> bool {
     func.call::<_, bool>(()).unwrap_or(false)
 }
 
-/// Runs queued `DOMContentLoaded` and then `load` listeners once, clearing them first.
-/// Returns `Ok(Some(message))` if a listener threw a non-timeout script error.
-pub fn fire_load_events(ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
+/// Runs queued `DOMContentLoaded` listeners, `load` listeners, `window.onload`
+/// (aliased by `document.body.onload`), and optionally `onReady()` once, clearing
+/// and marking load complete first so reassigning `onload` never re-runs it.
+/// Returns `Ok(Some(message))` if a handler threw a non-timeout script error.
+pub fn fire_load_events(ctx: &Ctx<'_>, call_on_ready: bool) -> rquickjs::Result<Option<String>> {
     let globals = ctx.globals();
     let Ok(func) = globals.get::<_, Function<'_>>("__fireLoadEvents") else {
         return Ok(None);
     };
-    let result: Value<'_> = func.call(())?;
+    let result: Value<'_> = func.call((call_on_ready,))?;
     if let Some(s) = result.as_string() {
         let msg = s.to_string().unwrap_or_default();
         if !msg.is_empty() {
@@ -420,6 +431,98 @@ pub fn fire_load_events(ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+/// True when any executable code in `scripts` calls `onReady(...)` (outside a
+/// `function onReady` declaration, comments, strings, template text, or regex literals).
+pub fn script_calls_on_ready(scripts: &[&str]) -> bool {
+    scripts.iter().any(|src| calls_on_ready(src))
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
+}
+
+fn is_ident_part(b: u8) -> bool {
+    is_ident_start(b) || b.is_ascii_digit()
+}
+
+fn calls_on_ready(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    let mut i = 0usize;
+    let mut prev_word = String::new();
+    let mut prev_was_dot = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Skip line and block comments.
+        if b == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+        }
+        // Skip single- and double-quoted strings and template literal text.
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            prev_word.clear();
+            prev_was_dot = false;
+            continue;
+        }
+        if is_ident_start(b) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_ident_part(bytes[i]) {
+                i += 1;
+            }
+            let word = &src[start..i];
+            if word == "onReady" && (prev_was_dot || prev_word != "function") {
+                let mut j = i;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'(' {
+                    return true;
+                }
+            }
+            prev_word.clear();
+            prev_word.push_str(word);
+            prev_was_dot = false;
+            continue;
+        }
+        prev_was_dot = b == b'.';
+        if !prev_was_dot {
+            prev_word.clear();
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Sets up the whole JS environment: `window`, `document`, `console`, `Math.random`,
@@ -463,8 +566,10 @@ pub fn setup<'js>(
     ctx.eval::<(), _>(format!(
         "(function (global) {{ \
            var dcl = []; var load = []; \
+           var loadDone = false; \
            var max = {MAX_EVENT_LISTENERS}; \
            function add(type, fn) {{ \
+             if (loadDone) {{ return; }} \
              if (typeof fn !== 'function') {{ return; }} \
              var list = type === 'DOMContentLoaded' ? dcl : (type === 'load' ? load : null); \
              if (!list) {{ return; }} \
@@ -478,18 +583,42 @@ pub fn setup<'js>(
              var idx = list.indexOf(fn); \
              if (idx >= 0) {{ list.splice(idx, 1); }} \
            }} \
+           function hasProp(name) {{ \
+             var d = Object.getOwnPropertyDescriptor(global, name); \
+             if (!d) {{ return false; }} \
+             if (d.get) {{ return true; }} \
+             return typeof d.value === 'function'; \
+           }} \
            Object.defineProperty(global, '{EVENT_LISTENERS_SLOT}', {{ value: {{ add: add, remove: remove }} }}); \
-           Object.defineProperty(global, '__hasLoadEvents', {{ value: function () {{ return dcl.length > 0 || load.length > 0; }} }}); \
-           Object.defineProperty(global, '__fireLoadEvents', {{ value: function () {{ \
+           Object.defineProperty(global, '__hasLoadEvents', {{ value: function () {{ \
+             return dcl.length > 0 || load.length > 0 || hasProp('onload') || hasProp('onReady'); \
+           }} }}); \
+           Object.defineProperty(global, '__fireLoadEvents', {{ value: function (callOnReady) {{ \
+             if (loadDone) {{ return ''; }} \
+             loadDone = true; \
              var firstErr = ''; \
-             var batches = [['DOMContentLoaded', dcl], ['load', load]]; \
+             function record(e) {{ \
+               if (!firstErr) {{ firstErr = String(e && e.stack ? e + '\\n' + e.stack : e); }} \
+             }} \
+             var dclSnap = dcl; var loadSnap = load; \
              dcl = []; load = []; \
+             var batches = [['DOMContentLoaded', dclSnap], ['load', loadSnap]]; \
              for (var b = 0; b < batches.length; b++) {{ \
                var type = batches[b][0]; var list = batches[b][1]; \
                for (var i = 0; i < list.length; i++) {{ \
-                 try {{ list[i]({{ type: type }}); }} catch (e) {{ \
-                   if (!firstErr) {{ firstErr = String(e && e.stack ? e + '\\n' + e.stack : e); }} \
-                 }} \
+                 try {{ list[i]({{ type: type }}); }} catch (e) {{ record(e); }} \
+               }} \
+             }} \
+             var onloadFn; \
+             try {{ onloadFn = global.onload; }} catch (e) {{ record(e); onloadFn = null; }} \
+             if (typeof onloadFn === 'function') {{ \
+               try {{ onloadFn.call(global, {{ type: 'load' }}); }} catch (e) {{ record(e); }} \
+             }} \
+             if (callOnReady) {{ \
+               var readyFn; \
+               try {{ readyFn = global.onReady; }} catch (e) {{ record(e); readyFn = null; }} \
+               if (typeof readyFn === 'function' && readyFn !== onloadFn && loadSnap.indexOf(readyFn) < 0 && dclSnap.indexOf(readyFn) < 0) {{ \
+                 try {{ readyFn.call(global); }} catch (e) {{ record(e); }} \
                }} \
              }} \
              return firstErr; \
@@ -857,7 +986,31 @@ pub fn setup<'js>(
              return obj; \
            }} \
            doc.body = sizeProps({{ style: {{}}, appendChild: function (node) {{ return node; }} }}); \
+           Object.defineProperty(doc.body, 'onload', {{ \
+             enumerable: true, configurable: true, \
+             get: function () {{ return window.onload; }}, \
+             set: function (v) {{ window.onload = v; }} \
+           }}); \
            doc.documentElement = sizeProps({{ style: {{}} }}); \
+           function matchesCanvas(sel) {{ \
+             if (typeof sel !== 'string') {{ sel = String(sel); }} \
+             var s = sel.trim(); \
+             var lower = s.toLowerCase(); \
+             if (lower === 'canvas') {{ return true; }} \
+             var id = window.__canvasElement ? window.__canvasElement.id : ''; \
+             if (!id) {{ return false; }} \
+             return s === '#' + id || lower === 'canvas#' + id.toLowerCase(); \
+           }} \
+           doc.getElementsByTagName = function (tag) {{ \
+             var s = (typeof tag === 'string' ? tag : String(tag)).trim().toLowerCase(); \
+             return s === 'canvas' && window.__canvasElement ? [window.__canvasElement] : []; \
+           }}; \
+           doc.querySelector = function (sel) {{ \
+             return matchesCanvas(sel) && window.__canvasElement ? window.__canvasElement : null; \
+           }}; \
+           doc.querySelectorAll = function (sel) {{ \
+             return matchesCanvas(sel) && window.__canvasElement ? [window.__canvasElement] : []; \
+           }}; \
            doc.addEventListener = __eventListeners.add; \
            doc.removeEventListener = __eventListeners.remove; \
          }})(document, {width}, {height});"
@@ -1627,7 +1780,9 @@ fn define_context_methods<'js>(
 
     let total = StopCount::default();
     let all = total.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x0: f64, y0: f64, x1: f64, y1: f64| -> rquickjs::Result<Object<'js>> {
+        in_time(&dl, this.0.ctx())?;
         // The gradient object is built in JavaScript, so no context is captured.
         let ctx = this.0.ctx().clone();
         let make: Function<'js> = ctx.globals().get("__makeGradient")?;
@@ -1643,7 +1798,10 @@ fn define_context_methods<'js>(
     });
     method!("createLinearGradient", f);
 
+    let all = total.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64| -> rquickjs::Result<Object<'js>> {
+        in_time(&dl, this.0.ctx())?;
         let ctx = this.0.ctx().clone();
         let make: Function<'js> = ctx.globals().get("__makeGradient")?;
         let gradient: Object<'js> = make.call(())?;
@@ -1654,11 +1812,32 @@ fn define_context_methods<'js>(
             x1: x1 as f32,
             y1: y1 as f32,
             r1: r1 as f32,
-        }, total.clone());
+        }, all.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
     method!("createRadialGradient", f);
+
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, start_angle: Value<'js>, x: Value<'js>, y: Value<'js>| -> rquickjs::Result<Object<'js>> {
+        let ctx = this.0.ctx().clone();
+        in_time(&dl, &ctx)?;
+        let num_fn: Function<'js> = ctx.globals().get("Number")?;
+        let start_angle: f64 = num_fn.call((start_angle,))?;
+        let x: f64 = num_fn.call((x,))?;
+        let y: f64 = num_fn.call((y,))?;
+        in_time(&dl, &ctx)?;
+        let make: Function<'js> = ctx.globals().get("__makeGradient")?;
+        let gradient: Object<'js> = make.call(())?;
+        let data = GradientData::new(GradientGeometry::Conic {
+            start_angle,
+            x: x as f32,
+            y: y as f32,
+        }, total.clone());
+        gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
+        Ok(gradient)
+    });
+    method!("createConicGradient", f);
 
     // --- image data -----------------------------------------------------
     //
