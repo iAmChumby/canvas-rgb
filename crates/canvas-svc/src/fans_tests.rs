@@ -63,7 +63,7 @@ fn rig(config: FansFile, now: Instant) -> Rig {
     Rig { dir, chip, cpu, fans }
 }
 
-const UNCONFIRMED_TEXT: &str = "channel map msi_alt1 not yet confirmed against LibreHardwareMonitor; fans stay on BIOS";
+const UNCONFIRMED_TEXT: &str = "channel map msi_alt1 not yet confirmed against LibreHardwareMonitor; canvas-rgb only reads these fans";
 
 /// The registers a restore to auto may write: the two fan-mode registers, and the command
 /// register for the configuration handshake around a mode change.
@@ -4234,7 +4234,8 @@ fn safe_start_on_an_unconfirmed_board_writes_nothing_and_claims_nothing() {
     }
     assert_eq!(chip.writes_log().len(), before, "no register was written");
     assert!(chip.manual(SYS_FAN1));
-    assert_eq!(fans.fans_on_bios(), None, "the banner claims neither way");
+    assert_eq!(fans.fans_on_bios(), None);
+    assert!(fans.status().read_only, "the daemon then claims neither way");
 }
 
 #[test]

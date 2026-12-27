@@ -53,6 +53,7 @@ const data = await response.json();
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+| `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
 
 ## Route index
 

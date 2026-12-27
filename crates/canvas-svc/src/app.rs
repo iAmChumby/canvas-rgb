@@ -248,7 +248,9 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     };
     let safe = loaded.persisted.mode == canvas_proto::api::SafeStartMode::Safe;
     if boot.secured() {
-        fans.set_state_trusted(trusted_file(boot, &paths::bios_state_path(home)));
+        // No file yet is trusted too: in a secured home only this service writes one (#1085).
+        let record = paths::bios_state_path(home);
+        fans.set_state_trusted(matches!(record.try_exists(), Ok(false)) || trusted_file(boot, &record));
         fans.startup_in_mode(now, safe);
     }
 
@@ -353,7 +355,7 @@ pub async fn run_core(
         }
     }
     core.lock().await.shutdown("service stop");
-    tracing::info!("service stopped; BIOS restored on every header");
+    tracing::info!("service stopped");
     Ok(())
 }
 

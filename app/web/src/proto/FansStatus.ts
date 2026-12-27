@@ -39,4 +39,10 @@ chip_checked: boolean,
  * Issue #925: the advanced setting that lets the graphics fans be controlled with no
  * motherboard fan chip. An older service sends no field and reads false (off).
  */
-gpu_fans_without_board: boolean, };
+gpu_fans_without_board: boolean, 
+/**
+ * Issue #1085: the service drives none of these fans, because nobody confirmed the board's
+ * fan layout (or only the graphics fans are there and their setting is off). What runs them
+ * is then unknown. An older service sends no field and reads false.
+ */
+read_only?: boolean, };

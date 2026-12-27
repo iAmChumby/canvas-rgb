@@ -352,6 +352,7 @@ const HAND_SHAPES = {
       { name: "chip_problem", type: "string or null", meaning: "Why the fan chip could not be reached, when it could not." },
       { name: "chip_checked", type: "boolean", meaning: "True once the fan service tried to open the chip. An older service leaves it false." },
       { name: "gpu_fans_without_board", type: "boolean", meaning: "True when the graphics fans are set to be controlled with no motherboard fan chip." },
+      { name: "read_only", type: "boolean", meaning: "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off." },
     ],
   },
   "FAN_PROFILES:DELETE:response": {
@@ -864,6 +865,7 @@ const FIELD_MEANINGS = {
   "FansStatus.chip_problem": "Why the fan chip could not be reached, when it could not.",
   "FansStatus.chip_checked": "True once the fan service tried to open the chip. An older service leaves it false.",
   "FansStatus.gpu_fans_without_board": "True when the graphics fans are set to be controlled with no motherboard fan chip.",
+  "FansStatus.read_only": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off.",
   "Fault.affected": "What does not work.",
   "Fault.cause": "Why it does not work, when the cause is known.",
   "Fault.device": "The device the note names, when it names one.",

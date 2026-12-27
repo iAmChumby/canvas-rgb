@@ -473,7 +473,7 @@ pub fn curve_percent(points: &[CurvePoint], temp: f32) -> u8 {
 
 /// The reason every header reports while the channel map is unconfirmed.
 pub fn unconfirmed_reason(map: &str) -> String {
-    format!("channel map {map} not yet confirmed against LibreHardwareMonitor; fans stay on BIOS")
+    format!("channel map {map} not yet confirmed against LibreHardwareMonitor; canvas-rgb only reads these fans")
 }
 
 /// Issue #925: the reason the graphics fans report while there is no motherboard fan chip and
@@ -542,7 +542,8 @@ pub struct FanController {
     /// resume reapply all reach it.
     hold: bool,
     /// What the last BIOS restore for the hold achieved. `None` while unknown, `Some(false)`
-    /// while a header is still manual, `Some(true)` once every header is on BIOS control.
+    /// while a header is still manual, `Some(true)` once every header is on BIOS control. `None`
+    /// also once a board whose writes are not allowed has back what was taken over (#1085).
     fans_on_bios: Option<bool>,
     /// Headers whose last hand-back to BIOS failed: the status never calls them BIOS.
     stuck: BTreeSet<usize>,
@@ -992,7 +993,7 @@ impl FanController {
             if !restored {
                 self.schedule_stuck_retries(now, false);
             }
-            tracing::warn!("channel map unconfirmed: fans left as they are, profile not applied");
+            tracing::warn!("fan writes are not allowed on this board: the profile is not applied");
             return;
         }
         if !restored {
@@ -1082,16 +1083,14 @@ impl FanController {
 
     /// One restore attempt, due when `now` reaches the retry time. The result is what the
     /// banner reports: `Some(true)` only when every controllable header went back to BIOS, and
-    /// `None` when writes are not allowed and there was nothing to hand back (#1085).
+    /// `None` when writes are not allowed: the headers nobody took over were never checked (#1085).
     fn try_release(&mut self, now: Instant) {
         if self.hold_retry_at.is_some_and(|at| now < at) {
             return;
         }
         self.hold_retry_at = None;
-        // Nothing to hand back on a board nobody confirmed: what its fans are doing is unknown.
-        let untouched = self.chip.is_some() && !self.writes_allowed && self.headers_held().is_empty();
-        if self.restore_all("safe start: BIOS for every header") {
-            self.fans_on_bios = (!untouched).then_some(true);
+        if self.restore_all("safe start") {
+            self.fans_on_bios = self.writes_allowed.then_some(true);
         } else {
             self.fans_on_bios = Some(false);
             self.hold_retries = self.hold_retries.saturating_add(1);
@@ -1316,7 +1315,7 @@ impl FanController {
                 // released now and never left at its last duty.
                 self.release(ch, "mode set to BIOS during safe start", now);
                 if self.stuck.is_empty() && self.fans_on_bios == Some(false) {
-                    self.fans_on_bios = Some(true);
+                    self.fans_on_bios = self.writes_allowed.then_some(true);
                     self.hold_retry_at = None;
                 }
             } else {
@@ -1690,7 +1689,7 @@ impl FanController {
             if self.hold_retry_at.is_some() {
                 self.try_release(now);
             }
-            if self.fans_on_bios == Some(true) {
+            if self.fans_on_bios != Some(false) {
                 return;
             }
         }
@@ -2304,6 +2303,7 @@ impl FanController {
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
             gpu_fans_without_board: self.gpu_fans_without_board,
+            read_only: self.chip.is_some() && !self.writes_allowed,
         }
     }
 }

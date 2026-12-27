@@ -164,6 +164,12 @@ pub struct FansStatus {
     /// motherboard fan chip. An older service sends no field and reads false (off).
     #[serde(default)]
     pub gpu_fans_without_board: bool,
+    /// Issue #1085: the service drives none of these fans, because nobody confirmed the board's
+    /// fan layout (or only the graphics fans are there and their setting is off). What runs them
+    /// is then unknown. An older service sends no field and reads false.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub read_only: bool,
 }
 
 /// Why the fan chip cannot be reached (#580).
@@ -618,6 +624,7 @@ mod tests {
         assert!(!status.chip_checked);
         assert_eq!(status.chip_problem, None);
         assert!(!status.gpu_fans_without_board, "no field means off");
+        assert!(!status.read_only, "no field means the service drives the fans");
         let back = serde_json::to_value(&status).unwrap();
         assert_eq!(back["chip_checked"], serde_json::json!(false));
         let checked = r#"{"chip":null,"hardware_watchdog":null,"headers":[],"temps":[],"active_profile":"Default","profiles":[],"floor_percent":20,"chip_checked":true,"chip_problem":"pawn_io_unavailable"}"#;
