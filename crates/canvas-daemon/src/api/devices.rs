@@ -7,7 +7,7 @@ use axum::Json;
 use crate::api::ObjectJson;
 use canvas_proto::api::{DevicesResponse, IdentifyRequest, PatchZone, WhiteBalances};
 use canvas_proto::color::WhiteBalance;
-use canvas_proto::device::DeviceId;
+use canvas_proto::device::{DeviceId, UnknownDevicesResponse};
 use std::sync::Arc;
 
 use crate::api::{ApiFailure, ApiResult};
@@ -64,6 +64,50 @@ pub async fn list_devices(
     // re-detected anything (#290, `cause:unchecked-state`).
     tracing::info!(count = found.len(), "answered with the device list the supervisor read");
     Ok(Json(DevicesResponse { devices: found }))
+}
+
+/// `GET /api/v1/devices/unknown` (#1162).
+///
+/// Lists unsupported HID devices through `hidapi` (`windows-native`), which opens each interface
+/// with zero desired access (metadata only) to read attributes, caps and strings and closes it.
+/// Our code never opens a device for reading or writing, never sends a report, and drops serial
+/// numbers, device paths, manufacturer strings and container ids unread. Leaves out devices
+/// already supported natively or controlled by OpenRGB, drops noise categories, and scrubs product
+/// names before answering.
+pub async fn list_unknown_devices(
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<UnknownDevicesResponse>> {
+    let openrgb_ids: Vec<String> = app
+        .devices
+        .read()
+        .await
+        .iter()
+        .filter(|d| d.adapter == "openrgb")
+        .flat_map(|d| [d.id.0.clone(), d.location.clone()])
+        .collect();
+    let listing = Arc::clone(&app.hid_listing);
+    let scrubber = app.scrubber.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let supported = canvas_adapters::inventory::all_supported();
+
+    let answer = tokio::task::spawn_blocking(move || {
+        let listed = listing.list()?;
+        Ok::<_, String>(canvas_adapters::inventory::unknown_devices_with(
+            &listed,
+            &supported,
+            &openrgb_ids,
+            &|s| scrubber.scrub(s),
+        ))
+    })
+    .await
+    .map_err(|e| ApiFailure::internal("could not list unsupported devices").logged(e))?
+    .map_err(|e| ApiFailure::service_unavailable("could not list unsupported devices").logged(e))?;
+
+    tracing::info!(
+        candidates = answer.devices.len(),
+        other = answer.other.len(),
+        "listed unsupported HID devices"
+    );
+    Ok(Json(answer))
 }
 
 /// `PATCH /api/v1/devices/{id}/zones/{zone}`.

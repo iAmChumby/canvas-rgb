@@ -43,6 +43,16 @@ pub enum DevicesCommand {
     /// The white balances: one gain per channel per device.
     #[command(subcommand)]
     WhiteBalance(WhiteBalanceCommand),
+    /// List unsupported HID devices through Windows HID enumeration (metadata access only; no reports sent).
+    Unknown,
+    /// Open (or print) a filled-in GitHub device support request for an entry from `devices unknown`.
+    Request {
+        /// The entry number printed by `devices unknown`, starting at 1.
+        index: usize,
+        /// Print the preview and request address without opening a browser.
+        #[arg(long)]
+        print: bool,
+    },
 }
 
 /// `canvas-rgb devices white-balance ...`
@@ -310,6 +320,238 @@ fn white_balance_line(id: &str, balance: &serde_json::Value) -> String {
     format!("{id}: red {} green {} blue {}\n", gain("red"), gain("green"), gain("blue"))
 }
 
+/// The maximum encoded length of a pre-filled GitHub issue URL, matching `REPORT_URL_MAX`.
+pub(crate) const REPORT_URL_MAX: usize = 6000;
+const ISSUE_NEW: &str = "https://github.com/iAmChumby/canvas-rgb/issues/new";
+const DEVICE_REQUEST_TEMPLATE: &str = "device_support.yml";
+const REQUEST_PREVIEW_NOTE: &str =
+    "This is what goes into the public request. Edit anything, then post it on GitHub.";
+
+/// Percent-encodes one query component like JavaScript's `encodeURIComponent`.
+fn encode_query_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Cuts `value` on UTF-8 character boundaries so its percent-encoded length stays within `budget`.
+fn cut_to_encoded(value: &str, budget: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in value.chars() {
+        let mut buf = [0u8; 4];
+        let width = encode_query_component(ch.encode_utf8(&mut buf)).len();
+        if used + width > budget {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
+    out
+}
+
+fn openrgb_option(in_openrgb: Option<bool>) -> &'static str {
+    match in_openrgb {
+        Some(true) => "Yes, but it is listed as partial or not working in OpenRGB",
+        Some(false) => "No, OpenRGB does not list it",
+        None => "I have not checked",
+    }
+}
+
+fn bus_label(bus: canvas_proto::device::DeviceBus) -> &'static str {
+    match bus {
+        canvas_proto::device::DeviceBus::Usb => "USB",
+        canvas_proto::device::DeviceBus::Bluetooth => "Bluetooth",
+    }
+}
+
+/// Builds the pre-filled `device_support.yml` URL for one unsupported device, capped at
+/// [`REPORT_URL_MAX`] encoded characters. Never includes a serial, path or container id.
+pub fn build_device_request_url(device: &canvas_proto::device::UnknownDevice) -> (String, Vec<(&'static str, String)>) {
+    let product = canvas_diag::scrub::scrub_device_ids(&device.product);
+    let vid_pid = format!("VID_{:04X}&PID_{:04X}", device.vid, device.pid);
+    let openrgb = openrgb_option(device.in_openrgb).to_string();
+    let ifaces = device
+        .interfaces
+        .iter()
+        .map(|i| format!("if={} usage_page=0x{:04X} usage=0x{:04X}", i.interface, i.usage_page, i.usage))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let notes = canvas_diag::scrub::scrub_device_ids(&format!(
+        "Connection: {}\nRelease: 0x{:04X}\nInterfaces: {}",
+        bus_label(device.bus),
+        device.release,
+        if ifaces.is_empty() { "none" } else { &ifaces }
+    ));
+
+    let mut fields: Vec<(&'static str, String)> = vec![
+        ("template", DEVICE_REQUEST_TEMPLATE.to_string()),
+        ("device", product),
+        ("vid-pid", vid_pid),
+        ("openrgb", openrgb),
+        ("leds-zones", "unknown".to_string()),
+        ("notes", notes),
+    ];
+
+    let assemble = |f: &[(&'static str, String)]| -> String {
+        let query = f
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode_query_component(k), encode_query_component(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        format!("{ISSUE_NEW}?{query}")
+    };
+
+    for key in ["notes", "device"] {
+        if assemble(&fields).len() <= REPORT_URL_MAX {
+            break;
+        }
+        let marker = " (shortened)";
+        let idx = fields.iter().position(|(k, _)| *k == key).expect("field exists");
+        let cur_len = encode_query_component(&fields[idx].1).len();
+        let overhead = assemble(&fields).len() - cur_len;
+        let room = REPORT_URL_MAX.saturating_sub(overhead + encode_query_component(marker).len());
+        let cut = cut_to_encoded(&fields[idx].1, room);
+        fields[idx].1 = format!("{cut}{marker}");
+    }
+
+    (assemble(&fields), fields)
+}
+
+fn unknown_response(api: &dyn Api) -> Result<(serde_json::Value, canvas_proto::device::UnknownDevicesResponse), CliError> {
+    let raw = api.call("GET", canvas_proto::api::routes::DEVICES_UNKNOWN, None)?;
+    let parsed: canvas_proto::device::UnknownDevicesResponse = serde_json::from_value(raw.clone())
+        .map_err(|e| CliError::Other(format!("could not read unsupported devices: {e}")))?;
+    Ok((raw, parsed))
+}
+
+fn format_unknown_row(index: usize, device: &canvas_proto::device::UnknownDevice) -> String {
+    format!(
+        "{index}. {} ({}, {:04X}:{:04X})\n",
+        device.product,
+        bus_label(device.bus),
+        device.vid,
+        device.pid,
+    )
+}
+
+/// `canvas-rgb devices unknown [--json]`.
+pub fn devices_unknown(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let (raw, parsed) = unknown_response(api)?;
+    if json {
+        return Ok(Output::Json(raw));
+    }
+    if parsed.devices.is_empty() && parsed.other.is_empty() {
+        return Ok(Output::Text("No other unsupported devices found.\n".to_string()));
+    }
+    let mut text = String::new();
+    let mut index = 1usize;
+    if !parsed.devices.is_empty() {
+        text.push_str("Not supported yet\n");
+        for device in &parsed.devices {
+            text.push_str(&format_unknown_row(index, device));
+            index += 1;
+        }
+    }
+    if !parsed.other.is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("Other devices\n");
+        for device in &parsed.other {
+            text.push_str(&format_unknown_row(index, device));
+            index += 1;
+        }
+    }
+    Ok(Output::Text(text))
+}
+
+/// `canvas-rgb devices request <n> [--print]`.
+pub fn devices_request(
+    api: &dyn Api,
+    index: usize,
+    print: bool,
+    json: bool,
+    open_url: &dyn Fn(&str) -> Result<(), String>,
+) -> Result<Output, CliError> {
+    if index == 0 {
+        return Err(CliError::Other("entry numbers start at 1".to_string()));
+    }
+    let (_, parsed) = unknown_response(api)?;
+    let total = parsed.devices.len() + parsed.other.len();
+    let Some(device) = parsed.devices.iter().chain(parsed.other.iter()).nth(index - 1) else {
+        return Err(CliError::Other(format!(
+            "no unsupported device at #{index} ({total} listed); run `canvas-rgb devices unknown`"
+        )));
+    };
+    let (url, fields) = build_device_request_url(device);
+    // The address carries the name, so opening it sends the name to GitHub. A Bluetooth name often
+    // holds a person's name: the person reads it first.
+    let bluetooth = device.bus == canvas_proto::device::DeviceBus::Bluetooth;
+    let open = !print && !json && !bluetooth;
+    if open {
+        open_url(&url).map_err(|e| CliError::Other(format!("could not open the browser: {e}")))?;
+    }
+    if json {
+        let mut map = serde_json::Map::new();
+        for (k, v) in &fields {
+            map.insert((*k).to_string(), serde_json::Value::String(v.clone()));
+        }
+        return Ok(Output::Json(serde_json::json!({
+            "index": index,
+            "url": url,
+            "fields": map,
+            "opened": open,
+        })));
+    }
+    let mut text = format!("{REQUEST_PREVIEW_NOTE}\n");
+    for (k, v) in &fields {
+        if *k == "template" {
+            continue;
+        }
+        if v.contains('\n') {
+            text.push_str(&format!("{k}:\n{v}\n"));
+        } else {
+            text.push_str(&format!("{k}: {v}\n"));
+        }
+    }
+    text.push_str(&format!("url: {url}\n"));
+    if print {
+        text.push_str("Not opened (--print).\n");
+    } else if bluetooth {
+        text.push_str(
+            "Not opened: a Bluetooth name often holds a person's name. Check the device line, then open the address yourself.\n",
+        );
+    } else {
+        text.push_str("Opened in your browser. Nothing is posted until you submit it on GitHub.\n");
+    }
+    Ok(Output::Text(text))
+}
+
+fn open_issue_in_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://github.com/iAmChumby/canvas-rgb/issues/new?") {
+        return Err("refused unexpected request URL".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("opening a browser is only wired on Windows; use --print".to_string())
+    }
+}
+
 /// Runs one `canvas-rgb devices` command.
 pub fn run_devices(api: &dyn Api, command: &DevicesCommand, json: bool) -> Result<Output, CliError> {
     match command {
@@ -325,5 +567,9 @@ pub fn run_devices(api: &dyn Api, command: &DevicesCommand, json: bool) -> Resul
             }
             WhiteBalanceCommand::Clear { id } => devices_white_balance_clear(api, id, json),
         },
+        DevicesCommand::Unknown => devices_unknown(api, json),
+        DevicesCommand::Request { index, print } => {
+            devices_request(api, *index, *print, json, &open_issue_in_browser)
+        }
     }
 }

@@ -609,6 +609,8 @@ pub struct App {
     pub scrubber: Mutex<crate::scrub::Scrubber>,
     /// The reads `diag check` makes of this PC (#1126). A daemon on fakes and the tests replace it.
     pub diag_machine: Arc<dyn canvas_diag::diagnose::Machine>,
+    /// Read-only HID enumeration source for `GET /api/v1/devices/unknown` (#1162).
+    pub hid_listing: Arc<dyn canvas_adapters::inventory::HidListing>,
     /// Milliseconds the service pipe has been down.
     pub service_down_ms: AtomicU64,
     /// The last fan status the service reported.
@@ -849,6 +851,7 @@ impl App {
             service_version: Mutex::new(None),
             scrubber: Mutex::new(crate::scrub::Scrubber::from_env()),
             diag_machine: Arc::new(canvas_diag::diagnose::ThisPc),
+            hid_listing: Arc::new(canvas_adapters::inventory::RealHidListing),
             service_down_ms: AtomicU64::new(0),
             fans: tokio::sync::RwLock::new(None),
             fans_last: tokio::sync::RwLock::new(None),

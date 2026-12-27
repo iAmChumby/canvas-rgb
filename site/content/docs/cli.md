@@ -65,6 +65,14 @@ Sets one device's white-balance gains, each a number from 0 to 1. The id must be
 
 Clears one device's white balance, back to neutral.
 
+`canvas-rgb devices unknown`
+
+Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports). RGB candidates appear under "Not supported yet"; ambiguous devices appear under "Other devices". Supported devices and devices OpenRGB already controls are left out.
+
+`canvas-rgb devices request <n> [--print]`
+
+Builds a pre-filled GitHub device support request for the numbered entry from `devices unknown`, prints the exact fields and address, and opens it in your browser unless `--print` is given. For a Bluetooth device it opens nothing, because the name often holds a person's name: check the text, then open the address yourself. Nothing is posted until you submit it on GitHub.
+
 ## lights
 
 `canvas-rgb lights list`

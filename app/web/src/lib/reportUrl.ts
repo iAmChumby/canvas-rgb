@@ -3,6 +3,7 @@
 // measured in encoded characters, because GitHub counts the address it receives.
 
 import type { AboutReport } from "@/proto/AboutReport";
+import type { UnknownDevice } from "@/proto/UnknownDevice";
 import { scrubDeviceIds } from "@/lib/errors";
 
 /** Total encoded URL budget, measured against GitHub's 414 boundary. */
@@ -10,6 +11,7 @@ export const REPORT_URL_MAX = 6000;
 
 const ISSUE_NEW = "https://github.com/iAmChumby/canvas-rgb/issues/new";
 const TEMPLATE = "bug_report.yml";
+const DEVICE_REQUEST_TEMPLATE = "device_support.yml";
 
 const SHORTENED_WORDS = {
   "other-rgb-apps": "the other RGB programs",
@@ -131,6 +133,158 @@ export function buildReportUrl(
     whatHappened: fields["what-happened"] ?? "",
     droppedHardware,
     shortenedChecks,
+    shortened,
+    truncated,
+    clipboardText: fullClipboard,
+  };
+}
+
+export interface DeviceRequestEdits {
+  device?: string;
+  vendor?: string;
+  /** The single editable block holding VID:PID, OpenRGB status, LEDs/zones, and extra details. */
+  details?: string;
+}
+
+function hex4(value: number): string {
+  return (value & 0xffff).toString(16).toUpperCase().padStart(4, "0");
+}
+
+function openRgbAnswer(inOpenRgb?: boolean | null): string {
+  if (inOpenRgb === true) return "Yes, but it is listed as partial or not working in OpenRGB";
+  if (inOpenRgb === false) return "No, OpenRGB does not list it";
+  return "I have not checked";
+}
+
+const VID_PID_PREFIX = "USB VID:PID:";
+const OPENRGB_PREFIX = "Does OpenRGB support it?";
+const LEDS_PREFIX = "LED count and zones:";
+
+/**
+ * Default editable request body built strictly from the non-identifying fields of an
+ * `UnknownDevice`. Holds everything posted besides Device name and Maker, exactly as sent.
+ * Never reads serial numbers, device paths, or container ids.
+ */
+export function defaultDeviceRequestDetails(device: UnknownDevice): string {
+  const busLabel = device.bus === "bluetooth" ? "Bluetooth" : "USB";
+  const vidPid = `VID_${hex4(device.vid)}&PID_${hex4(device.pid)}`;
+  const ifaces = device.interfaces
+    .map((i) => `if=${i.interface} usage_page=0x${hex4(i.usage_page)} usage=0x${hex4(i.usage)}`)
+    .join(", ");
+  return [
+    `${VID_PID_PREFIX} ${vidPid}`,
+    `${OPENRGB_PREFIX} ${openRgbAnswer(device.in_openrgb)}`,
+    `${LEDS_PREFIX} unknown`,
+    "",
+    `Connection: ${busLabel}`,
+    `Release: 0x${hex4(device.release)}`,
+    `Interfaces: ${ifaces || "none"}`,
+  ].join("\n");
+}
+
+function parseDeviceRequestDetails(details: string): {
+  vidPid: string;
+  openrgb: string;
+  ledsZones: string;
+  notes: string;
+} {
+  let vidPid = "";
+  let openrgb = "";
+  let ledsZones = "";
+  const noteLines: string[] = [];
+
+  for (const line of details.split(/\r?\n/)) {
+    if (line.startsWith(VID_PID_PREFIX)) {
+      vidPid = line.slice(VID_PID_PREFIX.length).trim();
+    } else if (line.startsWith(OPENRGB_PREFIX)) {
+      openrgb = line.slice(OPENRGB_PREFIX.length).trim();
+    } else if (line.startsWith(LEDS_PREFIX)) {
+      ledsZones = line.slice(LEDS_PREFIX.length).trim();
+    } else {
+      noteLines.push(line);
+    }
+  }
+
+  return {
+    vidPid,
+    openrgb,
+    ledsZones,
+    notes: noteLines.join("\n").trim(),
+  };
+}
+
+/**
+ * Builds the pre-filled `device_support.yml` URL for one unsupported HID device (#1162).
+ * Reuses the same `REPORT_URL_MAX` cap and encoding helpers as `buildReportUrl`.
+ * Only the fields explicitly present in the inputs enter the address or clipboard text:
+ * anything the person deletes from the editable details box is omitted.
+ */
+export function buildDeviceRequestUrl(
+  device: UnknownDevice,
+  edits?: DeviceRequestEdits,
+): ReportPrefill {
+  const product = safeText(scrubDeviceIds(edits?.device ?? device.product));
+  const vendor = edits?.vendor ? safeText(scrubDeviceIds(edits.vendor.trim())) : "";
+  const rawDetails = edits?.details ?? defaultDeviceRequestDetails(device);
+  const parsed = parseDeviceRequestDetails(rawDetails);
+  const vidPid = safeText(scrubDeviceIds(parsed.vidPid));
+  const openrgb = safeText(scrubDeviceIds(parsed.openrgb));
+  const ledsZones = safeText(scrubDeviceIds(parsed.ledsZones));
+  const notes = safeText(scrubDeviceIds(parsed.notes));
+
+  const fields: Record<string, string> = {
+    template: DEVICE_REQUEST_TEMPLATE,
+    ...(product ? { device: product } : {}),
+    ...(vendor ? { vendor } : {}),
+    ...(vidPid ? { "vid-pid": vidPid } : {}),
+    ...(openrgb ? { openrgb } : {}),
+    ...(ledsZones ? { "leds-zones": ledsZones } : {}),
+    ...(notes ? { notes } : {}),
+  };
+
+  const detailsForClipboard = safeText(scrubDeviceIds(rawDetails));
+  const fullClipboard = [
+    ...(product ? [`Device name: ${product}`] : []),
+    ...(vendor ? [`Maker: ${vendor}`] : []),
+    ...(detailsForClipboard ? ["", detailsForClipboard] : []),
+  ]
+    .join("\n")
+    .trim();
+
+  const assemble = (): string => {
+    const query = Object.entries(fields)
+      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+      .join("&");
+    return `${ISSUE_NEW}?${query}`;
+  };
+
+  const shortened: string[] = [];
+  let truncated = false;
+  for (const key of ["notes", "device", "vendor", "vid-pid", "openrgb", "leds-zones"] as const) {
+    if (assemble().length <= REPORT_URL_MAX) break;
+    const current = fields[key];
+    if (!current) continue;
+    const marker = " (shortened)";
+    const overhead = assemble().length - encodedLength(current);
+    const room = Math.max(0, REPORT_URL_MAX - overhead - encodedLength(marker));
+    fields[key] = cutToEncoded(current, room) + marker;
+    shortened.push(
+      key === "notes"
+        ? "the request details"
+        : key === "device"
+          ? "the device name"
+          : key === "vendor"
+            ? "the maker"
+            : key,
+    );
+    truncated = true;
+  }
+
+  return {
+    url: assemble(),
+    whatHappened: fields.notes ?? "",
+    droppedHardware: false,
+    shortenedChecks: false,
     shortened,
     truncated,
     clipboardText: fullClipboard,

@@ -61,6 +61,7 @@ The fields the daemon sends: the flash was started or stopped.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |

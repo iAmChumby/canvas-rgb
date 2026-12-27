@@ -1,8 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildReportUrl, REPORT_URL_MAX } from "@/lib/reportUrl";
+import {
+  buildDeviceRequestUrl,
+  buildReportUrl,
+  defaultDeviceRequestDetails,
+  REPORT_URL_MAX,
+} from "@/lib/reportUrl";
 import type { AboutReport } from "@/proto/AboutReport";
+import type { UnknownDevice } from "@/proto/UnknownDevice";
 
 function report(over: Partial<AboutReport> = {}): AboutReport {
   return {
@@ -158,5 +164,103 @@ describe("what Fix a problem found (#1140)", () => {
     const built = buildReportUrl(report(), null, "openrgb:SERIAL-77 is missing");
     expect(built.url).not.toContain("SERIAL-77");
     expect(built.clipboardText).not.toContain("SERIAL-77");
+  });
+});
+
+describe("the device support request URL (#1162)", () => {
+  const sample: UnknownDevice = {
+    vid: 0x1234,
+    pid: 0x0abc,
+    release: 0x0201,
+    interfaces: [
+      { interface: 0, usage_page: 0x0001, usage: 0x0006 },
+      { interface: 2, usage_page: 0xff00, usage: 0x0002 },
+    ],
+    product: "Glow Board Pro",
+    bus: "usb",
+    in_openrgb: null,
+  };
+
+  it("fills the template fields without Vendor or support it?: and leaves maker for the person", () => {
+    const built = buildDeviceRequestUrl(sample);
+    expect(built.url.length).toBeLessThanOrEqual(REPORT_URL_MAX);
+    const params = new URL(built.url).searchParams;
+    expect(params.get("template")).toBe("device_support.yml");
+    expect(params.get("device")).toBe("Glow Board Pro");
+    expect(params.has("vendor")).toBe(false);
+    expect(params.get("vid-pid")).toBe("VID_1234&PID_0ABC");
+    expect(params.get("leds-zones")).toBe("unknown");
+    expect(params.get("openrgb")).toBe("I have not checked");
+    expect(params.get("notes")).toContain("0x0201");
+    expect(params.get("notes")).toContain("USB");
+    expect(params.get("notes")).toContain("0xFF00");
+    expect(built.clipboardText).not.toContain("support it?:");
+    expect(built.clipboardText).toContain("Does OpenRGB support it? I have not checked");
+  });
+
+  it("omits any word or line the person deletes from the editable box", () => {
+    const planted = `${defaultDeviceRequestDetails(sample)}\nSECRETWORD-123`;
+    expect(buildDeviceRequestUrl(sample, { details: planted }).url).toContain("SECRETWORD-123");
+
+    const edited = planted
+      .replace("SECRETWORD-123", "")
+      .split("\n")
+      .filter((line) => !line.startsWith("USB VID:PID:") && !line.startsWith("LED count and zones:"))
+      .join("\n");
+    const built = buildDeviceRequestUrl(sample, { device: "My Board", vendor: "Acme", details: edited });
+    const params = new URL(built.url).searchParams;
+    expect(built.url).not.toContain("SECRETWORD-123");
+    expect(built.clipboardText).not.toContain("SECRETWORD-123");
+    expect(params.has("vid-pid")).toBe(false);
+    expect(params.has("leds-zones")).toBe(false);
+    expect(built.clipboardText).toContain("Maker: Acme");
+    expect(built.clipboardText).not.toContain("VID_1234&PID_0ABC");
+  });
+
+  it("never carries a serial, path or container id even if passed in an untyped object", () => {
+    const sneaky = {
+      ...sample,
+      serial: "FAKE-SERIAL-9999",
+      path: "\\\\?\\HID#VID_1234&PID_0ABC#fake-path",
+      container_id: "{deadbeef-1234-5678-9abc-def012345678}",
+    } as unknown as UnknownDevice;
+    const built = buildDeviceRequestUrl(sneaky);
+    expect(built.url).not.toContain("FAKE-SERIAL-9999");
+    expect(built.url).not.toContain("fake-path");
+    expect(built.url).not.toContain("deadbeef");
+    expect(built.clipboardText).not.toContain("FAKE-SERIAL-9999");
+    expect(built.clipboardText).not.toContain("fake-path");
+    expect(built.clipboardText).not.toContain("deadbeef");
+  });
+
+  it("scrubs device ids and stays under REPORT_URL_MAX", () => {
+    const huge = {
+      ...sample,
+      product: "openrgb:SECRET-42 " + "A".repeat(4000),
+      interfaces: Array.from({ length: 400 }, (_, i) => ({ interface: i, usage_page: 0xff00, usage: i })),
+    };
+    const built = buildDeviceRequestUrl(huge);
+    expect(built.url.length).toBeLessThanOrEqual(REPORT_URL_MAX);
+    expect(built.url).not.toContain("SECRET-42");
+    expect(built.shortened.length).toBeGreaterThan(0);
+    expect(built.clipboardText).toContain("A".repeat(100));
+  });
+
+  it("matches every field and openrgb option in device_support.yml", () => {
+    const form = readFileSync(
+      resolve(process.cwd(), "../../.github/ISSUE_TEMPLATE/device_support.yml"),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+    const ids = new Set([...form.matchAll(/^\s+id:\s*([a-z0-9-]+)\s*$/gm)].map((m) => m[1]));
+    const params = [...new URL(buildDeviceRequestUrl(sample, { vendor: "Acme" }).url).searchParams.keys()].filter(
+      (k) => k !== "template",
+    );
+    for (const p of params) {
+      expect(ids.has(p), `missing id: ${p} in device_support.yml`).toBe(true);
+    }
+    for (const inOpenRgb of [null, true, false]) {
+      const val = new URL(buildDeviceRequestUrl({ ...sample, in_openrgb: inOpenRgb }).url).searchParams.get("openrgb")!;
+      expect(form, `openrgb option ${val} missing from device_support.yml`).toContain(`- "${val}"`);
+    }
   });
 });

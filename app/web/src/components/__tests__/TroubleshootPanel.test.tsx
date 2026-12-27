@@ -20,7 +20,11 @@ vi.mock("@/lib/host", async (original) => ({
   reportPrefill: vi.fn(async () => ({ version: "1.0.0", windows: "Windows 11", hardware: "- board", other_rgb_apps: "none" })),
 }));
 vi.mock("@/lib/endpoints", () => ({
-  api: { about: vi.fn(() => new Promise(() => {})), aboutReport: vi.fn(async () => Promise.reject(new Error("down"))) },
+  api: {
+    about: vi.fn(() => new Promise(() => {})),
+    aboutReport: vi.fn(async () => Promise.reject(new Error("down"))),
+    unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
+  },
 }));
 vi.mock("@/lib/store", async (original) => ({
   ...(await original<typeof import("@/lib/store")>()),
