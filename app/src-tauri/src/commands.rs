@@ -1,6 +1,6 @@
 //! Commands the editor invokes (G9).
 
-use canvas_proto::api::DiagBundle;
+use canvas_proto::api::{DiagBundle, DiagReport};
 use canvas_proto::consts;
 use canvas_proto::tauri::ApiConfig;
 use std::path::PathBuf;
@@ -32,6 +32,48 @@ pub fn get_api_config() -> Result<ApiConfig, String> {
 #[tauri::command]
 pub fn open_logs_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     open_logs(&app).map_err(scrub_error)
+}
+
+/// The troubleshooting checks (#1126): the background service's answer when it gives one, the same
+/// checks run here when it does not.
+#[tauri::command]
+pub async fn diag_check(problem: String) -> Result<DiagReport, String> {
+    let kind = canvas_diag::diagnose::parse_problem(&problem)
+        .ok_or_else(|| scrub_error(format!("unknown problem {problem}")))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = format!("{}?problem={problem}", canvas_proto::api::routes::DIAG_CHECK);
+        canvas_diag::diagnose::or_checked_here(api::client().get(&path), kind, |p| {
+            canvas_diag::diagnose::run_checks_real(p, None)
+        })
+    })
+    .await
+    .map_err(scrub_error)
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+    use canvas_diag::diagnose::or_checked_here;
+    use canvas_proto::api::ProblemKind;
+
+    fn report(problem: ProblemKind) -> DiagReport {
+        DiagReport { problem, checks: Vec::new() }
+    }
+
+    #[test]
+    fn the_tray_checks_here_only_when_no_report_comes_back() {
+        let asked: Result<DiagReport, api::ApiError> = Ok(report(ProblemKind::DeviceMissing));
+        let got = or_checked_here(asked, ProblemKind::Other, |_| panic!("it answered"));
+        assert_eq!(got.problem, ProblemKind::DeviceMissing);
+        for error in [
+            api::ApiError::Unreachable,
+            api::ApiError::Lost("timed out".into()),
+            api::ApiError::Http { status: 404, message: "x".into() },
+        ] {
+            let got = or_checked_here(Err(error), ProblemKind::ServiceDown, report);
+            assert_eq!(got.problem, ProblemKind::ServiceDown);
+        }
+    }
 }
 
 /// Lists what a diagnostics bundle would hold, with the daemon down (#575). The tray does not

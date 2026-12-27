@@ -31,7 +31,12 @@ fn main() -> ExitCode {
 /// Runs the command. An area's `run_<area>` answers what to print; the two commands that need
 /// no daemon run here.
 fn run(cli: &Cli) -> Result<(), CliError> {
-    let api = cli::LazyClient::new(cli.api.as_deref());
+    let mut api = cli::LazyClient::new(cli.api.as_deref());
+    // `diag check` runs the checks itself when there is no answer, so it does not wait the usual
+    // two minutes for a program that is stuck.
+    if matches!(cli.command, Command::Diag(DiagCommand::Check { .. })) {
+        api = api.with_limit(std::time::Duration::from_secs(15));
+    }
     let json = cli.json;
     let output = match &cli.command {
         Command::Effects(EffectsCommand::Check(args)) => return effects_check(cli, args),

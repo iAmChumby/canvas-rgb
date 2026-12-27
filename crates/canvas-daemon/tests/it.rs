@@ -20,6 +20,7 @@ mod chain_detach;
 mod cli_fans;
 mod console_window;
 mod devices;
+mod diag_check_route;
 mod devices_rescan;
 mod effects_cli;
 mod effects_editor;

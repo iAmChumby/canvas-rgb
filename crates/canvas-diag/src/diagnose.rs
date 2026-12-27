@@ -133,6 +133,71 @@ pub struct FanFacts {
     pub gpu_fans_without_board: bool,
 }
 
+/// The problem named as the API and the command line spell it, e.g. `service_down`.
+pub fn parse_problem(name: &str) -> Option<ProblemKind> {
+    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+}
+
+/// A PC nothing can be read from: what a daemon on fakes checks, so it touches nothing real.
+pub struct NoPc;
+
+impl Registry for NoPc {
+    fn string(&self, _: system::Hive, _: &str, _: &str) -> Result<Option<String>, Unreadable> {
+        Err(Unreadable)
+    }
+    fn subkeys(&self, _: system::Hive, _: &str) -> Result<Vec<String>, Unreadable> {
+        Err(Unreadable)
+    }
+}
+
+impl Processes for NoPc {
+    fn running(&self) -> Result<Vec<system::Proc>, Unreadable> {
+        Err(Unreadable)
+    }
+}
+
+impl Machine for NoPc {
+    fn service(&self, _: &str) -> Result<ServiceState, Unreadable> {
+        Err(Unreadable)
+    }
+    fn api_holder(&self) -> Result<PortHolder, Unreadable> {
+        Err(Unreadable)
+    }
+    fn listening(&self, _: u16) -> Result<bool, Unreadable> {
+        Err(Unreadable)
+    }
+    fn registry(&self) -> &dyn Registry {
+        self
+    }
+    fn processes(&self) -> &dyn Processes {
+        self
+    }
+    fn own_openrgb(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn safe_start(&self) -> Result<Option<String>, Unreadable> {
+        Err(Unreadable)
+    }
+    fn file_exists(&self, _: &Path) -> Result<bool, Unreadable> {
+        Err(Unreadable)
+    }
+    fn service_reset(&self) -> Result<ServiceFiles, Unreadable> {
+        Err(Unreadable)
+    }
+    fn fans_file(&self) -> Result<Option<String>, Unreadable> {
+        Err(Unreadable)
+    }
+    fn chip_file(&self) -> Result<Option<String>, Unreadable> {
+        Err(Unreadable)
+    }
+    fn pawnio_home(&self) -> PathBuf {
+        PathBuf::new()
+    }
+    fn system_dir(&self) -> PathBuf {
+        PathBuf::new()
+    }
+}
+
 /// The checks each problem runs, in the order they are shown.
 pub fn checks_for(problem: ProblemKind) -> &'static [CheckId] {
     use CheckId::{DeviceMissing, Openrgb, OtherRgbApp, Pawnio, SavedFiles, Service};

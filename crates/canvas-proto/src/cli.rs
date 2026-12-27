@@ -25,6 +25,8 @@ pub const DIAG_READBACK: &[&str] = &["diag", "readback"];
 pub const DIAG_DUMP_FRAMES: &[&str] = &["diag", "dump-frames"];
 /// `canvas-rgb diag bundle [--out <zip>]`: zips logs and config (G8).
 pub const DIAG_BUNDLE: &[&str] = &["diag", "bundle"];
+/// `canvas-rgb diag check [--problem <kind>]`: looks for the usual causes (#1126).
+pub const DIAG_CHECK: &[&str] = &["diag", "check"];
 /// `canvas-rgb diag fail-sensor <cpu|gpu|board:<name>> [--clear]`
 pub const DIAG_FAIL_SENSOR: &[&str] = &["diag", "fail-sensor"];
 /// `canvas-rgb config export <file>` / `canvas-rgb config import <file>` (G10)

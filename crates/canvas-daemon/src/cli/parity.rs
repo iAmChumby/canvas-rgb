@@ -105,6 +105,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("POST", "QUIT", "quit"),
     ("POST", "UPDATE_INSTALL", "update"),
     ("GET", "DIAG_READBACK", "diag readback"),
+    ("GET", "DIAG_CHECK", "diag check"),
     ("GET", "DIAG_BUNDLE", "diag bundle"),
     ("POST", "DIAG_BUNDLE", "diag bundle"),
     ("POST", "/api/v1/diag/fail-sensor", "diag fail-sensor"),

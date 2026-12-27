@@ -299,6 +299,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | --- | --- | --- | --- |
 | GET | `/api/v1/diag/bundle` | none | DiagBundle |
 | POST | `/api/v1/diag/bundle` | none | DiagBundle |
+| GET | `/api/v1/diag/check` | none | DiagReport |
 | POST | `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET | `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7312,6 +7313,7 @@ No field list is published for this body.
 | --- | --- | --- |
 | GET `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/bundle` | none | DiagBundle |
+| GET `/api/v1/diag/check` | none | DiagReport |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7326,6 +7328,70 @@ This route takes no request body.
 **POST**
 
 Writes the diagnostics zip to the app's one diagnostics folder and answers with its path, the file list, how many names and device ids were replaced and why the service logs were included or not. A destination cannot be chosen in the body: an existing zip is never overwritten. The API token is never in the zip, and the machine-wide log folder is only read: never written, deleted or adopted.
+
+This route takes no request body.
+
+## Problem checks
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/diag-check.md
+
+# Problem checks
+
+Method and path: GET /api/v1/diag/check.
+
+Area: Diagnostics.
+
+## Request
+
+**GET /api/v1/diag/check**
+
+Runs the troubleshooting checks and answers each one as found, ok or unknown, in plain words. `problem` is `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other` (the default, every check); any other value answers 422. Nothing on the PC is changed and no administrator is needed.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/diag/check"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/diag/check", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `DiagReport`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `problem` | `ProblemKind` | Which problem the checks were run for. |
+| `checks` | `array of CheckResult` | One answer per check, in the order to show them. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/diag/bundle` | none | DiagBundle |
+| POST `/api/v1/diag/bundle` | none | DiagBundle |
+| GET `/api/v1/diag/check` | none | DiagReport |
+| POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
+| GET `/api/v1/diag/readback` | none | ReadbackResponse |
+
+## Example
+
+**GET**
+
+Runs the troubleshooting checks and answers each one as found, ok or unknown, in plain words. `problem` is `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other` (the default, every check); any other value answers 422. Nothing on the PC is changed and no administrator is needed.
 
 This route takes no request body.
 
@@ -7391,6 +7457,7 @@ The fields the daemon sends: the temperature source that was told to fail and wh
 | --- | --- | --- |
 | GET `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/bundle` | none | DiagBundle |
+| GET `/api/v1/diag/check` | none | DiagReport |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7458,6 +7525,7 @@ No field list is published for this body.
 | --- | --- | --- |
 | GET `/api/v1/diag/bundle` | none | DiagBundle |
 | POST `/api/v1/diag/bundle` | none | DiagBundle |
+| GET `/api/v1/diag/check` | none | DiagReport |
 | POST `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET `/api/v1/diag/readback` | none | ReadbackResponse |
 
@@ -7703,6 +7771,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 ### diag
 
+- [`canvas-rgb diag check [--problem <kind>]`](/docs/cli/diag-check)
 - [`canvas-rgb diag readback`](/docs/cli/diag-readback)
 - [`canvas-rgb diag dump-frames --effect <id> --out <dir> [--frames <n>] [--fps <n>] [--width <n>] [--height <n>] [--prop <key=value>]...`](/docs/cli/diag-dump-frames)
 - [`canvas-rgb diag bundle [--out <zip>] [--list]`](/docs/cli/diag-bundle)
@@ -10967,6 +11036,43 @@ Saves pictures of one group of the active scene, named by its id or name. The da
 | --- | --- | --- |
 | `--frames` | `<n>` | How many pictures of the group to save before the command stops. Defaults to 1. |
 | `--out` | `<dir>` | The folder for the group's PNGs, made when it is missing. A file already there is kept. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Find the usual causes
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/diag-check.md
+
+# Find the usual causes
+
+## Syntax
+
+```sh
+canvas-rgb diag check [--problem <kind>]
+```
+
+Looks for the usual causes when something does not work: the background service, other RGB programs, OpenRGB, PawnIO, the devices and the saved settings. Each line says `Problem`, `OK` or `Could not tell`. It changes nothing, needs no administrator and works while canvas-rgb is not answering. `--problem` takes `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other`; without it every check runs.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--problem` | `<kind>` | `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other`. Without it, every check runs. |
 
 ## Exit codes
 

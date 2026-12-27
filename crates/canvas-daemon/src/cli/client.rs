@@ -459,13 +459,20 @@ pub enum Output {
 /// is reported before the daemon is looked for and before the API token is read.
 pub struct LazyClient<'a> {
     base: Option<&'a str>,
+    limit: Option<Duration>,
     client: std::cell::OnceCell<Client>,
 }
 
 impl<'a> LazyClient<'a> {
     /// A client for `base`, or for the default address. Nothing is read or connected yet.
     pub fn new(base: Option<&'a str>) -> Self {
-        Self { base, client: std::cell::OnceCell::new() }
+        Self { base, limit: None, client: std::cell::OnceCell::new() }
+    }
+
+    /// Gives up on an answer after `limit`, for a command that has another way when there is none.
+    pub fn with_limit(mut self, limit: Duration) -> Self {
+        self.limit = Some(limit);
+        self
     }
 }
 
@@ -473,7 +480,10 @@ impl LazyClient<'_> {
     /// The client, built now when this is its first use.
     pub(super) fn client(&self) -> Result<&Client, CliError> {
         if self.client.get().is_none() {
-            let built = Client::new(self.base)?;
+            let mut built = Client::new(self.base)?;
+            if let Some(limit) = self.limit {
+                built.agent = bounded_agent_with(CONNECT_TIMEOUT, limit);
+            }
             let _ = self.client.set(built);
         }
         self.client.get().ok_or_else(|| CliError::Other("the client could not be built".to_string()))
