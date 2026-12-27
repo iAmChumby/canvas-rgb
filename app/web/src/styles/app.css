@@ -6917,6 +6917,40 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   max-width: 100%;
 }
 
+/* One-file stack pack preview (#1165). */
+.import-note[data-stack-pack] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.stack-pack-panel {
+  display: grid;
+  gap: var(--s2);
+  width: 100%;
+}
+
+.stack-pack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+}
+
+.stack-pack-row {
+  display: grid;
+  gap: var(--s15);
+}
+
+.stack-pack-line {
+  margin: 0;
+  color: var(--ink);
+}
+
+.stack-pack-panel .name-field {
+  width: calc(var(--s6) * 10);
+  max-width: 100%;
+}
+
 /* The drop overlay: the page says what it will do with the file. */
 .drop-overlay {
   position: fixed;

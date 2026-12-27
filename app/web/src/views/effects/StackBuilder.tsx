@@ -50,7 +50,11 @@ import { stableJson,
 } from "@/views/effects/stackDraft";
 import { endRun } from "@/lib/draftHistory";
 import type { History } from "@/lib/draftHistory";
-import { ApiFailure } from "@/lib/errors";
+import { downloadTextFile } from "@/lib/download";
+import { api } from "@/lib/endpoints";
+import { stackExportFileName } from "@/lib/stackPack";
+import { notify } from "@/components/Notify";
+import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { useSnap } from "@/lib/store";
 import { buildGroupCanvas, wholeLightsCanvas } from "@/lib/groupCanvas";
 import { useStackHistory } from "@/views/effects/useStackHistory";
@@ -86,6 +90,8 @@ export function StackBuilder({
   onWriteCode?: () => void;
 }) {
   const isNew = initialName === "new";
+  const [exportingStack, setExportingStack] = useState(false);
+  const [exportError, setExportError] = useState<Failure | null>(null);
   const devices = useSnap((s) => s.devices);
   const lightList = useSnap((s) => s.lights);
   const scenes = useSnap((s) => s.scenes);
@@ -363,6 +369,22 @@ export function StackBuilder({
     </Panel>
   );
 
+  const exportSavedStack = async () => {
+    if (isNew) return;
+    setExportingStack(true);
+    setExportError(null);
+    try {
+      const pack = await api.exportStack(`stack:${name}`);
+      const fileName = stackExportFileName(name);
+      downloadTextFile(fileName, JSON.stringify(pack, null, 2), "application/json;charset=utf-8");
+      notify(dirty ? `Exported saved ${fileName} (unsaved changes were left out).` : `Exported ${fileName}`);
+    } catch (e) {
+      setExportError(caught(e));
+    } finally {
+      setExportingStack(false);
+    }
+  };
+
   return (
     <div className="rd-page rd-stacks" data-testid="stack-builder">
       <BuilderHeader
@@ -383,7 +405,14 @@ export function StackBuilder({
         redoLabel={redoLabel ?? undefined}
         onRevert={saver.revert}
         onSave={() => void saver.save()}
+        onExport={() => void exportSavedStack()}
+        exporting={exportingStack}
+        canExport={!isNew && load.phase === "ready" && load.loadError === null}
       />
+
+      {exportError && (
+        <ErrorState compact context="Could not export this stack." error={exportError} />
+      )}
 
       <BuilderNotices
         draftNote={lights.draftNote}

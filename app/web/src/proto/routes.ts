@@ -50,6 +50,10 @@ export const routes = {
   stack: (id: string) => `/api/v1/stacks/${encodeURIComponent(id)}`,
   // PUT a StackPreviewRequest (the draft, its epoch and seq); DELETE drops the preview.
   stackPreview: "/api/v1/stacks/preview",
+  // GET a StackPack: the stack and its referenced user HTML effects, with no device ids or paths.
+  stackExport: (id: string) => `/api/v1/stacks/${encodeURIComponent(id)}/export`,
+  // POST a StackPackImportRequest (optional ?dry_run=true): preview or import a .canvas-stack.json file.
+  stacksImport: "/api/v1/stacks/import",
   fans: "/api/v1/fans",
   // PUT a HotLimits: the user's "don't exceed" temperatures, one per kind of source.
   fanHot: "/api/v1/fans/hot",

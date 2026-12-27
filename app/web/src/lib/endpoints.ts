@@ -81,6 +81,9 @@ import type { StacksResponse } from "@/proto/StacksResponse";
 import type { DeleteStackResponse } from "@/proto/DeleteStackResponse";
 import type { StackPreviewRequest } from "@/proto/StackPreviewRequest";
 import type { StackPreviewResponse } from "@/proto/StackPreviewResponse";
+import type { StackPack } from "@/proto/StackPack";
+import type { StackPackImportRequest } from "@/proto/StackPackImportRequest";
+import type { StackPackImportResponse } from "@/proto/StackPackImportResponse";
 import type { Pattern } from "@/proto/Pattern";
 import type { PatternsResponse } from "@/proto/PatternsResponse";
 import type { DeletePatternResponse } from "@/proto/DeletePatternResponse";
@@ -277,6 +280,15 @@ export const api = {
     request<{ ok: boolean; running: boolean; applied?: boolean }>(
       "DELETE",
       epoch ? `${routes.stackPreview}?epoch=${encodeURIComponent(epoch)}` : routes.stackPreview,
+    ),
+  /** Exports a stack and its user HTML effects as a StackPack JSON document. */
+  exportStack: (id: string) => request<StackPack>("GET", routes.stackExport(id)),
+  /** Validates/previews (`dryRun = true`) or imports a StackPack JSON document. */
+  importStack: (body: StackPackImportRequest, dryRun = false) =>
+    request<StackPackImportResponse>(
+      "POST",
+      `${routes.stacksImport}${dryRun ? "?dry_run=true" : ""}`,
+      body,
     ),
 
   /**

@@ -131,6 +131,9 @@ import type { LightFit } from "@/proto/LightFit";
 import { kindWords, lightFits } from "@/lib/patternFit";
 import type { StackPreviewRequest } from "@/proto/StackPreviewRequest";
 import type { StackPreviewResponse } from "@/proto/StackPreviewResponse";
+import type { StackPack } from "@/proto/StackPack";
+import type { StackPackImportRequest } from "@/proto/StackPackImportRequest";
+import type { StackPackImportResponse } from "@/proto/StackPackImportResponse";
 import type { StackSummary } from "@/proto/StackSummary";
 import {
   seededStacks,
@@ -2763,7 +2766,118 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       return { stacks };
     }
 
+    if (seg.length === 2 && seg[1] === "import" && method === "POST") {
+      const req = body as StackPackImportRequest;
+      const dryRun = url.searchParams.get("dry_run") === "true";
+      if (scenario().has("stack-pack-refused")) {
+        fail(
+          422,
+          "validation",
+          "This stack file was saved by a newer version of canvas-rgb (format 2); update canvas-rgb to open it.",
+        );
+      }
+      if (req.pack.format !== "canvas-rgb-stack") {
+        fail(422, "validation", "This file is not a canvas-rgb stack file.");
+      }
+      if (req.pack.format_version > 1) {
+        fail(
+          422,
+          "validation",
+          `This stack file was saved by a newer version of canvas-rgb (format ${req.pack.format_version}); update canvas-rgb to open it.`,
+        );
+      }
+      const stackName = (req.rename_to ?? req.pack.stack.id.replace(/^stack:/, "")).trim();
+      const takenScenario = scenario().has("stack-pack-taken");
+      const missingScenario = scenario().has("stack-pack-missing-area");
+      const stackClash =
+        takenScenario ||
+        Object.values(s.stacks).some(
+          (st) => st.id.slice("stack:".length).toLowerCase() === stackName.toLowerCase(),
+        );
+      const effectClashes = req.pack.effects
+        .filter((eff) => takenScenario || !!s.effects[`html:${eff.file_name.replace(/\.html$/i, "")}`])
+        .map((eff) => ({
+          file_name: eff.file_name,
+          title: eff.file_name.replace(/\.html$/i, ""),
+          reason: `An effect is already called ${eff.file_name.replace(/\.html$/i, "")}.`,
+          suggested_name: `${eff.file_name.replace(/\.html$/i, "")} 2`,
+          can_replace: true,
+        }));
+      const missingAreas = req.pack.stack.layers
+        .filter((layer) => missingScenario || layer.area.kind === "device" || layer.area.kind === "zone")
+        .map((layer) => ({
+          layer_id: layer.id,
+          layer_name: layer.name,
+          area_kind: layer.area.kind === "zone" ? "zone" : "device",
+          device_kind: layer.area.kind === "device" || layer.area.kind === "zone" ? layer.area.device_kind : "keyboard",
+        }));
+      if (!dryRun && stackClash && !req.replace_stack) {
+        fail(409, "name_taken", `A stack is already called ${stackName}.`);
+      }
+      const response: StackPackImportResponse = {
+        stack_id: `stack:${stackName}`,
+        stack_name: stackName,
+        layer_count: req.pack.stack.layers.length,
+        saved: !dryRun,
+        stack_clash: stackClash,
+        ...(stackClash ? { suggested_stack_name: `${stackName} 2` } : {}),
+        imported_effects: req.pack.effects.map((e) => e.file_name),
+        reused_effects: [],
+        renamed_effects: req.rename_effects,
+        effect_clashes: dryRun ? effectClashes : [],
+        missing_areas: missingAreas,
+        warnings: [],
+      };
+      if (!dryRun) {
+        s.stacks[response.stack_id] = {
+          id: response.stack_id,
+          rev: (s.stacks[response.stack_id]?.rev ?? 0) + 1,
+          layers: req.pack.stack.layers.map((layer) => ({
+            id: layer.id,
+            name: layer.name,
+            effect: layer.effect,
+            props: { ...layer.props },
+            area: layer.area.kind === "rect" ? layer.area : { kind: "canvas" },
+            blend: layer.blend,
+            opacity: layer.opacity,
+            visible: layer.visible,
+          })),
+        };
+      }
+      return response;
+    }
+
     const id = seg[1] ?? "";
+    if (seg.length === 3 && seg[2] === "export" && method === "GET") {
+      const stack = stackOrNotFound(id);
+      const pack: StackPack = {
+        format: "canvas-rgb-stack",
+        format_version: 1,
+        exported_at: "2026-12-27T12:00:00Z",
+        app_version: "0.25.3-demo",
+        stack: {
+          id: stack.id,
+          layers: stack.layers.map((layer) => ({
+            id: layer.id,
+            name: layer.name,
+            effect: layer.effect,
+            props: { ...layer.props },
+            area:
+              layer.area.kind === "device"
+                ? { kind: "device", device_kind: "keyboard" }
+                : layer.area.kind === "zone"
+                  ? { kind: "zone", device_kind: "motherboard", zone: layer.area.zone }
+                  : layer.area,
+            blend: layer.blend,
+            opacity: layer.opacity,
+            visible: layer.visible,
+          })),
+        },
+        effects: [],
+        presets: {},
+      };
+      return pack;
+    }
     if (seg.length === 2 && method === "GET") {
       return stackDetail(stackOrNotFound(id), scenario(), s.effects);
     }

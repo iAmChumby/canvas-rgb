@@ -45,6 +45,70 @@ const VIEWS = [
   { name: "effects-preset", url: "/effects/", steps: [{ clickIn: ".preset-chips" }, { key: "ArrowRight", on: ".rd-eff-inspector [role=slider]", still: ".rd-eff-inspector [role=slider]" }] },
   { name: "effects-stack", url: "/effects/?stack=Sunset%20glow&state=complete,stack" },
   { name: "effects-import-taken", url: "/effects/?state=import-name-taken", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },
+  {
+    name: "stack-pack-plain",
+    url: "/effects/?state=stack,stack-pack-plain",
+    steps: [{
+      drop: "sunset.canvas-stack.json",
+      type: "application/json",
+      text: JSON.stringify({
+        format: "canvas-rgb-stack",
+        format_version: 1,
+        stack: { id: "stack:Ocean glow", layers: [{ id: "l1", name: "Waves", effect: "html:ocean", props: {}, area: { kind: "canvas" }, blend: "normal", opacity: 100, visible: true }] },
+        effects: [{ file_name: "ocean.html", html: "<title>Ocean</title><script></script>" }],
+        presets: {},
+      }),
+      on: ".rd-effects",
+    }],
+  },
+  {
+    name: "stack-pack-taken",
+    url: "/effects/?state=stack,stack-pack-taken",
+    steps: [{
+      drop: "sunset.canvas-stack.json",
+      type: "application/json",
+      text: JSON.stringify({
+        format: "canvas-rgb-stack",
+        format_version: 1,
+        stack: { id: "stack:Sunset glow", layers: [{ id: "l1", name: "Sky", effect: "html:sky", props: {}, area: { kind: "canvas" }, blend: "normal", opacity: 100, visible: true }] },
+        effects: [{ file_name: "sky.html", html: "<title>Sky</title><script></script>" }],
+        presets: {},
+      }),
+      on: ".rd-effects",
+    }],
+  },
+  {
+    name: "stack-pack-missing-area",
+    url: "/effects/?state=stack,stack-pack-missing-area",
+    steps: [{
+      drop: "keys.canvas-stack.json",
+      type: "application/json",
+      text: JSON.stringify({
+        format: "canvas-rgb-stack",
+        format_version: 1,
+        stack: { id: "stack:Keys glow", layers: [{ id: "l1", name: "Keys", effect: "solid", props: {}, area: { kind: "device", device_kind: "keyboard" }, blend: "normal", opacity: 100, visible: true }] },
+        effects: [],
+        presets: {},
+      }),
+      on: ".rd-effects",
+    }],
+  },
+  {
+    name: "stack-pack-refused",
+    url: "/effects/?state=stack,stack-pack-refused",
+    steps: [{
+      drop: "future.canvas-stack.json",
+      type: "application/json",
+      text: JSON.stringify({
+        format: "canvas-rgb-stack",
+        format_version: 2,
+        stack: { id: "stack:Future", layers: [] },
+        effects: [],
+        presets: {},
+      }),
+      on: ".rd-effects",
+    }],
+  },
   { name: "effects-export", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: null }, { click: "Sample HTML" }, { click: "Export" }] },
   { name: "effects-export-unsaved", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: JSON.stringify({ source: "newer", at: 0 }) }, { click: "Sample HTML" }, { click: "Export" }] },
   { name: "devices", url: "/devices/?state=complete,chains" },
@@ -400,7 +464,9 @@ async function run() {
         }
         // A file dropped on the page, which no pointer step can do.
         if (step.drop) {
-          await js(`(() => { const data = new DataTransfer(); data.items.add(new File(["<title>Ink Drop</title><script></script>"], ${JSON.stringify(step.drop)}, { type: "text/html" })); document.querySelector(${JSON.stringify(step.on)}).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
+          const content = step.text ?? "<title>Ink Drop</title><script></script>";
+          const mime = step.type ?? "text/html";
+          await js(`(() => { const data = new DataTransfer(); data.items.add(new File([${JSON.stringify(content)}], ${JSON.stringify(step.drop)}, { type: ${JSON.stringify(mime)} })); document.querySelector(${JSON.stringify(step.on)}).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
           await sleep(600);
           await settle(`the page after dropping ${step.drop}`);
           continue;
