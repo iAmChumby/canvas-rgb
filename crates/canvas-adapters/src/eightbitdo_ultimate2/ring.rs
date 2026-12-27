@@ -498,7 +498,8 @@ impl DeviceAdapter for RingLightAdapter {
             self.status.held = Some(Held::StoreDead);
             return Ok(());
         }
-        let sent_before = self.status.last_sent_ms.replace(now_ms);
+        let status_before = self.status;
+        self.status.last_sent_ms = Some(now_ms);
         self.status.complete = false;
 
         let handle = self.handle.clone();
@@ -541,7 +542,7 @@ impl DeviceAdapter for RingLightAdapter {
             }
             Some(Ok(Ok(Some(_)))) => {
                 // Only reads went out, so the attempt does not count.
-                self.status.last_sent_ms = sent_before;
+                self.status = status_before;
                 self.attempts_ms.pop_back();
                 let _ = self.persist(None);
                 self.hold_no_profile();
@@ -969,6 +970,25 @@ mod tests {
         assert_eq!(reads, 36, "a blank pad is not read again for every frame");
         assert_eq!(logs.text().matches("WARN").count(), 1, "{}", logs.text());
         assert!(logs.text().contains("no saved profile"), "{}", logs.text());
+        assert_eq!(r.adapter.status().held, Some(Held::NoProfile));
+        assert_eq!(r.adapter.status().last_sent_ms, None, "nothing was sent");
+        assert!(r.store.saved().unwrap().attempts_ms.is_empty(), "a read does not use up a write");
+    }
+
+    #[tokio::test]
+    async fn a_blank_profile_leaves_what_is_known_of_the_last_write_1089() {
+        let mut r = rig().await;
+        let id = ring_device_id();
+        r.adapter.write_frame(&id, &solid(255, 0, 0)).await.unwrap();
+        let before = r.adapter.status();
+        assert_eq!((before.last_sent_ms, before.complete), (Some(T0), true));
+        r.pad.set_image(fake_pad::blank_profile_image());
+        r.clock.advance(ONE_HOUR_MS);
+        r.adapter.write_frame(&id, &solid(0, 255, 0)).await.unwrap();
+        let after = r.adapter.status();
+        assert_eq!(after.held, Some(Held::NoProfile));
+        assert_eq!((after.last_sent_ms, after.complete), (Some(T0), true));
+        assert_eq!(r.store.saved().unwrap().attempts_ms, vec![T0]);
     }
 
     #[tokio::test]

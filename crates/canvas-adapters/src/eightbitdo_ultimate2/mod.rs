@@ -1314,15 +1314,17 @@ impl VendorHandle {
         };
         let mut slot = slot;
         let change = self.pending().take();
-        Self::apply(&mut slot, change);
+        self.apply(&mut slot, change);
     }
 
-    fn apply(slot: &mut Option<Box<dyn VendorTransport>>, change: Option<Pending>) {
-        match change {
-            Some(Pending::Open(transport)) => *slot = Some(transport),
-            Some(Pending::Close) => *slot = None,
-            None => {}
-        }
+    fn apply(&self, slot: &mut Option<Box<dyn VendorTransport>>, change: Option<Pending>) {
+        *slot = match change {
+            Some(Pending::Open(transport)) => Some(transport),
+            Some(Pending::Close) => None,
+            None => return,
+        };
+        // Again here: the session this change waited for may have said it of the old channel.
+        self.set_no_profile(None);
     }
 
     /// Runs `f` with the channel to itself and returns what it returns; `None` when the channel is
@@ -1332,7 +1334,7 @@ impl VendorHandle {
         let mut slot = self.slot();
         // An open or a close that came while the last session ran lands before this one starts.
         let pending = self.pending().take();
-        Self::apply(&mut slot, pending);
+        self.apply(&mut slot, pending);
         let out = slot.as_mut().map(|transport| f(transport.as_mut()));
         drop(slot);
         // One that came during `f` lands now, so the channel does not stay as it was.
@@ -1672,8 +1674,10 @@ impl EightBitDoUltimate2 {
                     self.bound = None;
                     return Err(e);
                 }
-                // The chunk and the reply go to the log; the person gets what to do.
+                // The chunk and the reply go to the log; the person gets what to do, and not
+                // what an earlier read said of the profile.
                 tracing::warn!("the profile read failed: {e}");
+                self.vendor.set_no_profile(None);
                 return Err(refuse(match self.bound {
                     Some(Personality::Idle) => RECEIVER_IDLE,
                     _ => PAD_SILENT,
@@ -2076,7 +2080,12 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
     }
 
     async fn discover(&mut self) -> Result<Vec<PeripheralInfo>, AdapterError> {
-        let Some(present) = self.look().await? else {
+        let present = self.look().await?;
+        // A pad with no saved profile that went away: only a new connection asks it again (#1089).
+        if self.vendor.no_profile().is_some() && present != self.bound {
+            self.disconnect().await?;
+        }
+        let Some(present) = present else {
             return Ok(Vec::new());
         };
         // The pad moved between Bluetooth and its cable or receiver: the old handle hears
@@ -2582,6 +2591,67 @@ so there are no settings to show and its ring lights cannot be set.";
         a.write_settings(&id, &number(&[("profile-1-stick-left-start", 10.0)])).await.unwrap();
         let after = a.read_settings(&id).await.unwrap();
         assert_eq!(after["profile-1-stick-left-start"], PropValue::Number(10.0));
+    }
+
+    /// An open pad that was read and has no saved profile.
+    async fn read_as_blank() -> (EightBitDoUltimate2, Arc<Mutex<Shared>>) {
+        let (mut a, s) = rig();
+        s.lock().unwrap().image = crate::fake_pad::blank_profile_image();
+        let id = a.device_id();
+        a.connect().await.unwrap();
+        assert!(a.read_settings(&id).await.is_err());
+        assert_eq!(a.no_saved_profile(), Some(BLANK_WORDS));
+        (a, s)
+    }
+
+    /// The pad is unplugged, or the receiver goes idle: what the last connection said is over.
+    #[tokio::test]
+    async fn a_new_connection_does_not_carry_the_blank_profile_over_1089() {
+        for away in [vec![], vec![Personality::Idle]] {
+            let (mut a, s) = read_as_blank().await;
+            assert_eq!(a.discover().await.unwrap().len(), 1);
+            assert!(a.is_connected(), "a pad that stays keeps its handle");
+            s.lock().unwrap().personalities = away.clone();
+            a.discover().await.unwrap();
+            assert!(!a.is_connected(), "{away:?}");
+            assert_eq!(a.no_saved_profile(), None, "{away:?}");
+            s.lock().unwrap().personalities = vec![Personality::XInput];
+            s.lock().unwrap().image = codec::synthetic_image();
+            a.connect().await.unwrap();
+            assert_eq!(a.settings_unavailable(), None, "{away:?}");
+            let id = a.device_id();
+            assert!(a.read_settings(&id).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blank_pad_that_then_does_not_answer_says_that_instead_1089() {
+        let (mut a, s) = read_as_blank().await;
+        s.lock().unwrap().image.clear();
+        let id = a.device_id();
+        let read = a.read_settings(&id).await;
+        assert!(matches!(&read, Err(AdapterError::Protocol(m)) if m == PAD_SILENT), "{read:?}");
+        assert_eq!(a.settings_unavailable(), None);
+    }
+
+    /// The rings find the blank profile while the channel is being closed or replaced: that
+    /// answer belongs to the old connection.
+    #[tokio::test]
+    async fn a_blank_profile_found_on_a_replaced_channel_is_forgotten_1089() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        let handle = a.vendor_handle();
+        let opener = FakeOpener(s.clone());
+        handle.with(|_| {
+            handle.open_with(opener.open_vendor(Personality::XInput).unwrap().unwrap());
+            handle.set_no_profile(Some(BLANK_WORDS));
+        });
+        assert_eq!(handle.no_profile(), None, "the new channel starts clean");
+        handle.with(|_| {
+            handle.close();
+            handle.set_no_profile(Some(BLANK_WORDS));
+        });
+        assert_eq!(handle.no_profile(), None, "a closed channel says nothing");
     }
 
     // -------------------------------------------------------------------------------- describe

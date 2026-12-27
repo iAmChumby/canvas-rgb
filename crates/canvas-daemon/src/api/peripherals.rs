@@ -82,16 +82,17 @@ pub async fn get_peripheral(
     let info = find_info(&app, &device)
         .await
         .ok_or_else(|| ApiFailure::not_found(no_longer_there("The device")))?;
-    let (_, unavailable, recheckable) =
+    let (mut schema, mut unavailable, recheckable) =
         app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
     let read = if fresh && access.reads && (unavailable.is_none() || recheckable) {
-        Some(app.peripherals.read_fresh_stamped(&device).await)
+        let read = app.peripherals.read_fresh_stamped(&device).await;
+        // Described again: the read may have found, or ended, a reason for no settings.
+        (schema, unavailable, _) =
+            app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+        Some(read)
     } else {
         None
     };
-    // Described after the read: it may have found, or ended, a reason for no settings.
-    let (schema, unavailable, _) =
-        app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
     let (values, problem, read_at_ms) = if let Some(why) = unavailable {
         // Nothing to show from this device, whatever the access is: say why, on a plain GET
         // too, and promise no later read.

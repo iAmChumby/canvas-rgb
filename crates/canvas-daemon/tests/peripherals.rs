@@ -2427,6 +2427,13 @@ async fn a_pad_with_no_saved_profile_says_so_until_read_again_finds_one_1089() {
     assert!(!file.contains("active-profile"), "{file}");
     assert_eq!(pad.non_read_reports(), 0, "nothing is written");
 
+    // Silent when asked again: the answer is that, and not the old one.
+    pad.go_silent_after(0);
+    let body = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
+    let problem = body["problem"].as_str().unwrap();
+    assert!(!problem.contains("no saved profile"), "{problem}");
+    pad.go_silent_after(usize::MAX);
+
     pad.set_image(real_profile_capture().image);
     let body = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
     assert_eq!(body["problem"], serde_json::Value::Null);
@@ -2469,6 +2476,7 @@ async fn the_background_read_of_a_blank_pad_is_quiet_and_not_repeated_1089() {
         hub.refresh_idle(&ids).await;
     }
     assert_eq!(first, 36, "one read finds it");
+    assert!(hub.kept(&id).is_none(), "nothing of a blank image is kept");
     assert_eq!(pad.sent_reports().len(), first, "a blank pad is not read again and again");
     assert_eq!(logs.text(), "");
     assert!(!hub.backed_off(&id));
