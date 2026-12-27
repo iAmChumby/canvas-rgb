@@ -1,5 +1,6 @@
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
-const DOCS = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/docs`;
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+const DOCS = `${BASE}/docs`;
 
 export function Footer() {
   return (
@@ -11,6 +12,7 @@ export function Footer() {
           on.
         </p>
         <p>
+          <a href={`${BASE}/code-signing`}>Code signing policy</a> ·{" "}
           <a href={DOCS}>Developer docs</a> · Built by Luke.
         </p>
       </div>
