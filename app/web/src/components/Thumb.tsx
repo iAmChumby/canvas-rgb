@@ -137,7 +137,7 @@ export function Thumb({
     return doc ? (
       <PatternTile pattern={doc} size={size} />
     ) : (
-      <span className={`thumb thumb-${size}`} role="img" aria-label={label}>
+      <span className={`thumb thumb-${size}`} data-pattern="" role="img" aria-label={label}>
         <DotsNine size={18} />
       </span>
     );

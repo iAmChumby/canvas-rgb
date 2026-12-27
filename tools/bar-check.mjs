@@ -80,8 +80,8 @@ export const STATES = [
   { name: "builder", url: builder("loaded"), state: "dirty" },
   { name: "builder", url: "/effects/?stack=new&state=complete,stack", state: "renaming" },
   // A picture that arrives between the press and the release: the click must still count.
-  { name: "builder", url: "/effects/?stack=new&state=complete,stack,hold:thumbnail:800", state: "late-picture" },
-  { name: "effects", url: "/effects/?state=complete,hold:thumbnail:800", state: "late-picture" },
+  { name: "builder", url: "/effects/?stack=new&state=complete,stack,hold:thumbnail:1000", state: "late-picture" },
+  { name: "effects", url: "/effects/?state=complete,hold:thumbnail:1000", state: "late-picture" },
   { name: "fans", url: "/fans/", state: "dirty" },
   { name: "scenes", url: "/", state: "renaming" },
   // B11: a scene name of any length is drawn once and over nothing.
@@ -694,19 +694,19 @@ async function addLayer(page) {
 }
 
 /**
- * Presses a tile whose picture is still on its way and lets go once it has arrived. Pictures are
- * asked for two at a time, so the third one that waits has not been sent yet and cannot arrive
- * before the press.
+ * Presses a tile whose picture is still on its way and lets go once it has arrived. The tile is one
+ * whose picture has not been asked for yet ("waiting"), so a full hold passes before it can arrive.
  */
 async function clickAcrossPicture(page, tiles) {
-  const waiting = page.locator(`${tiles}:visible`).filter({ has: page.locator('.thumb[data-loaded="false"]') });
-  await waiting.nth(2).waitFor({ timeout: 5000 });
-  const picture = await waiting.nth(2).locator(".thumb").elementHandle();
+  const picture = await page.waitForSelector(`${tiles} .thumb[aria-label$=", waiting"]`, { timeout: 5000 });
   await picture.scrollIntoViewIfNeeded();
+  await picture.evaluate((el) => {
+    addEventListener("pointerdown", () => (el.dataset.pressed = el.dataset.loaded), { capture: true, once: true });
+  });
   const box = await picture.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  if (await picture.evaluate((el) => el.dataset.loaded === "true")) throw new Error("the picture arrived before the press");
+  if ((await picture.getAttribute("data-pressed")) !== "false") throw new Error("the picture arrived before the press");
   await page.waitForFunction((el) => el.dataset.loaded === "true", picture, { timeout: 10000 });
   await page.mouse.up();
   return picture;

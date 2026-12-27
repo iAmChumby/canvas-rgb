@@ -5711,6 +5711,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
    would lose its click: the browser sends none when the pressed element is gone at the release. So
    the press lands on the tile, which stays. */
 .thumb > *,
+.thumb[data-pattern],
 .rd-library-tile > :not(.thumb) {
   pointer-events: none;
 }
