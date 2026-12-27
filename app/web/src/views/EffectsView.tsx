@@ -46,6 +46,8 @@ import { BuildOnStep } from "@/views/effects/BuildOnStep";
 import { PatternNew } from "@/views/effects/PatternNew";
 import { PatternTile, emptyPattern } from "@/views/effects/PatternTile";
 import { StackBuilder } from "@/views/effects/StackBuilder";
+import { StackPackPanel, type StackPackDraft } from "@/views/effects/StackPackPanel";
+import { isStackPackFileName, parseStackPackText, stackExportFileName } from "@/lib/stackPack";
 import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
 import { BLANK_EFFECT, blankFileName, copyFileName, fileNameForName, fileStem, freeName, titleOf, withTitle, type StarterEffect } from "@/views/effects/blankEffect";
@@ -311,6 +313,9 @@ export function EffectsView() {
   // A file is over the page: the drop overlay shows.
   // A file whose name an effect already has, waiting for another one. `why` is the refusal.
   const [renaming, setRenaming] = useState<{ file: File; name: string; why: Failure } | null>(null);
+  const [stackPack, setStackPack] = useState<StackPackDraft | null>(null);
+  const [stackExporting, setStackExporting] = useState(false);
+  const [stackExportError, setStackExportError] = useState<{ id: string; error: Failure } | null>(null);
   const [dragging, setDragging] = useState(false);
   // The user effect that is about to be deleted.
   /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
@@ -747,11 +752,108 @@ export function EffectsView() {
     await sending;
   };
 
+  const exportStack = async (id: string, name: string) => {
+    setStackExporting(true);
+    setStackExportError(null);
+    try {
+      const pack = await api.exportStack(id);
+      const fileName = stackExportFileName(name);
+      downloadTextFile(fileName, JSON.stringify(pack, null, 2), "application/json;charset=utf-8");
+      notify(`Exported ${fileName}`);
+    } catch (e) {
+      setStackExportError({ id, error: caught(e) });
+    } finally {
+      setStackExporting(false);
+    }
+  };
+
+  const previewStackPack = async (file: File) => {
+    setImporting(true);
+    setRenaming(null);
+    setReplaceWith(null);
+    setImportError(null);
+    setStackPack(null);
+    try {
+      const text = await file.text();
+      const pack = parseStackPackText(file.name, text);
+      const preview = await api.importStack(
+        {
+          pack,
+          replace_stack: false,
+          rename_effects: {},
+          replace_effects: false,
+          remap_missing_areas: false,
+        },
+        true,
+      );
+      const effectRenames: Record<string, string> = {};
+      for (const clash of preview.effect_clashes) {
+        effectRenames[clash.file_name] = clash.suggested_name;
+      }
+      setStackPack({
+        fileName: file.name,
+        pack,
+        preview,
+        stackName: preview.suggested_stack_name ?? preview.stack_name,
+        replaceStack: false,
+        effectRenames,
+        replaceEffects: false,
+        remapMissingAreas: preview.missing_areas.length > 0,
+        error: null,
+      });
+    } catch (e) {
+      setImportError(caught(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const confirmStackPack = async () => {
+    if (!stackPack) return;
+    setImporting(true);
+    setStackPack({ ...stackPack, error: null });
+    try {
+      const renameEffects: Record<string, string> = {};
+      for (const clash of stackPack.preview.effect_clashes) {
+        if (stackPack.replaceEffects && clash.can_replace) continue;
+        const nextName = (stackPack.effectRenames[clash.file_name] ?? "").trim();
+        if (nextName) renameEffects[clash.file_name] = nextName;
+      }
+      const renameTo =
+        stackPack.preview.stack_clash && !stackPack.replaceStack
+          ? stackPack.stackName.trim()
+          : undefined;
+      const result = await api.importStack({
+        pack: stackPack.pack,
+        ...(renameTo ? { rename_to: renameTo } : {}),
+        replace_stack: stackPack.replaceStack,
+        rename_effects: renameEffects,
+        replace_effects: stackPack.replaceEffects,
+        remap_missing_areas: stackPack.remapMissingAreas,
+      });
+      await refreshAll();
+      setStackPack(null);
+      setImportError(null);
+      setPicked(result.stack_id);
+      notify(`Imported stack "${result.stack_name}"`);
+    } catch (e) {
+      setStackPack({ ...stackPack, error: caught(e) });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   /**
-   * Sends an HTML effect to the daemon. A clash with a file of the person's asks for a replace
-   * first; a name another effect has asks for another one, which `name` then carries.
+   * Sends an HTML effect or `.canvas-stack.json` stack pack to the daemon. A clash with a file
+   * of the person's asks for a replace first; a name another effect has asks for another one,
+   * which `name` then carries.
    */
   const sendImport = async (file: File, replace: boolean, name?: string) => {
+    if (!replace && name === undefined && isStackPackFileName(file.name)) {
+      await previewStackPack(file);
+      return;
+    }
+    setStackPack(null);
     setImporting(true);
     try {
       const html = await file.text();
@@ -1425,7 +1527,7 @@ export function EffectsView() {
                 title="No effects yet"
                 action={
                   <FileButton
-                    accept=".html,text/html"
+                    accept=".html,.json,text/html,application/json"
                     icon={<UploadSimple size={16} />}
                     variant="primary"
                     label="Import an effect"
@@ -1946,6 +2048,16 @@ export function EffectsView() {
                   >
                     Edit stack
                   </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<DownloadSimple size={14} />}
+                    busy={stackExporting}
+                    disabled={held || stackExporting}
+                    onClick={() => void exportStack(detail.schema.id, detail.schema.name)}
+                  >
+                    Export
+                  </Button>
                   <PlayOn
                     effect={detail.schema.id}
                     groups={groups}
@@ -1958,6 +2070,14 @@ export function EffectsView() {
                     onPlay={(names) => void activate(names)}
                   />
                 </div>
+                {stackExportError?.id === detail.schema.id && (
+                  <ErrorState
+                    compact
+                    className="effect-export-note"
+                    context="Could not export this stack."
+                    error={stackExportError.error}
+                  />
+                )}
               </div>
             ) : (
               <>
@@ -2162,7 +2282,7 @@ export function EffectsView() {
         </span>
         <span className="rd-secondary">
         <FileButton
-          accept=".html,text/html"
+          accept=".html,.json,text/html,application/json"
           icon={<UploadSimple size={16} />}
           disabled={editing}
           busy={importing}
@@ -2179,7 +2299,7 @@ export function EffectsView() {
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>
           )}
-          <FileButton accept=".html,text/html" icon={<UploadSimple size={16} />} disabled={editing} busy={importing} label="Import" onFile={(file) => void sendImport(file, false)}>
+          <FileButton accept=".html,.json,text/html,application/json" icon={<UploadSimple size={16} />} disabled={editing} busy={importing} label="Import" onFile={(file) => void sendImport(file, false)}>
             <span className="rd-btn-text">Import</span>
           </FileButton>
         </BarOverflow>
@@ -2214,7 +2334,7 @@ export function EffectsView() {
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-card">
             <FileHtml size={26} />
-            <span>Drop an .html effect to add it</span>
+            <span>Drop an .html effect or .canvas-stack.json stack to add it</span>
           </div>
         </div>
       )}
@@ -2380,9 +2500,22 @@ export function EffectsView() {
         </Popover>
       </div>
 
-      {(renaming || replaceWith || importError) && (
-        <div className="import-note" data-tone={renaming || replaceWith ? "ask" : "down"} data-name={renaming ? "" : undefined}>
-          {renaming ? (
+      {(stackPack || renaming || replaceWith || importError) && (
+        <div
+          className="import-note"
+          data-tone={stackPack || renaming || replaceWith ? "ask" : "down"}
+          data-name={renaming ? "" : undefined}
+          data-stack-pack={stackPack ? "" : undefined}
+        >
+          {stackPack ? (
+            <StackPackPanel
+              draft={stackPack}
+              busy={importing}
+              onChange={setStackPack}
+              onConfirm={() => void confirmStackPack()}
+              onCancel={() => setStackPack(null)}
+            />
+          ) : renaming ? (
             <>
               <div id="import-taken">
                 <ErrorState compact error={renaming.why} />

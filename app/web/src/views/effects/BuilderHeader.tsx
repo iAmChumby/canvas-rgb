@@ -3,7 +3,7 @@
 // The builder's page strip (#257 phase 4), moved out of StackBuilder.tsx unchanged: the back key,
 // the stack's name and layer count, Unsaved, Undo, Redo, Revert and Save.
 
-import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowUUpLeft, FloppyDisk } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowUUpLeft, DownloadSimple, FloppyDisk } from "@phosphor-icons/react";
 import { Button, ButtonLink, IconButton } from "@/components/Button";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle, useContextInBody } from "@/shell/PageHeader";
 import type { RefObject } from "react";
@@ -26,6 +26,9 @@ export function BuilderHeader({
   redoLabel,
   onRevert,
   onSave,
+  onExport,
+  exporting = false,
+  canExport = false,
 }: {
   name: string;
   count: number;
@@ -47,6 +50,9 @@ export function BuilderHeader({
   redoLabel?: string;
   onRevert: () => void;
   onSave: () => void;
+  onExport?: () => void;
+  exporting?: boolean;
+  canExport?: boolean;
 }) {
   const contextInBody = useContextInBody();
   return (
@@ -105,6 +111,20 @@ export function BuilderHeader({
           disabled={!canRedo}
           onClick={onRedo}
         />
+        {onExport && (
+          <Button
+            className="rd-secondary"
+            size="sm"
+            variant="ghost"
+            icon={<DownloadSimple size={14} />}
+            busy={exporting}
+            disabled={!canExport || exporting}
+            title="Export the saved stack and its user HTML effects as one file"
+            onClick={onExport}
+          >
+            <span className="rd-btn-text">Export</span>
+          </Button>
+        )}
         <Button
           className="rd-secondary"
           size="sm"
@@ -138,6 +158,11 @@ export function BuilderHeader({
             <ButtonLink href={groupHref} variant="ghost" size="sm" icon={<ArrowLeft size={14} />} label={groupName ? `Back to ${groupName}` : "Back to the scene"}>
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>
+          )}
+          {onExport && (
+            <Button variant="ghost" size="sm" icon={<DownloadSimple size={14} />} busy={exporting} disabled={!canExport || exporting} title="Export the saved stack and its user HTML effects as one file" onClick={onExport}>
+              <span className="rd-btn-text">Export</span>
+            </Button>
           )}
           <Button variant="ghost" size="sm" icon={<ArrowUUpLeft size={14} />} disabled={!dirty || saveState === "saving"} title="Discard every unsaved change. Undo brings them back." onClick={onRevert}>
             <span className="rd-btn-text">Revert</span>
