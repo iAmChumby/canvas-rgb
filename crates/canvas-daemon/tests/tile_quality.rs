@@ -615,3 +615,15 @@ fn no_stock_tile_stands_still_for_a_third_of_its_loop() {
     assert!(failures.is_empty(), "{}", failures.join("
 "));
 }
+
+/// The Fire starter template (#1161) as a person gets it: inside the time limit, moving, not one color.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the Fire template is over the time limit in a debug build; CI runs these with --release")]
+fn the_fire_template_passes_the_check() {
+    let source = include_str!("../../../app/web/src/views/effects/starters/fire.html");
+    assert!(source.contains("SPDX-License-Identifier: Apache-2.0"));
+    let report = canvas_daemon::cli::check_source(source, None).expect("fire.html loads");
+    assert!(report.errors.is_empty(), "errors: {:?}", report.errors);
+    assert!(report.warnings.is_empty(), "warnings: {:?}", report.warnings);
+    assert!(report.moves && !report.flat && !report.black, "Fire moves and has colors");
+}

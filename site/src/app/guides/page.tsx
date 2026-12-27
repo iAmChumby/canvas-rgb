@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, DownloadSimple, Fan, Lifebuoy, Shuffle, Sparkle, SquaresFour, Trash } from "@phosphor-icons/react/ssr";
+import { ArrowUpRight, Code, DownloadSimple, Fan, Lifebuoy, Shuffle, Sparkle, SquaresFour, Trash } from "@phosphor-icons/react/ssr";
 import { guides, pageByUrl } from "../../lib/docs-data.mjs";
 import { docsMetadata } from "../../lib/docs-meta";
 import { PageActions } from "../../components/docs/PageActions";
@@ -16,6 +16,7 @@ const LOOKS = {
   "from-signalrgb": [Shuffle, "a5"],
   troubleshooting: [Lifebuoy, "a3"],
   uninstall: [Trash, "a2"],
+  "porting-from-signalrgb": [Code, "a5"],
 } as const;
 
 export default function GuidesHomePage() {

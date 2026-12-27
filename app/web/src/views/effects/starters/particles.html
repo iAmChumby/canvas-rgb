@@ -1,0 +1,112 @@
+<!-- Original canvas-rgb template. SPDX-License-Identifier: Apache-2.0 -->
+<head>
+  <title>Particles</title>
+  <meta description="Drifting glowing sparks over black." />
+  <meta property="primary" label="Main color" type="color" default="#ff9a2e" />
+  <meta property="secondary" label="Second color" type="color" default="#ff2d6f" />
+  <meta property="background" label="Background" type="color" default="#000000" />
+  <meta property="count" label="Spark count" type="number" min="4" max="40" default="18" />
+  <meta property="size" label="Spark size" type="number" min="8" max="60" default="28" />
+  <meta property="speed" label="Speed" type="number" min="0" max="100" default="28" />
+</head>
+<body style="margin: 0; padding: 0">
+  <canvas id="stage" width="320" height="200"></canvas>
+</body>
+<script>
+  // Property values arrive as globals; read them inside draw() so edits apply immediately.
+  var primary = "#ff9a2e";
+  var secondary = "#ff2d6f";
+  var background = "#000000";
+  var count = 18;
+  var size = 28;
+  var speed = 28;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width;
+  var H = canvas.height;
+  var lastMs = 0;
+
+  // Build a fixed pool of sparks once; Math.random() is seeded by canvas-rgb.
+  var MAX_SPARKS = 40;
+  var sparks = [];
+  for (var i = 0; i < MAX_SPARKS; i++) {
+    sparks.push({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 18,
+      vy: -(10 + Math.random() * 20),
+      scale: 0.65 + Math.random() * 0.7,
+      phase: Math.random() * Math.PI * 2,
+      alt: i % 2 === 1,
+    });
+  }
+
+  // Turn a #rrggbb hex string into [r, g, b] numbers for radial glow stops.
+  function hexToRgb(hex) {
+    var clean = String(hex).replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var n = parseInt(clean, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgba(rgb, alpha) {
+    return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha + ")";
+  }
+
+  function draw(nowMs) {
+    var dt = lastMs ? Math.min(0.1, (nowMs - lastMs) / 1000) : 0;
+    lastMs = nowMs;
+    var rate = speed / 28;
+    var active = Math.max(1, Math.min(MAX_SPARKS, Math.round(count)));
+    var c1 = hexToRgb(primary);
+    var c2 = hexToRgb(secondary);
+
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, W, H);
+
+    // "lighter" adds overlapping halos together so nearby sparks brighten warmly.
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < active; i++) {
+      var p = sparks[i];
+      p.phase += dt * 1.4 * Math.max(0.25, rate);
+      p.x += (p.vx + Math.sin(p.phase) * 9) * dt * rate;
+      p.y += p.vy * dt * rate;
+
+      // Wrap sparks smoothly past the edge using their full radius so none pop out.
+      var r = Math.max(6, size * p.scale);
+      if (p.y < -r) {
+        p.y = H + r;
+        p.x = Math.random() * W;
+      }
+      if (p.x < -r) p.x = W + r;
+      if (p.x > W + r) p.x = -r;
+
+      var rgb = p.alt ? c2 : c1;
+      var core = [
+        Math.round(rgb[0] * 0.45 + 255 * 0.55),
+        Math.round(rgb[1] * 0.45 + 245 * 0.55),
+        Math.round(rgb[2] * 0.45 + 225 * 0.55),
+      ];
+      var pulse = 0.72 + 0.28 * Math.sin(p.phase * 1.3);
+      var grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      grad.addColorStop(0, rgba(core, 0.95 * pulse));
+      grad.addColorStop(0.28, rgba(rgb, 0.88 * pulse));
+      grad.addColorStop(0.65, rgba(rgb, 0.28 * pulse));
+      grad.addColorStop(1, rgba(rgb, 0));
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+
+    window.requestAnimationFrame(draw);
+  }
+
+  window.requestAnimationFrame(draw);
+</script>

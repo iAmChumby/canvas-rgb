@@ -128,11 +128,14 @@ describe("layout contracts (#933)", () => {
   it("new effect: the copy list grows into the column instead of stopping at 240px (A-281)", () => {
     const css = read("styles/app.css");
     const list = block(css, ".eff-choose-list");
-    expect(list).not.toContain("max-height: 240px");
-    expect(list).toContain("flex: 1 1 auto");
-    expect(list).toContain("min-height: 0");
+    // No height of its own and no second scrollbar: the pane around it takes the column and scrolls (#1161).
+    expect(list).not.toContain("max-height");
+    expect(list).not.toContain("overflow");
     expect(block(css, ".eff-choose")).toContain("flex: 1 1 auto");
-    expect(block(css, ".eff-choose-panel:first-of-type")).toContain("flex: 1 1 auto");
+    const pane = block(css, ".eff-choose-grid");
+    expect(pane).toContain("flex: 1 1 auto");
+    expect(pane).toContain("min-height: 0");
+    expect(pane).toContain("overflow: auto");
     expect(block(css, ".eff-choose-row")).toContain("flex: none");
   });
 

@@ -1,0 +1,113 @@
+<!-- Original canvas-rgb template. SPDX-License-Identifier: Apache-2.0 -->
+<head>
+  <title>Fire</title>
+  <meta description="Rising ember columns over black." />
+  <meta property="baseColor" label="Base red" type="color" default="#c81e00" />
+  <meta property="midColor" label="Flame orange" type="color" default="#ff6a00" />
+  <meta property="tipColor" label="Hot core" type="color" default="#ffd65a" />
+  <meta property="speed" label="Speed" type="number" min="0" max="100" default="35" />
+  <meta property="height" label="Flame height" type="number" min="35" max="100" default="82" />
+  <meta property="columns" label="Columns" type="number" min="6" max="28" default="16" />
+</head>
+<body style="margin: 0; padding: 0">
+  <canvas id="stage" width="320" height="200"></canvas>
+</body>
+<script>
+  // Property values arrive as globals; read them inside draw() so edits apply immediately.
+  var baseColor = "#c81e00";
+  var midColor = "#ff6a00";
+  var tipColor = "#ffd65a";
+  var speed = 35;
+  var height = 82;
+  var columns = 16;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width;
+  var H = canvas.height;
+  var clock = 0;
+  var lastMs = 0;
+
+  // Turn a #rrggbb hex string into [r, g, b] numbers for smooth flame stops.
+  function hexToRgb(hex) {
+    var clean = String(hex).replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var n = parseInt(clean, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgba(rgb, alpha) {
+    return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha + ")";
+  }
+
+  // Draw soft overlapping rising plumes with sine motion so flames breathe without strobing.
+  function draw(nowMs) {
+    var dt = lastMs ? Math.min(0.1, (nowMs - lastMs) / 1000) : 0;
+    lastMs = nowMs;
+    clock += dt * (speed / 35) * 1.9;
+
+    var base = hexToRgb(baseColor);
+    var mid = hexToRgb(midColor);
+    var tip = hexToRgb(tipColor);
+    var count = Math.max(6, Math.min(28, Math.round(columns)));
+    var reach = Math.max(0.35, Math.min(1, height / 100));
+
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    // Warm floor glow so the base always reads cleanly across a 20-LED strip.
+    var floor = ctx.createLinearGradient(0, H, 0, H * 0.5);
+    floor.addColorStop(0, rgba(base, 0.65));
+    floor.addColorStop(1, rgba(base, 0));
+    ctx.fillStyle = floor;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalCompositeOperation = "lighter";
+    var step = W / count;
+    // Stack soft radial puffs along each flame column so every edge fades smoothly to black.
+    for (var i = 0; i < count; i++) {
+      var u = (i + 0.5) / count;
+      var pulse = 0.64 + 0.22 * Math.sin(clock * 1.3 + i * 2.1) + 0.14 * Math.sin(clock * 2.0 - i * 1.3);
+      var colH = H * reach * pulse;
+      for (var s = 0; s < 4; s++) {
+        var frac = s / 3;
+        var sway = Math.sin(clock * (1.0 + frac * 0.8) + i * 1.7 + s * 0.9) * step * (0.2 + frac * 0.45);
+        var px = u * W + sway;
+        var py = H - frac * colH * 0.92;
+        var pr = step * (1.45 - frac * 0.45);
+        var col = frac < 0.35 ? tip : (frac < 0.7 ? mid : base);
+        var alpha = frac < 0.35 ? 0.48 : (frac < 0.7 ? 0.42 : 0.36);
+
+        var puff = ctx.createRadialGradient(px, py, 0, px, py, pr);
+        puff.addColorStop(0, rgba(col, alpha));
+        puff.addColorStop(0.45, rgba(s === 0 ? mid : base, alpha * 0.65));
+        puff.addColorStop(1, rgba(base, 0));
+        ctx.fillStyle = puff;
+        // The gradient is clear at its edge, so a square fills it faster than a circle.
+        ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+      }
+    }
+
+    // Floating embers drift gently upward from the hottest columns.
+    for (var e = 0; e < 8; e++) {
+      var prog = (clock * 0.22 + e * 0.125) % 1;
+      var ex = ((e * 0.37 + 0.11) % 1) * W + Math.sin(clock * 1.1 + e * 3.1) * 14;
+      var ey = H * (0.85 - prog * 0.85);
+      var fade = Math.sin(prog * Math.PI);
+      var er = 6 + fade * 8;
+      var eg = ctx.createRadialGradient(ex, ey, 0, ex, ey, er);
+      eg.addColorStop(0, rgba(tip, 0.75 * fade));
+      eg.addColorStop(1, rgba(mid, 0));
+      ctx.fillStyle = eg;
+      ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+
+    window.requestAnimationFrame(draw);
+  }
+
+  window.requestAnimationFrame(draw);
+</script>
