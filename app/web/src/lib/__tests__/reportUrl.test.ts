@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildReportUrl, REPORT_URL_MAX } from "@/lib/reportUrl";
 import type { AboutReport } from "@/proto/AboutReport";
@@ -87,6 +89,49 @@ describe("the Report issue URL (#575 R7, P1)", () => {
       );
       expect(built.url.length).toBeLessThanOrEqual(REPORT_URL_MAX);
       expect(() => new URL(built.url)).not.toThrow();
+    }
+  });
+});
+
+describe("bug_report.yml matches the report URL (#1120)", () => {
+  const form = readFileSync(resolve(process.cwd(), "../../.github/ISSUE_TEMPLATE/bug_report.yml"), "utf8").replace(
+    /\r\n/g,
+    "\n",
+  );
+  const blocks = form.split(/\n  - type:/).slice(1);
+  const fields = blocks
+    .map((block) => {
+      const id = block.match(/^\s+id:\s*([a-z0-9-]+)\s*$/m)?.[1];
+      if (!id) return null;
+      const required = /^\s+required:\s*true\s*$/m.test(block);
+      return { id, required };
+    })
+    .filter((f): f is { id: string; required: boolean } => f !== null);
+
+  it("requires only what-happened and includes an optional checks field", () => {
+    expect(fields.filter((f) => f.required).map((f) => f.id)).toEqual(["what-happened"]);
+    expect(fields.find((f) => f.id === "checks")).toEqual({ id: "checks", required: false });
+    expect(fields.find((f) => f.id === "status")).toBeUndefined();
+  });
+
+  it("never asks for PowerShell or raw log folder paths", () => {
+    expect(form).not.toMatch(/powershell/i);
+    expect(form).not.toMatch(/%LOCALAPPDATA%/i);
+    expect(form).not.toMatch(/%ProgramData%/i);
+    expect(form).toMatch(/Save diagnostics/i);
+    // GitHub takes no attachment in a field with `render`, and the zip goes in `logs`.
+    expect(blocks.find((b) => /id:\s*logs/.test(b))).not.toMatch(/render:/);
+    expect(form).toMatch(/SECURITY\.md/);
+  });
+
+  it("defines every query parameter emitted by buildReportUrl", () => {
+    const ids = new Set(fields.map((f) => f.id));
+    const params = [...new URL(buildReportUrl(report(), "Something broke.").url).searchParams.keys()].filter(
+      (key) => key !== "template",
+    );
+    expect(params.length).toBeGreaterThan(0);
+    for (const param of params) {
+      expect(ids.has(param), `missing id: ${param} in bug_report.yml`).toBe(true);
     }
   });
 });
