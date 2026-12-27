@@ -53,6 +53,21 @@ export function isEffectMissing(e: unknown): boolean {
 }
 
 /**
+ * True when a refused import is about the file and not about its name (#1137). Both are a 422
+ * with the same code, so the daemon's sentence is what tells them apart: another name cannot
+ * mend a file that does not load.
+ */
+export function isEffectFileFault(e: unknown): boolean {
+  return (
+    e instanceof ApiFailure &&
+    e.status === 422 &&
+    /^the (effect does not parse:|effect did not finish loading|file was saved, but the effect does not load:|effect is |effects folder already holds )/i.test(
+      e.message,
+    )
+  );
+}
+
+/**
  * Why the editor could not read canvas-rgb's status.
  *
  * `down` is canvas-rgb not answering at all: it is not running, or the port is gone.

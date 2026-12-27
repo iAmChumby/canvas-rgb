@@ -52,7 +52,7 @@ import { BLANK_EFFECT, blankFileName, copyFileName, fileStem, freeName, titleOf,
 import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
-import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, isEffectFileFault, toastText, type Failure } from "@/lib/errors";
 import { EFFECT_CATEGORIES, categoryOf, type EffectCategory } from "@/lib/effectCategories";
 import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/store";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
@@ -771,13 +771,7 @@ export function EffectsView() {
       if (!inLibrary) notify(r.effect.description);
     } catch (e) {
       const taken = e instanceof ApiFailure && e.code === "name_taken";
-      const fileError =
-        e instanceof ApiFailure &&
-        e.status === 422 &&
-        /^the (effect does not parse:|effect did not finish loading|file was saved, but the effect does not load:|effect is |effects folder already holds )/i.test(
-          e.message,
-        );
-      if (taken || (name !== undefined && e instanceof ApiFailure && e.status === 422 && !fileError)) {
+      if (taken || (name !== undefined && e instanceof ApiFailure && e.status === 422 && !isEffectFileFault(e))) {
         // The field stays for as long as the name is the thing to change.
         const suggested =
           name ?? freeName(titleOf(await file.text()) || fileStem(file.name), getSnap().effects ?? []);
