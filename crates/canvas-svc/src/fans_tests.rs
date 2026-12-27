@@ -1,7 +1,7 @@
 //! Controller tests over the register simulation (`FakeChip`) and fake temperatures.
 
 use crate::chip::{FanChip, Nct6687, COMMAND_REG, MODE_REG, MSI_ALT1_MAP, SYS_MODE_REG};
-use crate::fakes::{FakeChip, FakeTemp};
+use crate::fakes::{FakeChip, FakeIsaLock, FakeTemp};
 use crate::fans::{
     curve_percent, FanController, FanError, HOT_BOOST_DEADBAND_C, HOT_BOOST_DECAY, HOT_BOOST_GAIN, HOT_BOOST_MAX,
     HOT_BOOST_MIN_RISE, RESUME_GRACE, SUSPEND_HOLD_CAP_TICKS,
@@ -69,6 +69,212 @@ const UNCONFIRMED_TEXT: &str = "the fan layout of this motherboard (msi_alt1) is
 /// register for the configuration handshake around a mode change.
 fn is_restore_reg(reg: u16) -> bool {
     reg == MODE_REG || reg == SYS_MODE_REG || reg == COMMAND_REG
+}
+
+/// #924: a controller whose chip takes turns, and the other program.
+fn locked_rig(t0: Instant) -> (Rig, FakeIsaLock) {
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let cpu = FakeTemp::new(40.0);
+    let lock = FakeIsaLock::default();
+    let chip_box: Box<dyn FanChip> = Box::new(
+        Nct6687::detect_at_with(chip.clone(), MSI_ALT1_MAP, crate::chip::SIO_PORT, Box::new(lock.clone())).unwrap(),
+    );
+    let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default(), confirmed());
+    fans.startup(t0);
+    (Rig { dir, chip, cpu, fans }, lock)
+}
+
+fn header_status(fans: &mut FanController, id: &str) -> canvas_proto::fans::FanHeaderStatus {
+    fans.status().headers.into_iter().find(|h| h.id == id).unwrap()
+}
+
+#[test]
+fn a_short_turn_by_another_program_hands_nothing_back() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    lock.set_other_holds(true);
+    for s in 1..=3 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(r.chip.manual(SYS_FAN1), "still driven");
+    lock.set_other_holds(false);
+    r.fans.tick(t0 + Duration::from_secs(4));
+    assert!(r.chip.manual(SYS_FAN1));
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), 128);
+    assert_eq!(header_status(&mut r.fans, "sys_fan1").override_reason, None);
+}
+
+#[test]
+fn a_fan_goes_back_when_another_program_keeps_the_chip() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    lock.set_other_holds(true);
+    for s in 1..=8 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1), "handed back without the lock");
+    let h = header_status(&mut r.fans, "sys_fan1");
+    assert!(h.on_bios);
+    assert!(h.override_reason.is_some_and(|why| why.contains("another program")));
+}
+
+fn board_curve() -> FanMode {
+    FanMode::Curve { source: TempSource::Board("board_temp0".into()), points: vec![point(30.0, 50), point(70.0, 100)] }
+}
+
+/// A board sensor is read through the same lock, so a busy chip is not a lost sensor.
+#[test]
+fn a_curve_on_a_board_sensor_is_taken_again_when_the_chip_is_free() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.chip.set_board_temp(0, 40.0);
+    r.fans.tick(t0);
+    r.fans.set_header_mode("sys_fan1", board_curve(), t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+    lock.set_other_holds(true);
+    for s in 1..=3 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+        assert!(r.chip.manual(SYS_FAN1), "second {s}: a short turn hands nothing back");
+    }
+    for s in 4..=8 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1), "on BIOS while the other program keeps the chip");
+    let why = header_status(&mut r.fans, "sys_fan1").override_reason.unwrap();
+    assert!(why.contains("another program"), "{why}");
+    lock.set_other_holds(false);
+    r.fans.tick(t0 + Duration::from_secs(9));
+    assert!(r.chip.manual(SYS_FAN1), "driven again with no profile re-applied");
+    assert_eq!(header_status(&mut r.fans, "sys_fan1").override_reason, None);
+}
+
+/// A sensor that really fails keeps the lost-sensor rule, also after a busy chip: the header
+/// stays on BIOS until the profile is applied again.
+#[test]
+fn a_board_sensor_that_fails_after_a_busy_chip_stays_handed_back() {
+    let source = TempSource::Board("board_temp0".into());
+    // Failing after a short busy spell, and after a handback for a busy chip.
+    for busy_until in [2, 8] {
+        let t0 = Instant::now();
+        let (mut r, lock) = locked_rig(t0);
+        r.chip.set_board_temp(0, 40.0);
+        r.fans.tick(t0);
+        r.fans.set_header_mode("sys_fan1", board_curve(), t0).unwrap();
+        lock.set_other_holds(true);
+        for s in 1..=busy_until {
+            r.fans.tick(t0 + Duration::from_secs(s));
+        }
+        r.fans.set_sensor_failed(source.clone(), true);
+        lock.set_other_holds(false);
+        for s in busy_until + 1..=busy_until + 6 {
+            r.fans.tick(t0 + Duration::from_secs(s));
+        }
+        assert!(!r.chip.manual(SYS_FAN1), "busy until {busy_until}");
+        let why = header_status(&mut r.fans, "sys_fan1").override_reason.unwrap();
+        assert!(why.contains("unavailable"), "busy until {busy_until}: {why}");
+        r.fans.set_sensor_failed(source.clone(), false);
+        r.fans.tick(t0 + Duration::from_secs(busy_until + 7));
+        assert!(!r.chip.manual(SYS_FAN1), "a lost sensor's handback stays");
+    }
+}
+
+/// One turn covers the takeover and the first duty: a program that takes the chip as soon as it
+/// can never leaves a header manual with no duty written.
+#[test]
+fn another_program_cannot_get_between_manual_and_the_first_duty() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    let chip = r.chip.clone();
+    lock.other_takes_it_when(move || chip.manual(SYS_FAN1));
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1));
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), 128);
+}
+
+/// The README states the time the code uses.
+#[test]
+fn the_readme_states_the_wait_for_a_busy_chip() {
+    let wait = format!("for over {} seconds", canvas_proto::fans::SENSOR_LOSS_TIMEOUT_MS / 1000);
+    let readme = include_str!("../../../README.md").replace("\r\n", "\n").replace('\n', " ");
+    assert!(readme.contains(&format!("keeps the chip {wait}")), "{wait}");
+}
+
+#[test]
+fn a_fan_handed_back_for_a_busy_chip_is_taken_again_when_it_is_free() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    lock.set_other_holds(true);
+    for s in 1..=8 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1));
+    lock.set_other_holds(false);
+    r.fans.tick(t0 + Duration::from_secs(9));
+    assert!(r.chip.manual(SYS_FAN1), "driven again with no profile re-applied");
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), 128);
+    assert_eq!(header_status(&mut r.fans, "sys_fan1").override_reason, None);
+}
+
+/// A header whose handback failed stays owed to BIOS while another program has the chip: the
+/// handback, which needs no turn, keeps being tried.
+#[test]
+fn a_busy_chip_does_not_stop_the_retries_of_a_failed_handback() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    // A duty the chip will not take hands the fan back, and that handback fails too.
+    r.chip.set_drop_mode_writes(true);
+    r.chip.set_drop_duty_writes(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 70 }, t0).unwrap();
+    assert!(r.chip.manual(SYS_FAN1), "the handback failed");
+    r.chip.set_drop_duty_writes(false);
+    lock.set_other_holds(true);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 40 }, t0).unwrap();
+    r.chip.set_drop_mode_writes(false);
+    r.fans.tick(t0 + Duration::from_secs(2));
+    assert!(!r.chip.manual(SYS_FAN1), "handed back while the chip is still busy");
+    lock.set_other_holds(false);
+    r.fans.tick(t0 + Duration::from_secs(3));
+    assert!(r.chip.manual(SYS_FAN1), "and then driven as asked");
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), 102);
+}
+
+#[test]
+fn a_fan_is_taken_over_once_the_chip_is_free_again() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    lock.set_other_holds(true);
+    let before = r.chip.port_writes();
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    for s in 1..=8 {
+        r.fans.tick(t0 + Duration::from_secs(s));
+    }
+    assert_eq!(r.chip.port_writes(), before, "nothing is written to a chip another program has");
+    assert!(!paths::bios_state_path(r.dir.path()).exists(), "no record of a fan that was never taken");
+    lock.set_other_holds(false);
+    r.fans.tick(t0 + Duration::from_secs(9));
+    assert!(r.chip.manual(SYS_FAN1));
+    assert_eq!(r.chip.duty_raw(SYS_FAN1), 128);
+}
+
+#[test]
+fn a_stop_hands_the_fans_back_while_another_program_keeps_the_chip() {
+    let t0 = Instant::now();
+    let (mut r, lock) = locked_rig(t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.fans.set_header_mode("cpu_fan", FanMode::Fixed { percent: 60 }, t0).unwrap();
+    lock.set_other_holds(true);
+    lock.clear_waits();
+    assert!(r.fans.restore_all("service stop"));
+    assert!(!r.chip.manual(SYS_FAN1) && !r.chip.manual(CPU_FAN));
+    assert_eq!(lock.waits().iter().filter(|w| **w >= Duration::from_secs(2)).count(), 1, "one long wait in all");
+    let total: Duration = lock.waits().iter().sum();
+    assert!(total < Duration::from_secs(5), "{total:?}");
 }
 
 #[test]
