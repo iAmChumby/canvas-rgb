@@ -100,6 +100,8 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb stacks list`](/docs/cli/stacks-list)
 - [`canvas-rgb stacks show <stack>`](/docs/cli/stacks-show)
 - [`canvas-rgb stacks save <name> --from <file> [--run <run>]`](/docs/cli/stacks-save)
+- [`canvas-rgb stacks export <stack> --out <file>`](/docs/cli/stacks-export)
+- [`canvas-rgb stacks import <file> [--dry-run] [--name <name>] [--replace] [--rename-effect <from=to>]... [--replace-effects] [--remap-missing-areas] [--run <run>]`](/docs/cli/stacks-import)
 - [`canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`](/docs/cli/stacks-delete)
 - [`canvas-rgb stacks preview start --from <file> [--group <group>]`](/docs/cli/stacks-preview-start)
 - [`canvas-rgb stacks preview stop [--epoch <epoch>]`](/docs/cli/stacks-preview-stop)

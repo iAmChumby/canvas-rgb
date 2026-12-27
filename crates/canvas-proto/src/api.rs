@@ -115,6 +115,12 @@ pub mod routes {
     /// clears the sequence watermark. The preview engine has no device sink, so nothing here
     /// reaches a light. Same body cap as [`EFFECTS_IMPORT`].
     pub const STACK_PREVIEW: &str = "/api/v1/stacks/preview";
+    /// `GET`: exports a stack and its referenced user HTML effects as a single
+    /// [`crate::stack_pack::StackPack`] JSON file, without device serials, ids, names or paths.
+    pub const STACK_EXPORT: &str = "/api/v1/stacks/{id}/export";
+    /// `POST` with [`crate::stack_pack::StackPackImportRequest`] (optional `?dry_run=true`):
+    /// validates and previews or imports a [`crate::stack_pack::StackPack`].
+    pub const STACKS_IMPORT: &str = "/api/v1/stacks/import";
     pub const FANS: &str = "/api/v1/fans";
     pub const FAN_HEADER: &str = "/api/v1/fans/headers/{h}";
     pub const FAN_PROFILE: &str = "/api/v1/fans/profile";

@@ -67,6 +67,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("GET", "STACK", "stacks show"),
     ("PUT", "STACK", "stacks save"),
     ("DELETE", "STACK", "stacks delete"),
+    ("GET", "STACK_EXPORT", "stacks export"),
+    ("POST", "STACKS_IMPORT", "stacks import"),
     ("PUT", "STACK_PREVIEW", "stacks preview start"),
     ("DELETE", "STACK_PREVIEW", "stacks preview stop"),
     ("GET", "PATTERNS", "patterns list"),

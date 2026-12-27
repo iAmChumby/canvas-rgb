@@ -605,7 +605,7 @@ fn picture_format(out: &str) -> Result<PictureFormat, CliError> {
 
 /// Refuses an `--out` file that is already there, before a request is made. The write itself
 /// reserves the file again, so a file created while the request ran is never overwritten either.
-fn check_new_out(out: &str) -> Result<(), CliError> {
+pub(super) fn check_new_out(out: &str) -> Result<(), CliError> {
     if std::path::Path::new(out).exists() {
         return Err(CliError::Other(format!("{out} already exists; pick another file name")));
     }
