@@ -12,3 +12,75 @@
   overflow-wrap: anywhere;
   text-align: end;
 }
+
+.connNote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  font-size: var(--t14);
+}
+
+.connNoteIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--warn);
+}
+
+.connNoteText {
+  margin: 0;
+  flex: 1 1 24ch;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.connTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.connTable th,
+.connTable td {
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+  font-size: var(--t14);
+}
+
+.connTable th {
+  color: var(--mute);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@container page (max-width: 820px) {
+  .connTable th,
+  .connTable td {
+    padding: var(--s2) var(--s2);
+  }
+  .connTable th {
+    white-space: normal;
+  }
+}
+
+.connTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.connTable tbody tr[aria-current="true"] {
+  background: var(--live-soft);
+  box-shadow: inset 3px 0 0 var(--live);
+}
+
+.connName {
+  white-space: nowrap;
+}
+
+.connCurrent {
+  font-weight: 600;
+}
+
+.connMute {
+  color: var(--mute);
+}

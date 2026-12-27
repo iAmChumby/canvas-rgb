@@ -129,7 +129,8 @@ use crate::link::io_failure;
 use self::codec::XState;
 
 pub use canvas_proto::peripheral::{
-    PeripheralEvent, PeripheralInfo, PeripheralKind, PeripheralSchema, PeripheralSection,
+    BatteryKind, ConnectionAbility, ConnectionKind, PeripheralEvent, PeripheralInfo,
+    PeripheralKind, PeripheralSchema, PeripheralSection,
 };
 pub use canvas_proto::traits::PeripheralAdapter;
 
@@ -198,6 +199,54 @@ pub enum Personality {
     Bluetooth,
 }
 
+/// What each connection for this controller can do (#1155).
+/// Receiver and cable share product id `2DC8:310B`, so they are one entry.
+/// DirectInput (DInput) has not been tried on a real controller yet.
+pub fn connections() -> Vec<ConnectionAbility> {
+    vec![
+        ConnectionAbility {
+            kind: ConnectionKind::ReceiverOrCable,
+            supported: true,
+            buttons_sticks: true,
+            battery: BatteryKind::Coarse,
+            read_settings: true,
+            change_settings: true,
+            rings: true,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Receiver,
+            supported: true,
+            buttons_sticks: false,
+            battery: BatteryKind::None,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Bluetooth,
+            supported: true,
+            buttons_sticks: true,
+            battery: BatteryKind::Exact,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::DInput,
+            supported: true,
+            buttons_sticks: false,
+            battery: BatteryKind::None,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: false,
+        },
+    ]
+}
+
 impl Personality {
     /// The product id this personality enumerates under.
     pub const fn product_id(self) -> u16 {
@@ -205,6 +254,16 @@ impl Personality {
             Personality::Idle => codec::PID_IDLE,
             Personality::XInput => codec::PID_XINPUT,
             Personality::DInput | Personality::Bluetooth => codec::PID_DINPUT,
+        }
+    }
+
+    /// The connection kind reported for this personality (#1155).
+    pub const fn connection_kind(self) -> ConnectionKind {
+        match self {
+            Personality::XInput => ConnectionKind::ReceiverOrCable,
+            Personality::Idle => ConnectionKind::Receiver,
+            Personality::Bluetooth => ConnectionKind::Bluetooth,
+            Personality::DInput => ConnectionKind::DInput,
         }
     }
 
@@ -247,8 +306,8 @@ pub const BLUETOOTH_NO_SETTINGS: &str = "Over Bluetooth the pad sends its button
 Its profiles, button map and stick ranges can be read and changed through the 2.4G receiver or a USB cable.";
 
 /// What the pad answers in the DInput personality, where it shows no vendor channel.
-pub const DINPUT_NO_SETTINGS: &str = "In DInput mode the pad sends its buttons, sticks, triggers and battery only. \
-To read and change its profiles, button map and stick ranges, switch it to XInput mode and connect it through the 2.4G receiver or a USB cable.";
+pub const DINPUT_NO_SETTINGS: &str = "DirectInput mode has not been tried on a real controller yet, \
+so its settings cannot be read or changed here. Switch it to XInput mode and connect through the 2.4G receiver or a USB cable.";
 
 /// What the pad answers when the slot its image names does not exist: it holds no saved profile
 /// for the mode it is in, and everything else in the image is erased flash (#1089).
@@ -1489,6 +1548,9 @@ impl EightBitDoUltimate2 {
         if let Some((personality, unavailable)) = seen {
             self.personality = Some(personality);
             self.unavailable = unavailable;
+        } else {
+            self.personality = None;
+            self.unavailable = None;
         }
         let present = seen.map(|(personality, _)| personality);
         self.vendor.set_pad_present(present == Some(Personality::XInput));
@@ -1524,30 +1586,57 @@ impl EightBitDoUltimate2 {
         }
     }
 
+    /// The connection in use right now, when the pad is present (#1155).
+    pub fn connection(&self) -> Option<ConnectionKind> {
+        self.personality.map(Personality::connection_kind)
+    }
+
     /// The pad as the hub sees it, from this adapter's own metadata. Public so the daemon's
     /// fakes mode can report the same shape without opening anything (#243).
     pub fn info(&self) -> PeripheralInfo {
-        let personality = self.personality.unwrap_or(Personality::XInput);
         PeripheralInfo {
             battery: None,
             charging: None,
             settings_rev: 0,
             id: self.device_id(),
-            name: format!("{DISPLAY_NAME} ({})", personality.label()),
+            name: DISPLAY_NAME.into(),
             vendor: MANUFACTURER.into(),
             kind: PeripheralKind::GameController,
             adapter: ADAPTER_NAME.into(),
             serial: String::new(),
-            location: match personality {
-                Personality::Bluetooth => format!("ble:{VENDOR_ID:04x}:{:04x}", personality.product_id()),
-                _ => format!("hid:{VENDOR_ID:04x}:{:04x}", personality.product_id()),
+            location: match self.personality {
+                Some(Personality::Bluetooth) => format!("ble:{VENDOR_ID:04x}:{:04x}", Personality::Bluetooth.product_id()),
+                Some(personality) => format!("hid:{VENDOR_ID:04x}:{:04x}", personality.product_id()),
+                None => format!("hid:{VENDOR_ID:04x}"),
             },
             connected: self.vendor.is_open() || self.gamepad.is_some(),
+            connection: self.connection(),
+            connections: connections(),
         }
     }
 
-    /// What the pad has: its sections, its properties and their ranges.
-    pub fn schema(&self) -> PeripheralSchema {
+    /// The pad's metadata when it is not connected (#1155).
+    pub fn offline_info(&self) -> PeripheralInfo {
+        PeripheralInfo {
+            battery: None,
+            charging: None,
+            settings_rev: 0,
+            id: self.device_id(),
+            name: DISPLAY_NAME.into(),
+            vendor: MANUFACTURER.into(),
+            kind: PeripheralKind::GameController,
+            adapter: ADAPTER_NAME.into(),
+            serial: String::new(),
+            location: format!("hid:{VENDOR_ID:04x}"),
+            connected: false,
+            connection: None,
+            connections: connections(),
+        }
+    }
+
+    /// What the pad has: its sections, its properties and their ranges, regardless of the
+    /// current connection (used to display kept values read earlier, #1155).
+    pub fn full_schema(&self) -> PeripheralSchema {
         let mut sections = Vec::new();
 
         // Profiles: which one is active, and which ones the pad holds.
@@ -1622,18 +1711,24 @@ impl EightBitDoUltimate2 {
             });
         }
 
-        // A connection with no settings offers none: there is nothing to draw or to change.
-        let (sections, read_only, unreported) = match self.settings_unavailable() {
-            Some(_) => (Vec::new(), Vec::new(), Vec::new()),
-            None => (sections, read_only(), unreported()),
-        };
         PeripheralSchema {
             device: self.device_id(),
             kind: PeripheralKind::GameController,
             sections,
-            read_only,
-            unreported,
+            read_only: read_only(),
+            unreported: unreported(),
         }
+    }
+
+    /// What the pad has on its current connection: empty sections when settings are unavailable.
+    pub fn schema(&self) -> PeripheralSchema {
+        let mut schema = self.full_schema();
+        if self.settings_unavailable().is_some() {
+            schema.sections.clear();
+            schema.read_only.clear();
+            schema.unreported.clear();
+        }
+        schema
     }
 
     /// Reads the pad's settings: the whole profile image, 36 chunks.
@@ -1754,6 +1849,9 @@ impl EightBitDoUltimate2 {
         self.rebind_if_personality_changed().await?;
         if let Some(why) = self.settings_unavailable() {
             return Err(refuse(why));
+        }
+        if self.personality == Some(Personality::Idle) || self.bound == Some(Personality::Idle) {
+            return Err(refuse(RECEIVER_IDLE));
         }
         let schema = self.schema();
         for (key, value) in props {
@@ -2086,6 +2184,7 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
             self.disconnect().await?;
         }
         let Some(present) = present else {
+            self.disconnect().await?;
             return Ok(Vec::new());
         };
         // The pad moved between Bluetooth and its cable or receiver: the old handle hears
@@ -2373,20 +2472,24 @@ mod tests {
 
     #[tokio::test]
     async fn discover_names_the_pad_and_says_which_personality_is_present() {
-        for (personality, name) in [
-            (Personality::XInput, "XInput"),
-            (Personality::Idle, "2.4G receiver, idle"),
-            (Personality::DInput, "DInput"),
+        for (personality, kind) in [
+            (Personality::XInput, ConnectionKind::ReceiverOrCable),
+            (Personality::Idle, ConnectionKind::Receiver),
+            (Personality::DInput, ConnectionKind::DInput),
+            (Personality::Bluetooth, ConnectionKind::Bluetooth),
         ] {
             let (mut a, s) = rig();
             s.lock().unwrap().personalities = vec![personality];
             let found = a.discover().await.unwrap();
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].id, DeviceId("eightbitdo-ultimate-2:2dc8".into()));
-            assert_eq!(found[0].name, format!("8BitDo Ultimate 2 Wireless ({name})"));
+            assert_eq!(found[0].name, "8BitDo Ultimate 2 Wireless");
+            assert_eq!(found[0].connection, Some(kind));
+            assert_eq!(found[0].connections.len(), 4);
             assert_eq!(found[0].kind, PeripheralKind::GameController);
             assert_eq!(found[0].adapter, "eightbitdo-ultimate-2");
-            assert_eq!(found[0].location, format!("hid:2dc8:{:04x}", personality.product_id()));
+            let prefix = if personality == Personality::Bluetooth { "ble" } else { "hid" };
+            assert_eq!(found[0].location, format!("{prefix}:2dc8:{:04x}", personality.product_id()));
             assert!(!found[0].connected);
             assert_eq!(s.lock().unwrap().opens, 0, "the enumeration opens nothing");
             assert_eq!(a.name(), "eightbitdo-ultimate-2");
@@ -2883,7 +2986,8 @@ so there are no settings to show and its ring lights cannot be set.";
         a.connect().await.expect("the gamepad collection opens over Bluetooth");
 
         let info = a.info();
-        assert!(info.name.ends_with("(Bluetooth)"), "{}", info.name);
+        assert_eq!(info.name, DISPLAY_NAME);
+        assert_eq!(info.connection, Some(ConnectionKind::Bluetooth));
         assert_eq!(info.location, "ble:2dc8:6012");
         assert!(info.connected);
 
@@ -2908,6 +3012,39 @@ so there are no settings to show and its ring lights cannot be set.";
         let err = a.write_settings(&id, &number(&[("profile-1-stick-left-start", 20.0)])).await.unwrap_err();
         assert!(matches!(&err, AdapterError::Protocol(m) if m == BLUETOOTH_NO_SETTINGS), "{err:?}");
         assert_eq!(s.lock().unwrap().sent.len(), sent_before, "nothing goes out on the old channel");
+    }
+
+    #[tokio::test]
+    async fn a_write_over_dinput_or_idle_receiver_sends_nothing_1155() {
+        for (personality, expected) in [
+            (Personality::DInput, DINPUT_NO_SETTINGS),
+            (Personality::Idle, RECEIVER_IDLE),
+        ] {
+            let (mut a, s) = rig();
+            a.set_writes_enabled(true);
+            s.lock().unwrap().personalities = vec![Personality::XInput];
+            a.connect().await.unwrap();
+            let id = a.device_id();
+            a.read_settings(&id).await.expect("initial XInput read");
+            let sent_before = s.lock().unwrap().sent.len();
+
+            s.lock().unwrap().personalities = vec![personality];
+            let err = a.write_settings(&id, &number(&[("profile-1-stick-left-start", 20.0)])).await.unwrap_err();
+            assert!(matches!(&err, AdapterError::Protocol(m) if m == expected), "{personality:?}: {err:?}");
+            assert_eq!(s.lock().unwrap().sent.len(), sent_before, "{personality:?}: nothing was sent");
+        }
+    }
+
+    #[test]
+    fn dinput_is_marked_not_tried_and_messages_are_plain_1155() {
+        let rows = connections();
+        let dinput = rows.iter().find(|c| c.kind == ConnectionKind::DInput).expect("dinput row");
+        assert!(!dinput.tried, "DInput has not been tried on hardware");
+        assert!(!dinput.read_settings && !dinput.change_settings && !dinput.rings);
+        assert!(!dinput.buttons_sticks);
+        assert_eq!(dinput.battery, BatteryKind::None);
+        plain(DINPUT_NO_SETTINGS);
+        plain(BLUETOOTH_NO_SETTINGS);
     }
 
     /// Words only a developer understands: no message a person reads may carry them.

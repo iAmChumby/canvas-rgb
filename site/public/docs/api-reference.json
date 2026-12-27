@@ -4375,6 +4375,12 @@
               "type": "integer",
               "meaning": "When the values were last read from the device, in Unix milliseconds. The daemon answers from kept values, so the editor shows how old they are.",
               "optional": true
+            },
+            {
+              "name": "read_from",
+              "type": "ConnectionKind",
+              "meaning": "Which connection the values were last read over.",
+              "optional": true
             }
           ]
         },
@@ -7590,6 +7596,12 @@
           "type": "integer",
           "optional": true,
           "meaning": "When the values were last read from the device, in Unix milliseconds. The daemon answers from kept values, so the editor shows how old they are."
+        },
+        {
+          "name": "read_from",
+          "type": "ConnectionKind",
+          "optional": true,
+          "meaning": "Which connection the values were last read over."
         }
       ]
     },
@@ -9829,6 +9841,18 @@
           "type": "number",
           "optional": false,
           "meaning": "Bumped by the hub whenever the kept settings of this device change, a DPI button press included: an open page reloads the device's detail when it moves, so the kept values it serves follow the device by themselves. Older clients ignore it"
+        },
+        {
+          "name": "connection",
+          "type": "ConnectionKind or null",
+          "optional": true,
+          "meaning": "Which connection is in use right now, when connected."
+        },
+        {
+          "name": "connections",
+          "type": "array of ConnectionAbility",
+          "optional": true,
+          "meaning": "What each connection for this device can do."
         }
       ]
     },
@@ -9863,6 +9887,32 @@
           "type": "array of string",
           "optional": false,
           "meaning": "The ids of the settings the device holds that this adapter does not report as values: the fields the device has that this build cannot name, and the settings the device's firmware does not carry at all."
+        }
+      ]
+    },
+    "ConnectionKind": {
+      "fields": [],
+      "note": "One of: \"receiver_or_cable\", \"receiver\", \"bluetooth\", \"cable\", \"dinput\".",
+      "values": [
+        {
+          "value": "receiver_or_cable",
+          "meaning": "2.4G receiver or USB cable (when both report the same id)."
+        },
+        {
+          "value": "receiver",
+          "meaning": "2.4G wireless receiver."
+        },
+        {
+          "value": "bluetooth",
+          "meaning": "Bluetooth Low Energy connection."
+        },
+        {
+          "value": "cable",
+          "meaning": "USB cable connection."
+        },
+        {
+          "value": "dinput",
+          "meaning": "DirectInput (DInput) mode."
         }
       ]
     },
@@ -10863,6 +10913,58 @@
         }
       ]
     },
+    "ConnectionAbility": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "ConnectionKind",
+          "optional": false,
+          "meaning": "Which connection this row describes."
+        },
+        {
+          "name": "supported",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "False when canvas-rgb does not recognize this connection yet."
+        },
+        {
+          "name": "buttons_sticks",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when canvas-rgb reads buttons and sticks over this connection."
+        },
+        {
+          "name": "battery",
+          "type": "BatteryKind",
+          "optional": false,
+          "meaning": "How accurately the battery is reported over this connection."
+        },
+        {
+          "name": "read_settings",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when settings can be read over this connection."
+        },
+        {
+          "name": "change_settings",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when settings can be changed over this connection."
+        },
+        {
+          "name": "rings",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when RGB rings can be driven over this connection."
+        },
+        {
+          "name": "tried",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "False when nobody has tried this connection on real hardware yet."
+        }
+      ]
+    },
     "PeripheralSection": {
       "fields": [
         {
@@ -11536,6 +11638,24 @@
         {
           "value": "ease_out",
           "meaning": "The fade starts quickly and slows down."
+        }
+      ]
+    },
+    "BatteryKind": {
+      "fields": [],
+      "note": "One of: \"exact\", \"coarse\", \"none\".",
+      "values": [
+        {
+          "value": "exact",
+          "meaning": "Exact battery percentage."
+        },
+        {
+          "value": "coarse",
+          "meaning": "Coarse battery levels only (no percent)."
+        },
+        {
+          "value": "none",
+          "meaning": "No battery reading."
         }
       ]
     },

@@ -82,37 +82,67 @@ pub async fn get_peripheral(
     let info = find_info(&app, &device)
         .await
         .ok_or_else(|| ApiFailure::not_found(no_longer_there("The device")))?;
-    let (mut schema, mut unavailable, recheckable) =
-        app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+    let (mut schema, mut full_schema, mut unavailable, recheckable) =
+        app.peripherals.describe_reach_with_kept(&device).await.map_err(adapter_failure)?;
     let read = if fresh && access.reads && (unavailable.is_none() || recheckable) {
         let read = app.peripherals.read_fresh_stamped(&device).await;
         // Described again: the read may have found, or ended, a reason for no settings.
-        (schema, unavailable, _) =
-            app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+        (schema, full_schema, unavailable, _) =
+            app.peripherals.describe_reach_with_kept(&device).await.map_err(adapter_failure)?;
         Some(read)
     } else {
         None
     };
-    let (values, problem, read_at_ms) = if let Some(why) = unavailable {
-        // Nothing to show from this device, whatever the access is: say why, on a plain GET
-        // too, and promise no later read.
-        (Props::new(), Some(why.to_string()), None)
+    let (schema, values, problem, read_at_ms, read_from) = if let Some(why) = unavailable {
+        // Nothing to write on this connection. If values were read earlier over a working
+        // connection (and reads are still on), keep showing them disabled with their original
+        // read time and connection (#1155).
+        if !recheckable && access.reads {
+            if let Some((values, read_at_ms, read_from)) = app.peripherals.kept_record(&device) {
+                (full_schema, values, Some(why.to_string()), Some(read_at_ms), read_from)
+            } else {
+                (schema, Props::new(), Some(why.to_string()), None, None)
+            }
+        } else {
+            (schema, Props::new(), Some(why.to_string()), None, None)
+        }
     } else if access.reads {
         match read {
-            Some(Ok((values, read_at_ms))) => (values, None, Some(read_at_ms)),
+            Some(Ok((values, read_at_ms))) => {
+                let read_from = app
+                    .peripherals
+                    .kept_record(&device)
+                    .and_then(|(_, _, from)| from)
+                    .or(info.connection);
+                (schema, values, None, Some(read_at_ms), read_from)
+            }
             Some(Err(error)) => {
                 tracing::warn!(device = %id, error = %error, "the peripheral did not answer the read");
-                (Props::new(), Some(user_words(&error)), None)
+                if let Some((values, read_at_ms, read_from)) = app.peripherals.kept_record(&device) {
+                    (full_schema, values, Some(user_words(&error)), Some(read_at_ms), read_from)
+                } else {
+                    (schema, Props::new(), Some(user_words(&error)), None, None)
+                }
             }
-            None => match app.peripherals.kept_stamped(&device) {
-                Some((values, read_at_ms)) => (values, None, Some(read_at_ms)),
-                None => (Props::new(), Some(NOT_READ_YET.to_string()), None),
+            None => match app.peripherals.kept_record(&device) {
+                Some((values, read_at_ms, read_from)) => {
+                    (full_schema, values, None, Some(read_at_ms), read_from)
+                }
+                None => (schema, Props::new(), Some(NOT_READ_YET.to_string()), None, None),
             },
         }
     } else {
-        (Props::new(), Some(READS_OFF.to_string()), None)
+        (schema, Props::new(), Some(READS_OFF.to_string()), None, None)
     };
-    Ok(Json(PeripheralDetail { info, schema, values, access, problem, read_at_ms }))
+    Ok(Json(PeripheralDetail {
+        info,
+        schema,
+        values,
+        access,
+        problem,
+        read_at_ms,
+        read_from,
+    }))
 }
 
 /// `PATCH /api/v1/peripherals/{id}`: writes the given keys to the device.
@@ -142,8 +172,28 @@ pub async fn patch_peripheral(
             "Changes need reads for {name}. Turn on Read first."
         )));
     }
-    if info.is_none() {
+    let Some(info) = info else {
         return Err(ApiFailure::not_found(no_longer_there("The device")));
+    };
+    // Refuse writes over a connection that cannot change settings before reaching the adapter (#1155).
+    if let Some(conn) = info.connection {
+        if info
+            .connections
+            .iter()
+            .any(|c| c.kind == conn && !c.change_settings)
+        {
+            let (_, unavailable, _) =
+                app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+            let message = unavailable
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "{name} cannot change settings over {}.",
+                        conn.label()
+                    )
+                });
+            return Err(ApiFailure::validation(message));
+        }
     }
     // A write failure is told in the adapter's own words when it has them, and with the
     // partial-change warning when the link failed mid-write (#572). The write and the bookkeeping
@@ -254,8 +304,16 @@ pub async fn put_peripheral_access(
         .await?;
         // Then the hardware follows it.
         match app.peripherals.apply(&device, access.clone()).await {
-            Ok(()) => {}
+            Ok(()) => {
+                // An explicit switch off drops kept values even when the device is offline after a restart (#1155).
+                if !access.reads {
+                    app.peripherals.forget_read(&device).await;
+                }
+            }
             Err(AdapterError::UnknownDevice(_)) => {
+                if !access.reads {
+                    app.peripherals.forget_read(&device).await;
+                }
                 // The device is not here. The access is saved and applies when it comes back.
                 tracing::info!(device = %id, "the peripheral is not here; the access is saved for later");
             }

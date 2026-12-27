@@ -185,6 +185,42 @@ pub(super) fn read_path(id: &str) -> String {
     format!("{}/read", peripheral_path(id))
 }
 
+/// Plain label for a `ConnectionKind` JSON value (#1155).
+fn connection_kind_label(value: &serde_json::Value) -> Option<&'static str> {
+    match value.as_str()? {
+        "receiver_or_cable" => Some("2.4G receiver or cable"),
+        "receiver" => Some("2.4G receiver"),
+        "bluetooth" => Some("Bluetooth"),
+        "cable" => Some("USB cable"),
+        "dinput" => Some("DirectInput mode"),
+        _ => None,
+    }
+}
+
+/// Plain text for a peripheral's current connection (#1155).
+fn connection_status_text(info: &serde_json::Value) -> String {
+    let connected = info.get("connected").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !connected {
+        return "Not connected".to_string();
+    }
+    match info.get("connection").and_then(connection_kind_label) {
+        Some(label) => format!("Connected over {label}"),
+        None => "Connected".to_string(),
+    }
+}
+
+fn battery_kind_label(value: &serde_json::Value) -> &'static str {
+    match value.as_str() {
+        Some("exact") => "Exact",
+        Some("coarse") => "Rough level",
+        _ => "No",
+    }
+}
+
+fn yes_no(value: Option<bool>) -> &'static str {
+    if value == Some(true) { "Yes" } else { "No" }
+}
+
 /// The text `peripherals list` prints.
 pub fn peripherals_list_text(answer: &serde_json::Value) -> String {
     let peripherals = answer
@@ -196,18 +232,30 @@ pub fn peripherals_list_text(answer: &serde_json::Value) -> String {
         return "no peripherals\n".to_string();
     }
     let mut text = String::new();
-    text.push_str(&format!("{:<26} {:<15} {:<20} {:<10} ID\n", "NAME", "KIND", "ADAPTER", "OPEN"));
+    text.push_str(&format!(
+        "{:<26} {:<15} {:<24} {:<10} ID\n",
+        "NAME", "KIND", "CONNECTION", "OPEN"
+    ));
     for peripheral in &peripherals {
         let name = peripheral.get("name").and_then(|v| v.as_str()).unwrap_or("?");
         let kind = peripheral.get("kind").and_then(|v| v.as_str()).unwrap_or("?");
-        let adapter = peripheral.get("adapter").and_then(|v| v.as_str()).unwrap_or("?");
+        let conn = peripheral
+            .get("connection")
+            .and_then(connection_kind_label)
+            .unwrap_or_else(|| {
+                if peripheral.get("connected").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    "-"
+                } else {
+                    "Not connected"
+                }
+            });
         let id = peripheral.get("id").and_then(|v| v.as_str()).unwrap_or("?");
         let open = if peripheral.get("connected").and_then(|v| v.as_bool()).unwrap_or(false) {
             "open"
         } else {
             "closed"
         };
-        text.push_str(&format!("{name:<26} {kind:<15} {adapter:<20} {open:<10} {id}\n"));
+        text.push_str(&format!("{name:<26} {kind:<15} {conn:<24} {open:<10} {id}\n"));
     }
     text
 }
@@ -229,7 +277,14 @@ pub fn peripherals_show_text(answer: &serde_json::Value) -> String {
     row("serial", "serial");
     row("location", "location");
     let connected = info.get("connected").and_then(|v| v.as_bool()).unwrap_or(false);
+    text.push_str(&format!("{:<12} {}\n", "connection", connection_status_text(&info)));
     text.push_str(&format!("{:<12} {}\n", "open", if connected { "yes" } else { "no" }));
+    if let Some(read_at_ms) = answer.get("read_at_ms").and_then(|v| v.as_u64()) {
+        match answer.get("read_from").and_then(connection_kind_label) {
+            Some(from) => text.push_str(&format!("{:<12} {read_at_ms} (over {from})\n", "read")),
+            None => text.push_str(&format!("{:<12} {read_at_ms}\n", "read")),
+        }
+    }
     let access = answer.get("access").cloned().unwrap_or(serde_json::Value::Null);
     let reads = access.get("reads").and_then(|v| v.as_bool()).unwrap_or(false);
     let writes = access.get("writes").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -242,6 +297,47 @@ pub fn peripherals_show_text(answer: &serde_json::Value) -> String {
     match answer.get("problem").and_then(|v| v.as_str()) {
         Some(problem) => text.push_str(&format!("{:<12} {problem}\n", "problem")),
         None => text.push_str(&format!("{:<12} none\n", "problem")),
+    }
+    if let Some(connections) = info.get("connections").and_then(|v| v.as_array()) {
+        let is_controller = info.get("kind").and_then(|v| v.as_str()) == Some("game_controller");
+        let is_mouse = info.get("kind").and_then(|v| v.as_str()) == Some("mouse");
+        let shown: Vec<&serde_json::Value> = connections
+            .iter()
+            .filter(|c| !(is_controller && c.get("kind").and_then(|v| v.as_str()) == Some("receiver")))
+            .collect();
+        if !shown.is_empty() {
+            text.push_str("\nWhat each connection can do\n");
+            text.push_str(&format!(
+                "  {:<24} {:<20} {:<13} {:<15} {:<17} {}\n",
+                "Connection", "Buttons and sticks", "Battery", "Read settings", "Change settings", "RGB rings"
+            ));
+            for c in shown {
+                let label = c
+                    .get("kind")
+                    .and_then(connection_kind_label)
+                    .unwrap_or("?");
+                let supported = c.get("supported").and_then(|v| v.as_bool()).unwrap_or(true);
+                let tried = c.get("tried").and_then(|v| v.as_bool()).unwrap_or(false);
+                if !supported {
+                    text.push_str(&format!("  {label:<24} Not supported yet\n"));
+                } else if !tried {
+                    text.push_str(&format!("  {label:<24} Not tried\n"));
+                } else {
+                    let buttons = if is_mouse {
+                        "—"
+                    } else {
+                        yes_no(c.get("buttons_sticks").and_then(|v| v.as_bool()))
+                    };
+                    let battery = c.get("battery").map(battery_kind_label).unwrap_or("No");
+                    let read = yes_no(c.get("read_settings").and_then(|v| v.as_bool()));
+                    let change = yes_no(c.get("change_settings").and_then(|v| v.as_bool()));
+                    let rings = yes_no(c.get("rings").and_then(|v| v.as_bool()));
+                    text.push_str(&format!(
+                        "  {label:<24} {buttons:<20} {battery:<13} {read:<15} {change:<17} {rings}\n"
+                    ));
+                }
+            }
+        }
     }
     let values = answer.get("values").cloned().unwrap_or(serde_json::Value::Null);
     let sections = answer

@@ -44,7 +44,11 @@ import { usePoll } from "@/lib/usePoll";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
+  batteryAbilityWord,
   choiceWord,
+  connectionLacksSettings,
+  connectionLabel,
+  connectionStateText,
   isUnread,
   NO_PROFILE_PROBLEM,
   known,
@@ -53,11 +57,13 @@ import {
   NOT_READ_YET_PROBLEM,
   nounOf,
   READS_OFF_PROBLEM,
-  readAgo,
+  readAgoWithConnection,
   readStage,
   type PeripheralRow,
 } from "@/lib/peripherals";
+import type { ConnectionKind } from "@/proto/ConnectionKind";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
+import type { PeripheralInfo } from "@/proto/PeripheralInfo";
 import type { ReadProgress } from "@/proto/ReadProgress";
 import type { PropertyDef } from "@/proto/PropertyDef";
 import type { PropertySchema } from "@/proto/PropertySchema";
@@ -125,12 +131,20 @@ const STAGE_POLL_MS = 300;
  * The connection a device is on. One pad keeps its id when it moves from the 2.4G receiver to
  * Bluetooth, but the two connections hold different settings (#572).
  */
-function connectionKey(info: { name: string; location: string }): string {
-  return `${info.name}\u0000${info.location}`;
+function connectionKey(info: {
+  name: string;
+  location: string;
+  connected?: boolean;
+  connection?: ConnectionKind | null;
+}): string {
+  return `${info.name}\u0000${info.location}\u0000${info.connected === false ? "off" : "on"}\u0000${info.connection ?? ""}`;
 }
 
 /** The cache key of one device on one connection. */
-function cacheKey(id: string, info: { name: string; location: string }): string {
+function cacheKey(
+  id: string,
+  info: { name: string; location: string; connected?: boolean; connection?: ConnectionKind | null },
+): string {
   return `${id}\u0000${connectionKey(info)}`;
 }
 
@@ -157,9 +171,9 @@ function remember(id: string, detail: PeripheralDetail): void {
   else lastRead.set(key, detail);
 }
 
-/** True on a connection that carries no settings: the daemon describes no section for it. */
+/** True on a connection that carries no settings (#572, #1155). */
 function hasNoSettings(detail: PeripheralDetail): boolean {
-  return detail.schema.sections.length === 0;
+  return connectionLacksSettings(detail.info) || detail.schema.sections.length === 0;
 }
 
 /**
@@ -979,35 +993,49 @@ function PeripheralDetail({
   const reads = detail.access.reads;
   const isController = detail.schema.kind === "game_controller";
   const isMouse = detail.schema.kind === "mouse";
-  // No settings on this connection: one frame says why, in the daemon's words, and nothing that
-  // reads or changes a setting can be pressed. The saved access is left as it is.
+  const offline = !info.connected;
+  const nowMs = useNowMs(30_000);
+  const readAt = detail.read_at_ms == null ? null : Number(detail.read_at_ms);
+  const hasKeptValues = readAt !== null && Object.keys(detail.values).length > 0;
+  // No settings on this connection: one plain sentence says why, and nothing that
+  // reads or changes a setting can be pressed. Kept values read earlier stay visible disabled.
   const noSettings = hasNoSettings(detail);
   // No settings because the pad holds no saved profile, not because of its connection: one can be
   // saved at any time, so Read again stays (#1089).
   const noProfile = noSettings && (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM);
-  const noRead = noSettings && !noProfile;
+  const noRead = (noSettings && !noProfile) || offline;
+  const controlsDisabled = !writes || offline || noSettings;
   // Nothing was read yet: a frame that says so replaces the controls (no setting is made up).
-  const unread = !noSettings && isUnread(detail);
+  const unread = !noSettings && !offline && isUnread(detail);
   // Reads off: the daemon has read nothing and will read nothing until Read is turned on, so the
   // controls have no values to show and stand behind a frame that says what reading does (#264).
   const readsOff = !noSettings && !reads;
-  const showsSettings = !noSettings && !unread && !readsOff;
+  const showsKeptDisabled = reads && hasKeptValues && detail.schema.sections.length > 0 && ((noSettings && !noProfile) || offline);
+  const showsSettings = (!noSettings && !unread && !readsOff) || showsKeptDisabled;
   const noun = nounOf(info.kind);
+  const singleSentenceConn =
+    noSettings &&
+    !noProfile &&
+    (info.connection === "bluetooth" ||
+      info.connection === "dinput" ||
+      (info.connection === "receiver" && info.kind === "game_controller"));
   // The "Read again" tooltip (#374). Only the mouse's read is known to hitch: it is five report
   // exchanges with the pointer's own reports among them. The pad's read is 36 chunks of its
   // profile image with no pointer in it, so the pad's tooltip promises the read and no more
   // (#387).
-  const readAgainWords = noRead
+  const readAgainWords = offline
+    ? `The ${noun} is not connected.`
+    : noRead
     ? `The ${noun}'s settings cannot be read over this connection.`
     : isMouse
     ? `Reads the settings from the ${noun} again, to pick up changes made on the ${noun} itself. The ${noun} may stutter briefly while it reads.`
     : `Reads the settings from the ${noun} again, to pick up changes made on the ${noun} itself.`;
   const readWords = noRead
-    ? `Opens the ${noun}. Its settings cannot be read over this connection.`
+    ? offline
+      ? `Turns off reading and forgets the kept settings for this ${noun}.`
+      : `Opens the ${noun}. Its settings cannot be read over this connection.`
     : `Opens the ${noun} and asks for its settings. It changes nothing on the ${noun}.`;
-  const nowMs = useNowMs(30_000);
-  const readAt = detail.read_at_ms == null ? null : Number(detail.read_at_ms);
-  const ago = readAt === null ? null : readAgo(readAt, nowMs);
+  const ago = readAt === null ? null : readAgoWithConnection(readAt, nowMs, detail.read_from);
   // The Read switch, in the head and in the reads-off frame: one action, so both stay in step.
   const onReadToggle = (v: boolean) => onAccess({ reads: v, writes: v ? undefined : false });
 
@@ -1023,7 +1051,7 @@ function PeripheralDetail({
           section={section}
           values={values}
           readOnly={readOnly}
-          disabled={!writes}
+          disabled={controlsDisabled}
           picked={pickedStage}
           onPick={onPickStage}
           onChange={onChange}
@@ -1040,7 +1068,7 @@ function PeripheralDetail({
           detail={detail}
           values={values}
           readOnly={readOnly}
-          disabled={!writes}
+          disabled={controlsDisabled}
           picked={pickedButton}
           onPick={onPickButton}
           onChange={onChange}
@@ -1071,13 +1099,17 @@ function PeripheralDetail({
           schema={schemaOf(`peripheral-${section.id}`, section.title, properties)}
           values={values}
           readOnly={readOnly}
-          disabled={!writes}
+          disabled={controlsDisabled}
           optionLabel={choiceWord}
           onChange={onChange}
         />
       </Panel>,
     );
   }
+
+  const canChangeHere = showsSettings && !noSettings && !offline;
+  const hasConnectionTable = Boolean(info.connections && info.connections.length > 0);
+  const connectionTable = hasConnectionTable ? <ConnectionTable info={info} /> : null;
 
   return (
     <div className="stack">
@@ -1100,7 +1132,7 @@ function PeripheralDetail({
             </p>
           </div>
           <StateDot tone={info.connected ? "ok" : "mute"}>
-            {info.connected ? "Connected" : "Not connected"}
+            {connectionStateText(info)}
           </StateDot>
           <div className="rd-peri-access">
             {/* One cell for every wording, so the head keeps its width between states; it is
@@ -1108,8 +1140,8 @@ function PeripheralDetail({
             <span
               className="rd-peri-readat"
               data-role="read-at"
-              data-stale={!noSettings && reads && !written && ago?.stale ? "true" : "false"}
-              data-empty={!noSettings && reads && (written || ago || unread) ? "false" : "true"}
+              data-stale={reads && !written && (ago?.stale || showsKeptDisabled) ? "true" : "false"}
+              data-empty={reads && (written || ago || (!noSettings && unread)) ? "false" : "true"}
             >
               {written ? (
                 // A write just landed: a quiet, persistent line where the read time stands,
@@ -1126,6 +1158,7 @@ function PeripheralDetail({
                 </>
               )}
             </span>
+            <div className="rd-peri-controls">
             <Tooltip label={readWords} className="rd-peri-tip">
               <span className="rd-peri-toggle">
                 {/* The state's own name: "Read again" beside it is the action, and two keys in
@@ -1167,7 +1200,9 @@ function PeripheralDetail({
             </Tooltip>
             <Tooltip
               label={
-                noProfile
+                offline
+                  ? `The ${noun} is not connected.`
+                  : noProfile
                   ? `The ${noun} has no saved profile to change.`
                   : noSettings
                   ? `The ${noun}'s settings cannot be changed over this connection.`
@@ -1179,12 +1214,13 @@ function PeripheralDetail({
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
                   label="Change settings on this peripheral"
-                  checked={!noSettings && writes}
-                  disabled={noSettings || !reads}
+                  checked={!noSettings && !offline && writes}
+                  disabled={noSettings || offline || !reads}
                   onChange={(v) => onAccess({ writes: v })}
                 />
               </span>
             </Tooltip>
+            </div>
           </div>
         </div>
         {detail.problem && !noSettings && !(unread && detail.problem === NOT_READ_YET_PROBLEM) && !(readsOff && detail.problem === READS_OFF_PROBLEM) && (
@@ -1194,7 +1230,23 @@ function PeripheralDetail({
         )}
       </Panel>
 
-      {noSettings && (
+      {noSettings && singleSentenceConn && (
+        <div data-role="no-settings">
+          <Panel>
+            <div className={w.connNote} role="status">
+              <span className={w.connNoteIcon} aria-hidden="true">
+                <Warning size={18} weight="fill" />
+              </span>
+              <p className={w.connNoteText}>{detail.problem}</p>
+              <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
+                Why isn&apos;t my peripheral here?
+              </ButtonLink>
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {noSettings && !singleSentenceConn && (
         <div data-role="no-settings">
           <FaultNote
             parts={{
@@ -1202,15 +1254,11 @@ function PeripheralDetail({
                 ? `The ${noun}'s settings cannot be read or changed.`
                 : `The ${noun}'s settings cannot be read or changed over this connection.`,
               cause: detail.problem,
-              // C3: pad-specific advice only for a game controller. The spine has no typed
-              // personality field for Bluetooth, so that one branch still follows the adapter's
-              // plain sentence; every other kind gets a neutral next step.
+              // C3: pad-specific advice only for a game controller.
               fix: noProfile
                 ? "Save a profile for this mode in 8BitDo's own app, then press Read again."
                 : info.kind === "game_controller"
-                ? (detail.problem ?? "").startsWith("Over Bluetooth")
-                  ? "Connect through the 2.4G receiver or a USB cable to change its profiles."
-                  : "Switch to XInput mode and connect through the 2.4G receiver or a USB cable."
+                ? "Switch to XInput mode and connect through the 2.4G receiver or a USB cable."
                 : `Check the ${noun}'s own software, then press Read again.`,
               ignore_if: info.kind === "game_controller"
                 ? "You only need this pad's buttons, sticks and triggers."
@@ -1263,12 +1311,14 @@ function PeripheralDetail({
         </Panel>
       )}
 
+      {!canChangeHere && connectionTable}
+
       {/* The sections in columns: a panel never breaks across two of them. */}
       {showsSettings && <div className="rd-peri-sections">{columnPanels}</div>}
 
       {widePanels}
 
-      {isController && showsSettings && (
+      {isController && showsSettings && !noSettings && !offline && (
         <Panel title="RGB rings">
           <p className="mute">
             Rings hold one still color set per scene. A scene change writes it to the pad while you are away, when this
@@ -1276,7 +1326,70 @@ function PeripheralDetail({
           </p>
         </Panel>
       )}
+
+      {canChangeHere && connectionTable}
     </div>
+  );
+}
+
+/** What each connection for this device can do (#1155). */
+function ConnectionTable({ info }: { info: PeripheralInfo }) {
+  const isMouse = info.kind === "mouse";
+  const isController = info.kind === "game_controller";
+  // An idle receiver with no controller linked is a state, not a connection to choose.
+  const rows = (info.connections ?? []).filter(
+    (c) => !(isController && c.kind === "receiver"),
+  );
+  if (rows.length === 0) return null;
+  return (
+    <Panel title="What each connection can do">
+      <div className="table-scroll">
+        <table className={w.connTable}>
+          <thead>
+            <tr>
+              <th scope="col">Connection</th>
+              <th scope="col">Buttons and sticks</th>
+              <th scope="col">Battery</th>
+              <th scope="col">Read settings</th>
+              <th scope="col">Change settings</th>
+              <th scope="col">RGB rings</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => {
+              const active = info.connected && info.connection === c.kind;
+              const label = connectionLabel(c.kind);
+              if (!c.supported) {
+                return (
+                  <tr key={c.kind} aria-current={active ? "true" : undefined}>
+                    <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
+                    <td colSpan={5} className={w.connMute}>Not supported yet</td>
+                  </tr>
+                );
+              }
+              if (!c.tried) {
+                return (
+                  <tr key={c.kind} aria-current={active ? "true" : undefined}>
+                    <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
+                    <td colSpan={5} className={w.connMute}>Not tried</td>
+                  </tr>
+                );
+              }
+              return (
+                <tr key={c.kind} aria-current={active ? "true" : undefined}>
+                  <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
+                  <td>{isMouse ? "—" : c.buttons_sticks ? "Yes" : "No"}</td>
+                  <td>{batteryAbilityWord(c.battery)}</td>
+                  <td>{c.read_settings ? "Yes" : "No"}</td>
+                  <td>{c.change_settings ? "Yes" : "No"}</td>
+                  <td>{c.rings ? "Yes" : "No"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
   );
 }
 
