@@ -83,8 +83,12 @@ its stick and trigger ranges.
 ## Install
 
 Grab `canvas-rgb-setup-<version>.exe` from the
-[latest release](https://github.com/iAmChumby/canvas-rgb/releases/latest) and run it. Windows flags
-an unknown publisher the first time, because the installer isn't signed yet.
+[latest release](https://github.com/iAmChumby/canvas-rgb/releases/latest) and run it. The setup
+file is not signed yet, so Windows warns about it. In "Windows protected your PC", choose More
+info, then Run anyway. If Windows Smart App Control is on, it blocks unsigned apps and offers no
+way past. Check the SHA-256 on the release page or the
+[site](https://iamchumby.github.io/canvas-rgb/#install) before you run the file. See the
+[Code signing policy](https://iamchumby.github.io/canvas-rgb/code-signing/).
 
 Setup looks for Signal and PawnIO first and only asks about what it finds or misses. Its
 uninstaller hands the fans back to BIOS before it removes a single file. For a silent install:

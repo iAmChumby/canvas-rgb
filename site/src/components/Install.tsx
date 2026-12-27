@@ -3,6 +3,7 @@ import { CopyButton } from "./CopyButton";
 
 const PAWNIO = "https://github.com/namazso/PawnIO";
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const SETUP = "canvas-rgb-setup-0.25.2.exe";
 const VERSION = SETUP.slice("canvas-rgb-setup-".length, -".exe".length);
 // Tie the Download button to the same release whose file name and SHA-256 sit beside it.
@@ -58,10 +59,18 @@ export function Install() {
         </div>
         <div className="site-install-notes">
           <p className="site-note">
-            The installer isn&apos;t signed yet, so Windows flags an unknown publisher the first
-            time. This hash is how you know the file is ours: run the command, and all 64
-            characters have to match, whatever the case: Get-FileHash prints the hash in
-            capitals.
+            The setup file is not signed yet, so Windows warns about it. In &quot;Windows
+            protected your PC&quot;, choose More info, then Run anyway. If Windows Smart App
+            Control is on, it blocks unsigned apps and offers no way past. Check the SHA-256
+            below before you run the file.
+          </p>
+          <p className="site-note">
+            All 64 characters have to match, whatever the case: Get-FileHash prints the hash
+            in capitals.{" "}
+            <a className="site-readout-link" href={`${BASE}/code-signing`}>
+              Code signing policy
+            </a>
+            .
           </p>
         </div>
       </div>
