@@ -416,6 +416,77 @@ pub enum LinkState {
     Down,
 }
 
+/// What the person says is wrong; it picks which checks run (#1125).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    ServiceDown,
+    LightsNotWorking,
+    DeviceMissing,
+    FansNotWorking,
+    #[default]
+    Other,
+}
+
+/// One of the checks (#1125).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckId {
+    Service,
+    OtherRgbApp,
+    Openrgb,
+    Pawnio,
+    DeviceMissing,
+    SavedFiles,
+}
+
+/// The three answers a check can give. A read that failed is `Unknown`, never `Ok`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckVerdict {
+    Found,
+    Ok,
+    Unknown,
+}
+
+/// Something a person can do from the result without administrator rights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FixAction {
+    Retry,
+    RescanDevices,
+    OpenPawnIoPage,
+    OpenOpenRgbDevices,
+}
+
+/// What one check saw, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CheckResult {
+    pub id: CheckId,
+    pub verdict: CheckVerdict,
+    pub title: String,
+    pub summary: String,
+    /// What to do next, when there is something to do.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub next: Option<String>,
+    #[serde(default)]
+    pub fixes: Vec<FixAction>,
+}
+
+/// The answer to "what is wrong?" (#1125), the same in the app and on the command line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiagReport {
+    pub problem: ProblemKind,
+    pub checks: Vec<CheckResult>,
+}
+
 /// The text Help & About shows before it is copied, and the bug template fields Report issue fills
 /// (#574, #575). The daemon builds it from an allow-list and scrubs it last (profile path, user name,
 /// machine name, in every spelling), before any length cap. The editor shows and copies `markdown` as
