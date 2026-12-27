@@ -94,4 +94,133 @@ Test-Case 'Gemini CLI is told to read AGENTS.md' {
     Assert-True (@($settings.context.fileName) -ccontains 'AGENTS.md') '.gemini/settings.json: context.fileName lacks AGENTS.md'
 }
 
+# ---- the skills Setup installs (#1135) ----
+# A person who installed the app gets `.agents/skills/` in `<install folder>\skills\` and has no
+# source code. Setup stages it straight from the source, so there is no second copy to drift.
+
+$sourceSkills = [System.IO.Path]::Combine($RepoRoot, '.agents', 'skills')
+$shipped = @(Get-ChildItem -LiteralPath $sourceSkills -Recurse -File | Sort-Object FullName | ForEach-Object {
+    [pscustomobject]@{
+        Name  = $_.FullName.Substring($sourceSkills.Length + 1).Replace('\', '/')
+        Skill = $_.FullName.Substring($sourceSkills.Length + 1).Replace('\', '/').Split('/')[0]
+        Text  = Read-Lf $_.FullName
+        Path  = $_.FullName
+    }
+})
+
+function Get-FileList([string]$Dir) {
+    @(Get-ChildItem -LiteralPath $Dir -Recurse -File -Force | ForEach-Object {
+        $_.FullName.Substring((Get-Item -LiteralPath $Dir).FullName.Length + 1).Replace('\', '/') + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash
+    } | Sort-Object)
+}
+
+Test-Case 'the staged skills are the source files, all of them and nothing else' {
+    $dir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'skill-stage-' + [guid]::NewGuid().ToString('N'))
+    try {
+        [void](New-Item -ItemType Directory -Path $dir)
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($dir, 'left-from-before.md'), 'x')
+        & ([System.IO.Path]::Combine($RepoRoot, 'tools', 'stage-skills.ps1')) -Destination $dir
+        Assert-Equal ((Get-FileList $dir) -join "`n") ((Get-FileList $sourceSkills) -join "`n")
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}
+
+Test-Case 'Setup stages, installs and replaces the skills' {
+    $build = Read-Lf ([System.IO.Path]::Combine($RepoRoot, 'tools', 'build-installer.ps1'))
+    Assert-True ($build -match "(?m)^& \(Join-Path \`$PSScriptRoot 'stage-skills\.ps1'\) -Destination \(Join-Path \`$payload 'skills'\)$") 'build-installer.ps1 does not stage the skills'
+    $iss = Read-Lf ([System.IO.Path]::Combine($RepoRoot, 'installer', 'inno', 'canvas-rgb.iss'))
+    Assert-True ($iss -match '(?m)^Source: "\{#PayloadDir\}\\skills\\\*"; +DestDir: "\{app\}\\skills"; Flags: ignoreversion recursesubdirs createallsubdirs$') 'canvas-rgb.iss does not install the skills'
+    # A file an update no longer ships must go. Only our own folders: {app} may hold other things.
+    Assert-True ($iss -match '(?ms)^\[InstallDelete\]\n(?:;[^\n]*\n)*Type: filesandordirs; Name: "\{app\}\\skills\\canvas-rgb-\*"\n') 'canvas-rgb.iss keeps files that are no longer shipped'
+    foreach ($f in $shipped) { Assert-True ($f.Skill -clike 'canvas-rgb-*') "skill '$($f.Skill)' is outside the folders an update clears" }
+}
+
+Test-Case 'a shipped skill needs nothing from the source code' {
+    $bad = New-Object System.Collections.ArrayList
+    foreach ($f in $shipped) {
+        $text = $f.Text -replace 'https://\S+', ''
+        foreach ($m in [regex]::Matches($text, '(?m)^.*(cargo |\bnode |\bnpm |(?<![\w.-])(tools|crates|docs|app|installer|site)/|\.agents|\.claude|AGENTS\.md|in a checkout|in the repository|this repository).*$', 'IgnoreCase')) {
+            [void]$bad.Add("$($f.Name): $($m.Value.Trim())")
+        }
+    }
+    if ($bad.Count -gt 0) { throw ("needs the source code:`n  " + ($bad -join "`n  ")) }
+}
+
+Test-Case 'every link in a shipped skill works without the source code' {
+    $bad = New-Object System.Collections.ArrayList
+    $site = 'https://iamchumby.github.io/canvas-rgb/'
+    foreach ($f in $shipped) {
+        foreach ($m in [regex]::Matches($f.Text, 'https?://[^\s)>`"'']+')) {
+            $url = $m.Value.TrimEnd('.', ',')
+            if ($url -like 'http://127.0.0.1*') { continue }
+            # The site publishes site/public as it is.
+            if (-not $url.StartsWith($site) -or -not (Test-Path -LiteralPath ([System.IO.Path]::Combine($RepoRoot, 'site', 'public', $url.Substring($site.Length))) -PathType Leaf)) {
+                [void]$bad.Add("$($f.Name): $url")
+            }
+        }
+        if ($f.Text -match '\]\((?!https://|#)') { [void]$bad.Add("$($f.Name): a relative link") }
+        # A file named beside a skill has to be shipped beside it.
+        foreach ($m in [regex]::Matches($f.Text, '`([A-Za-z0-9_-]+\.md)`')) {
+            if (-not (Test-Path -LiteralPath ([System.IO.Path]::Combine($sourceSkills, $f.Skill, $m.Groups[1].Value)))) { [void]$bad.Add("$($f.Name): $($m.Groups[1].Value) is not in the skill") }
+        }
+    }
+    if ($bad.Count -gt 0) { throw ("broken without the source code:`n  " + ($bad -join "`n  ")) }
+}
+
+# The site's CLI reference is checked against the built command line, so this needs no build.
+$cliReference = Read-Lf ([System.IO.Path]::Combine($RepoRoot, 'site', 'content', 'docs', 'cli-reference.json')) | ConvertFrom-Json
+
+function Get-CommandProblems([string]$Text) {
+    $keys = @($cliReference.commands.PSObject.Properties.Name)
+    $global = @($cliReference.globalFlags | ForEach-Object { $_.flag }) + '--help', '--version'
+    $roots = @($keys | ForEach-Object { $_.Split('-')[0] })
+    $quoted = @([regex]::Matches($Text, '(?ms)^ *```[^\n]*\n(.*?)^ *```') | ForEach-Object { $_.Groups[1].Value -split "`n" })
+    $quoted += @([regex]::Matches(($Text -replace '(?ms)^ *```.*?^ *```', ''), '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value -replace '\s+', ' ' })
+    foreach ($line in $quoted) {
+        $m = [regex]::Match($line, '(?<![\w-])canvas-rgb (?<rest>[a-z-].*)$')
+        if (-not $m.Success) { continue }
+        $tokens = @($m.Groups['rest'].Value.Trim() -split ' +')
+        if ($tokens[0] -like '-*') { $key = $null }
+        elseif ($roots -cnotcontains $tokens[0]) { continue }   # a sentence the program prints
+        else {
+            $key = $null
+            for ($n = [Math]::Min(3, $tokens.Count); $n -gt 0 -and -not $key; $n--) {
+                $try = ($tokens[0..($n - 1)]) -join '-'
+                if ($keys -ccontains $try) { $key = $try }
+            }
+            if (-not $key) { "no such command: $($m.Value)"; continue }
+        }
+        $flags = $global
+        if ($key) { $flags += @($cliReference.commands.$key.flags | ForEach-Object { $_.flag -split '[ ,]+' }) }
+        foreach ($t in $tokens) { if ($t -cmatch '^--[a-z-]+$' -and $flags -cnotcontains $t) { "no such flag $t`: $($m.Value)" } }
+    }
+}
+
+Test-Case 'every command in a shipped skill is in the CLI reference' {
+    Assert-True ((Get-CommandProblems '`canvas-rgb effects frobnicate x`') -match 'no such command') 'a made-up command was accepted'
+    Assert-True ((Get-CommandProblems "```````n canvas-rgb effects list --frobnicate`n``````") -match 'no such flag') 'a made-up flag was accepted'
+    $bad = @(foreach ($f in $shipped) { Get-CommandProblems $f.Text | ForEach-Object { "$($f.Name): $_" } })
+    if ($bad.Count -gt 0) { throw ($bad -join "`n  ") }
+}
+
+Test-Case 'every shipped skill carries the safety rules of AGENTS.md' {
+    $agents = Read-Lf ([System.IO.Path]::Combine($RepoRoot, 'AGENTS.md'))
+    $needed = @(foreach ($start in '- These change the person', 'These show on the lights at once', '- Fans cool the PC', '- `quit`, `safe-start`') {
+        $block = [regex]::Match($agents, '(?s)' + [regex]::Escape($start) + '.*?(?=\n- |\n\n)').Value
+        $found = @([regex]::Matches(($block -split 'Do not run')[0], '`([a-z][a-z -]*)`') | ForEach-Object { $_.Groups[1].Value })
+        Assert-True ($found.Count -gt 0) "AGENTS.md: no commands under '$start'"
+        $found
+    })
+    $needed += 'devices list --rescan', 'peripherals show --fresh', 'audio test start --listen', 'diag fail-sensor'
+    foreach ($f in @($shipped | Where-Object { $_.Name -like '*/SKILL.md' })) {
+        $rules = [regex]::Match($f.Text, '(?ms)^## Rules that always hold\n.*?(?=^## |\z)').Value
+        Assert-True ($rules -ne '') "$($f.Name): no 'Rules that always hold'"
+        $missing = @($needed | Where-Object { -not $rules.Contains("``$_") })
+        if ($missing.Count -gt 0) { throw "$($f.Name): the rules do not name $($missing -join ', ')" }
+        Assert-True ($rules -match 'Never read the API token') "$($f.Name): the token rule is missing"
+        Assert-True ($rules -match 'yes in this conversation') "$($f.Name): the ask-first rule is missing"
+    }
+}
+
 Complete-Tests -Suite $suite

@@ -85,6 +85,8 @@ Source: "{#PayloadDir}\canvas-rgb-cli.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#PayloadDir}\LICENSE";            DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\NOTICE";             DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\installer\*";        DestDir: "{app}\installer"; Flags: ignoreversion
+; The skills for AI agents (#1135). The uninstaller removes them with the other files.
+Source: "{#PayloadDir}\skills\*";           DestDir: "{app}\skills"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Extracted to {tmp} before anything is copied: the pre-install checks (preflight, fetch OpenRGB, stop a running install).
 Source: "{#PayloadDir}\installer\lib.ps1";            DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\preflight.ps1";      DestDir: "{tmp}"; Flags: dontcopy
@@ -101,6 +103,10 @@ Source: "{#PayloadDir}\installer\openrgb.lock.json";  DestDir: "{tmp}"; Flags: d
 [Icons]
 ; Same path the script install used (CommonPrograms\canvas-rgb.lnk), so an upgrade replaces it.
 Name: "{autoprograms}\canvas-rgb"; Filename: "{app}\canvas-rgb.exe"; Comment: "Lighting, fans and peripherals"
+
+[InstallDelete]
+; An update takes away a skill file it no longer ships. Only our own folders: skills\ may hold others.
+Type: filesandordirs; Name: "{app}\skills\canvas-rgb-*"
 
 [UninstallDelete]
 ; Made by setup-elevated.ps1 (not by [Files]), so Inno does not know them.
