@@ -28,17 +28,139 @@
 //! their objects through it.
 
 use crate::color::CssColor;
-use crate::raster::{Context as RasterContext, FillStyle, LinearGradientSpec, RadialGradientSpec};
+use crate::raster::{
+    ClipBudget, Context as RasterContext, FillStyle, LinearGradientSpec, RadialGradientSpec,
+};
 use rquickjs::function::Opt;
 use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use tiny_skia::{FillRule, LineCap, LineJoin};
 
 /// The shared, mutable Rust state the JS closures reach into.
 pub type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
 
-/// The host's Rust state: the raster context, the clock and the random source.
+/// Total offscreen canvas pixel bytes allowed across all `createElement("canvas")`
+/// canvases in one effect (32 MB).
+pub const MAX_OFFSCREEN_BYTES: usize = 32 * 1024 * 1024;
+/// Default size of a newly created offscreen canvas (per HTML Canvas 2D spec).
+pub const DEFAULT_OFFSCREEN_WIDTH: u32 = 300;
+pub const DEFAULT_OFFSCREEN_HEIGHT: u32 = 150;
+/// Maximum number of load/DOMContentLoaded listeners stored across one effect.
+pub const MAX_EVENT_LISTENERS: usize = 64;
+
+/// Shared byte counter for all live offscreen canvases belonging to one effect.
+#[derive(Debug, Clone, Default)]
+pub struct OffscreenBudget(Arc<AtomicUsize>);
+
+impl OffscreenBudget {
+    /// Atomically replaces `old_bytes` with `new_bytes` if the total stays within
+    /// [`MAX_OFFSCREEN_BYTES`].
+    fn try_replace(&self, old_bytes: usize, new_bytes: usize) -> bool {
+        let mut current = self.0.load(Ordering::Relaxed);
+        loop {
+            let base = current.saturating_sub(old_bytes);
+            let Some(next) = base.checked_add(new_bytes) else {
+                return false;
+            };
+            if next > MAX_OFFSCREEN_BYTES {
+                return false;
+            }
+            match self.0.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        self.0.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+fn canvas_bytes(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 {
+        return Some(0);
+    }
+    (width as usize).checked_mul(height as usize)?.checked_mul(4)
+}
+
+/// Rust backing handle attached to every JS canvas element (main and offscreen).
+struct CanvasData {
+    raster: Shared<RasterContext>,
+    budget: OffscreenBudget,
+    is_offscreen: bool,
+    held_bytes: AtomicUsize,
+}
+
+impl Drop for CanvasData {
+    fn drop(&mut self) {
+        if self.is_offscreen {
+            let bytes = self.held_bytes.swap(0, Ordering::Relaxed);
+            if bytes > 0 {
+                self.budget.release(bytes);
+            }
+        }
+    }
+}
+
+impl<'js> rquickjs::class::Trace<'js> for CanvasData {
+    fn trace<'a>(&self, _tracer: rquickjs::class::Tracer<'a, 'js>) {}
+}
+
+unsafe impl<'js> rquickjs::JsLifetime<'js> for CanvasData {
+    type Changed<'to> = CanvasData;
+}
+
+impl<'js> rquickjs::class::JsClass<'js> for CanvasData {
+    const NAME: &'static str = "__CanvasData";
+
+    type Mutable = rquickjs::class::Readable;
+
+    fn constructor(_ctx: &Ctx<'js>) -> rquickjs::Result<Option<rquickjs::Constructor<'js>>> {
+        Ok(None)
+    }
+}
+
+fn canvas_data<'js>(value: &Value<'js>) -> Option<rquickjs::Class<'js, CanvasData>> {
+    rquickjs::Class::<CanvasData>::from_value(value).ok()
+}
+
+fn canvas_raster<'js>(obj: &Object<'js>) -> rquickjs::Result<Option<Shared<RasterContext>>> {
+    let Some(val) = read::<Value<'js>>(obj, "__canvasData")? else {
+        return Ok(None);
+    };
+    let Some(data) = canvas_data(&val) else {
+        return Ok(None);
+    };
+    Ok(data.try_borrow().ok().map(|d| d.raster.clone()))
+}
+
+/// Converts a JS canvas dimension to a valid pixel edge, throwing `RangeError` if it
+/// exceeds [`crate::MAX_CANVAS_EDGE`]. Zero, negative, NaN, and non-finite values become 0
+/// so no memory is allocated.
+fn parse_canvas_dim(ctx: &Ctx<'_>, value: f64) -> rquickjs::Result<u32> {
+    if !value.is_finite() || value <= 0.0 {
+        return Ok(0);
+    }
+    let floored = value.floor();
+    if floored > crate::MAX_CANVAS_EDGE as f64 {
+        return Err(Exception::throw_range(
+            ctx,
+            &format!("canvas edge {floored} exceeds {} per edge", crate::MAX_CANVAS_EDGE),
+        ));
+    }
+    Ok(floored as u32)
+}
+
+/// The host's Rust state: the canvas pixel buffer, the clock, and the random source.
 pub struct Host {
-    /// The canvas' pixel buffer. Drawing goes here.
-    pub raster: RasterContext,
+    /// The main canvas' pixel buffer. Drawing goes here.
+    pub raster: Shared<RasterContext>,
+    /// Shared offscreen canvas byte budget for this effect.
+    pub offscreen_budget: OffscreenBudget,
+    /// Shared clip-mask byte budget for this effect.
+    pub clip_budget: ClipBudget,
     /// The effect clock in milliseconds.
     pub now_ms: f64,
     /// The seeded random source.
@@ -49,9 +171,14 @@ pub struct Host {
 
 impl Host {
     fn new(raster: RasterContext, deadline: Deadline) -> Self {
+        let clip_budget = ClipBudget::default();
+        let mut raster = raster;
+        raster.set_clip_budget(clip_budget.clone());
         Self {
             deadline,
-            raster,
+            raster: std::sync::Arc::new(std::sync::Mutex::new(raster)),
+            offscreen_budget: OffscreenBudget::default(),
+            clip_budget,
             now_ms: 0.0,
             rng: Rng::new(0x1234_5678),
         }
@@ -197,14 +324,51 @@ pub const RAF_RUNNING_SLOT: &str = "__rafRunning";
 pub const MAX_QUEUED_FRAMES: usize = 64;
 /// The global the queued zero-delay timers are stored in.
 pub const TIMEOUT_SLOT: &str = "__timeouts";
-/// The global holding the context's save/restore snapshot stack (#940). Each entry is
-/// a plain object with the context's JS-visible properties, so a gradient style keeps
-/// its identity across a restore.
-pub const STATE_STACK_SLOT: &str = "__ctxStateStack";
+/// The global holding the per-context save/restore snapshot stack name (#940).
+pub const STATE_STACK_SLOT: &str = "__stateStack";
+/// The global holding queued `DOMContentLoaded` and `load` listeners.
+pub const EVENT_LISTENERS_SLOT: &str = "__eventListeners";
 
 /// The values behind the context's state accessors. `save` and `restore` copy them directly:
 /// what is in them was checked when the script assigned it.
-const STATE_FIELDS: [&str; 5] = ["__fillStyle", "__strokeStyle", "__globalAlpha", "__lineWidth", "__globalCompositeOperation"];
+const STATE_FIELDS: [&str; 10] = [
+    "__fillStyle",
+    "__strokeStyle",
+    "__globalAlpha",
+    "__lineWidth",
+    "__lineCap",
+    "__lineJoin",
+    "__miterLimit",
+    "__lineDashOffset",
+    "__lineDash",
+    "__globalCompositeOperation",
+];
+
+/// True when at least one `DOMContentLoaded` or `load` listener is waiting to run.
+pub fn has_load_events(ctx: &Ctx<'_>) -> bool {
+    let globals = ctx.globals();
+    let Ok(func) = globals.get::<_, Function<'_>>("__hasLoadEvents") else {
+        return false;
+    };
+    func.call::<_, bool>(()).unwrap_or(false)
+}
+
+/// Runs queued `DOMContentLoaded` and then `load` listeners once, clearing them first.
+/// Returns `Ok(Some(message))` if a listener threw a non-timeout script error.
+pub fn fire_load_events(ctx: &Ctx<'_>) -> rquickjs::Result<Option<String>> {
+    let globals = ctx.globals();
+    let Ok(func) = globals.get::<_, Function<'_>>("__fireLoadEvents") else {
+        return Ok(None);
+    };
+    let result: Value<'_> = func.call(())?;
+    if let Some(s) = result.as_string() {
+        let msg = s.to_string().unwrap_or_default();
+        if !msg.is_empty() {
+            return Ok(Some(msg));
+        }
+    }
+    Ok(None)
+}
 
 /// Sets up the whole JS environment: `window`, `document`, `console`, `Math.random`,
 /// `performance`, `requestAnimationFrame` and `setTimeout`.
@@ -230,8 +394,9 @@ pub fn setup<'js>(
     globals.set(RAF_SLOT, Array::new(ctx.clone()))?;
     globals.set(RAF_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(TIMEOUT_SLOT, Array::new(ctx.clone()))?;
-    // `save` and `restore` find their stack here, so the script may not put another value in its place.
-    ctx.eval::<(), _>(format!("Object.defineProperty(this, '{STATE_STACK_SLOT}', {{ value: [] }});").as_str())?;
+    // `save` and `restore` on the main canvas find their stack here, so the script may not put
+    // another value in its place. Offscreen canvases each get their own private `__stateStack`.
+    ctx.eval::<(), _>("Object.defineProperty(this, '__ctxStateStack', { value: [] });")?;
     // The engine reads these two of its own while it builds an error, the stop of a script that ran
     // out of time included, and a browser effect has no use for them: setting them does nothing.
     ctx.eval::<(), _>(
@@ -239,8 +404,49 @@ pub fn setup<'js>(
          prepareStackTrace: { configurable: false, get: function () {}, set: function () {} }, \
          stackTraceLimit: { configurable: false, get: function () { return 10; }, set: function () {} } });",
     )?;
+    // Event listener queue and helpers shared by window, document, and every canvas.
+    ctx.eval::<(), _>(format!(
+        "(function (global) {{ \
+           var dcl = []; var load = []; \
+           var max = {MAX_EVENT_LISTENERS}; \
+           function add(type, fn) {{ \
+             if (typeof fn !== 'function') {{ return; }} \
+             var list = type === 'DOMContentLoaded' ? dcl : (type === 'load' ? load : null); \
+             if (!list) {{ return; }} \
+             if (list.indexOf(fn) >= 0) {{ return; }} \
+             if (dcl.length + load.length >= max) {{ return; }} \
+             list.push(fn); \
+           }} \
+           function remove(type, fn) {{ \
+             var list = type === 'DOMContentLoaded' ? dcl : (type === 'load' ? load : null); \
+             if (!list) {{ return; }} \
+             var idx = list.indexOf(fn); \
+             if (idx >= 0) {{ list.splice(idx, 1); }} \
+           }} \
+           Object.defineProperty(global, '{EVENT_LISTENERS_SLOT}', {{ value: {{ add: add, remove: remove }} }}); \
+           Object.defineProperty(global, '__hasLoadEvents', {{ value: function () {{ return dcl.length > 0 || load.length > 0; }} }}); \
+           Object.defineProperty(global, '__fireLoadEvents', {{ value: function () {{ \
+             var firstErr = ''; \
+             var batches = [['DOMContentLoaded', dcl], ['load', load]]; \
+             dcl = []; load = []; \
+             for (var b = 0; b < batches.length; b++) {{ \
+               var type = batches[b][0]; var list = batches[b][1]; \
+               for (var i = 0; i < list.length; i++) {{ \
+                 try {{ list[i]({{ type: type }}); }} catch (e) {{ \
+                   if (!firstErr) {{ firstErr = String(e && e.stack ? e + '\\n' + e.stack : e); }} \
+                 }} \
+               }} \
+             }} \
+             return firstErr; \
+           }} }}); \
+           global.addEventListener = add; \
+           global.removeEventListener = remove; \
+         }})(this);"
+    ).as_str())?;
     // `window` is the global object.
     globals.set("window", globals.clone())?;
+    globals.set("innerWidth", width)?;
+    globals.set("innerHeight", height)?;
 
     // `Math.random` is replaced with a seeded generator, so a run is reproducible.
     let math = globals.get::<_, Object<'js>>("Math")?;
@@ -326,54 +532,164 @@ pub fn setup<'js>(
         }
     })?;
     globals.set("__validStyle", valid_style)?;
-    let context_2d = make_context_2d(ctx.clone(), host.clone())?;
-    globals.set("__canvasContext", context_2d)?;
-    // The state properties are accessors, as in a browser (#940): an assignment the
-    // browser would ignore (an unparseable colour, an alpha outside 0..1 or not finite,
-    // a line width that is not above zero, an unknown composite operation) leaves the
-    // previous value in place, and the property reads back what is in force. The backing
-    // values live in ordinary properties beside them.
-    ctx.eval::<(), _>(
-        "__canvasContext.__fillStyle = __canvasContext.fillStyle; \
-         __canvasContext.__strokeStyle = __canvasContext.strokeStyle; \
-         __canvasContext.__globalAlpha = __canvasContext.globalAlpha; \
-         __canvasContext.__lineWidth = __canvasContext.lineWidth; \
-         __canvasContext.__globalCompositeOperation = __canvasContext.globalCompositeOperation; \
-         (function () { \
-         var composites = ['source-over','lighter','copy','source','destination','destination-over',\
-                           'source-in','destination-in','source-out','destination-out',\
-                           'source-atop','destination-atop','xor']; \
-         Object.defineProperties(__canvasContext, { \
-           fillStyle: { enumerable: true, configurable: true, \
-             get: function () { return this.__fillStyle; }, \
-             set: function (v) { if (__validStyle(v)) { this.__fillStyle = v; } } }, \
-           strokeStyle: { enumerable: true, configurable: true, \
-             get: function () { return this.__strokeStyle; }, \
-             set: function (v) { if (__validStyle(v)) { this.__strokeStyle = v; } } }, \
-           globalAlpha: { enumerable: true, configurable: true, \
-             get: function () { return this.__globalAlpha; }, \
-             set: function (v) { var n = +v; if (Number.isFinite(n) && n >= 0 && n <= 1) { this.__globalAlpha = n; } } }, \
-           lineWidth: { enumerable: true, configurable: true, \
-             get: function () { return this.__lineWidth; }, \
-             set: function (v) { var n = +v; if (Number.isFinite(n) && n > 0) { this.__lineWidth = n; } } }, \
-           globalCompositeOperation: { enumerable: true, configurable: true, \
-             get: function () { return this.__globalCompositeOperation; }, \
-             set: function (v) { if (composites.indexOf(v) >= 0) { this.__globalCompositeOperation = v; } } } \
-         }); })();",
+    let (main_raster, deadline, offscreen_budget, clip_budget) = host
+        .lock()
+        .map(|h| {
+            (
+                h.raster.clone(),
+                h.deadline.clone(),
+                h.offscreen_budget.clone(),
+                h.clip_budget.clone(),
+            )
+        })
+        .expect("host mutex poisoned");
+
+    // Shared JS helper to install accessors, defaults, state stack, and resize hooks
+    // on every canvas element and its 2D context (main and offscreen).
+    let resize_fn = Function::new(
+        ctx.clone(),
+        move |this: rquickjs::function::This<Value<'js>>, canvas_obj: Object<'js>, new_w_val: f64, new_h_val: f64| -> rquickjs::Result<()> {
+            let c = this.0.ctx().clone();
+            let Some(data_val) = read::<Value<'js>>(&canvas_obj, "__canvasData")? else {
+                return Ok(());
+            };
+            let Some(data_cls) = canvas_data(&data_val) else {
+                return Ok(());
+            };
+            let new_w = parse_canvas_dim(&c, new_w_val)?;
+            let new_h = parse_canvas_dim(&c, new_h_val)?;
+            let Some(new_bytes) = canvas_bytes(new_w, new_h) else {
+                return Err(Exception::throw_range(
+                    &c,
+                    "offscreen canvas limit reached (32 MB per effect)",
+                ));
+            };
+            let (raster, is_offscreen, budget, old_bytes) = {
+                let data = data_cls.borrow();
+                (
+                    data.raster.clone(),
+                    data.is_offscreen,
+                    data.budget.clone(),
+                    data.held_bytes.load(Ordering::Relaxed),
+                )
+            };
+            if is_offscreen && !budget.try_replace(old_bytes, new_bytes) {
+                // Give unreferenced temporary canvases one chance to be collected before failing.
+                c.run_gc();
+                if !budget.try_replace(old_bytes, new_bytes) {
+                    return Err(Exception::throw_range(
+                        &c,
+                        "offscreen canvas limit reached (32 MB per effect)",
+                    ));
+                }
+            }
+            let res = if let Ok(mut r) = raster.lock() {
+                r.reset_canvas(new_w, new_h)
+            } else {
+                Ok(())
+            };
+            if let Err(msg) = res {
+                if is_offscreen {
+                    // Roll back reservation on allocation failure.
+                    budget.try_replace(new_bytes, old_bytes);
+                }
+                return Err(Exception::throw_range(&c, &msg));
+            }
+            if is_offscreen {
+                data_cls.borrow().held_bytes.store(new_bytes, Ordering::Relaxed);
+            }
+            canvas_obj.set("__width", new_w)?;
+            canvas_obj.set("__height", new_h)?;
+            if let Some(reset_ctx) = read::<Function<'js>>(&canvas_obj, "__resetContextState")? {
+                let _: Value<'js> = reset_ctx.call(())?;
+            }
+            Ok(())
+        },
     )?;
-    let element = Object::new(ctx.clone())?;
-    element.set("id", canvas_id)?;
-    element.set("width", width)?;
-    element.set("height", height)?;
+    globals.set("__resizeCanvas", resize_fn)?;
+    ctx.eval::<(), _>(
+        "function __wireCanvas(element, context, sharedStack) { \
+           var composites = ['source-over','lighter','copy','source','destination','destination-over',\
+                             'source-in','destination-in','source-out','destination-out',\
+                             'source-atop','destination-atop','xor']; \
+           var caps = ['butt','round','square']; \
+           var joins = ['miter','round','bevel']; \
+           function resetState() { \
+             context.__fillStyle = '#000000'; \
+             context.__strokeStyle = '#000000'; \
+             context.__globalAlpha = 1; \
+             context.__lineWidth = 1; \
+             context.__lineCap = 'butt'; \
+             context.__lineJoin = 'miter'; \
+             context.__miterLimit = 10; \
+             context.__lineDashOffset = 0; \
+             context.__lineDash = []; \
+             context.__globalCompositeOperation = 'source-over'; \
+             context.__stateStack.length = 0; \
+           } \
+           Object.defineProperty(context, '__stateStack', { value: sharedStack || [] }); \
+           Object.defineProperty(element, '__resetContextState', { value: resetState }); \
+           resetState(); \
+           Object.defineProperties(context, { \
+             fillStyle: { enumerable: true, configurable: true, \
+               get: function () { return this.__fillStyle; }, \
+               set: function (v) { if (__validStyle(v)) { this.__fillStyle = v; } } }, \
+             strokeStyle: { enumerable: true, configurable: true, \
+               get: function () { return this.__strokeStyle; }, \
+               set: function (v) { if (__validStyle(v)) { this.__strokeStyle = v; } } }, \
+             globalAlpha: { enumerable: true, configurable: true, \
+               get: function () { return this.__globalAlpha; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n) && n >= 0 && n <= 1) { this.__globalAlpha = n; } } }, \
+             lineWidth: { enumerable: true, configurable: true, \
+               get: function () { return this.__lineWidth; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n) && n > 0) { this.__lineWidth = n; } } }, \
+             lineCap: { enumerable: true, configurable: true, \
+               get: function () { return this.__lineCap; }, \
+               set: function (v) { if (caps.indexOf(v) >= 0) { this.__lineCap = v; } } }, \
+             lineJoin: { enumerable: true, configurable: true, \
+               get: function () { return this.__lineJoin; }, \
+               set: function (v) { if (joins.indexOf(v) >= 0) { this.__lineJoin = v; } } }, \
+             miterLimit: { enumerable: true, configurable: true, \
+               get: function () { return this.__miterLimit; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n) && n > 0) { this.__miterLimit = n; } } }, \
+             lineDashOffset: { enumerable: true, configurable: true, \
+               get: function () { return this.__lineDashOffset; }, \
+               set: function (v) { var n = +v; if (Number.isFinite(n)) { this.__lineDashOffset = n; } } }, \
+             globalCompositeOperation: { enumerable: true, configurable: true, \
+               get: function () { return this.__globalCompositeOperation; }, \
+               set: function (v) { if (composites.indexOf(v) >= 0) { this.__globalCompositeOperation = v; } } } \
+           }); \
+           Object.defineProperties(element, { \
+             width: { enumerable: true, configurable: true, \
+               get: function () { return this.__width; }, \
+               set: function (v) { __resizeCanvas(this, +v, this.__height); } }, \
+             height: { enumerable: true, configurable: true, \
+               get: function () { return this.__height; }, \
+               set: function (v) { __resizeCanvas(this, this.__width, +v); } } \
+           }); \
+           element.style = {}; \
+           element.addEventListener = __eventListeners.add; \
+           element.removeEventListener = __eventListeners.remove; \
+           element.getContext = function (kind) { return kind === '2d' ? context : null; }; \
+         }",
+    )?;
+
+    let element = make_canvas_element(
+        ctx.clone(),
+        canvas_id,
+        width,
+        height,
+        main_raster,
+        deadline.clone(),
+        offscreen_budget.clone(),
+        false,
+        0,
+    )?;
+    let main_ctx: Object<'js> = element.get::<_, Function<'js>>("getContext")?.call((rquickjs::function::This(element.clone()), "2d"))?;
+    globals.set("__canvasContext", main_ctx)?;
     globals.set("__canvasElement", element)?;
-    // `getContext("2d")` returns the canvas' 2D context. The wrapper is written in
-    // JavaScript so no function object has to be cloned.
-    ctx.eval::<(), _>(
-        "__canvasElement.getContext = function (kind) { return kind === '2d' ? __canvasContext : null; };",
-    )?;
-    // `document.getElementById(id)` returns the canvas element. The element lives in a
-    // global so no object has to be cloned (cloning one leaks a context reference in
-    // rquickjs).
+
+    // `document.getElementById(id)` returns the main canvas element.
     let wanted_id = canvas_id.to_string();
     let get_element_by_id = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, id: String| -> rquickjs::Result<Object<'js>> {
         if id != wanted_id {
@@ -383,9 +699,71 @@ pub fn setup<'js>(
         globals.get::<_, Object<'js>>("__canvasElement")
     })?;
 
+    let create_element = Function::new(
+        ctx.clone(),
+        move |this: rquickjs::function::This<Value<'js>>, tag: String| -> rquickjs::Result<Object<'js>> {
+            let c = this.0.ctx().clone();
+            if !tag.eq_ignore_ascii_case("canvas") {
+                return Err(Exception::throw_message(
+                    &c,
+                    &format!("document.createElement(\"{tag}\") is not supported; only \"canvas\" is available"),
+                ));
+            }
+            let (w, h) = (DEFAULT_OFFSCREEN_WIDTH, DEFAULT_OFFSCREEN_HEIGHT);
+            let bytes = canvas_bytes(w, h).ok_or_else(|| {
+                Exception::throw_range(&c, "offscreen canvas limit reached (32 MB per effect)")
+            })?;
+            if !offscreen_budget.try_replace(0, bytes) {
+                c.run_gc();
+                if !offscreen_budget.try_replace(0, bytes) {
+                    return Err(Exception::throw_range(
+                        &c,
+                        "offscreen canvas limit reached (32 MB per effect)",
+                    ));
+                }
+            }
+            let mut off_raster = RasterContext::new(w, h);
+            off_raster.set_clip_budget(clip_budget.clone());
+            let shared = std::sync::Arc::new(std::sync::Mutex::new(off_raster));
+            let res = make_canvas_element(
+                c.clone(),
+                "",
+                w,
+                h,
+                shared,
+                deadline.clone(),
+                offscreen_budget.clone(),
+                true,
+                bytes,
+            );
+            if res.is_err() {
+                offscreen_budget.release(bytes);
+            }
+            res
+        },
+    )?;
+
     let document = Object::new(ctx.clone())?;
     document.set("getElementById", get_element_by_id)?;
+    document.set("createElement", create_element)?;
     globals.set("document", document)?;
+    ctx.eval::<(), _>(format!(
+        "(function (doc, w, h) {{ \
+           function sizeProps(obj) {{ \
+             Object.defineProperties(obj, {{ \
+               clientWidth: {{ value: w, writable: false, enumerable: true, configurable: true }}, \
+               clientHeight: {{ value: h, writable: false, enumerable: true, configurable: true }}, \
+               offsetWidth: {{ value: w, writable: false, enumerable: true, configurable: true }}, \
+               offsetHeight: {{ value: h, writable: false, enumerable: true, configurable: true }} \
+             }}); \
+             return obj; \
+           }} \
+           doc.body = sizeProps({{ style: {{}}, appendChild: function (node) {{ return node; }} }}); \
+           doc.documentElement = sizeProps({{ style: {{}} }}); \
+           doc.addEventListener = __eventListeners.add; \
+           doc.removeEventListener = __eventListeners.remove; \
+         }})(document, {width}, {height});"
+    ).as_str())?;
 
     // `requestAnimationFrame` appends the callback to a queue in a global; the host runs the
     // whole queue, in order, once per frame (#940). Both functions are JavaScript, so QuickJS
@@ -483,6 +861,10 @@ fn style_of(obj: &Object<'_>, name: &str) -> rquickjs::Result<Option<FillStyle>>
 struct ScriptState {
     alpha: Option<f64>,
     line_width: Option<f64>,
+    line_cap: Option<String>,
+    line_join: Option<String>,
+    miter_limit: Option<f64>,
+    line_dash_offset: Option<f64>,
     composite: Option<String>,
 }
 
@@ -491,6 +873,10 @@ impl ScriptState {
         Ok(Self {
             alpha: read(obj, "globalAlpha")?,
             line_width: read(obj, "lineWidth")?,
+            line_cap: read(obj, "lineCap")?,
+            line_join: read(obj, "lineJoin")?,
+            miter_limit: read(obj, "miterLimit")?,
+            line_dash_offset: read(obj, "lineDashOffset")?,
             composite: read(obj, "globalCompositeOperation")?,
         })
     }
@@ -503,6 +889,28 @@ impl ScriptState {
         }
         if let Some(width) = self.line_width {
             raster.set_line_width(width as f32);
+        }
+        if let Some(cap) = self.line_cap.as_deref() {
+            match cap {
+                "butt" => raster.set_line_cap(LineCap::Butt),
+                "round" => raster.set_line_cap(LineCap::Round),
+                "square" => raster.set_line_cap(LineCap::Square),
+                _ => {}
+            }
+        }
+        if let Some(join) = self.line_join.as_deref() {
+            match join {
+                "miter" => raster.set_line_join(LineJoin::Miter),
+                "round" => raster.set_line_join(LineJoin::Round),
+                "bevel" => raster.set_line_join(LineJoin::Bevel),
+                _ => {}
+            }
+        }
+        if let Some(limit) = self.miter_limit {
+            raster.set_miter_limit(limit as f32);
+        }
+        if let Some(offset) = self.line_dash_offset {
+            raster.set_line_dash_offset(offset as f32);
         }
         if let Some(composite) = self.composite.as_deref().and_then(crate::raster::Composite::parse_known) {
             raster.set_composite(composite);
@@ -520,22 +928,23 @@ fn gradient_style(obj: &Object<'_>) -> rquickjs::Result<Option<FillStyle>> {
 
 /// [`Deadline::check`] for a call that does long work in Rust. The host is not locked while the
 /// error is made: that can run the script's code.
-fn in_time(host: &Shared<Host>, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    let Ok(deadline) = host.lock().map(|host| host.deadline.clone()) else { return Ok(()) };
+fn in_time(deadline: &Deadline, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     deadline.check(ctx)
 }
 
 /// Registers the 2D context's methods. Each one reads the object's style properties and
-/// calls into the Rust raster context.
+/// calls into that canvas's Rust raster context.
 ///
 /// Every method takes its context from the call's `this` binding, because a closure
 /// may not capture a [`Ctx`] (see the module docs).
-fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<Host>) {
+fn define_context_methods<'js>(
+    ctx: &Ctx<'js>,
+    obj: &Object<'js>,
+    raster: Shared<RasterContext>,
+    deadline: Deadline,
+) {
     // The style properties live on the JS object; the drawing methods read them from
     // the `this` binding the script passes in.
-    //
-    // The host handle is called `state` throughout, because the drawing methods also
-    // take a `height` argument.
     macro_rules! method {
         ($name:literal, $f:expr) => {{
             let f = $f;
@@ -545,115 +954,118 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     // --- shapes ---------------------------------------------------------
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        in_time(&state, this.ctx())?;
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
+        script.apply(&mut state);
         if let Some(style) = style {
-            state.raster.set_fill_style(style);
+            state.set_fill_style(style);
         }
-        state.raster.fill_rect(x as f32, y as f32, w as f32, h as f32);
+        state.fill_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
     method!("fillRect", f);
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        in_time(&state, this.ctx())?;
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
-        state.raster.clear_rect(x as f32, y as f32, w as f32, h as f32);
+        script.apply(&mut state);
+        state.clear_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
     method!("clearRect", f);
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        in_time(&state, this.ctx())?;
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
+        script.apply(&mut state);
         if let Some(style) = style {
-            state.raster.set_stroke_style(style);
+            state.set_stroke_style(style);
         }
-        state.raster.stroke_rect(x as f32, y as f32, w as f32, h as f32);
+        state.stroke_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
     });
     method!("strokeRect", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
         if let Ok(mut state) = state.lock() {
-            state.raster.begin_path();
+            state.begin_path();
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("beginPath", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
         if let Ok(mut state) = state.lock() {
-            state.raster.close_path();
+            state.close_path();
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("closePath", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.move_to(x as f32, y as f32);
+            state.move_to(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("moveTo", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.line_to(x as f32, y as f32);
+            state.line_to(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("lineTo", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, cx: f64, cy: f64, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.quadratic_curve_to(cx as f32, cy as f32, x as f32, y as f32);
+            state.quadratic_curve_to(cx as f32, cy as f32, x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("quadraticCurveTo", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.bezier_curve_to(c1x as f32, c1y as f32, c2x as f32, c2y as f32, x as f32, y as f32);
+            state.bezier_curve_to(c1x as f32, c1y as f32, c2x as f32, c2y as f32, x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("bezierCurveTo", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, r: f64, start: f64, end: f64, ccw: Opt<bool>| {
         let ccw = ccw.0.unwrap_or(false);
         if let Ok(mut state) = state.lock() {
-            state.raster.arc(x as f32, y as f32, r as f32, start as f32, end as f32, ccw);
+            state.arc(x as f32, y as f32, r as f32, start as f32, end as f32, ccw);
         }
         Ok::<(), rquickjs::Error>(())
     });
@@ -661,73 +1073,158 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 
     // `ellipse` takes eight arguments. A JS function here can take seven parameters in
     // total, so the last two arrive in the rest arguments.
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |x: f64, y: f64, rx: f64, ry: f64, rot: f64, start: f64, rest: rquickjs::function::Rest<Value<'js>>| {
         let end = rest.0.first().and_then(|v| v.as_number()).unwrap_or(0.0);
         let ccw = rest.0.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
         if let Ok(mut state) = state.lock() {
-            state.raster.ellipse(x as f32, y as f32, rx as f32, ry as f32, rot as f32, start as f32, end as f32, ccw);
+            state.ellipse(x as f32, y as f32, rx as f32, ry as f32, rot as f32, start as f32, end as f32, ccw);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("ellipse", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.rect(x as f32, y as f32, w as f32, h as f32);
+            state.rect(x as f32, y as f32, w as f32, h as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("rect", f);
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        in_time(&state, this.ctx())?;
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
+        script.apply(&mut state);
         if let Some(style) = style {
-            state.raster.set_fill_style(style);
+            state.set_fill_style(style);
         }
-        state.raster.fill();
+        state.fill();
         Ok::<(), rquickjs::Error>(())
     });
     method!("fill", f);
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        in_time(&state, this.ctx())?;
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
+        script.apply(&mut state);
         if let Some(style) = style {
-            state.raster.set_stroke_style(style);
+            state.set_stroke_style(style);
         }
-        state.raster.stroke();
+        state.stroke();
         Ok::<(), rquickjs::Error>(())
     });
     method!("stroke", f);
 
-    // --- state ----------------------------------------------------------
-    //
-    // The script writes the state properties on the context object, so `save` and
-    // `restore` snapshot them there.
+    let state = raster.clone();
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, rule: Opt<String>| {
+        let Some(this) = this.0.as_object() else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let c = this.ctx().clone();
+        in_time(&dl, &c)?;
+        let fill_rule = match rule.0.as_deref() {
+            None | Some("nonzero") => FillRule::Winding,
+            Some("evenodd") => FillRule::EvenOdd,
+            Some(other) => {
+                return Err(Exception::throw_type(
+                    &c,
+                    &format!("invalid clip fillRule {other:?}"),
+                ));
+            }
+        };
+        let res = if let Ok(mut state) = state.lock() {
+            state.clip(fill_rule)
+        } else {
+            Ok(())
+        };
+        if let Err(msg) = res {
+            return Err(Exception::throw_range(&c, &msg));
+        }
+        Ok::<(), rquickjs::Error>(())
+    });
+    method!("clip", f);
 
-    // `save` first syncs the JS-visible state into the raster context, then pushes both
-    // stacks: the raster state (transform and all) and a snapshot of the JS properties,
-    // fillStyle and strokeStyle included (#940). Without the sync, a style changed since
-    // the last draw would be lost, and without the snapshot the next draw would read the
-    // changed JS property straight back over the restored raster state.
-    let state = host.clone();
+    // --- dashes ---------------------------------------------------------
+
+    let state = raster.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, segments: Value<'js>| {
+        let Some(this) = this.0.as_object() else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        let c = this.ctx().clone();
+        let Some(arr) = segments.as_array() else {
+            return Err(Exception::throw_type(&c, "setLineDash requires an array"));
+        };
+        if arr.len() > crate::raster::MAX_LINE_DASH {
+            return Ok::<(), rquickjs::Error>(());
+        }
+        let mut vals = Vec::with_capacity(arr.len());
+        for i in 0..arr.len() {
+            let v: f64 = match arr.get(i) {
+                Ok(n) => n,
+                Err(rquickjs::Error::Exception) => return Err(rquickjs::Error::Exception),
+                Err(_) => return Ok::<(), rquickjs::Error>(()),
+            };
+            if !v.is_finite() || v < 0.0 {
+                return Ok::<(), rquickjs::Error>(());
+            }
+            vals.push(v as f32);
+        }
+        let accepted = match state.lock() {
+            Ok(mut r) => r.set_line_dash(&vals),
+            Err(_) => false,
+        };
+        if accepted {
+            let copy = Array::new(c)?;
+            let mut stored = vals;
+            if stored.len() % 2 == 1 {
+                stored.extend_from_within(..);
+            }
+            for (i, v) in stored.into_iter().enumerate() {
+                copy.set(i, v as f64)?;
+            }
+            this.set("__lineDash", copy)?;
+        }
+        Ok::<(), rquickjs::Error>(())
+    });
+    method!("setLineDash", f);
+
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| -> rquickjs::Result<Array<'js>> {
+        let c = this.0.ctx().clone();
+        let out = Array::new(c)?;
+        let Some(this) = this.0.as_object() else {
+            return Ok(out);
+        };
+        if let Some(stored) = read::<Array<'js>>(this, "__lineDash")? {
+            for i in 0..stored.len() {
+                let v: f64 = stored.get(i)?;
+                out.set(i, v)?;
+            }
+        }
+        Ok(out)
+    });
+    method!("getLineDash", f);
+
+    // --- state ----------------------------------------------------------
+
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
@@ -735,44 +1232,48 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         let script = ScriptState::read(this)?;
         let fill = style_of(this, "fillStyle")?;
         let stroke = style_of(this, "strokeStyle")?;
-        // Snapshot the JS-visible properties beside the raster state. Any of these steps can run
-        // the script's code, so each error is passed on, as in `read`. The entry has no prototype:
-        // a property the script put on `Object.prototype` is not one of the context's.
         let ctx = this.ctx().clone();
         let entry = Object::new(ctx.clone())?;
         entry.set_prototype(None)?;
         for name in STATE_FIELDS {
             if let Some(value) = read::<Value<'js>>(this, name)? {
-                entry.set(name, value)?;
+                if name == "__lineDash" {
+                    let copy = Array::new(ctx.clone())?;
+                    if let Some(arr) = value.as_array() {
+                        for i in 0..arr.len() {
+                            copy.set(i, arr.get::<f64>(i)?)?;
+                        }
+                    }
+                    entry.set(name, copy)?;
+                } else {
+                    entry.set(name, value)?;
+                }
             }
         }
-        let stack: Array<'js> = ctx.globals().get(STATE_STACK_SLOT)?;
+        let stack: Array<'js> = this.get(STATE_STACK_SLOT)?;
         if stack.len() >= crate::raster::MAX_SAVED_STATES {
             stack.as_object().get::<_, Function<'js>>("shift")?.call::<_, Value<'js>>((rquickjs::function::This(stack.clone()),))?;
         }
         stack.set(stack.len(), entry)?;
         let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-        script.apply(&mut state.raster);
+        script.apply(&mut state);
         if let Some(fill) = fill {
-            state.raster.set_fill_style(fill);
+            state.set_fill_style(fill);
         }
         if let Some(stroke) = stroke {
-            state.raster.set_stroke_style(stroke);
+            state.set_stroke_style(stroke);
         }
-        state.raster.save();
+        state.save();
         Ok::<(), rquickjs::Error>(())
     });
     method!("save", f);
 
-    // `restore` pops both stacks and writes the snapshotted properties back onto the JS
-    // object. On an empty stack it changes nothing (#940).
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
-        let ctx = this.ctx().clone();
-        let stack: Array<'js> = ctx.globals().get(STATE_STACK_SLOT)?;
+        let stack: Array<'js> = this.get(STATE_STACK_SLOT)?;
         let Some(top) = stack.len().checked_sub(1) else {
             return Ok::<(), rquickjs::Error>(());
         };
@@ -780,61 +1281,164 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
         stack.as_object().set("length", top)?;
         {
             let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
-            state.raster.restore();
+            state.restore();
         }
+        let ctx = this.ctx().clone();
         for name in STATE_FIELDS {
             if let Some(value) = read::<Value<'js>>(&entry, name)? {
-                this.set(name, value)?;
+                if name == "__lineDash" {
+                    let copy = Array::new(ctx.clone())?;
+                    if let Some(arr) = value.as_array() {
+                        for i in 0..arr.len() {
+                            copy.set(i, arr.get::<f64>(i)?)?;
+                        }
+                    }
+                    this.set(name, copy)?;
+                } else {
+                    this.set(name, value)?;
+                }
             }
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("restore", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.translate(x as f32, y as f32);
+            state.translate(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("translate", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.scale(x as f32, y as f32);
+            state.scale(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("scale", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, angle: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.rotate(angle as f32);
+            state.rotate(angle as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("rotate", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64| {
         if let Ok(mut state) = state.lock() {
-            state.raster.set_transform(a as f32, b as f32, c as f32, d as f32, e as f32, f as f32);
+            state.set_transform(a as f32, b as f32, c as f32, d as f32, e as f32, f as f32);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("setTransform", f);
 
-    let state = host.clone();
+    let state = raster.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
         if let Ok(mut state) = state.lock() {
-            state.raster.reset_transform();
+            state.reset_transform();
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("resetTransform", f);
+
+    // --- drawImage ------------------------------------------------------
+
+    let dst_raster = raster.clone();
+    let dl = deadline.clone();
+    let f = Function::new(
+        ctx.clone(),
+        move |this: rquickjs::function::This<Value<'js>>, source: Value<'js>, rest: rquickjs::function::Rest<Value<'js>>| {
+            let Some(this) = this.0.as_object() else {
+                return Ok::<(), rquickjs::Error>(());
+            };
+            let c = this.ctx().clone();
+            in_time(&dl, &c)?;
+            let Some(src_obj) = source.as_object() else {
+                return Err(Exception::throw_type(
+                    &c,
+                    "drawImage only supports canvas sources",
+                ));
+            };
+            let Some(src_raster) = canvas_raster(src_obj)? else {
+                return Err(Exception::throw_type(
+                    &c,
+                    "drawImage only supports canvas sources",
+                ));
+            };
+            let num = |idx: usize| -> Option<f64> {
+                rest.0.get(idx).and_then(|v| v.as_number())
+            };
+            let (sx, sy, sw, sh, dx, dy, dw, dh) = match rest.0.len() {
+                2 => {
+                    let (Some(dx), Some(dy)) = (num(0), num(1)) else {
+                        return Ok(());
+                    };
+                    let (w, h) = match src_raster.lock() {
+                        Ok(s) => (s.logical_width() as f64, s.logical_height() as f64),
+                        Err(_) => return Ok(()),
+                    };
+                    (0.0, 0.0, w, h, dx, dy, w, h)
+                }
+                4 => {
+                    let (Some(dx), Some(dy), Some(dw), Some(dh)) = (num(0), num(1), num(2), num(3)) else {
+                        return Ok(());
+                    };
+                    let (w, h) = match src_raster.lock() {
+                        Ok(s) => (s.logical_width() as f64, s.logical_height() as f64),
+                        Err(_) => return Ok(()),
+                    };
+                    (0.0, 0.0, w, h, dx, dy, dw, dh)
+                }
+                8 => {
+                    let (Some(sx), Some(sy), Some(sw), Some(sh), Some(dx), Some(dy), Some(dw), Some(dh)) =
+                        (num(0), num(1), num(2), num(3), num(4), num(5), num(6), num(7))
+                    else {
+                        return Ok(());
+                    };
+                    (sx, sy, sw, sh, dx, dy, dw, dh)
+                }
+                _ => {
+                    return Err(Exception::throw_type(
+                        &c,
+                        "drawImage expects 3, 5, or 9 arguments",
+                    ));
+                }
+            };
+            let script = ScriptState::read(this)?;
+            if Arc::ptr_eq(&dst_raster, &src_raster) {
+                let Ok(mut dst) = dst_raster.lock() else { return Ok(()) };
+                script.apply(&mut dst);
+                if let Some(snap) = dst.snapshot_for_draw(
+                    sx as f32, sy as f32, sw as f32, sh as f32,
+                    dx as f32, dy as f32, dw as f32, dh as f32,
+                ) {
+                    dst.paint_snapshot(snap);
+                }
+            } else {
+                let snap = match src_raster.lock() {
+                    Ok(src) => src.snapshot_for_draw(
+                        sx as f32, sy as f32, sw as f32, sh as f32,
+                        dx as f32, dy as f32, dw as f32, dh as f32,
+                    ),
+                    Err(_) => None,
+                };
+                if let Some(snap) = snap {
+                    let Ok(mut dst) = dst_raster.lock() else { return Ok(()) };
+                    script.apply(&mut dst);
+                    dst.paint_snapshot(snap);
+                }
+            }
+            Ok::<(), rquickjs::Error>(())
+        },
+    );
+    method!("drawImage", f);
 
     // --- gradients ------------------------------------------------------
     //
@@ -883,9 +1487,9 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     // `ImageData.data` is a real `Uint8ClampedArray`, as in a browser, so an effect can
     // read and write individual bytes.
 
-    let state = host.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
-        in_time(&state, this.0.ctx())?;
+        in_time(&dl, this.0.ctx())?;
         let (w, h) = image_size(this.0.ctx(), w, h)?;
         let bytes = vec![U8Clamped(0); w as usize * h as usize * 4];
         let image = this.0.ctx().eval::<Object<'js>, _>("({})")?;
@@ -896,12 +1500,13 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     });
     method!("createImageData", f);
 
-    let state = host.clone();
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
-        in_time(&state, this.0.ctx())?;
+        in_time(&dl, this.0.ctx())?;
         let (w, h) = image_size(this.0.ctx(), w, h)?;
         let bytes = match state.lock() {
-            Ok(state) => state.raster.get_image_data(x as i32, y as i32, w, h),
+            Ok(state) => state.get_image_data(x as i32, y as i32, w, h),
             Err(_) => Vec::new(),
         };
         let clamped: Vec<U8Clamped> = bytes.into_iter().map(U8Clamped).collect();
@@ -913,9 +1518,10 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
     });
     method!("getImageData", f);
 
-    let state = host.clone();
+    let state = raster;
+    let dl = deadline;
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, image: Object<'js>, x: f64, y: f64| {
-        in_time(&state, image.ctx())?;
+        in_time(&dl, image.ctx())?;
         let width = read::<u32>(&image, "width")?.unwrap_or(0);
         let bytes = match read::<TypedArray<'js, U8Clamped>>(&image, "data")? {
             Some(array) => match array.as_raw() {
@@ -926,7 +1532,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
             None => Vec::new(),
         };
         if let Ok(mut state) = state.lock() {
-            state.raster.put_image_data_with_width(&bytes, x as i32, y as i32, width);
+            state.put_image_data_with_width(&bytes, x as i32, y as i32, width);
         }
         Ok::<(), rquickjs::Error>(())
     });
@@ -952,8 +1558,48 @@ fn image_size(ctx: &Ctx<'_>, w: f64, h: f64) -> rquickjs::Result<(u32, u32)> {
     Ok((w, h))
 }
 
+/// Builds a canvas JS element and its paired 2D context, sharing the same wiring for
+/// both the main canvas and offscreen canvases from `document.createElement("canvas")`.
+#[allow(clippy::too_many_arguments)]
+fn make_canvas_element<'js>(
+    ctx: Ctx<'js>,
+    canvas_id: &str,
+    width: u32,
+    height: u32,
+    raster: Shared<RasterContext>,
+    deadline: Deadline,
+    budget: OffscreenBudget,
+    is_offscreen: bool,
+    held_bytes: usize,
+) -> rquickjs::Result<Object<'js>> {
+    let context_2d = make_context_2d(ctx.clone(), raster.clone(), deadline)?;
+    let element = Object::new(ctx.clone())?;
+    element.set("id", canvas_id)?;
+    element.set("__width", width)?;
+    element.set("__height", height)?;
+    let data = CanvasData {
+        raster,
+        budget,
+        is_offscreen,
+        held_bytes: AtomicUsize::new(held_bytes),
+    };
+    element.set("__canvasData", rquickjs::Class::instance(ctx.clone(), data)?)?;
+    let wire: Function<'js> = ctx.globals().get("__wireCanvas")?;
+    if is_offscreen {
+        let _: Value<'js> = wire.call((element.clone(), context_2d))?;
+    } else {
+        let shared: Value<'js> = ctx.globals().get("__ctxStateStack")?;
+        let _: Value<'js> = wire.call((element.clone(), context_2d, shared))?;
+    }
+    Ok(element)
+}
+
 /// The 2D context object, handed to the effect.
-fn make_context_2d<'js>(ctx: Ctx<'js>, host: Shared<Host>) -> rquickjs::Result<Object<'js>> {
+fn make_context_2d<'js>(
+    ctx: Ctx<'js>,
+    raster: Shared<RasterContext>,
+    deadline: Deadline,
+) -> rquickjs::Result<Object<'js>> {
     let obj = Object::new(ctx.clone())?;
 
     // The style properties live on the JS object; the drawing methods read them.
@@ -961,9 +1607,13 @@ fn make_context_2d<'js>(ctx: Ctx<'js>, host: Shared<Host>) -> rquickjs::Result<O
     obj.set("strokeStyle", "#000000")?;
     obj.set("globalAlpha", 1.0f64)?;
     obj.set("lineWidth", 1.0f64)?;
+    obj.set("lineCap", "butt")?;
+    obj.set("lineJoin", "miter")?;
+    obj.set("miterLimit", 10.0f64)?;
+    obj.set("lineDashOffset", 0.0f64)?;
     obj.set("globalCompositeOperation", "source-over")?;
 
-    define_context_methods(&ctx, &obj, host);
+    define_context_methods(&ctx, &obj, raster, deadline);
     Ok(obj)
 }
 
@@ -1252,11 +1902,13 @@ mod tests {
             usage.malloc_size
         );
         let host = runtime.host.lock().expect("the host");
-        let pixels = host.raster.pixels();
+        let raster = host.raster.lock().expect("the raster");
+        let pixels = raster.pixels();
         assert!(
             pixels.len() >= 4 && pixels[0] > 200 && pixels[2] < 60,
             "the kept gradient did not paint its red end: {pixels:.8?}"
         );
+        drop(raster);
         drop(host);
         drop(runtime);
     }
