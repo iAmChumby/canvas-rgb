@@ -189,4 +189,20 @@ describe("Updates while the background service is down (#1087)", () => {
     expect(screen.getByRole("status", { name: "Status" }).textContent).toContain("Background service not running");
     expect(screen.queryByRole("heading", { name: "canvas-rgb is not answering" })).toBeNull();
   });
+
+  it("keeps the automatic check's switch in reach while Settings cannot open", async () => {
+    host();
+    patchSnap({ update: state({ phase: { kind: "up_to_date" } }) });
+    setDown();
+    await act(async () => {
+      render(<UpdatesView />);
+    });
+    const toggle = screen.getByRole("switch", { name: "Check for updates automatically" });
+    await act(async () => toggle.click());
+    expect(window.__TAURI__?.core.invoke).toHaveBeenCalledWith("update_set_auto", { enabled: false });
+
+    // With the service answering, the switch stays in Settings only.
+    await act(async () => patchSnap({ statusError: null }));
+    expect(screen.queryByRole("switch", { name: "Check for updates automatically" })).toBeNull();
+  });
 });

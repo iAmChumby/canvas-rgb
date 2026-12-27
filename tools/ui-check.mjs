@@ -55,6 +55,7 @@ const VIEWS = [
   { name: "updates-current", url: "/updates/?update=up-to-date" },
   { name: "updates-available", url: "/updates/?update=available" },
   { name: "updates-failed", url: "/updates/?update=install-failed" },
+  { name: "updates-down", url: "/updates/?state=daemon-down&update=available" },
   { name: "help", url: "/help/" },
 ];
 

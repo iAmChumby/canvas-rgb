@@ -5512,6 +5512,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 @media (max-width: 960px) {
   .rd-updates .rd-updates-grid {
     grid-template-rows: none;
+    align-content: start;
     align-items: start;
     overflow-y: auto;
     margin: 0 calc(var(--s1) * -1);

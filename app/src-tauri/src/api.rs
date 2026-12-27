@@ -277,6 +277,16 @@ mod tests {
         );
     }
 
+    /// #1087: a daemon that holds its port and never answers must not be asked to install; the
+    /// updater starts setup itself. One that answers with an error is still asked.
+    #[test]
+    fn a_daemon_that_never_answers_is_silent_and_one_that_refuses_is_not() {
+        let hung = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+        let client = build_client(format!("http://{}", hung.local_addr().expect("its address")));
+        assert!(crate::update::service::is_silent(&client.status()));
+        assert!(!crate::update::service::is_silent(&Err(ApiError::Http { status: 503, message: String::new() })));
+    }
+
     /// The port must stay closed while the test runs. Another socket that takes it (another test's
     /// fake server, an outgoing connection) answers for it, and the verdict would depend on what
     /// else the machine was doing (#242).

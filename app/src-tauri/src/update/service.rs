@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use canvas_proto::api::{routes, InstallUpdateRequest};
+use canvas_proto::api::{routes, InstallUpdateRequest, Status};
 
 use crate::api::{self, ApiError};
 
@@ -35,14 +35,24 @@ pub enum ServiceAnswer {
 /// Asks the service, through the daemon, to install `installer` signed by `signature`.
 pub type ServiceAsker = std::sync::Arc<dyn Fn(&Path, &str) -> ServiceAnswer + Send + Sync>;
 
-/// The real asker.
+/// The real asker. A daemon that does not answer a plain status read is not asked to install:
+/// it may hold its port and hang, and nothing has been sent that could start a setup, so the
+/// tray may start setup itself (#1087).
 pub fn ask_daemon(installer: &Path, signature: &str) -> ServiceAnswer {
+    if is_silent(&api::client().status()) {
+        return ServiceAnswer::Unavailable;
+    }
     let body = InstallUpdateRequest {
         installer: installer.to_string_lossy().into_owned(),
         signature: signature.trim().to_string(),
     };
     let answer = api::client().post_slow::<_, serde_json::Value>(routes::UPDATE_INSTALL, &body, INSTALL_TIMEOUT);
     answer_of(answer)
+}
+
+/// True when a status read got no answer at all. An error answer is an answer.
+pub(crate) fn is_silent(status: &Result<Status, ApiError>) -> bool {
+    matches!(status, Err(ApiError::Unreachable | ApiError::Lost(_)))
 }
 
 /// Maps the daemon's answer to what the updater does next. The fallback is only for a request
