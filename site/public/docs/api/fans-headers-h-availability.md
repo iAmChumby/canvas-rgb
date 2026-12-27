@@ -55,7 +55,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
-| `fans_file_newer` | `boolean` | True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services. |
+| `newer_files` | `object of string` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. |
 
 | Path | Type | What it holds |

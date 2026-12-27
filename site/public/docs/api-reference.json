@@ -2817,9 +2817,9 @@
               "optional": true
             },
             {
-              "name": "fans_file_newer",
-              "type": "boolean",
-              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
+              "name": "newer_files",
+              "type": "an object keyed by text, with string values",
+              "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
               "optional": true
             }
           ]
@@ -2935,9 +2935,9 @@
               "optional": true
             },
             {
-              "name": "fans_file_newer",
-              "type": "boolean",
-              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
+              "name": "newer_files",
+              "type": "an object keyed by text, with string values",
+              "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
               "optional": true
             }
           ]
@@ -3138,9 +3138,9 @@
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
             },
             {
-              "name": "fans_file_newer",
-              "type": "boolean",
-              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services."
+              "name": "newer_files",
+              "type": "object of string",
+              "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services."
             },
             {
               "name": "read_only",
@@ -3270,9 +3270,9 @@
               "optional": true
             },
             {
-              "name": "fans_file_newer",
-              "type": "boolean",
-              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
+              "name": "newer_files",
+              "type": "an object keyed by text, with string values",
+              "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
               "optional": true
             }
           ]
@@ -7067,10 +7067,10 @@
           "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off."
         },
         {
-          "name": "fans_file_newer",
-          "type": "boolean",
+          "name": "newer_files",
+          "type": "an object keyed by text, with string values",
           "optional": true,
-          "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services."
+          "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services."
         }
       ]
     },
