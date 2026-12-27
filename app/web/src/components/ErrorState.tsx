@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/Button";
 import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { detailsOf, hintOf, messageOf } from "@/lib/errors";
-import { isDemo, openLogsFolder } from "@/lib/host";
+import { SaveDiagnosticsLink } from "@/components/SaveDiagnosticsLink";
 import s from "./ErrorState.module.css";
 
 /**
@@ -40,10 +40,9 @@ export function ErrorState({
   onRetry,
   keys,
   onCopy,
-  onOpenLogs,
   onSaveDiagnostics,
   onReport,
-  logsEnabled,
+  diagnosticsKey = true,
   retryLabel = "Try again",
   retryIcon: RetryGlyph = ArrowClockwise,
   busy = false,
@@ -72,11 +71,10 @@ export function ErrorState({
   /** Full card only: a key of the page's own, after the retry. */
   keys?: ReactNode;
   onCopy?: () => void;
-  onOpenLogs?: () => void;
   onSaveDiagnostics?: () => void;
   onReport?: () => void;
-  /** False outside the tray: the logs key stays "Open logs folder", disabled, with "Tray app only" beside it. */
-  logsEnabled?: boolean;
+  /** False where the card stands in Save diagnostics itself, so it does not link to where it is. */
+  diagnosticsKey?: boolean;
   /** The retry key's words, when the retry is a different step ("Start again"). */
   retryLabel?: string;
   /** The full card's retry key icon, when the step is not doing it again. */
@@ -109,18 +107,9 @@ export function ErrorState({
   const under = words && words !== title && words !== lead ? words : null;
   const raw = detailsOf(error);
   const clipboard = useClipboardCopy();
-  const [logsRefused, setLogsRefused] = useState<unknown>(null);
   const [open, setOpen] = useState(false);
   // The card the Details key opens carries this id, so the key can name what it expands.
   const detailsId = useId();
-  const logs = logsEnabled ?? !isDemo();
-  const openLogs =
-    onOpenLogs ??
-    (() => {
-      setLogsRefused(null);
-      void openLogsFolder().catch((e: unknown) => setLogsRefused(e));
-    });
-
   const copy = async () => {
     const text = [title, lead, under, raw, version].filter(Boolean).join("\n");
     // A refused clipboard shows on the key row, never as a toast (#576).
@@ -219,20 +208,13 @@ export function ErrorState({
         <Button size="sm" variant="ghost" icon={<Copy size={15} />} onClick={() => void copy()}>
           {clipboard.copied ? "Copied" : "Copy error"}
         </Button>
-        <KeyRow
-          icon={FolderOpen}
-          label="Open logs folder"
-          onClick={openLogs}
-          disabled={!logs}
-          title={logs ? undefined : "Tray app only"}
-        />
-        {!logs ? <span className={s.trayOnly}>Tray app only</span> : null}
         {onSaveDiagnostics ? (
           <KeyRow icon={FolderOpen} label="Save diagnostics" onClick={onSaveDiagnostics} />
+        ) : diagnosticsKey ? (
+          <SaveDiagnosticsLink />
         ) : null}
         {onReport ? <KeyRow icon={Copy} label="Report issue" onClick={onReport} /> : null}
         {clipboard.refused ? <span className={s.note}>{COPY_REFUSED}</span> : null}
-        {logsRefused !== null ? <span className={s.note}>{messageOf(logsRefused)}</span> : null}
       </div>
     </div>
   );

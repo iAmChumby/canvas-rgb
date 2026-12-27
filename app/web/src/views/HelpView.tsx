@@ -16,6 +16,7 @@ import { DeviceChecklist } from "@/components/DeviceChecklist";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
+import { RawLogsPanel } from "@/components/RawLogsPanel";
 import { ReportIssue } from "@/components/ReportIssue";
 import { Panel, StateDot } from "@/components/Panel";
 import { Receipt } from "@/components/Receipt";
@@ -155,6 +156,12 @@ export function HelpView() {
       .catch((e: unknown) => {
         if (live.current) setFailure(caught(e));
       });
+  }, []);
+
+  // An error's Save diagnostics link lands on the panel, which is below the fold.
+  useEffect(() => {
+    if (window.location.hash !== "#diag-panel") return;
+    document.getElementById("diag-panel")?.scrollIntoView({ block: "start" });
   }, []);
 
   useEffect(() => {
@@ -322,6 +329,7 @@ export function HelpView() {
             <Panel title="Report issue">
               <ReportIssue report={report} />
             </Panel>
+            <RawLogsPanel />
             {/* #580: one fixed checklist, read on open and on Try again, never on the status
                 poll. It sits on Help so Devices, Fans and Peripherals can all point at it. */}
             <DeviceChecklist />

@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowCircleUp, Copy, FolderOpen, DownloadSimple, ArrowSquareOut } from "@phosphor-icons/react";
+import { ArrowCircleUp, Copy, DownloadSimple, ArrowSquareOut } from "@phosphor-icons/react";
 import { Button, ButtonLink } from "@/components/Button";
 import { ErrorState, KeyRow } from "@/components/ErrorState";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { ReportIssue } from "@/components/ReportIssue";
 import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
-import { canUpdate, isDemo, openLogsFolder, openServiceLogsFolder, reportPrefill } from "@/lib/host";
+import { canUpdate, isDemo, reportPrefill } from "@/lib/host";
 import { caught, type Failure } from "@/lib/errors";
 import type { AboutReport } from "@/proto/AboutReport";
 
@@ -21,12 +21,10 @@ export function RecoveryKeys({
   title,
   detail,
   version = null,
-  withServiceLogs = false,
 }: {
   title: string;
   detail?: string | null;
   version?: string | null;
-  withServiceLogs?: boolean;
 }) {
   const [panel, setPanel] = useState<"none" | "diag" | "report">("none");
   const [report, setReport] = useState<AboutReport | null>(null);
@@ -64,20 +62,6 @@ export function RecoveryKeys({
           <ButtonLink href="/updates/" size="sm" variant="ghost" icon={<ArrowCircleUp size={15} />}>
             Check for updates
           </ButtonLink>
-        ) : null}
-        <KeyRow
-          icon={FolderOpen}
-          label="Open logs folder"
-          disabled={!tray}
-          onClick={() => void openLogsFolder().catch((e: unknown) => setRefused(caught(e)))}
-        />
-        {withServiceLogs ? (
-          <KeyRow
-            icon={FolderOpen}
-            label="Open service logs"
-            disabled={!tray}
-            onClick={() => void openServiceLogsFolder().catch((e: unknown) => setRefused(caught(e)))}
-          />
         ) : null}
         <KeyRow icon={DownloadSimple} label="Save diagnostics" disabled={!tray} onClick={() => setPanel(panel === "diag" ? "none" : "diag")} />
         <KeyRow icon={ArrowSquareOut} label="Report issue" onClick={showReport} />
