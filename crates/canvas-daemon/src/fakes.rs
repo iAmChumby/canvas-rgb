@@ -712,6 +712,7 @@ pub fn fake_fans_status() -> FansStatus {
         chip_checked: true,
         gpu_fans_without_board: false,
         read_only: false,
+        fans_file_newer: false,
         chip: Some("NCT6687D-R @ 0xA20 (fake)".into()),
         hardware_watchdog: Some(false),
         headers: vec![

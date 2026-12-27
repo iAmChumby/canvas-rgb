@@ -136,7 +136,16 @@ impl IntoResponse for SceneFailure {
 /// Why a scene could not be saved: the file waits or is blocked (the owner's to fix, a 503), or
 /// the disk refused (a 500).
 fn save_failure(store: &crate::storage::Store, error: std::io::Error) -> ApiFailure {
-    if store.scenes_pending.is_some() || store.scenes_blocked || store.lights_blocked {
+    let newer = [canvas_proto::scene::SCENES_FILE, canvas_proto::scene::LIGHTS_FILE]
+        .iter()
+        .any(|name| crate::storage::newer_at_load(&store.home, name));
+    if newer {
+        ApiFailure::service_unavailable(format!(
+            "The scenes cannot be saved, because a newer canvas-rgb saved them. {}",
+            crate::storage::NEWER_HELP
+        ))
+        .logged(error)
+    } else if store.scenes_pending.is_some() || store.scenes_blocked || store.lights_blocked {
         ApiFailure::service_unavailable(
             "The scenes cannot be saved yet. canvas-rgb is still waiting for your devices, or could \
              not read its saved files when it started. Check that your devices are listed, or \
@@ -1006,4 +1015,22 @@ pub async fn flash_lights(
         crate::identify::spawn_ticker(app.clone());
     }
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod save_failure_tests {
+    /// #1103: a restart does not help with a file from a newer version.
+    #[test]
+    fn a_save_refused_for_a_newer_file_says_to_update_not_to_restart() {
+        let home = std::env::temp_dir().join(format!("canvas-rgb-save-failure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(canvas_proto::scene::LIGHTS_FILE), r#"{"schema_version":99,"lights":[]}"#).unwrap();
+        let store = crate::storage::Store::load_from(&home);
+        let error = store.save_scenes().expect_err("the save is refused");
+        let failure = super::save_failure(&store, error);
+        assert!(failure.message.contains("Update canvas-rgb"), "{}", failure.message);
+        assert!(!failure.message.contains("estart"), "{}", failure.message);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

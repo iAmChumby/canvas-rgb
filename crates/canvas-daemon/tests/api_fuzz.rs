@@ -546,6 +546,7 @@ impl PipeLink for FakePipe {
                     chip_checked: true,
                     gpu_fans_without_board: false,
                     read_only: false,
+                    fans_file_newer: false,
                     chip: None,
                     hardware_watchdog: None,
                     headers: Vec::new(),

@@ -94,6 +94,13 @@ to main and on a pull request that changes a file carrying the version; the rele
    block is refused too. Not detected: setext headings, tab or 4-space indents, a version later in a
    heading, a mid-section `## [Unreleased]` (it ends the section). Indents of 1-3 spaces are allowed.
 
+## Saved files and their schema number
+
+Every saved file carries `schema_version`. A version of canvas-rgb that finds a higher number than its
+own leaves the file as it is and does not save over it, so that a person can go back a version.
+
+A new field may keep the schema number. A new enum value or a changed meaning raises it.
+
 ## Updates: the signing key and `latest.json`
 
 The tray checks for a newer release by itself (once a day, or from Settings) and installs it when the

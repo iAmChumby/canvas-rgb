@@ -318,6 +318,9 @@ pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<Export
         let store = app.store.read().await;
         let blocked = export_blocker(&store, stacks_unreadable, patterns_unreadable, !service_is_up);
         if let Some(name) = blocked {
+            if crate::storage::newer_at_load(&store.home, name) {
+                return Err(newer_export_refusal(name));
+            }
             return Err(ApiFailure::service_unavailable(format!(
                 "The saved {} could not be read at start, so nothing was exported. Restart canvas-rgb, then export again.",
                 setting_words(name)
@@ -352,6 +355,15 @@ pub async fn config_export(State(app): State<Arc<App>>) -> ApiResult<Json<Export
         scenes,
     };
     Ok(Json(bundle))
+}
+
+/// The export's answer when `name` is from a newer version, where a restart does not help (#1103).
+fn newer_export_refusal(name: &str) -> ApiFailure {
+    ApiFailure::service_unavailable(format!(
+        "A newer canvas-rgb saved the {}, so nothing was exported. {}",
+        setting_words(name),
+        crate::storage::NEWER_HELP
+    ))
 }
 
 /// The first file the export would fill with defaults because it could not be read at start, if
@@ -399,6 +411,9 @@ async fn last_fans(app: &Arc<App>) -> Result<canvas_proto::config::FansFile, Api
         Ok(None) => Ok(canvas_proto::config::FansFile::default()),
         Err(e) => {
             tracing::error!(error = %e, "fans.last.toml could not be read; it is left alone");
+            if crate::storage::is_newer_file(&home, crate::storage::FANS_LAST_FILE) {
+                return Err(newer_export_refusal(crate::storage::FANS_LAST_FILE));
+            }
             Err(ApiFailure::service_unavailable(format!(
                 "The saved {} could not be read, so nothing was exported. Restart canvas-rgb, then export again.",
                 setting_words(crate::storage::FANS_LAST_FILE)

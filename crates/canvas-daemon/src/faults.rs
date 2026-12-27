@@ -122,11 +122,45 @@ fn fan_note(fans: &FansStatus, dismissed: &[String]) -> Option<Fault> {
     })
 }
 
+/// The service's `fans.toml` is from a newer version (#1103). No copy of the person's settings
+/// holds that file, so only an update helps.
+fn newer_fans_note(dismissed: &[String]) -> Fault {
+    let affected = format!("fans.toml {}.", crate::storage::NEWER);
+    note(
+        FaultKind::SavedFileSetAside,
+        None,
+        "fans.toml\0",
+        NoteWords {
+            affected: &affected,
+            cause: None,
+            fix: "It is left as it is, and fan changes are not saved. Update canvas-rgb.",
+            ignore_if: None,
+        },
+        dismissed,
+    )
+}
+
 /// One note for a saved file that was copied aside in this run (#909 A-200). The key includes both
 /// the file name and the copy name, so a different copy made later raises a new note even if an
 /// older one was dismissed. Only bare file names enter the words, never a full path.
 fn saved_file_note(entry: &crate::storage::SetAsideFile, dismissed: &[String]) -> Fault {
     let cause_code = format!("{}\0{}", entry.file, entry.copy);
+    // No copy name: the file is from a newer version and was left where it is (#1103).
+    if entry.copy.is_empty() {
+        let affected = format!("{} {}.", entry.file, crate::storage::NEWER);
+        return note(
+            FaultKind::SavedFileSetAside,
+            None,
+            &cause_code,
+            NoteWords {
+                affected: &affected,
+                cause: None,
+                fix: &format!("It is left as it is, and changes to it are not saved. {}", crate::storage::NEWER_HELP),
+                ignore_if: None,
+            },
+            dismissed,
+        );
+    }
     let affected = format!("{} could not be read and was reset.", entry.file);
     let fix = format!(
         "The old file is kept as {} in the canvas-rgb settings folder. Check it there if you need your old settings back, or dismiss this note.",
@@ -161,6 +195,9 @@ pub fn build_with_files(
 ) -> Vec<Fault> {
     let mut out = Vec::new();
     if let Some(fans) = fans {
+        if fans.fans_file_newer {
+            out.push(newer_fans_note(dismissed));
+        }
         if let Some(fault) = fan_note(fans, dismissed) {
             out.push(fault);
         }

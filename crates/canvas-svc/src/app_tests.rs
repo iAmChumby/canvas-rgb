@@ -295,3 +295,54 @@ fn restore_bios_with_an_unreadable_chip_toml_hands_back_only_what_was_recorded()
     assert_eq!(restore_bios_on(Some(b"not toml ["), Some(record)), (true, false));
     assert_eq!(restore_bios_on(None, None), (true, true), "nothing recorded: nothing written");
 }
+
+/// Issue #1103: a `fans.toml` from a newer version is left as it is, even after a fan change,
+/// whether or not this version can parse the rest of it.
+#[test]
+fn a_fans_toml_from_a_newer_version_is_never_written_over() {
+    for newer in ["schema_version = 2\n", "schema_version = 2\nprofiles = \"a new shape\"\n"] {
+        let home = tempfile::tempdir().unwrap();
+        let fans_file = paths::fans_path(home.path());
+        fs::write(&fans_file, newer).unwrap();
+        store::save_chip_state(&paths::chip_path(home.path()), &store::ChipState::confirmed(MSI_ALT1_MAP.name)).unwrap();
+        let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+        let install = tempfile::tempdir().unwrap();
+        let mut core = build_core(&boot, deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path()));
+
+        let saved = core.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, Instant::now());
+
+        let error = saved.expect_err("the change is refused").to_string();
+        assert!(error.contains("newer canvas-rgb"), "{error}");
+        assert_eq!(fs::read_to_string(&fans_file).unwrap(), newer, "the file is as it was");
+    }
+}
+
+/// #1103: the confirmation never replaces a `chip.toml` from a newer version.
+#[test]
+fn a_newer_chip_toml_refuses_the_confirmation() {
+    let home = tempfile::tempdir().unwrap();
+    let chip_file = paths::chip_path(home.path());
+    let newer = "schema_version = 99\n";
+    fs::write(&chip_file, newer).unwrap();
+
+    let refused = crate::app::load_chip_before_confirm(&chip_file);
+
+    let error = refused.expect_err("the confirmation is refused");
+    assert!(error.contains("newer canvas-rgb"), "{error}");
+    assert_eq!(fs::read_to_string(&chip_file).unwrap(), newer);
+    assert!(!chip_file.with_file_name("chip.toml.corrupt").exists());
+}
+
+/// #1103: a newer `fans.toml` is in the status from the start, before any change is tried.
+#[test]
+fn a_newer_fans_toml_is_in_the_status_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(paths::fans_path(home.path()), "schema_version = 99\n").unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Arc::new(Mutex::new(Vec::new())), fail: false }));
+    let install = tempfile::tempdir().unwrap();
+    let mut core = build_core(&boot, deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path()));
+
+    let status = serde_json::to_value(core.fans.status()).unwrap();
+
+    assert_eq!(status["fans_file_newer"], serde_json::Value::Bool(true), "{status}");
+}

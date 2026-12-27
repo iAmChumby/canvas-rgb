@@ -553,6 +553,8 @@ pub struct FanController {
     /// Issue #627: `fans.toml` was unreadable and could not be copied aside, so the file is left
     /// as the user wrote it. Every fan save is refused; the chip still works from memory.
     fans_write_refused: Option<String>,
+    /// `fans.toml` is from a newer version, which the status tells (#1103).
+    fans_file_newer: bool,
     /// Issue #627: the same for `chip.toml` and its header overrides.
     chip_write_refused: Option<String>,
 }
@@ -603,6 +605,7 @@ impl FanController {
             hold_retries: 0,
             hold_retry_at: None,
             fans_write_refused: None,
+            fans_file_newer: false,
             chip_write_refused: None,
         }
     }
@@ -933,6 +936,11 @@ impl FanController {
     pub fn refuse_fans_writes(&mut self, why: String) {
         tracing::error!(%why, "fans.toml writes are refused for this run; the file is left as it is");
         self.fans_write_refused = Some(why);
+    }
+
+    /// Issue #1103: `fans.toml` is from a newer version. The status says so from the start.
+    pub fn set_fans_file_newer(&mut self) {
+        self.fans_file_newer = true;
     }
 
     /// Issue #627: the same refusal for `chip.toml` (the per-header overrides).
@@ -2307,6 +2315,7 @@ impl FanController {
             hot: self.hot_statuses(),
             gpu_fans_without_board: self.gpu_fans_without_board,
             read_only: self.chip.is_some() && !self.writes_allowed,
+            fans_file_newer: self.fans_file_newer,
         }
     }
 }

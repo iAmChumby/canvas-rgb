@@ -686,6 +686,9 @@ impl Stacks {
     /// empty default, and writing it would erase the stacks still on disk (#626).
     fn refuse_unreadable(&self) -> Result<(), StacksError> {
         if self.unreadable.load(Ordering::SeqCst) {
+            if crate::storage::newer_at_load(&self.home, STACKS_FILE) {
+                return Err(StacksError::Io(crate::storage::newer_words(STACKS_FILE)));
+            }
             return Err(StacksError::Io(
                 "stacks.json exists but could not be read at start, so it is not written over"
                     .into(),

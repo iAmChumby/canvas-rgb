@@ -170,6 +170,11 @@ pub struct FansStatus {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub read_only: bool,
+    /// Issue #1103: `fans.toml` is from a newer version, so no fan change is saved. An older
+    /// service sends no field and reads false.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub fans_file_newer: bool,
 }
 
 /// Why the fan chip cannot be reached (#580).

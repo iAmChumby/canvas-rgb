@@ -45,4 +45,9 @@ gpu_fans_without_board: boolean,
  * fan layout (or only the graphics fans are there and their setting is off). What runs them
  * is then unknown. An older service sends no field and reads false.
  */
-read_only?: boolean, };
+read_only?: boolean, 
+/**
+ * Issue #1103: `fans.toml` is from a newer version, so no fan change is saved. An older
+ * service sends no field and reads false.
+ */
+fans_file_newer?: boolean, };

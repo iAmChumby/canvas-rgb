@@ -176,6 +176,12 @@ impl Patterns {
         };
         match shape.get("schema_version").and_then(serde_json::Value::as_u64) {
             Some(found) if found == u64::from(PATTERNS_SCHEMA) => {}
+            Some(found) if found > u64::from(PATTERNS_SCHEMA) => {
+                self.unreadable.store(true, Ordering::SeqCst);
+                tracing::warn!(path = %path.display(), "{}", crate::storage::newer_words(PATTERNS_FILE));
+                crate::storage::record_set_aside(path, "");
+                return None;
+            }
             found => {
                 tracing::warn!(
                     found = found.unwrap_or_default(),
@@ -416,6 +422,9 @@ impl Patterns {
     /// empty default, and writing it would erase the patterns still on disk (#626).
     fn refuse_unreadable(&self) -> Result<(), PatternsError> {
         if self.unreadable.load(Ordering::SeqCst) {
+            if crate::storage::newer_at_load(&self.home, PATTERNS_FILE) {
+                return Err(PatternsError::Io(crate::storage::newer_words(PATTERNS_FILE)));
+            }
             return Err(PatternsError::Io(
                 "patterns.json exists but could not be read at start, so it is not written over"
                     .into(),

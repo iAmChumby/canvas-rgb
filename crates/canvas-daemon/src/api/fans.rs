@@ -450,6 +450,15 @@ pub(crate) async fn base_fans_config(app: &Arc<App>) -> Result<FansFile, ApiFail
 /// change while a push is on its way: it is read again after each push, until the two agree. The
 /// last save wins, whichever of two syncs runs last.
 pub(crate) async fn sync_boot_color(app: &Arc<App>) {
+    {
+        // A config.toml this run could not read holds no boot colour to send: the default
+        // would clear the one the service has (#1103).
+        let store = app.store.read().await;
+        let name = canvas_proto::config::CONFIG_FILE;
+        if store.blocked.contains(name) || crate::storage::newer_at_load(&store.home, name) {
+            return;
+        }
+    }
     loop {
         let want = app.store.read().await.config.settings.boot_color;
         if let Err(e) = push_boot_color(app, want).await {
