@@ -229,4 +229,199 @@ Test-Case 'iss: a hand-run setup on Windows 10 stops before the wizard; an updat
     Assert-True ($f.Contains("'$win11'")) 'the same sentence as preflight.ps1'
 }
 
+# ---- #1098: the Visual C++ runtime is there after setup ----
+function New-VcDir([string[]]$Dlls) {
+    $d = New-TestDir
+    foreach ($f in $Dlls) { Set-Content -LiteralPath (Join-Path $d $f) -Value 'x' }
+    return $d
+}
+
+Test-Case 'the runtime is present only with all six files; a partial or older one is not' {
+    $all = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_codecvt_ids.dll'
+    $d = New-VcDir $all
+    try { Assert-True (Test-VcRuntimePresent -SystemDir $d) 'all six' } finally { Remove-Item -LiteralPath $d -Recurse -Force }
+    foreach ($gone in $all) {
+        $d = New-VcDir @($all | Where-Object { $_ -ne $gone })
+        try { Assert-True (-not (Test-VcRuntimePresent -SystemDir $d)) "without $gone" }
+        finally { Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+}
+
+# A minimal 64-bit program file that imports $Import and delay-loads $Delay.
+function New-PeFile([string]$Path, [string]$Import, [string]$Delay = '') {
+    $b = New-Object byte[] 0x1400
+    function Put32([int]$at, [long]$v) { [BitConverter]::GetBytes([uint32]$v).CopyTo($b, $at) }
+    function Put16([int]$at, [int]$v) { [BitConverter]::GetBytes([uint16]$v).CopyTo($b, $at) }
+    function PutText([int]$at, [string]$s) { [Text.Encoding]::ASCII.GetBytes($s).CopyTo($b, $at) }
+    PutText 0 'MZ'; Put32 0x3C 64; PutText 64 'PE'
+    Put16 68 0x8664; Put16 70 1; Put16 84 240
+    Put16 88 0x20B; Put32 196 16
+    Put32 208 0x1000
+    Put32 336 0x1000; Put32 340 0x1000; Put32 344 0x1000; Put32 348 0x400
+    Put32 (0x400 + 12) 0x1100; PutText 0x500 $Import
+    if ($Delay) { Put32 304 0x1200; Put32 0x600 1; Put32 0x604 0x1150; PutText 0x550 $Delay }
+    [IO.File]::WriteAllBytes($Path, $b)
+}
+
+Test-Case 'a program or OpenRGB file that needs a runtime file the list lacks is named' {
+    $d = New-TestDir
+    try {
+        New-PeFile (Join-Path $d 'ours.exe') 'VCRUNTIME140.dll'
+        New-PeFile (Join-Path $d 'Qt6New.dll') 'MSVCP140_atomic_wait.dll' 'CONCRT140.dll'
+        Assert-Equal ((Get-PeImports (Join-Path $d 'Qt6New.dll')) -join ',') 'MSVCP140_atomic_wait.dll,CONCRT140.dll'
+        $gaps = @(Get-VcRuntimeGaps -Paths $d)
+        Assert-Equal $gaps.Count 2 "$gaps"
+        Assert-True ("$gaps" -match 'Qt6New\.dll needs MSVCP140_atomic_wait\.dll' -and "$gaps" -match 'CONCRT140\.dll') "$gaps"
+        # A file shipped beside the program covers it.
+        New-PeFile (Join-Path $d 'concrt140.dll') 'KERNEL32.dll'
+        Assert-True (@(Get-VcRuntimeGaps -Paths $d | Where-Object { $_ -match 'CONCRT' }).Count -eq 0) 'shipped beside'
+    } finally { Remove-Item -LiteralPath $d -Recurse -Force }
+}
+
+Test-Case 'nothing to read is a failure, never a pass, and the installer build asks' {
+    $d = New-TestDir
+    try { Assert-True (@(Get-VcRuntimeGaps -Paths $d).Count -eq 1) 'an empty folder' } finally { Remove-Item -LiteralPath $d -Recurse -Force }
+    $b = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\tools\build-installer.ps1'))
+    Assert-True ($b -match 'Get-VerifiedOpenRgbZip[\s\S]*?Get-VcRuntimeGaps -Paths \$payload, \$orgb[\s\S]*?throw[\s\S]*?ISCC') 'programs and OpenRGB, before Setup is packed'
+}
+
+Test-Case 'only a validly signed Microsoft installer passes' {
+    $ms = 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'
+    Assert-True (Test-VcRedistSignature -Status 'Valid' -Subject $ms).Ok
+    foreach ($c in @(@('Valid', 'CN=Evil, O=Evil Ltd, C=US'), @('Valid', 'CN=Microsoft Corporation, O=Evil Ltd'), @('NotSigned', ''), @('HashMismatch', $ms))) {
+        Assert-True (-not (Test-VcRedistSignature -Status $c[0] -Subject $c[1]).Ok) "$($c[0]) $($c[1])"
+    }
+}
+
+Test-Case 'exit codes: 0 and 1638 are done, 3010 wants a restart, the rest fail' {
+    $got = foreach ($c in 0, 1638, 3010, 1602) { Get-VcRedistOutcome -ExitCode $c }
+    Assert-Equal ($got -join ', ') 'ok, ok, reboot, fail'
+}
+
+# Runs install-vcredist.ps1 with the download, the signature and the installer replaced: nothing is
+# downloaded or run. What happened is written to events.txt.
+$vcDlls = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_codecvt_ids.dll'
+function Invoke-VcSandbox([string]$Name, [string]$Signature = 'Valid', [int]$RunCode = 0, [switch]$Present, [switch]$NoDownload, [switch]$TimesOut, [string]$StillMissing = '') {
+    $d = New-TestDir
+    $installs = @($vcDlls | Where-Object { $_ -ne $StillMissing }) -join "','"
+    $sys = Join-Path $d 'System32'; New-Item -ItemType Directory -Path $sys | Out-Null
+    if ($Present) { foreach ($f in $vcDlls) { Set-Content -LiteralPath (Join-Path $sys $f) -Value 'x' } }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install-vcredist.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $d
+    Add-Content -LiteralPath (Join-Path $d 'lib.ps1') -Value @"
+function Get-SystemDir { '$sys' }
+function Get-VcRedistDownload { param([string]`$Path) Add-Content '$d\events.txt' 'download'; if ($([int][bool]$NoDownload)) { throw 'no network' }; Set-Content -LiteralPath `$Path -Value 'genuine' }
+function Get-VcRedistFileSignature { param([string]`$Path) Add-Content '$d\events.txt' "verify `$Path"; [pscustomobject]@{ Status = '$Signature'; Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation' } }
+function Invoke-VcRedist {
+    param([string]`$Path)
+    Add-Content '$d\events.txt' "run `$Path"
+    if ($([int][bool]$TimesOut)) { return `$null }
+    try { Set-Content -LiteralPath `$Path -Value 'swapped' -ErrorAction Stop; Add-Content '$d\events.txt' 'swap-worked' } catch { }
+    try { Remove-Item -LiteralPath `$Path -Force -ErrorAction Stop; Add-Content '$d\events.txt' 'delete-worked' } catch { }
+    if (@(0, 1638, 3010) -contains $RunCode) { foreach (`$f in '$installs') { Set-Content -LiteralPath (Join-Path '$sys' `$f) -Value 'x' } }
+    return $RunCode
+}
+"@
+    $log = Join-Path $d 'vc.log'
+    $out = & powershell.exe -NoProfile -File (Join-Path $d 'install-vcredist.ps1') -OutDir (Join-Path $d 'dl') -LogFile $log 2>&1 | Out-String
+    $r = @{ Code = $LASTEXITCODE; Out = $out; Events = @(if (Test-Path "$d\events.txt") { Get-Content "$d\events.txt" }) }
+    Remove-Item -LiteralPath $d -Recurse -Force
+    return $r
+}
+
+Test-Case 'a PC that has the runtime downloads and runs nothing' {
+    $r = Invoke-VcSandbox 'present' -Present
+    Assert-Equal $r.Code 0 $r.Out
+    Assert-Equal $r.Events.Count 0 ($r.Events -join '; ')
+}
+
+Test-Case 'a PC without it runs the very file that was checked, which cannot be swapped meanwhile' {
+    $r = Invoke-VcSandbox 'install'
+    Assert-Equal $r.Code 0 "$($r.Out) $($r.Events)"
+    Assert-Equal (($r.Events | ForEach-Object { ($_ -split ' ')[0] }) -join ',') 'download,verify,run' ($r.Events -join '; ')
+    Assert-Equal $r.Events[2].Substring(4) $r.Events[1].Substring(7) 'run the verified path'
+}
+
+Test-Case 'a download that is not signed by Microsoft is never run' {
+    foreach ($s in 'NotSigned', 'HashMismatch') {
+        $r = Invoke-VcSandbox 'bad' -Signature $s
+        Assert-Equal $r.Code 20002 $r.Out
+        Assert-True (@($r.Events | Where-Object { $_ -like 'run *' }).Count -eq 0) ($r.Events -join '; ')
+    }
+}
+
+Test-Case 'no network, a failed installer and a restart request each come back as their own exit code' {
+    Assert-Equal (Invoke-VcSandbox 'net' -NoDownload).Code 20001
+    Assert-Equal (Invoke-VcSandbox 'slow' -TimesOut).Code 20003
+    Assert-Equal (Invoke-VcSandbox 'busy' -RunCode 1618).Code 1618
+    Assert-Equal (Invoke-VcSandbox 'cancel' -RunCode 1602).Code 1602
+    Assert-Equal (Invoke-VcSandbox 'newer' -RunCode 1638).Code 0
+    Assert-Equal (Invoke-VcSandbox 'boot' -RunCode 3010).Code 3010
+}
+
+Test-Case 'iss: the runtime is installed before anything is stopped, and a failure says nothing was changed' {
+    $p = Get-IssFunction 'function PrepareToInstall'
+    $at = $p.IndexOf('install-vcredist.ps1''), ')
+    Assert-True ($at -gt 0 -and $at -lt $p.IndexOf('stop-canvas.ps1''), ')) 'before the stop step'
+    Assert-True ($p.Contains('PrepFail(VcRuntimeFailure(Code))')) 'the words come from the cause'
+    Assert-True ($p -match 'Code = 3010[\s\S]*?FRestartNeeded := True') '3010 is remembered, not a failure'
+    Assert-True ((Get-IssFunction 'procedure CurPageChanged').Contains('Restart your PC to finish setting up canvas-rgb.')) 'the finish page says so'
+    $iss = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\inno\canvas-rgb.iss') -Raw
+    Assert-True ($iss -match 'installer\\install-vcredist\.ps1";\s+DestDir: "\{tmp\}"; Flags: dontcopy') 'in [Files]'
+    Assert-True ([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\tools\build-installer.ps1')).Contains("'install-vcredist.ps1'")) 'in the payload'
+}
+
+# The sentence the .iss shows for a code: the branch of VcRuntimeFailure that covers it, with the
+# Pascal string pieces joined.
+function Get-VcWords([int]$Code) {
+    $f = Get-IssFunction 'function VcRuntimeFailure'
+    $head = [regex]::Match($f, "(?s)Lead := ('(?:[^']|'')*')").Groups[1].Value
+    $pick = if (20001, 20002, 20003, 20004, 1618 -contains $Code) { "if Code = $Code\s+then" } else { 'else(?=\s+Result :=)' }
+    $m = [regex]::Match($f, "(?s)$pick\s+Result := Lead \+ ((?:'(?:[^']|'')*'|IntToStr\(Code\)|\s|\+)+)")
+    Assert-True $m.Success "no branch for $Code in $f"
+    $tail = ([regex]::Matches($m.Groups[1].Value, "'((?:[^']|'')*)'|IntToStr\(Code\)") | ForEach-Object { if ($_.Value -like 'IntToStr*') { "$Code" } else { $_.Groups[1].Value } }) -join ''
+    return (($head.Trim("'") + $tail) -replace "''", "'")
+}
+
+Test-Case 'each cause gets its own true words; only a failed download speaks of the internet' {
+    $slow = Get-VcWords 20003
+    Assert-True ($slow -match 'did not finish in 15 minutes and may still be running' -and $slow -match 'Wait for it.*restart your PC if needed.*run setup again') $slow
+    Assert-True ($slow -notmatch 'Nothing was changed') "it may still be installing: $slow"
+    Assert-True ((Get-VcWords 20001) -match 'could not download.*Nothing was changed.*internet connection') (Get-VcWords 20001)
+    Assert-True ((Get-VcWords 20002) -match 'not signed by Microsoft, so it was not run\. Nothing was changed') (Get-VcWords 20002)
+    Assert-True ((Get-VcWords 1618) -match 'Another installation is running.*Finish it, then run setup again') (Get-VcWords 1618)
+    Assert-True ((Get-VcWords 1603) -match '\(code 1603\)') (Get-VcWords 1603)
+    foreach ($c in 20002, 20003, 1618, 1603) { Assert-True ((Get-VcWords $c) -notmatch 'internet') "$c blames the connection" }
+}
+
+Test-Case 'the installer is left running after 15 minutes, never killed' {
+    $lib = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\lib.ps1'))
+    $f = [regex]::Match($lib, '(?s)function Invoke-VcRedist \{.*?\r?\n\}').Value
+    Assert-True ($f -match 'WaitForExit' -and $f -notmatch 'Kill|Stop-Process') $f
+}
+
+Test-Case 'a restart asked for in an update is written to the result and the setup log' {
+    $d = Get-IssFunction 'procedure DeinitializeSetup'
+    Assert-True ($d -match "if Ok and FRestartNeeded then\s+begin\s+Msg := 'Restart your PC to finish setting up canvas-rgb\.';\s+Log\(Msg\);") $d
+    $s = Get-IssFunction 'procedure CurStepChanged'
+    Assert-True ($s -match "if FRestartNeeded then Args := 'Restart your PC[^']*';\s+if IsUpdateRun then WriteUpdateResult\(True, Args\)") $s
+}
+
+Test-Case 'a publisher name hidden inside another field is refused' {
+    foreach ($s in 'CN="Evil, O=Microsoft Corporation, x", O=Evil Ltd', 'CN=Evil, OU="a, O=Microsoft Corporation", O=Evil Ltd',
+                   'CN=Microsoft Corporation, OU="a, O=Microsoft Corporation", O=Evil Ltd', 'CN=Evil Ltd, O=Microsoft Corporation',
+                   'O=Microsoft Corporation', 'CN="x ""y"", O=Microsoft Corporation", CN=Microsoft Corporation') {
+        Assert-True (-not (Test-VcRedistSignature -Status 'Valid' -Subject $s).Ok) "accepted: $s"
+    }
+    Assert-True (Test-VcRedistSignature -Status 'Valid' -Subject 'CN=Microsoft Corporation, O=Microsoft Corporation, L="Redmond, WA", C=US').Ok
+}
+
+Test-Case 'Microsoft''s installer finishing is not enough: the six files must be there after it' {
+    foreach ($c in 0, 3010) {
+        $r = Invoke-VcSandbox 'partial' -RunCode $c -StillMissing 'msvcp140_2.dll'
+        Assert-Equal $r.Code 20004 "after exit $c`: $($r.Out)"
+        Assert-True ($r.Out -match 'msvcp140_2\.dll') "the log names it: $($r.Out)"
+    }
+    Assert-True ((Get-VcWords 20004) -match 'finished, but some of its files are still missing.*canvas-rgb was not changed.*Restart your PC, then run setup again') (Get-VcWords 20004)
+}
+
 Complete-Tests 'Plan'
