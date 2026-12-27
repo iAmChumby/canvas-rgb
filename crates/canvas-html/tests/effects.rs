@@ -999,6 +999,44 @@ fn every_canvas_method_the_brief_lists_runs_without_error() {
     );
 }
 
+/// The box (left, top, right, bottom) of the pixels an effect lights with `draw`, on a 100x100 canvas.
+fn lit_box(draw: &str) -> (usize, usize, usize, usize) {
+    let html = format!(
+        r##"<head><title>T</title></head><body><canvas id="c" width="100" height="100"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  {draw}
+</script>"##
+    );
+    let mut effect = HtmlEffect::from_source("t", &html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(100, 100);
+    effect.update(1.0 / 60.0, &mut canvas, &Inputs::default());
+    assert!(effect.errors().is_empty(), "{:?}", effect.errors());
+    let lit = |i: usize| canvas.pixels[i][0] > 0.5;
+    let at = |f: fn(usize) -> usize| (0..100 * 100).filter(|i| lit(*i)).map(f).collect::<Vec<_>>();
+    let (xs, ys) = (at(|i| i % 100), at(|i| i / 100));
+    match (xs.iter().min(), ys.iter().min(), xs.iter().max(), ys.iter().max()) {
+        (Some(l), Some(t), Some(r), Some(b)) => (*l, *t, r + 1, b + 1),
+        _ => panic!("nothing was drawn by: {draw}"),
+    }
+}
+
+/// `rotate` takes radians, and each call works in the space the calls before it made, as in a
+/// browser: move, then turn, turns around the point moved to. The boxes are what Edge draws.
+#[test]
+fn moving_turning_and_scaling_stack_as_in_a_browser_1158() {
+    let quarter = "ctx.translate(50, 50); ctx.rotate(Math.PI / 2); ctx.fillRect(0, -5, 40, 10);";
+    assert_eq!(lit_box(quarter), (45, 50, 55, 90), "a quarter turn around the point moved to");
+    assert_eq!(lit_box("ctx.scale(2, 2); ctx.translate(20, 0); ctx.fillRect(0, 0, 10, 10);"), (40, 0, 60, 20), "a move is scaled by the scale before it");
+    assert_eq!(lit_box("ctx.translate(20, 10); ctx.scale(2, 3); ctx.fillRect(0, 0, 10, 10);"), (20, 10, 40, 40), "a scale keeps the point moved to");
+    assert_eq!(lit_box("ctx.rotate(Math.PI / 2); ctx.translate(10, -40); ctx.fillRect(0, 0, 20, 10);"), (30, 10, 40, 30), "a move goes the way the turn points");
+    let nested = "ctx.translate(50, 50); ctx.save(); ctx.rotate(Math.PI); ctx.scale(9, 9); ctx.restore(); ctx.fillRect(0, 0, 10, 10);";
+    assert_eq!(lit_box(nested), (50, 50, 60, 60), "restore brings the old space back");
+    let nothing = "ctx.translate(50, 50); ctx.rotate(NaN); ctx.scale(Infinity, 1); ctx.translate(NaN, 0); ctx.fillRect(0, 0, 10, 10);";
+    assert_eq!(lit_box(nothing), (50, 50, 60, 60), "a number that is none is ignored");
+}
+
 // ---------------------------------------------------------------- compute
 
 /// Times Lumen at a canvas of `width` x `height` (the script still sees 320x200; the
