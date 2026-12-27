@@ -30,6 +30,7 @@ concurrency:
 #   dependencies the dependency gate (unchanged)
 #   changelog    changelog.d/ is well formed, no released CHANGELOG.md section moved, and no
 #                changed file has damaged line endings or encoding
+#   outside-scope a pull request from a fork touches hardware support only
 #   ci-ok        one status for the whole run
 #
 # The jobs run in parallel, so a run takes as long as its slowest job and not the sum of them.
@@ -644,10 +645,10 @@ jobs:
         run: node --test site/tests/install-hash.test.mjs
 
       # Every file a job's tests read is in that job's path filter above (#693), the tests of
-      # the byte-churn check the changelog job runs (#695), and Cargo.toml's rust-version against
+      # the byte-churn check the changelog job runs (#695), the check on pull requests from forks (#1134), and Cargo.toml's rust-version against
       # the locked dependency floor (#954). All run on every pull request.
       - name: CI path filters, line-ending check and rust-version tests
-        run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs tools/tests/rust-version.test.mjs tools/tests/issue-triage.test.mjs
+        run: node --test tools/tests/ci-path-filters.test.mjs tools/tests/check-line-endings.test.mjs tools/tests/rust-version.test.mjs tools/tests/issue-triage.test.mjs tools/tests/check-outside-scope.test.mjs
 
       # What a person reads is spelled the US way. Here because this job runs on every pull
       # request, a docs-only one too; it reads app/web's typescript, installed above.
@@ -694,11 +695,41 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: node tools/check-line-endings.mjs --base "origin/$env:BASE_REF"
 
+  outside-scope:
+    # A pull request from a fork may change hardware support only (#1134). A branch of this
+    # repository is not held to that, so the job is skipped for it.
+    #
+    # This is a filter, not a lock. A `pull_request` run uses the workflow file as the pull request
+    # has it, so a fork can change or remove this job. The script is the base branch's copy, which a
+    # fork cannot change without changing this file too. Before merging, a reviewer still looks for
+    # anything under .github/ or tools/ in the changed files, and for this job having run at all.
+    # Never pull_request_target.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # The base branch, never the pull request: the check that decides is one this repository holds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0 # the merge base
+          persist-credentials: false
+
+      # Values from the event reach the script through the environment only, never pasted into it.
+      - name: Only hardware support
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node tools/check-outside-scope.mjs
+
   # One status for the whole run: the job every pull request's checks are read from. It fails
   # when a job it needs failed or was cancelled. A job that was skipped is not a failure: a
   # pull request that touches one area skips the jobs for the others, and that is a green run.
   ci-ok:
-    needs: [changes, versions, editor, editor-layout, editor-tests, clippy, rust, rust-daemon, rust-release, installer, site, dependencies, changelog]
+    needs: [changes, versions, editor, editor-layout, editor-tests, clippy, rust, rust-daemon, rust-release, installer, site, dependencies, changelog, outside-scope]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
