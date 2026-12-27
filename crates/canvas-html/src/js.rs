@@ -1348,7 +1348,9 @@ fn define_context_methods<'js>(
     method!("beginPath", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.close_path();
         }
@@ -1357,7 +1359,9 @@ fn define_context_methods<'js>(
     method!("closePath", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.move_to(x as f32, y as f32);
         }
@@ -1366,7 +1370,9 @@ fn define_context_methods<'js>(
     method!("moveTo", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.line_to(x as f32, y as f32);
         }
@@ -1375,7 +1381,9 @@ fn define_context_methods<'js>(
     method!("lineTo", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, cx: f64, cy: f64, x: f64, y: f64| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cx: f64, cy: f64, x: f64, y: f64| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.quadratic_curve_to(cx as f32, cy as f32, x as f32, y as f32);
         }
@@ -1384,7 +1392,9 @@ fn define_context_methods<'js>(
     method!("quadraticCurveTo", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.bezier_curve_to(c1x as f32, c1y as f32, c2x as f32, c2y as f32, x as f32, y as f32);
         }
@@ -1393,7 +1403,9 @@ fn define_context_methods<'js>(
     method!("bezierCurveTo", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, r: f64, start: f64, end: f64, ccw: Opt<bool>| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, r: f64, start: f64, end: f64, ccw: Opt<bool>| {
+        in_time(&dl, this.0.ctx())?;
         let ccw = ccw.0.unwrap_or(false);
         if let Ok(mut state) = state.lock() {
             state.arc(x as f32, y as f32, r as f32, start as f32, end as f32, ccw);
@@ -1405,8 +1417,14 @@ fn define_context_methods<'js>(
     // `ellipse` takes eight arguments. A JS function here can take seven parameters in
     // total, so the last two arrive in the rest arguments.
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |x: f64, y: f64, rx: f64, ry: f64, rot: f64, start: f64, rest: rquickjs::function::Rest<Value<'js>>| {
-        let end = rest.0.first().and_then(|v| v.as_number()).unwrap_or(0.0);
+        // A browser throws when the end angle is missing; nothing is drawn here.
+        let Some(last) = rest.0.first() else {
+            return Ok::<(), rquickjs::Error>(());
+        };
+        in_time(&dl, last.ctx())?;
+        let end = last.as_number().unwrap_or(0.0);
         let ccw = rest.0.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
         if let Ok(mut state) = state.lock() {
             state.ellipse(x as f32, y as f32, rx as f32, ry as f32, rot as f32, start as f32, end as f32, ccw);
@@ -1416,7 +1434,9 @@ fn define_context_methods<'js>(
     method!("ellipse", f);
 
     let state = raster.clone();
-    let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
+    let dl = deadline.clone();
+    let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
+        in_time(&dl, this.0.ctx())?;
         if let Ok(mut state) = state.lock() {
             state.rect(x as f32, y as f32, w as f32, h as f32);
         }
