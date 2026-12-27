@@ -303,6 +303,9 @@ async function run() {
 
   async function one({ view, w, h, scheme }) {
     const { browserContextId } = await send("Target.createBrowserContext");
+    // Export starts a real download. Closing the window under one takes the whole browser down,
+    // and a finished one lands in the Downloads folder of whoever runs this.
+    await send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId });
     const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const s = (method, params) => send(method, params, sessionId);
