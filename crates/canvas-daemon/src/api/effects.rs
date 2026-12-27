@@ -471,7 +471,7 @@ const PRESET_NAME_MAX: usize = 40;
 const PRESET_MAX_KEYS: usize = 64;
 const PRESET_MAX_BYTES: usize = 8 * 1024;
 /// The most user presets one effect may have.
-const PRESETS_PER_EFFECT_MAX: usize = 100;
+pub(crate) const PRESETS_PER_EFFECT_MAX: usize = 100;
 
 /// A preset name as it is stored: trimmed, not empty, short, no control or format characters.
 pub(crate) fn clean_preset_name(name: &str) -> Result<String, ApiFailure> {
@@ -498,7 +498,7 @@ pub fn check_props_caps(props: &Props) -> Result<(), ApiFailure> {
 }
 
 /// The props of a request, within the caps.
-fn check_preset_caps(props: &Props) -> Result<(), ApiFailure> {
+pub(crate) fn check_preset_caps(props: &Props) -> Result<(), ApiFailure> {
     if props.len() > PRESET_MAX_KEYS {
         return Err(ApiFailure::validation(format!(
             "a preset holds at most {PRESET_MAX_KEYS} properties"
@@ -1114,7 +1114,7 @@ pub async fn import_effect(
 /// with no file of its own, unless the caller is saving changes to it; any built-in or shipped
 /// effect whose id, stem or shown name matches ignoring case, spaces, dashes and underscores (on
 /// import only); and any file at all when the person is giving theirs a name.
-fn holder_of_name(file_name: &str, html: &str, on_disk: bool, request: &ImportEffect) -> Option<String> {
+pub(crate) fn holder_of_name(file_name: &str, html: &str, on_disk: bool, request: &ImportEffect) -> Option<String> {
     let stem = file_name.len().checked_sub(".html".len()).and_then(|end| file_name.get(..end))?;
     if let Some(id) = canvas_proto::EFFECT_IDS.iter().find(|id| id.eq_ignore_ascii_case(stem)) {
         return Some(id.to_string());
@@ -1140,7 +1140,7 @@ fn holder_of_name(file_name: &str, html: &str, on_disk: bool, request: &ImportEf
 }
 
 /// The refusal for a name another effect has.
-fn name_taken(app: &App, id: &str) -> ApiFailure {
+pub(crate) fn name_taken(app: &App, id: &str) -> ApiFailure {
     let name = find_schema(&app.user_effects, &app.stacks, &app.patterns, id)
         .map(|schema| schema.name)
         .or_else(|| {

@@ -57,6 +57,7 @@ mod ring_route;
 mod save_errors;
 mod saved_files;
 mod stack_follow;
+mod stack_pack;
 mod stacks;
 mod start_decision_log;
 mod starter_templates;

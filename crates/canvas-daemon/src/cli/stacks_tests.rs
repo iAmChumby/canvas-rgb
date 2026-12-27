@@ -4,6 +4,103 @@
 use super::*;
 use std::path::PathBuf;
 
+// ---------------------------------------------------------------- stack pack CLI (#1165)
+
+#[test]
+fn stacks_export_writes_file_and_refuses_overwrite() {
+    let dir = std::env::temp_dir().join(format!("canvas-rgb-cli-sp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("sunset.canvas-stack.json");
+    let pack = serde_json::json!({
+        "format": "canvas-rgb-stack",
+        "format_version": 1,
+        "stack": { "id": "stack:Sunset", "layers": [] },
+        "effects": [],
+        "presets": {}
+    });
+    let fake = Fake::new().answers("GET", "/api/v1/stacks/stack%3ASunset/export", pack);
+    let args = StackExportArgs {
+        stack: "Sunset".into(),
+        out: out.to_string_lossy().into_owned(),
+    };
+    let output = stacks_export(&fake, &args, false).expect("first export succeeds");
+    match output {
+        Output::Text(text) => assert!(text.contains("exported Sunset"), "{text}"),
+        other => panic!("expected text, got {other:?}"),
+    }
+    assert!(out.exists());
+    // Refuses to overwrite existing file
+    let err = stacks_export(&fake, &args, false).expect_err("second export must refuse overwrite");
+    assert!(err.to_string().contains("exists"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stacks_import_dry_run_and_flags_send_expected_request() {
+    let dir = std::env::temp_dir().join(format!("canvas-rgb-cli-spi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("in.canvas-stack.json");
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "format": "canvas-rgb-stack",
+            "format_version": 1,
+            "stack": { "id": "stack:Sunset", "layers": [] },
+            "effects": [],
+            "presets": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let reply = serde_json::json!({
+        "stack_id": "stack:Sunset 2",
+        "stack_name": "Sunset 2",
+        "layer_count": 0,
+        "saved": false,
+        "stack_clash": false,
+        "imported_effects": [],
+        "reused_effects": [],
+        "renamed_effects": {},
+        "effect_clashes": [],
+        "missing_areas": [],
+        "warnings": []
+    });
+    let fake = Fake::new().answers("POST", "/api/v1/stacks/import?dry_run=true", reply);
+    let args = StackImportArgs {
+        file: file.to_string_lossy().into_owned(),
+        dry_run: true,
+        name: Some("Sunset 2".into()),
+        replace: false,
+        rename_effects: vec!["sky.html=Sky Alt".into()],
+        replace_effects: false,
+        remap_missing_areas: true,
+        run: None,
+    };
+    let out = stacks_import(&fake, &args, false).expect("dry-run succeeds");
+    match out {
+        Output::Text(t) => assert!(t.contains("would import stack \"Sunset 2\""), "{t}"),
+        other => panic!("expected text, got {other:?}"),
+    }
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1);
+    let body: serde_json::Value = serde_json::from_str(calls[0].2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["rename_to"], "Sunset 2");
+    assert_eq!(body["rename_effects"]["sky.html"], "Sky Alt");
+    assert_eq!(body["remap_missing_areas"], true);
+
+    // Duplicate JSON keys are refused locally before calling the API.
+    let dup = dir.join("dup.canvas-stack.json");
+    std::fs::write(&dup, r#"{"format":"a","format":"b"}"#).unwrap();
+    let dup_args = StackImportArgs { file: dup.to_string_lossy().into_owned(), ..args };
+    assert!(stacks_import(&fake, &dup_args, false).is_err());
+    assert_eq!(fake.calls().len(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---------------------------------------------------------------- the fakes
 
 /// A reply the fake API gives.

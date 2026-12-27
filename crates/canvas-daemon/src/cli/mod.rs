@@ -204,6 +204,7 @@ pub fn failure_document(command: &Command, error: &CliError) -> Option<serde_jso
         Command::Effects(EffectsCommand::Preset(PresetCommand::Replace(args))) => Some(args.run.as_str()),
         Command::Effects(EffectsCommand::Preset(PresetCommand::Delete(args))) => Some(args.run.as_str()),
         Command::Stacks(StacksCommand::Save(args)) => args.run.as_deref(),
+        Command::Stacks(StacksCommand::Import(args)) => args.run.as_deref(),
         Command::Stacks(StacksCommand::Delete(args)) => Some(args.run.as_str()),
         Command::Patterns(PatternsCommand::Save(args)) => args.run.as_deref(),
         Command::Patterns(PatternsCommand::Delete(args)) => Some(args.run.as_str()),

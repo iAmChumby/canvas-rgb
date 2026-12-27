@@ -11,6 +11,10 @@ pub enum StacksCommand {
     Show(StackShowArgs),
     /// Save a stack from a file: create it, or replace it.
     Save(StackSaveArgs),
+    /// Export a stack and its user HTML effects as one `.canvas-stack.json` file.
+    Export(StackExportArgs),
+    /// Import a `.canvas-stack.json` stack file.
+    Import(StackImportArgs),
     /// Delete a stack this run made.
     Delete(StackDeleteArgs),
     /// The builder's live preview, on its own engine.
@@ -56,6 +60,44 @@ pub struct StackSaveArgs {
     pub from: String,
     /// The run this save belongs to: its record is `agent-runs/<run>.json`. A run may replace
     /// only a stack it made, and the old stack is copied into the run's folder first.
+    #[arg(long, value_name = "RUN")]
+    pub run: Option<String>,
+}
+
+/// `canvas-rgb stacks export <stack> --out <file>`
+#[derive(Debug, Args)]
+pub struct StackExportArgs {
+    /// The stack, by id (`stack:<name>`) or by name.
+    pub stack: String,
+    /// Write the stack file to this new path (an existing file is never overwritten).
+    #[arg(long, value_name = "FILE")]
+    pub out: String,
+}
+
+/// `canvas-rgb stacks import <file> [--dry-run] [--name <name>] [--replace] [--rename-effect <from=to>]... [--replace-effects] [--remap-missing-areas] [--run <run>]`
+#[derive(Debug, Args)]
+pub struct StackImportArgs {
+    /// The `.canvas-stack.json` stack file to import.
+    pub file: String,
+    /// Show what would be imported, renamed, or missing without saving anything.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Save the stack under this name instead of the file's stack name.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+    /// Replace an existing stack with the same name.
+    #[arg(long)]
+    pub replace: bool,
+    /// Rename a bundled effect (`old.html=New Name`), repeatable.
+    #[arg(long = "rename-effect", value_name = "FROM=TO")]
+    pub rename_effects: Vec<String>,
+    /// Replace existing user effect files whose names match bundled effects.
+    #[arg(long)]
+    pub replace_effects: bool,
+    /// Remap device or zone areas that are missing on this PC to the whole canvas.
+    #[arg(long)]
+    pub remap_missing_areas: bool,
+    /// The run this import belongs to: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
 }
@@ -528,12 +570,232 @@ pub fn stacks_preview_stop(api: &dyn Api, epoch: Option<&str>, json: bool) -> Re
     })
 }
 
+/// `canvas-rgb stacks export <stack> --out <file>`: writes one `.canvas-stack.json` file.
+/// Refuses to overwrite an existing output file.
+pub fn stacks_export(api: &dyn Api, args: &StackExportArgs, json: bool) -> Result<Output, CliError> {
+    check_new_out(&args.out)?;
+    let path = canvas_proto::api::routes::STACK_EXPORT.replace("{id}", &path_segment(&stack_id(&args.stack)));
+    let answer = api.call("GET", &path, None)?;
+    let text = serde_json::to_string_pretty(&answer)
+        .map_err(|e| CliError::Other(format!("could not format stack file: {e}")))?;
+    write_new_file(&args.out, text.as_bytes())?;
+    let effects_count = answer
+        .get("effects")
+        .and_then(|v| v.as_array())
+        .map_or(0, Vec::len);
+    Ok(if json {
+        Output::Json(serde_json::json!({
+            "exported": true,
+            "stack": answer.pointer("/stack/id").cloned().unwrap_or(serde_json::Value::Null),
+            "effects": effects_count,
+            "out": args.out,
+            "bytes": text.len(),
+        }))
+    } else {
+        Output::Text(format!(
+            "exported {} ({}) to {}\n",
+            stack_name(&stack_id(&args.stack)),
+            count_text(effects_count, "effect", "effects"),
+            args.out
+        ))
+    })
+}
+
+/// Reads a `.canvas-stack.json` file within [`canvas_proto::stack_pack::STACK_PACK_MAX_BYTES`],
+/// rejecting duplicate JSON keys and deep nesting before sending it.
+fn read_stack_pack_file(file: &str) -> Result<serde_json::Value, CliError> {
+    use std::io::Read as _;
+    let f = std::fs::File::open(file)
+        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?;
+    let max = canvas_proto::stack_pack::STACK_PACK_MAX_BYTES as u64;
+    let mut bytes = Vec::new();
+    f.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| CliError::Other(format!("could not read {file}: {e}")))?;
+    if bytes.len() as u64 > max {
+        return Err(CliError::Other(format!(
+            "{file} is over the limit of {max} bytes"
+        )));
+    }
+    canvas_proto::stack_pack::validate_json_bytes(
+        &bytes,
+        canvas_proto::stack_pack::STACK_PACK_MAX_JSON_DEPTH,
+    )
+    .map_err(|e| CliError::Other(format!("{file} is not a valid stack file: {e}")))
+}
+
+/// Parses `--rename-effect old.html=New Name`.
+fn parse_rename_effects(pairs: &[String]) -> Result<serde_json::Map<String, serde_json::Value>, CliError> {
+    let mut map = serde_json::Map::new();
+    for pair in pairs {
+        let Some((from, to)) = pair.split_once('=') else {
+            return Err(CliError::Other(format!(
+                "--rename-effect expects FROM=TO, got {pair:?}"
+            )));
+        };
+        let from = from.trim();
+        let to = to.trim();
+        if from.is_empty() || to.is_empty() {
+            return Err(CliError::Other(format!(
+                "--rename-effect expects non-empty FROM=TO, got {pair:?}"
+            )));
+        }
+        if map.insert(from.to_string(), serde_json::Value::String(to.to_string())).is_some() {
+            return Err(CliError::Other(format!(
+                "--rename-effect names {from:?} more than once"
+            )));
+        }
+    }
+    Ok(map)
+}
+
+/// `canvas-rgb stacks import <file> ...`: previews or imports a `.canvas-stack.json` stack file.
+pub fn stacks_import(api: &dyn Api, args: &StackImportArgs, json: bool) -> Result<Output, CliError> {
+    let existing_run = match &args.run {
+        Some(run) => crate::agent_run::read(run)?,
+        None => None,
+    };
+    let pack = read_stack_pack_file(&args.file)?;
+    let rename_effects = parse_rename_effects(&args.rename_effects)?;
+    let mut body = serde_json::json!({
+        "pack": pack,
+        "replace_stack": args.replace,
+        "rename_effects": rename_effects,
+        "replace_effects": args.replace_effects,
+        "remap_missing_areas": args.remap_missing_areas,
+    });
+    if let Some(name) = &args.name {
+        body["rename_to"] = serde_json::Value::String(name.clone());
+    }
+    let route = if args.dry_run {
+        format!("{}?dry_run=true", canvas_proto::api::routes::STACKS_IMPORT)
+    } else {
+        canvas_proto::api::routes::STACKS_IMPORT.to_string()
+    };
+
+    let mut record = None;
+    let key = args.name.clone().unwrap_or_else(|| {
+        body.pointer("/pack/stack/id")
+            .and_then(|v| v.as_str())
+            .map(stack_name)
+            .unwrap_or("stack")
+            .to_string()
+    });
+    if !args.dry_run {
+        if let Some(run) = &args.run {
+            let mut started = record_for_write(api, run, existing_run)?;
+            begin_write(&mut started, "stack-import", &key)?;
+            record = Some(started);
+        }
+    }
+
+    let answer = match api.call("POST", &route, Some(&body.to_string())) {
+        Ok(answer) => answer,
+        Err(e) => {
+            if let Some(record) = record.as_mut() {
+                settle_pending(record, "stack-import", &key, &e);
+            }
+            return Err(e);
+        }
+    };
+
+    if let Some(mut record) = record {
+        let id = str_of(&answer, "stack_id").to_string();
+        let name = str_of(&answer, "stack_name").to_string();
+        if let Ok(detail) = api.call("GET", &stack_route(&id), None) {
+            let saved_stack = detail.get("stack").filter(|v| v.is_object()).unwrap_or(&detail);
+            let rev = saved_stack.get("rev").and_then(|v| v.as_u64()).unwrap_or(1);
+            record.note_named("stack", &id, &name, rev, Some(fingerprint_of(saved_stack)));
+        }
+        if let Some(list) = answer.get("imported_effects").and_then(|v| v.as_array()) {
+            for item in list {
+                if let Some(file_name) = item.as_str() {
+                    let stem = file_name
+                        .strip_suffix(".html")
+                        .or_else(|| file_name.strip_suffix(".HTML"))
+                        .unwrap_or(file_name);
+                    let eff_id = format!("{}{stem}", crate::user_effects::USER_EFFECT_PREFIX);
+                    record.note_effect(&eff_id, None);
+                }
+            }
+        }
+        record.finish("stack-import", &key);
+        record.save().map_err(|e| {
+            CliError::SavedWithoutRecord(format!(
+                "the stack {id} was imported, but its run record could not be written: {e}"
+            ))
+        })?;
+    }
+
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(stack_import_text(&answer, args.dry_run))
+    })
+}
+
+fn stack_import_text(answer: &serde_json::Value, dry_run: bool) -> String {
+    let name = str_of(answer, "stack_name");
+    let id = str_of(answer, "stack_id");
+    let layers = answer.get("layer_count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let verb = if dry_run { "would import" } else { "imported" };
+    let mut text = format!("{verb} stack \"{name}\" ({id}, {})\n", count_text(layers, "layer", "layers"));
+    if answer.get("stack_clash").and_then(|v| v.as_bool()) == Some(true) {
+        let suggested = answer
+            .get("suggested_stack_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?");
+        text.push_str(&format!(
+            "  clash: A stack is already called {name}. Try --name \"{suggested}\".\n"
+        ));
+    }
+    if let Some(list) = answer.get("imported_effects").and_then(|v| v.as_array()) {
+        for item in list {
+            if let Some(f) = item.as_str() {
+                text.push_str(&format!("  effect: {f}\n"));
+            }
+        }
+    }
+    if let Some(list) = answer.get("reused_effects").and_then(|v| v.as_array()) {
+        for item in list {
+            if let Some(f) = item.as_str() {
+                text.push_str(&format!("  reused: {f} (already installed with the same content)\n"));
+            }
+        }
+    }
+    if let Some(clashes) = answer.get("effect_clashes").and_then(|v| v.as_array()) {
+        for clash in clashes {
+            let file_name = str_of(clash, "file_name");
+            let reason = str_of(clash, "reason");
+            let suggested = str_of(clash, "suggested_name");
+            text.push_str(&format!(
+                "  clash: {file_name}: {reason} Try --rename-effect \"{file_name}={suggested}\".\n"
+            ));
+        }
+    }
+    if let Some(areas) = answer.get("missing_areas").and_then(|v| v.as_array()) {
+        for area in areas {
+            let layer = str_of(area, "layer_name");
+            let kind = area
+                .get("device_kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("device");
+            text.push_str(&format!(
+                "  missing area: {layer} targets a {kind} not on this PC (--remap-missing-areas uses whole canvas)\n"
+            ));
+        }
+    }
+    text
+}
+
 /// Runs one `canvas-rgb stacks` command.
 pub fn run_stacks(api: &dyn Api, command: &StacksCommand, json: bool) -> Result<Output, CliError> {
     match command {
         StacksCommand::List => stacks_list(api, json),
         StacksCommand::Show(args) => stacks_show(api, args, json),
         StacksCommand::Save(args) => stacks_save(api, args, json),
+        StacksCommand::Export(args) => stacks_export(api, args, json),
+        StacksCommand::Import(args) => stacks_import(api, args, json),
         StacksCommand::Delete(args) => stacks_delete(api, args, json),
         StacksCommand::Preview(StacksPreviewCommand::Start(args)) => {
             stacks_preview_start(api, args, json)

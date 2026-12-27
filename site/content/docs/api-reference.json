@@ -5874,6 +5874,191 @@
       }
     },
     {
+      "path": "/api/v1/stacks/{id}/export",
+      "title": "Export stack",
+      "area": "Stacks and patterns",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [
+        {
+          "name": "id",
+          "type": "string",
+          "meaning": "The id of the item the route names."
+        }
+      ],
+      "descriptions": {
+        "GET": "Exports a stack and its referenced user HTML effects as a single `.canvas-stack.json` file, omitting device serials, ids, names and paths."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/stacks/<id>/export\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "StackPack"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "StackPack",
+          "fields": [
+            {
+              "name": "format",
+              "type": "string",
+              "meaning": "Always `canvas-rgb-stack`."
+            },
+            {
+              "name": "format_version",
+              "type": "number",
+              "meaning": "Format version number; this build reads and writes version 1."
+            },
+            {
+              "name": "exported_at",
+              "type": "string",
+              "meaning": "UTC timestamp when the stack file was exported.",
+              "optional": true
+            },
+            {
+              "name": "app_version",
+              "type": "string",
+              "meaning": "Version of canvas-rgb that exported the stack file.",
+              "optional": true
+            },
+            {
+              "name": "stack",
+              "type": "PackedStack",
+              "meaning": "The exported stack definition, with no device ids, revision numbers or unknown fields."
+            },
+            {
+              "name": "effects",
+              "type": "array of PackedEffect",
+              "meaning": "User HTML effects referenced by the stack's layers and masks."
+            },
+            {
+              "name": "presets",
+              "type": "an object keyed by text, with array of PackedPreset values",
+              "meaning": "User presets for the bundled user effects, keyed by `html:<stem>`."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/stacks/import",
+      "title": "Import stack",
+      "area": "Stacks and patterns",
+      "methods": [
+        "POST"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "POST": "Validates and previews (`?dry_run=true`) or imports a `.canvas-stack.json` stack file. Never plays the stack or touches lights, scenes, fans or settings."
+      },
+      "examples": {
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"pack\":{\"format\":\"canvas-rgb-stack\",\"format_version\":1,\"stack\":{\"id\":\"stack:example\",\"layers\":[]},\"effects\":[],\"presets\":{}},\"replace_stack\":false,\"rename_effects\":{},\"replace_effects\":false,\"remap_missing_areas\":false}' \"http://127.0.0.1:9430/api/v1/stacks/import?dry_run=true\""
+      },
+      "requestType": {
+        "POST": "Bytes"
+      },
+      "responseType": {
+        "POST": "StackPackImportResponse"
+      },
+      "requestShape": {
+        "POST": {
+          "label": "Bytes",
+          "fields": [],
+          "note": "A free-form JSON object."
+        }
+      },
+      "responseShape": {
+        "POST": {
+          "label": "StackPackImportResponse",
+          "fields": [
+            {
+              "name": "stack_id",
+              "type": "string",
+              "meaning": "The stack id that would be or was saved."
+            },
+            {
+              "name": "stack_name",
+              "type": "string",
+              "meaning": "The stack name that would be or was saved."
+            },
+            {
+              "name": "layer_count",
+              "type": "number",
+              "meaning": "How many layers the stack has."
+            },
+            {
+              "name": "saved",
+              "type": "boolean",
+              "meaning": "True when the import saved changes; false for a dry run."
+            },
+            {
+              "name": "stack_clash",
+              "type": "boolean",
+              "meaning": "True when a stack with this name already exists."
+            },
+            {
+              "name": "suggested_stack_name",
+              "type": "string",
+              "meaning": "A free stack name when the stack name is taken.",
+              "optional": true
+            },
+            {
+              "name": "imported_effects",
+              "type": "array of string",
+              "meaning": "File names of effects that would be or were written."
+            },
+            {
+              "name": "reused_effects",
+              "type": "array of string",
+              "meaning": "File names of bundled effects already installed with identical content."
+            },
+            {
+              "name": "renamed_effects",
+              "type": "an object keyed by text, with string values",
+              "meaning": "Map of original bundled file names to the new file names chosen."
+            },
+            {
+              "name": "effect_clashes",
+              "type": "array of StackPackEffectClash",
+              "meaning": "Bundled effects whose name or title clashes with an existing, built-in or stock effect."
+            },
+            {
+              "name": "missing_areas",
+              "type": "array of StackPackMissingArea",
+              "meaning": "Layers targeting a device or zone that is not on this PC."
+            },
+            {
+              "name": "warnings",
+              "type": "array of string",
+              "meaning": "Non-fatal notes about the import."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "POST": [
+          {
+            "name": "dry_run",
+            "type": "boolean",
+            "meaning": "True validates the stack file and reports clashes and missing areas without writing anything.",
+            "value": "true"
+          }
+        ]
+      },
+      "queryType": {
+        "POST": "ImportQuery"
+      }
+    },
+    {
       "path": "/api/v1/stacks/preview",
       "title": "Stack preview",
       "area": "Stacks and patterns",
@@ -8392,6 +8577,132 @@
         }
       ]
     },
+    "StackPack": {
+      "fields": [
+        {
+          "name": "format",
+          "type": "string",
+          "optional": false,
+          "meaning": "Always `canvas-rgb-stack`."
+        },
+        {
+          "name": "format_version",
+          "type": "number",
+          "optional": false,
+          "meaning": "Format version number; this build reads and writes version 1."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "optional": true,
+          "meaning": "UTC timestamp when the stack file was exported."
+        },
+        {
+          "name": "app_version",
+          "type": "string",
+          "optional": true,
+          "meaning": "Version of canvas-rgb that exported the stack file."
+        },
+        {
+          "name": "stack",
+          "type": "PackedStack",
+          "optional": false,
+          "meaning": "The exported stack definition, with no device ids, revision numbers or unknown fields."
+        },
+        {
+          "name": "effects",
+          "type": "array of PackedEffect",
+          "optional": false,
+          "meaning": "User HTML effects referenced by the stack's layers and masks."
+        },
+        {
+          "name": "presets",
+          "type": "an object keyed by text, with array of PackedPreset values",
+          "optional": false,
+          "meaning": "User presets for the bundled user effects, keyed by `html:<stem>`."
+        }
+      ]
+    },
+    "Bytes": {
+      "fields": [],
+      "note": "A free-form JSON object."
+    },
+    "StackPackImportResponse": {
+      "fields": [
+        {
+          "name": "stack_id",
+          "type": "string",
+          "optional": false,
+          "meaning": "The stack id that would be or was saved."
+        },
+        {
+          "name": "stack_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The stack name that would be or was saved."
+        },
+        {
+          "name": "layer_count",
+          "type": "number",
+          "optional": false,
+          "meaning": "How many layers the stack has."
+        },
+        {
+          "name": "saved",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when the import saved changes; false for a dry run."
+        },
+        {
+          "name": "stack_clash",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when a stack with this name already exists."
+        },
+        {
+          "name": "suggested_stack_name",
+          "type": "string",
+          "optional": true,
+          "meaning": "A free stack name when the stack name is taken."
+        },
+        {
+          "name": "imported_effects",
+          "type": "array of string",
+          "optional": false,
+          "meaning": "File names of effects that would be or were written."
+        },
+        {
+          "name": "reused_effects",
+          "type": "array of string",
+          "optional": false,
+          "meaning": "File names of bundled effects already installed with identical content."
+        },
+        {
+          "name": "renamed_effects",
+          "type": "an object keyed by text, with string values",
+          "optional": false,
+          "meaning": "Map of original bundled file names to the new file names chosen."
+        },
+        {
+          "name": "effect_clashes",
+          "type": "array of StackPackEffectClash",
+          "optional": false,
+          "meaning": "Bundled effects whose name or title clashes with an existing, built-in or stock effect."
+        },
+        {
+          "name": "missing_areas",
+          "type": "array of StackPackMissingArea",
+          "optional": false,
+          "meaning": "Layers targeting a device or zone that is not on this PC."
+        },
+        {
+          "name": "warnings",
+          "type": "array of string",
+          "optional": false,
+          "meaning": "Non-fatal notes about the import."
+        }
+      ]
+    },
     "StackPreviewRequest": {
       "fields": [
         {
@@ -8718,6 +9029,16 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True deletes a stack that a scene still plays."
+        }
+      ]
+    },
+    "ImportQuery": {
+      "fields": [
+        {
+          "name": "dry_run",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True validates the stack file and reports clashes and missing areas without writing anything."
         }
       ]
     },
@@ -10605,6 +10926,122 @@
         }
       ]
     },
+    "PackedStack": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "meaning": "The stack id, made from `stack:` and the stack's name."
+        },
+        {
+          "name": "layers",
+          "type": "array of PackedLayer",
+          "optional": false,
+          "meaning": "The layers of the stack, bottom first."
+        }
+      ]
+    },
+    "PackedEffect": {
+      "fields": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The effect's `.html` file name."
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "optional": false,
+          "meaning": "The effect's HTML source."
+        }
+      ]
+    },
+    "PackedPreset": {
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The preset's name."
+        },
+        {
+          "name": "props",
+          "type": "an object keyed by text, with PropValue values",
+          "optional": false,
+          "meaning": "The preset's property values."
+        }
+      ]
+    },
+    "StackPackEffectClash": {
+      "fields": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bundled effect's file name."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "optional": false,
+          "meaning": "The bundled effect's display title."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "optional": false,
+          "meaning": "Why the name cannot be used as-is."
+        },
+        {
+          "name": "suggested_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "A free name the person can pick instead."
+        },
+        {
+          "name": "can_replace",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "False when the clash is with a built-in or shipped stock effect."
+        }
+      ]
+    },
+    "StackPackMissingArea": {
+      "fields": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "optional": false,
+          "meaning": "The id of the layer targeting a missing device or zone."
+        },
+        {
+          "name": "layer_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The display name of that layer."
+        },
+        {
+          "name": "area_kind",
+          "type": "string",
+          "optional": false,
+          "meaning": "Whether the missing area is a `device` or a `zone`."
+        },
+        {
+          "name": "device_kind",
+          "type": "DeviceKind",
+          "optional": true,
+          "meaning": "The kind of device the layer wanted, when known."
+        },
+        {
+          "name": "zone",
+          "type": "number",
+          "optional": true,
+          "meaning": "The zone index on that device, when the area is a zone."
+        }
+      ]
+    },
     "StackPreviewLayer": {
       "fields": [
         {
@@ -11584,6 +12021,64 @@
         }
       ]
     },
+    "PackedLayer": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "meaning": "The layer id (`l` and one or two digits)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The layer's display name."
+        },
+        {
+          "name": "effect",
+          "type": "string",
+          "optional": false,
+          "meaning": "The effect id the layer runs."
+        },
+        {
+          "name": "props",
+          "type": "an object keyed by text, with PropValue values",
+          "optional": false,
+          "meaning": "Property overrides for the layer's effect."
+        },
+        {
+          "name": "area",
+          "type": "PackedLayerArea",
+          "optional": false,
+          "meaning": "Where the layer draws, without any device id or serial."
+        },
+        {
+          "name": "blend",
+          "type": "BlendMode",
+          "optional": false,
+          "meaning": "How the layer blends over layers below it."
+        },
+        {
+          "name": "opacity",
+          "type": "number",
+          "optional": false,
+          "meaning": "Layer opacity from 0 to 100."
+        },
+        {
+          "name": "visible",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "Whether the layer is visible."
+        },
+        {
+          "name": "mask",
+          "type": "PackedMask",
+          "optional": true,
+          "meaning": "Optional mask shaping this layer."
+        }
+      ]
+    },
     "SafeStartReason": {
       "fields": [],
       "note": "One of: \"unclean_once\", \"crash_loop\", \"user_chose\".",
@@ -12061,6 +12556,105 @@
         {
           "value": "alpha",
           "meaning": "The mask picture's alpha sets coverage."
+        }
+      ]
+    },
+    "PackedLayerArea": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "\"canvas\" or \"device\" or \"zone\" or \"rect\"",
+          "optional": false,
+          "meaning": "Which kind of area the layer draws in."
+        },
+        {
+          "name": "device_kind",
+          "type": "DeviceKind",
+          "optional": true,
+          "meaning": "Kind of device the layer targeted, when known."
+        },
+        {
+          "name": "zone",
+          "type": "number",
+          "optional": true,
+          "meaning": "Zone index on the targeted kind of device."
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "optional": true,
+          "meaning": "Left edge of the rectangle in logical canvas pixels."
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "optional": true,
+          "meaning": "Top edge of the rectangle in logical canvas pixels."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "meaning": "Width of the rectangle in logical canvas pixels."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "meaning": "Height of the rectangle in logical canvas pixels."
+        }
+      ],
+      "note": "One of: \"canvas\", \"device\", \"zone\", \"rect\".",
+      "values": [
+        {
+          "value": "canvas",
+          "meaning": "The whole canvas."
+        },
+        {
+          "value": "device",
+          "meaning": "A device of the given kind, without its serial or id."
+        },
+        {
+          "value": "zone",
+          "meaning": "One zone on a device of the given kind, without its serial or id."
+        },
+        {
+          "value": "rect",
+          "meaning": "A rectangle of the canvas."
+        }
+      ]
+    },
+    "PackedMask": {
+      "fields": [
+        {
+          "name": "effect",
+          "type": "string",
+          "optional": false,
+          "meaning": "The effect id the mask runs."
+        },
+        {
+          "name": "props",
+          "type": "an object keyed by text, with PropValue values",
+          "optional": false,
+          "meaning": "Property overrides for the mask's effect."
+        },
+        {
+          "name": "source",
+          "type": "MaskSource",
+          "optional": false,
+          "meaning": "Which channel of the mask picture controls coverage."
+        },
+        {
+          "name": "invert",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True flips which parts the mask shows and hides."
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "optional": false,
+          "meaning": "How strongly the mask applies, from 0 to 100."
         }
       ]
     },

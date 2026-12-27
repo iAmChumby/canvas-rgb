@@ -94,11 +94,11 @@ pub fn validate_name(name: &str, max: usize, what: &str) -> Result<(), String> {
 /// called "Fire" would take the built-in's name wherever a person types one.
 pub fn validate_stack_name(name: &str, known: &KnownEffects, others: &[Stack]) -> Result<(), String> {
     validate_name(name, STACK_NAME_MAX, "stack name")?;
-    // `PUT /api/v1/stacks/preview` is the builder's live preview, so a stack may not take that
-    // bare name: the save route and the preview route would be the same URL.
-    if name.eq_ignore_ascii_case("preview") {
+    // `PUT /api/v1/stacks/preview` is the builder's live preview and `POST /api/v1/stacks/import`
+    // imports a stack pack, so a stack may not take either bare name.
+    if name.eq_ignore_ascii_case("preview") || name.eq_ignore_ascii_case("import") {
         return Err(format!(
-            "{name:?} is reserved for the stack preview route; give the stack another name"
+            "{name:?} is reserved for a stack route; give the stack another name"
         ));
     }
     if let Some(id) = known.takes(name) {

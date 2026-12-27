@@ -1394,6 +1394,86 @@
         }
       ]
     },
+    "stacks-export": {
+      "title": "Export a stack",
+      "flags": [
+        {
+          "flag": "--out",
+          "meaning": "Write the stack file to this new path (an existing file is never overwritten).",
+          "value": "<file>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
+    "stacks-import": {
+      "title": "Import a stack",
+      "flags": [
+        {
+          "flag": "--dry-run",
+          "meaning": "Show what would be imported, renamed, or missing without saving anything.",
+          "value": "—"
+        },
+        {
+          "flag": "--name",
+          "meaning": "Save the stack under this name instead of the file's stack name.",
+          "value": "<name>"
+        },
+        {
+          "flag": "--replace",
+          "meaning": "Replace an existing stack with the same name.",
+          "value": "—"
+        },
+        {
+          "flag": "--rename-effect",
+          "meaning": "Rename a bundled effect (`old.html=New Name`), repeatable.",
+          "value": "<from=to>"
+        },
+        {
+          "flag": "--replace-effects",
+          "meaning": "Replace existing user effect files whose names match bundled effects.",
+          "value": "—"
+        },
+        {
+          "flag": "--remap-missing-areas",
+          "meaning": "Remap device or zone areas that are missing on this PC to the whole canvas.",
+          "value": "—"
+        },
+        {
+          "flag": "--run",
+          "meaning": "The run this import belongs to: its record is `agent-runs/<run>.json`.",
+          "value": "<run>"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
     "stacks-delete": {
       "title": "Delete a stack",
       "flags": [

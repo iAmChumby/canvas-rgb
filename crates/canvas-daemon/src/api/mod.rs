@@ -23,6 +23,7 @@ pub mod scenes;
 pub mod scrub_errors;
 pub mod serve;
 pub mod settings;
+pub mod stack_pack;
 pub mod stack_preview;
 pub mod stacks;
 pub mod status;
@@ -127,6 +128,14 @@ pub fn router(app: Arc<App>) -> Router {
                 .delete(stack_preview::delete_stack_preview)
                 .layer(axum::extract::DefaultBodyLimit::max(effects::IMPORT_BODY_LIMIT)),
         )
+        .route(
+            routes::STACKS_IMPORT,
+            post(stack_pack::import_stack_pack)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    canvas_proto::stack_pack::STACK_PACK_BODY_LIMIT,
+                )),
+        )
+        .route(routes::STACK_EXPORT, get(stack_pack::export_stack_pack))
         .route(
             routes::STACK,
             get(stacks::get_stack)

@@ -68,6 +68,8 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/stacks/{id}` | none | StackDetail |
 | PUT | `/api/v1/stacks/{id}` | Stack | Stack |
 | DELETE | `/api/v1/stacks/{id}` | none | DeleteStackResponse |
+| GET | `/api/v1/stacks/{id}/export` | none | StackPack |
+| POST | `/api/v1/stacks/import` | Bytes | StackPackImportResponse |
 | PUT | `/api/v1/stacks/preview` | StackPreviewRequest | StackPreviewResponse |
 | DELETE | `/api/v1/stacks/preview` | none | JSON object |
 

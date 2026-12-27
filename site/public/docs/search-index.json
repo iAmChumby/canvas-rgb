@@ -198,6 +198,18 @@
     "keywords": "stack stacks and patterns returns one stack and the state of each of its layers. /docs/api/stacks-id"
   },
   {
+    "title": "Export stack",
+    "hint": "Stacks and patterns",
+    "href": "/docs/api/stacks-id-export",
+    "keywords": "export stack stacks and patterns exports a stack and its referenced user html effects as a single `.canvas-stack.json` file, omitting device serials, ids, names and paths. /docs/api/stacks-id-export"
+  },
+  {
+    "title": "Import stack",
+    "hint": "Stacks and patterns",
+    "href": "/docs/api/stacks-import",
+    "keywords": "import stack stacks and patterns validates and previews (`?dry_run=true`) or imports a `.canvas-stack.json` stack file. never plays the stack or touches lights, scenes, fans or settings. /docs/api/stacks-import"
+  },
+  {
     "title": "Stack preview",
     "hint": "Stacks and patterns",
     "href": "/docs/api/stacks-preview",
@@ -795,7 +807,19 @@
     "title": "Save a stack",
     "hint": "stacks",
     "href": "/docs/cli/stacks-save",
-    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the `id` in the file must match the name you save to, so to save a copy under a new name, change `id` to `stack:<new name>` and remove `rev` (a file with a `rev` for a name that does not exist is refused and names removing `rev`). the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` is a reserved stack name. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good. /docs/cli/stacks-save"
+    "keywords": "save a stack stacks saves a stack from a json file in the api's own shape, so `stacks show <x> --json > f.json`, an edit, then `save --from f.json` works; a show answer that wraps the stack under `stack` is accepted too. a new name is created and an existing one replaced. the `id` in the file must match the name you save to, so to save a copy under a new name, change `id` to `stack:<new name>` and remove `rev` (a file with a `rev` for a name that does not exist is refused and names removing `rev`). the command reads the stack first and sends the rev it read as `expected_rev`, unless the file carries its own rev, so a newer edit in the app is a 409 conflict and nothing is overwritten. `preview` and `import` are reserved stack names. with `--run`, the save is recorded in the run's record: a run may replace only a stack it made, and the old stack is copied into the run's folder first. saving over a stack the run made but that has changed since the run saved it is refused, unless the `--from` document carries the stack's current `rev` (and, for a stack deleted and made again, that `rev` has passed the one the run saved); that save marks the stack as changed by someone else, so a later `stacks delete --run` refuses it for good. /docs/cli/stacks-save"
+  },
+  {
+    "title": "Export a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-export",
+    "keywords": "export a stack stacks exports a stack and every user html effect its layers and masks use into one `.canvas-stack.json` file. device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. an existing output file is never overwritten. /docs/cli/stacks-export"
+  },
+  {
+    "title": "Import a stack",
+    "hint": "stacks",
+    "href": "/docs/cli/stacks-import",
+    "keywords": "import a stack stacks validates and imports a `.canvas-stack.json` stack file. it never plays the stack and never touches lights, scenes, fans or settings. `--dry-run` shows what would be imported, reused, renamed or missing without writing anything. a taken stack or effect name is refused unless you pass `--name`, `--replace`, `--rename-effect` (repeatable, `old.html=new name`) or `--replace-effects`; an effect already installed with identical bytes is reused. `--remap-missing-areas` turns device or zone areas not on this pc into whole canvas. `--run` records the imported stack and effects in the run's record. /docs/cli/stacks-import"
   },
   {
     "title": "Delete a stack",
