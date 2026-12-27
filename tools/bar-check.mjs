@@ -79,6 +79,9 @@ export const STATES = [
   // B6: a draft that differs from what is saved, and a name being typed.
   { name: "builder", url: builder("loaded"), state: "dirty" },
   { name: "builder", url: "/effects/?stack=new&state=complete,stack", state: "renaming" },
+  // A picture that arrives between the press and the release: the click must still count.
+  { name: "builder", url: "/effects/?stack=new&state=complete,stack,hold:thumbnail:800", state: "late-picture" },
+  { name: "effects", url: "/effects/?state=complete,hold:thumbnail:800", state: "late-picture" },
   { name: "fans", url: "/fans/", state: "dirty" },
   { name: "scenes", url: "/", state: "renaming" },
   // B11: a scene name of any length is drawn once and over nothing.
@@ -690,6 +693,25 @@ async function addLayer(page) {
   await tile.click({ timeout: 5000 });
 }
 
+/**
+ * Presses a tile whose picture is still on its way and lets go once it has arrived. Pictures are
+ * asked for two at a time, so the third one that waits has not been sent yet and cannot arrive
+ * before the press.
+ */
+async function clickAcrossPicture(page, tiles) {
+  const waiting = page.locator(`${tiles}:visible`).filter({ has: page.locator('.thumb[data-loaded="false"]') });
+  await waiting.nth(2).waitFor({ timeout: 5000 });
+  const picture = await waiting.nth(2).locator(".thumb").elementHandle();
+  await picture.scrollIntoViewIfNeeded();
+  const box = await picture.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  if (await picture.evaluate((el) => el.dataset.loaded === "true")) throw new Error("the picture arrived before the press");
+  await page.waitForFunction((el) => el.dataset.loaded === "true", picture, { timeout: 10000 });
+  await page.mouse.up();
+  return picture;
+}
+
 /** Where the page's title sits in the bar, to see that opening a rename leaves it there (#816). */
 const titleAt = (page) => page.evaluate(() => {
   const title = document.querySelector(".rd-title h1")?.getBoundingClientRect();
@@ -780,6 +802,13 @@ export async function driveState(page, state) {
   } else if (state.name === "builder" && state.state === "dirty") {
     await addLayer(page);
     await page.waitForSelector("[data-bar-primary][data-dirty='true']", { timeout: 5000 });
+  } else if (state.name === "builder" && state.state === "late-picture") {
+    await clickAcrossPicture(page, ".rd-library-tile:not([disabled])");
+    await page.waitForSelector("[data-bar-primary][data-dirty='true']", { timeout: 5000 });
+  } else if (state.name === "effects" && state.state === "late-picture") {
+    // A stack's card opens its builder instead, so it is left out.
+    const picture = await clickAcrossPicture(page, '.effect-card-open:not([aria-current], [aria-label$="edit stack"])');
+    await page.waitForFunction((el) => el.closest('[aria-current="true"]') !== null, picture, { timeout: 5000 });
   } else if (state.name === "builder" && state.state === "renaming") {
     await addLayer(page);
     await page.locator("[data-bar-primary]").click({ timeout: 5000 });
