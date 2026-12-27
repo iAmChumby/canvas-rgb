@@ -473,7 +473,7 @@ pub fn curve_percent(points: &[CurvePoint], temp: f32) -> u8 {
 
 /// The reason every header reports while the channel map is unconfirmed.
 pub fn unconfirmed_reason(map: &str) -> String {
-    format!("channel map {map} not yet confirmed against LibreHardwareMonitor; canvas-rgb only reads these fans")
+    format!("the fan layout of this motherboard ({map}) is not confirmed yet")
 }
 
 /// Issue #925: the reason the graphics fans report while there is no motherboard fan chip and

@@ -123,7 +123,7 @@ export async function applyBulk(
     }
     if (isHandedBack(h)) {
       const why = h.override_reason ? `: ${h.override_reason}` : "";
-      const said = fans.read_only ? "canvas-rgb does not control this header" : "The fan service handed this header back to BIOS";
+      const said = fans.read_only ? "canvas-rgb only reads this header" : "The fan service handed this header back to BIOS";
       out.push({ ...base, state: "skipped", detail: `${said}${why}. It was left as it is.` });
       continue;
     }

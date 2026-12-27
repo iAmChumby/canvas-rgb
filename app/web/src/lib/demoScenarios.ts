@@ -280,8 +280,7 @@ export function applyFanScenarios(status: FansStatus): FansStatus {
     };
   }
   if (has(FAN_READ_ONLY)) {
-    const override_reason =
-      "channel map msi_alt1 not yet confirmed against LibreHardwareMonitor; canvas-rgb only reads these fans";
+    const override_reason = "the fan layout of this motherboard (msi_alt1) is not confirmed yet";
     next = { ...next, read_only: true, headers: next.headers.map((h) => ({ ...h, on_bios: true, override_reason })) };
   }
   return next;

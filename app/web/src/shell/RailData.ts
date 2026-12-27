@@ -72,7 +72,7 @@ export function useRailData(): RailValues {
     const fanWord =
       fans && fans.headers.length > 0
         ? fans.read_only
-          ? "Not controlled"
+          ? "Read only"
           : fans.headers.every((h) => h.on_bios)
             ? "BIOS"
             : fans.active_profile

@@ -292,7 +292,7 @@ pub(super) fn header_mode_text(header: &serde_json::Value, read_only: bool) -> S
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let reason = header.get("override_reason").and_then(|v| v.as_str());
-    let doing = if read_only { "not controlled" } else { "BIOS" };
+    let doing = if read_only { "read only" } else { "BIOS" };
     match (on_bios, asked.as_str(), reason) {
         (true, "BIOS", _) => doing.to_string(),
         (true, _, Some(reason)) => format!("{doing} (asked {asked}; {reason})"),

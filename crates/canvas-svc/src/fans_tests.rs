@@ -63,7 +63,7 @@ fn rig(config: FansFile, now: Instant) -> Rig {
     Rig { dir, chip, cpu, fans }
 }
 
-const UNCONFIRMED_TEXT: &str = "channel map msi_alt1 not yet confirmed against LibreHardwareMonitor; canvas-rgb only reads these fans";
+const UNCONFIRMED_TEXT: &str = "the fan layout of this motherboard (msi_alt1) is not confirmed yet";
 
 /// The registers a restore to auto may write: the two fan-mode registers, and the command
 /// register for the configuration handshake around a mode change.

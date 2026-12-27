@@ -230,7 +230,7 @@ export function FansView() {
                 <li key={h.id}>
                   <span>{h.label}</span>
                   <span className="fig">{h.rpm !== null ? `${h.rpm} RPM` : "no reading"}</span>
-                  <span className="mute">{h.read_only ? "not controlled" : h.on_bios ? "on BIOS" : "not on BIOS"}</span>
+                  <span className="mute">{h.read_only ? "read only" : h.on_bios ? "on BIOS" : "not on BIOS"}</span>
                 </li>
               ))}
             </ul>
@@ -685,14 +685,15 @@ function FanRow({
  */
 function Handoff({ header, ticked }: { header: FanHeaderStatus; ticked?: boolean }) {
   // A board canvas-rgb only reads: it never took the header, so it handed nothing back (#1085).
-  const readOnly = useSnap((s) => s.fans?.read_only === true);
-  if (!isHandedBack(header)) return null;
-  const said = readOnly ? "Not controlled by canvas-rgb" : "Handed back to BIOS";
+  // That is so for every header there, and the panel of the picked one gives the reason once.
+  const readOnly = useSnap((s) => s.fans?.read_only === true) && !isUnavailable(header);
+  if (!readOnly && !isHandedBack(header)) return null;
+  const said = readOnly ? "Read only" : "Handed back to BIOS";
   return (
     <>
       {/* A handed-back header can be ticked, and a bulk apply leaves it as it is: the row says so. */}
-      <span className="fan-handoff">{ticked ? `${said}, skipped when applied` : said}</span>
-      {header.override_reason && <span className="fan-reason">{header.override_reason}</span>}
+      <span className="fan-handoff">{ticked && isHandedBack(header) ? `${said}, skipped when applied` : said}</span>
+      {!readOnly && header.override_reason && <span className="fan-reason">{header.override_reason}</span>}
     </>
   );
 }
@@ -1057,7 +1058,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 /** The one sentence a screen reader hears for a header's reason: it names the KIND, never the live value. */
 function reasonKindOf(header: FanHeaderStatus, readOnly: boolean): string {
   if (!header.override_reason) return "";
-  if (readOnly) return `canvas-rgb does not control ${header.label}`;
+  if (readOnly) return `canvas-rgb only reads ${header.label}`;
   const handedBack = header.on_bios && header.mode.mode !== "bios";
   return handedBack
     ? `${header.label}: canvas-rgb handed this header back to BIOS`
@@ -1534,7 +1535,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   // so no change in temperature can be read out again.
   const reasonText = header.override_reason
     ? fans.read_only
-      ? `canvas-rgb does not control ${header.label}: ${header.override_reason}`
+      ? `canvas-rgb only reads ${header.label}: ${header.override_reason}`
       : handedBack
         ? `canvas-rgb handed ${header.label} back to BIOS: ${header.override_reason}`
         : `canvas-rgb overrode ${header.label}: ${header.override_reason}`
