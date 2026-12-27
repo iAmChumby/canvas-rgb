@@ -123,13 +123,20 @@ async function launch() {
     if (m.error) w.reject(new Error(`${w.method}: ${m.error.message}`));
     else w.resolve(m.result);
   };
+  // A browser that is gone answers nothing: whatever still waits for it fails now, and so does
+  // whatever is asked later. Without this the script waits for ever, and its own server keeps it up.
+  ws.onclose = () => {
+    for (const w of waiting.values()) w.reject(new Error(`${w.method}: the browser is gone`));
+    waiting.clear();
+  };
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) return void reject(new Error(`${method}: the browser is gone`));
       waiting.set(++id, { resolve, reject, method });
       ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
   const close = async () => {
-    const gone = new Promise((r) => child.once("exit", r));
+    const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise((r) => child.once("exit", r));
     await send("Browser.close").catch(() => {});
     await gone;
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
