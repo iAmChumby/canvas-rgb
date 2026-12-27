@@ -70,6 +70,20 @@ describe("applyBulk", () => {
     expect(out[0]?.detail).toBe("The fan service handed this header back to BIOS: the board is too hot. It was left as it is.");
   });
 
+  it("does not say it handed back a header on a board it only reads (#1085)", async () => {
+    const read = {
+      ...header("cpu_fan"),
+      mode: { mode: "fixed", percent: 60 },
+      on_bios: true,
+      override_reason: "canvas-rgb only reads these fans",
+    } as unknown as FanHeaderStatus;
+    const fans = { headers: [read], floor_percent: 20, read_only: true } as unknown as FansStatus;
+    const write = vi.fn(async () => "sent" as const);
+    const out = await applyBulk([read], { kind: "fixed", percent: 50 }, fans, write);
+    expect(write).not.toHaveBeenCalled();
+    expect(out[0]?.detail).toBe("canvas-rgb does not control this header: canvas-rgb only reads these fans. It was left as it is.");
+  });
+
   it("still sends BIOS to a header with no duty reading: it is the way back from Fixed or Curve (#279)", async () => {
     const stuck = { ...header("cpu_fan"), pwm_percent: null, mode: { mode: "fixed", percent: 60 }, on_bios: false } as FanHeaderStatus;
     const fans = { headers: [stuck], floor_percent: 20 } as unknown as FansStatus;

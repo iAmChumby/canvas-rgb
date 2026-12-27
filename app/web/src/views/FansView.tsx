@@ -134,7 +134,11 @@ function defaultCurve(floor: number): CurvePoint[] {
  * machine. A viewer convenience only: nothing reads it back as state, and nothing writes to a fan from it.
  */
 const KNOWN_HEADERS_KEY = "canvas-rgb.fan-headers";
-type KnownHeader = { id: string; label: string; rpm: number | null; on_bios: boolean };
+type KnownHeader = { id: string; label: string; rpm: number | null; on_bios: boolean; read_only?: boolean };
+
+function knownHeaders(fans: FansStatus): KnownHeader[] {
+  return fans.headers.map((h) => ({ id: h.id, label: h.label, rpm: h.rpm ?? null, on_bios: h.on_bios, read_only: fans.read_only }));
+}
 
 function readKnownHeaders(): KnownHeader[] {
   try {
@@ -196,11 +200,9 @@ export function FansView() {
 
   // The headers last read: from this session if there was one, else from the viewer's memory.
   const [saved] = useState<KnownHeader[]>(() => readKnownHeaders());
-  const known: KnownHeader[] = fans
-    ? fans.headers.map((h) => ({ id: h.id, label: h.label, rpm: h.rpm ?? null, on_bios: h.on_bios }))
-    : saved;
+  const known: KnownHeader[] = fans ? knownHeaders(fans) : saved;
   useEffect(() => {
-    if (fans) writeKnownHeaders(fans.headers.map((h) => ({ id: h.id, label: h.label, rpm: h.rpm ?? null, on_bios: h.on_bios })));
+    if (fans) writeKnownHeaders(knownHeaders(fans));
   }, [fans]);
 
   // How long the service has been away, in words.
@@ -228,7 +230,7 @@ export function FansView() {
                 <li key={h.id}>
                   <span>{h.label}</span>
                   <span className="fig">{h.rpm !== null ? `${h.rpm} RPM` : "no reading"}</span>
-                  <span className="mute">{h.on_bios ? "on BIOS" : "not on BIOS"}</span>
+                  <span className="mute">{h.read_only ? "not controlled" : h.on_bios ? "on BIOS" : "not on BIOS"}</span>
                 </li>
               ))}
             </ul>
@@ -510,7 +512,7 @@ export function FansView() {
                 is keyed on the header and the profile only (#295): a polled mode never remounts it,
                 because a remount throws away the mode and the points being edited. */}
             <span className="sr-only" aria-live="polite" data-slot="fan-status-announce">
-              {reasonKindOf(selected)}
+              {reasonKindOf(selected, fans.read_only === true)}
             </span>
             <HeaderEditor
               key={`${selected.id}|${fans.active_profile}`}
@@ -682,11 +684,14 @@ function FanRow({
  * the reason.
  */
 function Handoff({ header, ticked }: { header: FanHeaderStatus; ticked?: boolean }) {
+  // A board canvas-rgb only reads: it never took the header, so it handed nothing back (#1085).
+  const readOnly = useSnap((s) => s.fans?.read_only === true);
   if (!isHandedBack(header)) return null;
+  const said = readOnly ? "Not controlled by canvas-rgb" : "Handed back to BIOS";
   return (
     <>
       {/* A handed-back header can be ticked, and a bulk apply leaves it as it is: the row says so. */}
-      <span className="fan-handoff">{ticked ? "Handed back to BIOS, skipped when applied" : "Handed back to BIOS"}</span>
+      <span className="fan-handoff">{ticked ? `${said}, skipped when applied` : said}</span>
       {header.override_reason && <span className="fan-reason">{header.override_reason}</span>}
     </>
   );
@@ -1050,8 +1055,9 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
 
 /** The one sentence a screen reader hears for a header's reason: it names the KIND, never the live value. */
-function reasonKindOf(header: FanHeaderStatus): string {
+function reasonKindOf(header: FanHeaderStatus, readOnly: boolean): string {
   if (!header.override_reason) return "";
+  if (readOnly) return `canvas-rgb does not control ${header.label}`;
   const handedBack = header.on_bios && header.mode.mode !== "bios";
   return handedBack
     ? `${header.label}: canvas-rgb handed this header back to BIOS`
@@ -1527,9 +1533,11 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   // the service sends is stable (it names the limit or the fixed ceiling, never a live reading),
   // so no change in temperature can be read out again.
   const reasonText = header.override_reason
-    ? handedBack
-      ? `canvas-rgb handed ${header.label} back to BIOS: ${header.override_reason}`
-      : `canvas-rgb overrode ${header.label}: ${header.override_reason}`
+    ? fans.read_only
+      ? `canvas-rgb does not control ${header.label}: ${header.override_reason}`
+      : handedBack
+        ? `canvas-rgb handed ${header.label} back to BIOS: ${header.override_reason}`
+        : `canvas-rgb overrode ${header.label}: ${header.override_reason}`
     : null;
   // The status stays in the page whether it has anything to say or not: the reason, an error and
   // "Applying" fill room that is already reserved, so a commit or a hot floor never grows the

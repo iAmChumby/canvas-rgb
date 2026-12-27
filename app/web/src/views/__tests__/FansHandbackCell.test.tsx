@@ -87,6 +87,31 @@ describe("a handed-back header's name cell (#114)", () => {
     }
   });
 
+  it("says a board that is only read is not controlled, and never that it was handed back (#1085)", async () => {
+    window.history.replaceState({}, "", "/fans/?state=fan-read-only");
+    await act(async () => {
+      await refreshFans();
+    });
+    const { container } = render(
+      <>
+        <StripSlotsProvider>
+          <header>
+            <StripSlot kind="title" />
+            <StripSlot kind="actions" />
+          </header>
+          <main className="content">
+            <FansView />
+          </main>
+        </StripSlotsProvider>
+      </>,
+    );
+    await waitFor(() => expect(container.querySelector("td.name-col .fan-handoff")).not.toBeNull());
+    for (const said of container.querySelectorAll("td.name-col .fan-handoff")) {
+      expect(said.textContent).toBe("Not controlled by canvas-rgb");
+    }
+    expect(container.textContent).not.toMatch(/back to BIOS/);
+  });
+
   it("no rule makes the name cell nowrap, and the cell is flex-wrap with a width cap and a gap", () => {
     // Every rule that names td.name-col or th.name-col, at any nesting.
     for (const m of css.matchAll(/([^{}]*name-col[^{}]*)\{([^{}]*)\}/g)) {

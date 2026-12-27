@@ -702,8 +702,8 @@ function Get-UninstallPlan {
     $L.Add('')
     $L.Add('ONE UAC prompt: installer/uninstall-elevated.ps1 (Start-Process -Verb RunAs -Wait):')
     $L.Add("  0. check first, change nothing: $($E.InstallDir) is a canvas-rgb install (not a drive root, junction or other folder); $($E.ProgramDataDir) is not a junction and is owned by SYSTEM or Administrators")
-    $L.Add("  1. stop service $($c.ServiceName)$(if ($E.ServiceExists) { '' } else { ' (not installed: skipped)' }): its shutdown hands every fan header back to BIOS, and a running service would take a header back to manual within a second; stop here if it will not stop")
-    $L.Add("  2. THEN: $($E.InstallDir)\$($c.ServiceExe) --restore-bios (every fan header to BIOS, before anything is deleted); report its exit code; stop if it fails while $($E.ProgramDataDir)\bios-state.json records a manual header (a PC with no fan driver has none: carry on)")
+    $L.Add("  1. stop service $($c.ServiceName)$(if ($E.ServiceExists) { '' } else { ' (not installed: skipped)' }): its shutdown hands the fan headers it drives back to BIOS, and a running service would take a header back to manual within a second; stop here if it will not stop")
+    $L.Add("  2. THEN: $($E.InstallDir)\$($c.ServiceExe) --restore-bios (the fan headers it drove to BIOS, before anything is deleted); report its exit code; stop if it fails while $($E.ProgramDataDir)\bios-state.json records a manual header (a PC with no fan driver has none: carry on)")
     $L.Add("  3. delete service $($c.ServiceName)")
     $L.Add("  4. remove the Installed apps entry and the Start menu shortcut, then $($E.InstallDir)")
     if ($E.MachineRestore -and $E.MachineRestore.service) {

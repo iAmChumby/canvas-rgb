@@ -402,7 +402,7 @@ fn gpu_without_board_reaches_the_service() {
     }
     daemon.service.3.store(true, std::sync::atomic::Ordering::SeqCst);
     daemon.poll();
-    assert_eq!(daemon.text(&["gpu-without-board", "off"]), "graphics fan control without a motherboard fan chip is off; the graphics fans are on automatic\n");
+    assert_eq!(daemon.text(&["gpu-without-board", "off"]), "graphics fan control without a motherboard fan chip is off; canvas-rgb no longer controls the graphics fans\n");
     assert_eq!(daemon.text(&["gpu-without-board", "on"]), "graphics fan control without a motherboard fan chip is on\n");
     assert!(daemon.service.2.load(std::sync::atomic::Ordering::SeqCst));
     let Ok(Output::Json(status)) = daemon.run(&["gpu-without-board", "off", "--json"]) else { panic!("json") };

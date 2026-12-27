@@ -654,6 +654,9 @@ impl FanController {
             }
             return Ok(());
         }
+        if self.fans_on_bios == Some(true) {
+            self.fans_on_bios = None;
+        }
         self.sleep.reapply.clear();
         for ch in 0..self.slots.len() {
             self.release(ch, "graphics fan control without a motherboard chip turned off", now);

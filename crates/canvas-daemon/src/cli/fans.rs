@@ -223,6 +223,7 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
             "{:<14} {:<10} {:<8} MODE\n",
             "HEADER", "RPM", "DUTY"
         ));
+        let read_only = answer.get("read_only").and_then(|v| v.as_bool()).unwrap_or(false);
         for header in &headers {
             let id = header.get("id").and_then(|v| v.as_str()).unwrap_or("?");
             let rpm = header
@@ -240,7 +241,7 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
                 id,
                 rpm,
                 duty,
-                header_mode_text(header)
+                header_mode_text(header, read_only)
             ));
         }
     }
@@ -275,8 +276,9 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
 ///
 /// A header that is not on this board is read first and says so: it is never written,
 /// so nothing was asked of it and the BIOS is not refusing anything. Every other header
-/// says what the chip is doing; what was asked is shown only when it differs.
-pub(super) fn header_mode_text(header: &serde_json::Value) -> String {
+/// says what the chip is doing; what was asked is shown only when it differs. On a board
+/// canvas-rgb only reads, what drives the header is unknown (#1085).
+pub(super) fn header_mode_text(header: &serde_json::Value, read_only: bool) -> String {
     let available = header
         .get("available")
         .and_then(|v| v.as_bool())
@@ -290,10 +292,11 @@ pub(super) fn header_mode_text(header: &serde_json::Value) -> String {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let reason = header.get("override_reason").and_then(|v| v.as_str());
+    let doing = if read_only { "not controlled" } else { "BIOS" };
     match (on_bios, asked.as_str(), reason) {
-        (true, "BIOS", _) => "BIOS".to_string(),
-        (true, _, Some(reason)) => format!("BIOS (asked {asked}; {reason})"),
-        (true, _, None) => format!("BIOS (asked {asked})"),
+        (true, "BIOS", _) => doing.to_string(),
+        (true, _, Some(reason)) => format!("{doing} (asked {asked}; {reason})"),
+        (true, _, None) => format!("{doing} (asked {asked})"),
         (false, _, Some(reason)) => format!("{asked} ({reason})"),
         (false, _, None) => asked,
     }
@@ -453,7 +456,7 @@ pub fn fans_gpu_without_board(api: &dyn Api, switch: SwitchWord, json: bool) -> 
         let said = if !headers.iter().all(graphics) {
             format!("saved as {word}; this PC has a motherboard fan chip, so nothing changes now")
         } else if !enabled && !headers.is_empty() && headers.iter().all(|h| h["on_bios"] == true) {
-            "off; the graphics fans are on automatic".to_string()
+            "off; canvas-rgb no longer controls the graphics fans".to_string()
         } else {
             word.to_string()
         };

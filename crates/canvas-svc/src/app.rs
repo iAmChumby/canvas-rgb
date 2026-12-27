@@ -188,7 +188,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         let reason = boot.secure_error().unwrap_or("unknown").to_string();
         tracing::error!(
             reason = %reason,
-            "machine home could not be secured: no config read, no chip access, no OpenRGB; every header stays on BIOS"
+            "machine home could not be secured: no config read, no chip access, no OpenRGB; the fans are left as they are"
         );
         let chip: Option<Box<dyn FanChip>> = None;
         // No chip was opened here: unchecked, so no note and no dismissal is cleared (R13, R4).
