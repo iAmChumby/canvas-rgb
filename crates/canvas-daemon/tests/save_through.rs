@@ -296,6 +296,21 @@ fn cases(fault: &str) -> Vec<Case> {
         case("LIGHT", "delete", at(routes::LIGHT, &[("id", "two")]), empty()),
         case("STACK", "put", stack.clone(), layers),
         case("STACK", "delete", stack.clone(), empty()).after("PUT", stack, layers),
+        case(
+            "STACKS_IMPORT",
+            "post",
+            routes::STACKS_IMPORT,
+            serde_json::json!({
+                "pack": {
+                    "format": "canvas-rgb-stack",
+                    "format_version": 1,
+                    "stack": { "id": "stack:Packed", "layers": [{ "id": "l1", "name": "Sky", "effect": "aurora" }] },
+                    "effects": [],
+                    "presets": {}
+                }
+            })
+            .to_string(),
+        ),
         case("PATTERN", "put", pattern.clone(), dots.clone()),
         case("PATTERN", "delete", pattern.clone(), empty()).after("PUT", pattern, dots),
         case("DISPLAY", "put", display.clone(), screen),

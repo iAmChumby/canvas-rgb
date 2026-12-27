@@ -370,7 +370,7 @@ pub async fn import_stack_pack_bytes(
 
     // 3. Strict typed decode (`deny_unknown_fields` blocks smuggled settings/fans/scenes/lights/rev/device).
     let request: StackPackImportRequest = serde_json::from_value(root)
-        .map_err(|e| ApiFailure::validation(format!("the stack file does not parse: {e}")))?;
+        .map_err(|e| ApiFailure::validation("the request body does not parse").logged(e))?;
 
     // 4. Serialize imports and effect writes so two concurrent imports never race.
     let _write_guard = app.effect_writes.lock().await;
@@ -432,20 +432,22 @@ pub async fn import_stack_pack_bytes(
     for eff in &pack.effects {
         // Strict file name validation (ASCII, no traversal, no reserved Windows names, no
         // trailing dot/space, length <= MAX_FILE_NAME_UNITS).
-        let id = check_new_file_name(&eff.file_name)
-            .map_err(|e| ApiFailure::validation(format!("bundled effect {:?}: {e}", eff.file_name)))
-            .or_else(|e| {
-                // Built-in effect ids like `fire.html` are reported with #1137 `name_taken`.
-                if let Some(stem) = stem_of(&eff.file_name) {
-                    if let Some(builtin) = canvas_proto::EFFECT_IDS
-                        .iter()
-                        .find(|b| b.eq_ignore_ascii_case(stem))
-                    {
-                        return Err(effects::name_taken(&app, builtin));
-                    }
+        let id = check_new_file_name(&eff.file_name).map_err(|e| {
+            // Built-in effect ids like `fire.html` are reported with #1137 `name_taken`.
+            if let Some(stem) = stem_of(&eff.file_name) {
+                if let Some(builtin) = canvas_proto::EFFECT_IDS
+                    .iter()
+                    .find(|b| b.eq_ignore_ascii_case(stem))
+                {
+                    return effects::name_taken(&app, builtin);
                 }
-                Err(e)
-            })?;
+            }
+            ApiFailure::validation(format!(
+                "bundled effect {:?} has an invalid name; nothing was saved",
+                eff.file_name
+            ))
+            .logged(e)
+        })?;
         if eff.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
             return Err(ApiFailure::validation(format!(
                 "the effect {} is {} bytes; the limit is {}",
@@ -715,10 +717,10 @@ pub async fn import_stack_pack_bytes(
                 )));
             }
             ImportCheck::Failed(e) => {
-                return Err(ApiFailure::validation(format!(
-                    "the effect {} does not parse: {e}",
-                    item.orig_file_name
-                )));
+                return Err(
+                    ApiFailure::validation(format!("the effect {} does not parse", item.orig_file_name))
+                        .logged(e),
+                );
             }
         }
     }

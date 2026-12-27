@@ -401,6 +401,8 @@ const TABLE: &[Route] = &[
     r("PATTERN", "DELETE", routes::PATTERN, BodyKind::None, IdKind::NotFound),
     r("STACK_PREVIEW", "PUT", routes::STACK_PREVIEW, BodyKind::RawStrict, IdKind::None),
     r("STACK_PREVIEW", "DELETE", routes::STACK_PREVIEW, BodyKind::None, IdKind::None),
+    r("STACKS_IMPORT", "POST", routes::STACKS_IMPORT, BodyKind::RawStrict, IdKind::None),
+    r("STACK_EXPORT", "GET", routes::STACK_EXPORT, BodyKind::None, IdKind::NotFound),
     r("STACK", "GET", routes::STACK, BodyKind::None, IdKind::NotFound),
     r("STACK", "PUT", routes::STACK, BodyKind::RawStrict, IdKind::BodyRefused),
     r("STACK", "DELETE", routes::STACK, BodyKind::None, IdKind::NotFound),
