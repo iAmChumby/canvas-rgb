@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   GithubLogo,
+  Question,
   ShieldCheck,
   Star,
   type Icon,
@@ -37,8 +38,9 @@ import type { About } from "@/proto/About";
 import type { AboutReport } from "@/proto/AboutReport";
 import type { LastExit } from "@/proto/LastExit";
 
-// The docs site is developer material: it has no topic for a person's question, so the key says
-// what it is instead of promising an answer (#748).
+// Two sets of pages on the site, each key saying what it is (#748): the plain guides for a
+// person's question (#1132), and the developer material.
+const SITE_GUIDES = "https://iamchumby.github.io/canvas-rgb/guides/";
 const SITE_DOCS = "https://iamchumby.github.io/canvas-rgb/docs/";
 const SOURCE = "https://github.com/iAmChumby/canvas-rgb";
 const PRIVACY = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md";
@@ -341,6 +343,14 @@ export function HelpView() {
             <SetupHelpRow />
             <Panel title="Go to">
               <div className="help-keys">
+                <KeyRow
+                  icon={Question}
+                  label="User guides"
+                  address="iamchumby.github.io/canvas-rgb/guides"
+                  href={SITE_GUIDES}
+                  external
+                  onOpen={() => openAway(SITE_GUIDES)}
+                />
                 <KeyRow
                   icon={BookOpen}
                   label="Developer docs"

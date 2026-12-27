@@ -195,6 +195,9 @@ jobs:
               - 'docs/**'
               - 'README.md'
               - 'tools/set-version.ps1'
+              # The guides name buttons and questions of the tray and Setup (#1132).
+              - 'app/src-tauri/src/**'
+              - 'installer/inno/**'
             ci:
               # A change to this workflow changes what runs, so every job runs.
               - '.github/workflows/ci.yml'

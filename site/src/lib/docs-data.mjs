@@ -54,8 +54,27 @@ export const sources = {
   home: readSource("index.md"),
   gettingStarted: readSource("api-getting-started.md"),
   cli: readSource("cli.md"),
-  effects: readSource("effects.md"),
+  // The one effects page source is the repository's own reference (#1132).
+  effects: {
+    title: "Writing an effect",
+    summary: "The HTML effect format, the runtime and how to check a file before you install it.",
+    body: readFrontMatter(fs.readFileSync(path.join(siteDir, "..", "docs", "effects.md"), "utf8"))
+      .body.replace(/\r\n/g, "\n")
+      .replace(/^# .*\n+/, ""),
+  },
 };
+
+/** The plain guides for people who use the app, in reading order. */
+export const guidesDir = path.join(siteDir, "content", "guides");
+export const guides = fs
+  .readdirSync(guidesDir)
+  .filter((file) => file.endsWith(".md"))
+  .map((file) => {
+    const { meta, body } = readFrontMatter(fs.readFileSync(path.join(guidesDir, file), "utf8"));
+    const slug = file.slice(0, -3);
+    return { slug, url: `/guides/${slug}`, title: meta.title, summary: meta.summary, order: Number(meta.order), body };
+  })
+  .sort((a, b) => a.order - b.order);
 
 export const apiDoc = JSON.parse(fs.readFileSync(path.join(contentDir, "api-reference.json"), "utf8"));
 /** Flag meanings and real exit codes, generated from the CLI's clap definitions. */
@@ -411,7 +430,7 @@ function apiOverviewMarkdown() {
   }
   out.push("## Guides", "");
   out.push(
-    "- [API getting started](/docs/getting-started): the token, the guards and two short requests.",
+    "- [API getting started](/docs/getting-started): the token, the guards, and a first request that turns your lights blue.",
     "- [CLI reference](/docs/cli): the same operations from a terminal.",
     "- [Writing an effect](/docs/effects): the file format and the runtime.",
     "",
@@ -441,6 +460,8 @@ function cliOverviewMarkdown() {
   }
   return out.join("\n").trim() + "\n";
 }
+
+const guidesIntro = "Plain guides for using canvas-rgb on your PC. Start with Install.";
 
 /** Every page the docs ship, in one list. `mdPath` is where its Markdown twin is served. */
 const pageList = [
@@ -502,6 +523,22 @@ const pageList = [
     kind: "effects",
     markdown: sources.effects.body,
   },
+  {
+    url: "/guides",
+    title: "Guides",
+    summary: guidesIntro,
+    group: "User guides",
+    kind: "guides",
+    markdown: `${guidesIntro}\n\n${guides.map((g) => `- [${g.title}](${BASE_URL}${g.url}): ${g.summary}`).join("\n")}\n`,
+  },
+  ...guides.map((guide) => ({
+    url: guide.url,
+    title: guide.title,
+    summary: guide.summary,
+    group: "User guides",
+    kind: "guide",
+    markdown: guide.body,
+  })),
 ];
 
 export const pages = pageList.map((page, index) => ({

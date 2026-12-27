@@ -152,8 +152,9 @@ describe("the Help & About page", () => {
     render(<HelpView />);
     await screen.findByTestId("receipt-text");
     const keys = Array.from(document.querySelectorAll(".help-key"));
-    expect(keys).toHaveLength(4);
+    expect(keys).toHaveLength(5);
     const rows = [
+      { address: "iamchumby.github.io/canvas-rgb/guides", tip: "https://iamchumby.github.io/canvas-rgb/guides/" },
       { address: "iamchumby.github.io/canvas-rgb/docs", tip: "https://iamchumby.github.io/canvas-rgb/docs/" },
       { address: "github.com/iAmChumby/canvas-rgb", tip: "https://github.com/iAmChumby/canvas-rgb" },
       { address: "…/docs/privacy.md", tip: "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md" },
@@ -188,7 +189,7 @@ describe("the Help & About page", () => {
     await screen.findByTestId("receipt-text");
     const keys = Array.from(document.querySelectorAll(".help-key"));
     const externalKeys = keys.filter((k) => k.getAttribute("href")?.startsWith("https://"));
-    expect(externalKeys).toHaveLength(3);
+    expect(externalKeys).toHaveLength(4);
     for (const key of keys) {
       expect(key.textContent).not.toContain("Release notes");
     }
@@ -210,6 +211,17 @@ describe("the Help & About page", () => {
     fireEvent.click(screen.getByRole("link", { name: /^Developer docs/ }));
     await waitFor(() =>
       expect(openExternal).toHaveBeenCalledWith("https://iamchumby.github.io/canvas-rgb/docs/"),
+    );
+  });
+
+  it("leads to the plain user guides, beside the developer docs (#1132)", async () => {
+    render(<HelpView />);
+    await screen.findByTestId("receipt-text");
+    const guides = screen.getByRole("link", { name: /^User guides/ });
+    expect(guides.getAttribute("href")).toBe("https://iamchumby.github.io/canvas-rgb/guides/");
+    fireEvent.click(guides);
+    await waitFor(() =>
+      expect(openExternal).toHaveBeenCalledWith("https://iamchumby.github.io/canvas-rgb/guides/"),
     );
   });
 

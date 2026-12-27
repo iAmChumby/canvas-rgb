@@ -1,12 +1,15 @@
 # Writing an effect
 
-An effect is one HTML file. canvas-rgb reads the head for the name and the properties, runs the scripts on QuickJS and draws with a Canvas 2D context. No browser is involved.
+An effect is one HTML file. canvas-rgb reads the file's head for the effect's name and
+its properties, runs the scripts in an embedded JavaScript engine, and draws with a
+Canvas 2D context. No browser is involved.
 
-The same format works for effects you write and for SignalRGB effects you download. A SignalRGB effect that only uses the supported calls runs as it is.
-
-This page covers the parts you need to write a file, including the tile quality bar and the full canvas call list. The [full effect reference](https://github.com/iAmChumby/canvas-rgb/blob/main/docs/effects.md) is the source for that list.
+The same file format works for effects you write yourself and for SignalRGB effects you
+download. A SignalRGB effect that only uses the supported calls runs as it is.
 
 ## The file
+
+An effect file is a small HTML document:
 
 ```html
 <head>
@@ -22,47 +25,156 @@ This page covers the parts you need to write a file, including the tile quality 
 </script>
 ```
 
-The runtime reads the file as tags. It looks for these tags and treats everything else as text:
+The runtime is a scanner, not a browser. It looks for these tags and treats everything
+else as text:
 
-- `<title>` is the name in the library. A user effect's id is always `html:` plus the file name without `.html`, whatever the title says.
-- `<meta description="...">` is one line under the name.
-- `<meta property="...">` declares one property.
-- `<canvas>` is the surface to draw on.
-- `<script>` holds the program. Inline scripts only, run in order. A `<script src="...">` has no body and is skipped.
+- `<title>` — the name in the library. Without one, the effect's id is used, which for a
+  user effect is `html:` and the file's stem.
+- `<meta description="...">` — one line under the name.
+- `<meta property="..." label="..." type="..." ...>` — one per property. See below.
+- `<canvas id="..." width="..." height="...">` — the surface to draw on.
+- `<script>` — the program. Inline scripts only. A `<script src="...">` has no body and
+  is skipped.
 
-Comments, doctypes and CDATA are skipped.
+Comments, doctypes and CDATA are skipped. Several `<script>` blocks run in order.
 
 ## The properties
 
-Each property is one `<meta>` tag with a `property` key, a `label` and a `type`.
+Each property is one `<meta>` tag with a `property` (the key), a `label` (the name in
+the editor) and a `type`.
 
-| Type | What it is |
-| --- | --- |
-| `color` | A color. The default is a hex string. |
-| `number` | A number. `min`, `max` and `step` default to 0, 100 and 1. A step of zero or below is replaced by 1, with a warning that names the property. |
-| `boolean` | A switch. The default is `true` or `1`. |
-| `combobox` | A list of choices in `values`, separated by commas. |
-| `hue` | A hue in degrees, shown from 0 to 360. The default must be a finite number. |
-| `textfield` | A free-form string. |
-
-`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the runtime does not know is read as a text field. A color default may be `#rgb` or `#rrggbb`. Every numeric attribute of a property (a number's `min`, `max`, `step` and default, and a hue's default) must be a finite number, and a non-finite one makes the property be ignored with a warning: the effect still loads, and the editor shows one property less.
-
-The file's type names and the names the API uses for the same values differ. The API sends each value as an object with a `type` and a `value`; the table gives the API name for each file type:
-
-| File `type` | API kind | Value in the API |
+| Type | What it is | Example |
 | --- | --- | --- |
-| `color` | `color` | A color. |
-| `number` | `number` | A number. |
-| `boolean` | `bool` | True or false. |
-| `combobox` | `choice` | The chosen string. |
-| `hue` | `hue` | Degrees, 0 to 360, on the hue wheel. |
-| `textfield` | `choice` | The current string, as the only option. |
+| `color` | A color. The default is a hex string. | `<meta property="tint" label="Tint" type="color" default="#19e6ff" />` |
+| `number` | A number with a range. `min`, `max` and `step` are optional; they default to 0, 100 and 1. A step of zero or below is replaced by 1 with a warning. | `<meta property="speed" label="Speed" type="number" min="0" max="100" default="12" />` |
+| `boolean` | A switch. The default is `true` or `1`. | `<meta property="glow" label="Glow" type="boolean" default="true" />` |
+| `combobox` | A list of choices. `values` holds the options, separated by commas. The default must be one of them; if it is not, the first one wins. | `<meta property="shape" label="Shape" type="combobox" values="circle,square" default="circle" />` |
+| `hue` | A hue in degrees. The editor shows 0 to 360. The default must be a finite number. | `<meta property="hue" label="Hue" type="hue" default="180" />` |
+| `textfield` | A free-form string. | `<meta property="label" label="Label" type="textfield" default="hello" />` |
 
-The API also has an `angle` kind. It carries degrees like a hue, but means a direction, so the editor draws a dial. A file type the parser does not know becomes a `choice` with its default as the only option.
+`list` and `select` are read as `combobox`. `text` is read as `textfield`. A type the
+runtime does not know is read as a text field.
 
-The runtime installs each property as a global named after its key, before the script runs and again after its top-level code. A SignalRGB-style `var speed = 30;` then leaves the installed value in place. Read the globals inside the draw loop. A value the editor changes takes effect on the next frame when the loop reads it each frame.
+A color default may be `#rgb` or `#rrggbb`. A number default that is not a number falls
+back to `min`. Every numeric attribute of a property tag — a number's `min`, `max`, `step`
+and default, and a hue's default — must be a finite number: `NaN`, `inf`, `-inf`,
+`Infinity` and a value that overflows to infinity are reported, and the property is ignored
+with a warning like any other property the file describes badly. A number's `step` of zero
+or below is reported too, but the property is kept: the step becomes the default (`1`), and
+the warning names the property and the step. The editor divides by the step, so zero would
+give no value, and a negative step moves the slider backwards. A number property whose
+`min` is above its `max` is ignored the same way. The effect loads and runs, and the editor
+shows one property less when a property is ignored.
 
-## The canvas and the draw loop
+## The library tile
+
+The Effects library shows each effect as a 64x40 tile that loops 24 frames. The daemon
+renders it with no device involved: 1 second of warm-up, then 2 seconds at the schema
+defaults. An effect that builds up slowly, has a period of its own, or looks poor at its
+defaults says how its tile is rendered with one optional tag:
+
+```html
+<meta thumbnail warm_up="1" loop="4.5" crossfade="0" props="speed=100;ink1=#ff0000" />
+```
+
+| Attribute | What it is |
+| --- | --- |
+| `warm_up` | Seconds the effect runs before the first tile frame. Default 1, at most 30. |
+| `loop` | Seconds the 24 frames cover. Set it to the effect's period (or a whole number of periods) so the loop closes. Default 2, from 0.5 to 30. |
+| `crossfade` | Frames at the end of the loop that fade into its start, for an effect with no period. Default 0, at most 12. |
+| `props` | `key=value` pairs separated by `;`, laid over the defaults for the tile only: the showcase look. A key must be one of the file's properties and a value valid for its type. |
+| `dark_on_purpose` | The reason a mostly dark tile is right. It exempts the tile from the lit-share bar below, and from nothing else. |
+| `loop_jump_on_purpose` | The reason the loop is meant to jump where it restarts (a strobe). It exempts the tile from the seam bar below, and from nothing else. |
+
+A tag that does not parse (`loop="4.5s"`, a `props` key the file does not have, a value
+that is not valid for its property, `yes` for a boolean) is ignored with a warning: the
+effect loads and runs with the default tile, and `effects check` lists the warning as a
+problem. The tile never changes how the effect runs on the lights.
+
+A property tag the file describes badly (a color with no default, a combobox with no
+values) is ignored the same way: the effect loads and runs, the editor shows one property
+less, and the warning says which one.
+
+A render is stopped after 30 seconds (`RENDER_BUDGET`) and the library shows no tile for that
+effect for a while (it is asked for again after 10 minutes, since running out of time says how
+busy the machine was and not what the effect is); at most two tiles render at once. A tile frame
+is never dropped for being slow: the lights drop a frame that runs past 100 ms and keep the last
+good one, but that depends on how busy the machine is, and a tile has to be the same picture on
+every machine. A tile frame runs to its end, held only to the time the render has left (a script
+that never returns is stopped there, and the tile is retried later). A frame that fails any other
+way fails the tile render for good, so a tile is never a quietly different picture. Whether a
+render finishes in time depends on the load; the picture does not. The library plays every tile at 12.5 frames a second,
+so 24 frames take 1.92 seconds. `loop` is simulated time: a 16 s loop plays about 8.3 times faster
+than the effect runs.
+
+A tile is rendered with a fixed seed, so the same effect always draws the same tile: an
+effect that draws from the clock (Fire, Rain) would draw a different picture every time the
+library opened.
+
+A render that fails (the effect does not build, its script throws, it panics) is remembered
+until the effect file changes, and the answer says the tile was given up (the library shows no
+tile for that effect). A render that only ran out of its budget says how busy the PC was, not
+what the effect is, so it is remembered for 10 minutes (`TIMEOUT_RETRY_AFTER`) and then tried
+again. The library does not ask for either on every open.
+
+The quality bar a tile has to pass, measured on the 24 frames (a pixel is lit when its
+lightness, the CIE L\* of its color, is at least 12 of 100: a near-black or dim gray is
+not lit and a vivid blue or violet is):
+
+- at least 60 % of the pixels lit on average (unless `dark_on_purpose` is set);
+- every row and every column lit at some point over the loop: a pixel counts for its row and
+  column when any frame lights it, and at least 25 % of the row's or the column's pixels must be
+  lit;
+- the loop seam, the last frame against the first, differs by at most 10 % (mean absolute
+  difference over all channels), unless `loop_jump_on_purpose` is set;
+- the largest step between consecutive frames is at most 10 % mean absolute difference. The last
+  frame is compared with the first only by the seam bar;
+- at the top or the bottom of a frame, at most 3 rows may be completely unlit: a band of
+  black across a tile is a broken tile. The rows are counted per frame, so a band that only
+  some other frame of the loop lit still fails.
+
+`effects check` prints the tile's scores and fails a tile under the bar. The thresholds
+are the tile quality constants the daemon uses.
+
+## The globals rule
+
+A property named `speed` is a global named `speed`. The value is installed as a global
+before the script runs, and again after the script's top-level code has run.
+
+That second pass matters. SignalRGB effects declare their properties with `var`, so the
+declaration would otherwise overwrite the value. After the declaration the runtime puts
+the value back.
+
+The types follow SignalRGB's convention:
+
+| Property type | The global is |
+| --- | --- |
+| `color` | a string, `"#rrggbb"` |
+| `number` | a number |
+| `boolean` | a boolean |
+| `combobox` | a string, the chosen option |
+| `hue` | a number, degrees |
+| `textfield` | a string |
+
+Read the globals inside the draw loop, not once at load. A property the user changes
+takes effect on the next frame only if the loop reads it every frame.
+
+## The canvas
+
+```html
+<canvas id="stage" width="320" height="200"></canvas>
+```
+
+- The size is in pixels. 320x200 is the default, and it is the logical size the daemon
+  renders at. An edge may not be over 4096.
+- The id defaults to `canvas` when the file does not give one. The script finds the
+  canvas with `document.getElementById(id)`.
+- The picture is drawn in the canvas' own coordinates. The daemon scales it to the
+  device.
+
+## The draw loop
+
+The effect asks for frames with `requestAnimationFrame`:
 
 ```js
 function draw(timestamp) {
@@ -72,36 +184,108 @@ function draw(timestamp) {
 window.requestAnimationFrame(draw);
 ```
 
-The canvas size is in pixels. 320x200 is the default and the logical size the daemon renders at. An edge is at most 4096. The id defaults to `canvas`, and the script finds the element with `document.getElementById(id)`. The daemon scales the finished picture to the device.
+- The callback is called once per frame and receives the frame's timestamp in
+  milliseconds.
+- The effect runs at 60 frames a second, whatever the daemon's frame rate is. The
+  runtime turns the daemon's variable step into whole 60 Hz frames.
+- The callback must register itself again, or the effect stops after one frame.
+- `performance.now()` and `Date.now()` return the effect's own clock, in milliseconds.
+  They do not follow the wall clock.
 
-The callback receives a timestamp in milliseconds and must register itself again or the effect stops after one frame. The runtime turns the daemon's variable step into whole 60 Hz frames. `performance.now()` and `Date.now()` return the effect's own clock.
+## The deadline
 
-All top-level scripts share one two-second load budget. The time spent by earlier scripts is taken off what is left for later ones. Each frame's callbacks get 100 ms. A script that runs past its deadline is stopped where it stands, and the last good picture stays on the lights.
+Every script runs with a deadline.
+
+- The top-level script, the one that runs when the effect is loaded, has two seconds.
+- Each frame's callbacks have 100 ms. That is one whole frame at the daemon's slowest
+  rate (10 frames a second); at 60 frames a second it is six frames.
+
+A script that runs over its deadline is stopped where it stands. The frame is dropped,
+the last good picture stays on the lights, and the effect is reported as timed out.
+The stopped `requestAnimationFrame` or `setTimeout` callback is then run again on a
+later frame, up to ten times in a row, so one busy moment on the PC (a game loading,
+for example) does not freeze a playing effect for good. Any frame that finishes
+without running over its deadline resets that count. After ten retries in a row the
+callback is dropped for good and the render loop keeps running on the last good
+picture. An effect whose top-level script runs over is refused: it never loads at all.
+
+This is what stops `while (true) {}` from freezing the lights.
+
+## Memory
+
+An effect's script may hold 256 MB. The cap leaves room for the largest canvas (4096 ×
+4096 reads back as a 64 MB buffer) plus the effect's own data. A script that allocates
+past the limit is stopped:
+
+- at load, the effect is refused with a script error that says "out of memory";
+- in a frame, the frame stops where it is, what the canvas already holds stays on the
+  lights, and when frames keep failing the effect is reported as failed.
+
+A script error in a frame is logged and the last good frame stays on the lights. One failed
+frame, or a frame dropped for running past its deadline, does not mark the effect failed.
+When frames keep failing in a row for about a second, the effect is reported as failed with
+the script's error: its group still draws and its effect is still called, so the last frame
+stays on the lights and in the live preview, while the scenes and status answers name the
+effect and why and the editor shows Failed with the reason instead of Running. A group is
+dark only when its effect could not be built or panicked. As soon as a frame finishes again,
+the effect is running again. A script that an error ended for good, with no frame or timer left to
+run, is reported as failed after the same second.
+
+A single string has its own cap of 1 GB: a script that builds a longer one is stopped
+with "string too long" before the memory limit is reached.
+
+This is what stops `const a = []; for (;;) a.push(new Array(1e5).fill(1));` from
+growing the daemon until Windows ends it.
 
 ## What the runtime supports
 
-The engine is QuickJS, so ordinary JavaScript works: arrays, objects, closures, `var`, `let`, `const`, functions, `Math`, `JSON`, `String`, `Array`, `Object`, `Number`, `Date`, `RegExp`, `Promise` and the usual operators. Scripts run in sloppy mode.
+This list comes from the runtime's own source.
 
-The host adds `window`, `document.getElementById`, `canvas.getContext("2d")`, `requestAnimationFrame`, `cancelAnimationFrame`, `setTimeout`, a seeded `Math.random()`, `performance.now()`, `Date.now()` and `console`. Several `requestAnimationFrame` callbacks, up to 64, may wait for the next frame; a function that is already waiting is not queued a second time. `setTimeout` queues a callback with a due time on the effect clock. The host runs it on the first frame at or after that time; a missing, negative or NaN delay counts as zero.
+### JavaScript
 
-The 2D context has these properties:
+The engine is QuickJS, so ordinary JavaScript works: arrays, objects, closures, `var`,
+`let`, `const`, functions, `Math`, `JSON`, `String`, `Array`, `Object`, `Number`,
+`Date`, `RegExp`, `Promise` and the usual operators.
 
-| Name | What it holds |
+The host adds these:
+
+| Name | What it is |
+| --- | --- |
+| `window` | The global object. |
+| `document.getElementById(id)` | The canvas element, or an empty object for another id. |
+| `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
+| `canvas.id`, `canvas.width`, `canvas.height` | The canvas' own values. |
+| `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
+| `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
+| `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
+| `Math.random()` | A seeded generator. A run is reproducible. |
+| `performance.now()` | The effect's clock in milliseconds. |
+| `Date.now()` | The effect's clock in milliseconds. |
+| `console.log/info/warn/error` | Written to the daemon's log. |
+
+Scripts run in sloppy mode, like a browser page, so an undeclared `i` in a `for` loop
+is fine.
+
+### The Canvas 2D context
+
+Properties:
+
+| Name | Type |
 | --- | --- |
 | `fillStyle` | A color string or a gradient. |
 | `strokeStyle` | A color string or a gradient. |
-| `globalAlpha` | A number from 0 to 1. |
+| `globalAlpha` | A number, 0 to 1. |
 | `lineWidth` | A number. |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
 
-It has these methods:
+Methods:
 
 | Name | What it does |
 | --- | --- |
 | `clearRect(x, y, w, h)` | Clears the rectangle to transparent. |
 | `fillRect(x, y, w, h)` | Fills the rectangle. |
 | `strokeRect(x, y, w, h)` | Strokes the rectangle. |
-| `beginPath()` | Starts a new path. |
+| `beginPath()` | Starts a new path. Call it before each shape: one path holds a million segments, and more are left out. |
 | `closePath()` | Closes the path. |
 | `moveTo(x, y)` | Moves the pen. |
 | `lineTo(x, y)` | Draws a line to the point. |
@@ -112,74 +296,88 @@ It has these methods:
 | `rect(x, y, w, h)` | Adds a rectangle to the path. |
 | `fill()` | Fills the path. |
 | `stroke()` | Strokes the path. |
-| `save()` | Pushes the drawing state. |
+| `save()` | Pushes the drawing state. The newest 256 are kept. |
 | `restore()` | Pops the drawing state. |
 | `translate(x, y)` | Moves the origin. |
 | `scale(x, y)` | Scales the transform. |
 | `rotate(radians)` | Rotates the transform. |
 | `setTransform(a, b, c, d, e, f)` | Sets the transform. |
 | `resetTransform()` | Clears the transform. |
-| `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. |
+| `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
-| `getImageData(x, y, w, h)` | Reads the pixels back. |
+| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 67 million pixels throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
-| `fillText(text, x, y)` | Draws nothing. It writes a line to the log. |
+| `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 
-A color may be `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`, or a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta, green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold, indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred, khaki, lavender, salmon, tan, turquoise, beige, ivory, azure. `transparent` is see-through black. A color the runtime cannot read keeps the previous color, as in a browser, and so does an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero.
+A shape that reaches more than a million pixels from the canvas is not drawn. A `fillRect` or `clearRect` that is
+not rotated is cut to size and still drawn. A single `fill` or `stroke` with so many segments that it would take
+seconds is left out.
 
-A browser call the context does not have is `undefined`, so calling it throws "not a function". The runtime reports the error and keeps the last good frame. These calls and state are absent:
+### Colors
 
-- Text: `strokeText`, `measureText`, `font`, `textAlign`, `textBaseline`.
+A color may be:
+
+- `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
+- `rgb(r, g, b)`, `rgba(r, g, b, a)`
+- `hsl(h, s%, l%)`, `hsla(h, s%, l%, a)`
+- a name: black, silver, gray, `grey`, white, maroon, red, purple, fuchsia, magenta,
+  green, lime, olive, yellow, navy, blue, teal, aqua, cyan, orange, pink, brown, gold,
+  indigo, violet, darkblue, deeppink, hotpink, crimson, coral, darkgreen, darkred,
+  khaki, lavender, salmon, tan, turquoise, beige, ivory, azure.
+- `transparent`: fully see-through black.
+
+A color the runtime cannot read keeps the previous color, as in a browser, and so does
+an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero:
+the value already in force stays. Gradient stops may be added in any order; they are
+painted in offset order.
+
+### What is not supported
+
+These are the calls a browser has and this runtime does not. A call that is not there is
+`undefined`, so calling it throws "not a function"; the runtime reports the error and
+keeps the last good frame. The one exception is `fillText`: it is there, it draws
+nothing, and it writes a line to the log.
+
+- Text: `strokeText`, `measureText`, and the text state `font`, `textAlign`,
+  `textBaseline`. `fillText` draws nothing.
 - Paths: `clip`, `isPointInPath`, `arcTo`, `roundRect`.
-- Lines: `lineCap`, `lineJoin`, `miterLimit`, `setLineDash`, `getLineDash`, `lineDashOffset`.
+- Lines: `lineCap`, `lineJoin`, `miterLimit`, `setLineDash`, `getLineDash`,
+  `lineDashOffset`.
 - Shadows: `shadowBlur`, `shadowColor`, `shadowOffsetX`, `shadowOffsetY`.
 - Images: `drawImage`, `createPattern`.
 - Filters: `filter`.
 - Smoothing: `imageSmoothingEnabled`.
-- Timers: `setInterval` and `clearTimeout`.
-- The DOM: `document.createElement`, `addEventListener`, `document.body`, `window.innerWidth`, `localStorage`.
-- The network: `fetch`, `XMLHttpRequest`, `WebSocket`.
-- Modules: a `<script type="module">` runs as an ordinary script, so `import` and `export` do not work.
-
-## The library tile
-
-The Effects library shows each effect as a 64x40 tile. The daemon renders 24 frames with no device involved and keeps the finished tile, on disk too, so a start renders only the effects that changed; a new version of canvas-rgb renders them all once. The tile of a stack, or of an effect that uses `Date` for anything but `Date.now()`, is not kept on disk, because its picture can differ from one render to the next. Each frame is held for 8 hundredths of a second in the preview GIF, so the loop plays at 12.5 frames a second. A tile always shows the picture the effect draws.
-
-An effect that builds up slowly, has a period of its own, or looks poor at its defaults can say how the loop is cut:
-
-```html
-<meta thumbnail warm_up="1" loop="4.5" crossfade="0" props="speed=100;ink1=#ff0000" />
-```
-
-| Attribute | What it is |
-| --- | --- |
-| `warm_up` | Seconds the effect runs before the first tile frame. Default 1, at most 30. |
-| `loop` | Seconds the 24 frames cover. Set it to the effect's period, or a whole number of periods, so the loop closes. Default 2, from 0.5 to 30. |
-| `crossfade` | Frames at the end of the loop that fade into its start. Default 0, at most 12. |
-| `props` | `key=value` pairs separated by `;`, laid over the defaults for the tile only. Each key must be one of the file's properties and each value valid for its type. |
-| `dark_on_purpose` | The reason a mostly dark tile is right. It exempts the tile from the share of lit pixels check only. |
-| `loop_jump_on_purpose` | The reason the loop is meant to jump where it restarts, such as a strobe. It exempts the tile from the seam bar only. |
-
-`loop` is simulated time, so a 16 second loop plays about 8.3 times faster than the effect runs on the lights: the tile shows 24 frames in 1.92 seconds. A tag that does not parse is ignored with a warning: the effect loads and runs with the default tile, and `effects check` lists the warning.
-
-A pixel counts as lit when its lightness, the CIE L* of its color, is at least 12 of 100. A near-black gray is dark; a vivid blue or violet counts for what it looks like. The tile has to pass every one of these bars, measured on the 24 frames:
-
-- At least 60% of the pixels lit on average, unless `dark_on_purpose` is set.
-- Every row and every column is lit at some point over the loop: a pixel counts for its row and column when any frame lights it, and at least 25% of the row's or the column's pixels must be lit.
-- The loop seam, the last frame against the first, differing by at most 10% mean absolute difference over all channels, unless `loop_jump_on_purpose` is set.
-- The largest step between consecutive frames is at most 10% mean absolute difference. The last frame is compared with the first only by the seam bar.
-- At most three rows completely unlit at the top or the bottom of a frame. Rows are counted per frame, so a band that some other frame lit still fails.
-
-`effects check` prints the tile's scores and fails a tile under the bar.
+- Timers: `setInterval` and `clearTimeout` are not there. `setTimeout` runs a callback on the
+  first frame at or after its due time on the effect clock.
+- The DOM: there is no `document.createElement`, no `addEventListener`, no
+  `document.body`, no `window.innerWidth`, no `localStorage`.
+- The network: no `fetch`, no `XMLHttpRequest`, no `WebSocket`.
+- Modules: a `<script type="module">` is run as an ordinary script, so `import` and
+  `export` do not work.
 
 ## Check the effect
+
+In the commands below, `canvas-rgb` is the command-line tool: `canvas-rgb-cli.exe` in the folder
+canvas-rgb is installed in.
 
 ```
 canvas-rgb effects check sample-effect.html
 ```
 
-The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile and prints its scores. The command exits non-zero when the file does not parse, when a load warning is reported, when a script reports an error while frames are rendered, when every frame is the same, when the picture is one flat color, or when the tile is under the bar.
+The check needs no daemon. It parses the file with the same runtime the daemon uses and
+renders 120 frames on the 320x200 canvas. It prints the name, the properties, the frame
+times, and whether the picture moves and whether it is more than one flat color. The check
+reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
+too.
+
+It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
+prints how lit it is, whether every row and column is lit, and how much the loop jumps
+where it restarts, next to the bar.
+
+The command exits non-zero when the file does not parse, when a load warning is reported,
+when every frame is the same or the picture is one flat color (both mean the effect is
+probably broken), and when the tile is under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -191,9 +389,19 @@ writes frame 60 as a PNG.
 canvas-rgb effects check sample-effect.html --preview tile-preview
 ```
 
-writes `sample-effect.gif` and `sample-effect-sheet.png` into that folder.
+writes the tile into the folder as `sample-effect.gif` (the loop at the library's 12.5 frames a
+second) and `sample-effect-sheet.png` (all 24 frames in a grid), so the picture can be looked
+at, not only measured.
+
+In a checkout of this repository, the binary has to be built first:
+
+```
+cargo run -p canvas-daemon --bin canvas-rgb-cli -- effects check sample-effect.html
+```
 
 ## Install the effect
+
+Two ways.
 
 Copy the file into the effects folder:
 
@@ -201,7 +409,14 @@ Copy the file into the effects folder:
 %APPDATA%\canvas-rgb\effects\sample-effect.html
 ```
 
-The daemon picks it up within five seconds. The id becomes `html:sample-effect`.
+The daemon picks it up within five seconds. The effect's id is `html:` plus the file's
+name without the extension, so `sample-effect.html` becomes `html:sample-effect`.
+
+A file copied in by hand is read with a cap: an effect file over 8 MiB is never read. The
+library lists it under the files that did not load, with its size and the limit, so you can
+see which file it is; it never plays, and it can still be deleted. The import limit below is
+smaller (1 MiB): a file that came through `effects import` is always under 1 MiB, while a
+file copied into the folder or edited there may be larger, up to the 8 MiB read cap.
 
 Or let the daemon write the file:
 
@@ -209,43 +424,152 @@ Or let the daemon write the file:
 canvas-rgb effects import sample-effect.html
 ```
 
-The import checks the file name, parses the file before it writes, and writes it atomically. A file of the same name is only overwritten with `--replace`. A name may hold ASCII letters, digits, spaces, `-`, `_` and `.`, and must end in `.html`. It may not contain `..`, start or end with a space or a dot, use a name Windows reserves, or carry a built-in effect's id.
+The import checks the file name, parses the file before it writes anything, and writes
+it atomically. A file of the same name is only overwritten with `--replace`:
 
-To take an effect out again, press **Delete effect** on it on the Effects page, or call the API with the token, like every other route:
+```
+canvas-rgb effects import sample-effect.html --replace
+```
+
+A file name may hold English letters (A-Z, a-z), digits (0-9), spaces, `-`, `_` and `.`, and it must end in
+`.html`. A name you import or create may be at most 219 characters: the file system
+allows 255 units in one name, and an import writes through a temporary name longer than
+the file's, so a longer new name is refused before anything is written. A file already in
+the folder with a longer name still lists, plays, opens and deletes. No folders, no `..`,
+no name Windows reserves, and no name that would carry a built-in effect's id
+(`solid.html` is refused).
+
+To take an effect out again, press **Delete effect** on it on the Effects page, or call the API. The API
+needs the token, like every other route:
 
 ```
 DELETE /api/v1/effects/html:sample-effect
 ```
 
+A stack that uses the effect, as a layer or as a mask, stays. The question before the delete in
+the app names those stacks. A stack that is playing is drawn again without the layer (a layer
+whose mask is gone is drawn unmasked), and its other layers run on without restarting. The same
+holds the other way: **Undo**, or an import over the file, reaches a playing stack at once. The
+command line's `effects delete --run` is stricter and refuses an effect a scene or a stack uses.
+
+## Edit an effect's code in the app
+
+**New effect** on the Effects page has an **HTML effect** entry. *Copy* starts from
+any HTML effect in the library, a user one or a stock one the daemon ships, and keeps that file's
+author and license comment at the top. *Blank* starts from the smallest file that runs: the
+structure above, two properties and a draw loop that moves. A Rust built-in has no HTML file, so
+it is not offered as a copy.
+
+The editor shows the daemon's preview of the draft beside the code: a few frames rendered a
+moment after typing stops, with the runtime's errors marked on the line they came from, and the
+check's warnings under the code. The property controls come from the file's own
+`<meta property>` tags, so the draft is tried with the same controls the effect gets in the
+library. **Show code** hides the code pane when the preview and the controls are what you need.
+
+**Try on the lights** runs the draft on the devices without writing anything. It keeps running
+while the editor is open, stops when you press Stop or leave the editor, and the effect that ran
+before comes back. A preset key inside the editor sets the draft's values; it never starts the
+saved effect.
+
+**Save** writes the file into the effects folder, starts it, and the library shows it. A new
+effect has one **Name**: the field shows the code's `<title>`, typing in the field rewrites that
+one line, and the file name shown under it is worked out from the name (with a free-numbered
+variant when the plain one is already in the library). A file of
+the same name is replaced only after the editor asks. **Edit code**, beside Delete on any
+`html:` effect, opens that file in the same editor.
+
 ## A complete example
 
-This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, because `effects check` fails a picture that is one flat color or too dark.
+This effect is a bright head that crosses the canvas and leaves a fading trail behind
+it. It is the whole file.
 
 ```html
 <head>
-  <title>Blue breath</title>
-  <meta description="A blue pulse." />
-  <meta property="speed" label="Speed" type="number" min="1" max="100" default="30" />
+  <title>Comet</title>
+  <meta description="A bright head with a fading trail, crossing the canvas." />
+  <meta property="background" label="Background" type="color" default="#1c2270" />
+  <meta property="head" label="Head" type="color" default="#ffe9a8" />
+  <meta property="trail" label="Trail" type="color" default="#ff7a3c" />
+  <meta property="speed" label="Speed" type="number" min="0" max="100" default="30" />
+  <meta property="glow" label="Glow" type="boolean" default="true" />
 </head>
-<body>
+
+<body style="margin: 0; padding: 0">
   <canvas id="stage" width="320" height="200"></canvas>
 </body>
+
 <script>
+  // The property values arrive as globals. They are read inside the draw loop, so a
+  // change takes effect on the next frame.
+  var background = "#1c2270";
+  var head = "#ffe9a8";
+  var trail = "#ff7a3c";
   var speed = 30;
+  var glow = true;
+
   var stage = document.getElementById("stage");
   var ctx = stage.getContext("2d");
+  var width = 320;
+  var height = 200;
+
+  // The trail is a list of places the head has been.
+  var path = [];
+  var x = 20;
+  var y = height / 2;
+  var dx = 2.4;
+  var dy = 1.1;
 
   function draw() {
-    var period = 1000 * 30 / speed;
-    var wave = (Math.sin(performance.now() / period * Math.PI * 2) + 1) / 2;
-    var blue = Math.round(170 + wave * 85);
-    var shade = ctx.createLinearGradient(0, 0, stage.width, 0);
-    shade.addColorStop(0, "rgb(0, 0, " + blue + ")");
-    shade.addColorStop(1, "rgb(0, " + Math.round(blue / 2) + ", " + blue + ")");
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, stage.width, stage.height);
+    // The background is painted over every frame, so the trail is drawn again each time.
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, width, height);
+
+    // The trail, oldest first, so the head ends up on top.
+    for (var i = 0; i < path.length; i++) {
+      var point = path[i];
+      var fresh = (i + 1) / path.length; // 1 next to the head
+      ctx.globalAlpha = fresh * 0.8;
+      ctx.fillStyle = trail;
+      var size = 2 + fresh * 6;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // The head.
+    ctx.fillStyle = head;
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (glow) {
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(x, y, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Move on and remember where the head was.
+    x += dx * (speed / 30);
+    y += dy * (speed / 30);
+    path.push({ x: x, y: y });
+    if (path.length > 40) {
+      path.shift();
+    }
+
+    // Bounce off the edges.
+    if (x < 4 || x > width - 4) {
+      dx = -dx;
+    }
+    if (y < 4 || y > height - 4) {
+      dy = -dy;
+    }
+
     window.requestAnimationFrame(draw);
   }
+
   window.requestAnimationFrame(draw);
 </script>
 ```
@@ -253,12 +577,21 @@ This is the whole file. A blue pulse that reads its speed from the property each
 Check it before you install it:
 
 ```
-canvas-rgb effects check blue-breath.html
+canvas-rgb effects check comet.html
 ```
+
+The background is a lit blue on purpose: a near-black one fails the tile bar (see
+[The library tile](#the-library-tile)).
 
 ## Patterns
 
-A pattern is the other kind of effect. It holds colors for the LEDs of a device. A group plays it on every device of that kind. Paint one in the app, save one from a file with `canvas-rgb patterns save`, or use `PUT /api/v1/patterns/{id}`, which creates a pattern and updates one that already exists.
+A pattern is the other kind of effect. It is a color for every LED of one device, in one frame
+or several, not a picture. Paint it in the app on one of your devices, and a group plays it on
+every device of that kind. The rest of this page is about the saved file, the ids and how a
+pattern lands on a light; the app's editor is the way to build one, and
+`canvas-rgb patterns save` takes one from a file.
+
+### The file
 
 Patterns live in one file in the data folder, beside `scenes.json` and `stacks.json`:
 
@@ -276,7 +609,7 @@ The file holds every pattern:
       "id": "pattern:Intake",
       "built_on": { "led_count": 4, "arrangement": "ring" },
       "frames": [
-        { "colors": ["#d21e28", "#abcdef", "#fedcba", "#cafe00"], "hold": 0 }
+        { "colors": ["#d21e28", "#000000", "#000000", "#000000"], "hold": 0 }
       ],
       "motion": { "type": "none" }
     }
@@ -284,21 +617,52 @@ The file holds every pattern:
 }
 ```
 
-- `id` is `pattern:` and the name. A save keeps the id it was given, so a new name creates a new pattern. The routes that take an id accept the id or the bare name, ignoring case.
-- `built_on` is the kind of device the pattern was built on: `led_count` and `arrangement` (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a grid. It is a snapshot; resizing or removing the device later does not change it.
-- `frames` is a list of frames. A frame holds `colors`, one color per LED in the order you see the device in, and `hold` in milliseconds (at most 600000, ten minutes). A pattern holds 1 to 256 frames; one frame, or frames that add up to no time, show the first frame still. A frame may also hold `transition`, the way it passes to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces the colors when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms (at most 60000). A frame without one cuts. The easing may be `linear`, `ease_in`, `ease_out` or `ease_in_out`. On the last frame of a looping pattern, the next frame is the first.
-- `motion` says how the frames move. `{ "type": "none" }` holds the first frame. `{ "type": "spin", "turns_per_s": 0.25 }` turns the pattern along its LEDs at 0.25 laps a second: a positive speed moves the picture toward higher LED numbers and a negative speed the other way. The speed counts laps, so one lap takes the same time on a ring of 8 and on a ring of 40. A speed beyond 5 laps a second in either direction, a speed of 0 and a speed that is not a number all play as `none`. A motion of another kind is kept as it is and plays as `none`.
+- `id` is `pattern:` and the name. A save never renames: a new name is a new pattern. The
+  routes that take an id accept the id or the bare name, ignoring case.
+- `built_on` is the kind of device the pattern was built on: `led_count` and `arrangement`
+  (`ring`, `strip`, `grid` or `single`), plus `grid` (`{ "width": 5, "height": 4 }`) for a
+  grid. It is a snapshot; resizing or removing the device later does not change it.
+- `frames` is a list of frames. A frame is `colors`, one color per LED in the order you see
+  the device in, and `hold` in milliseconds (at most 600000, ten minutes). A pattern holds 1 to
+  256 frames. One frame, or frames that add up to no time, show the first frame still.
+- `motion` is `{ "type": "none" }`, or `{ "type": "spin", "turns_per_s": 0.25 }` to turn the
+  pattern along the LEDs, at most 5 turns a second in either direction (negative turns the other
+  way).
+- A frame may carry `transition`, the way its colors pass to the next frame: `{"kind":"cut","ms":0,"easing":"linear"}` replaces them when the hold ends, and `{"kind":"fade","ms":300,"easing":"ease_in_out"}` blends them over 300 ms (at most 60000). A frame without one cuts. An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file from a later version still plays.
 - `playback` is optional. Its `loop` value defaults to true: after the last frame the pattern goes back to the first. Set it to false to leave the last frame on the lights.
-- An unknown transition kind reads as `cut` and an unknown easing reads as `linear`, so a file written by a later version still plays.
-- Fields this version does not know are kept as they are, in a pattern and in the file, so a file a later version wrote keeps every field when this version saves it again.
+- Fields this version does not know are kept as they are, in a pattern, in its `built_on`
+  (and its `grid`), its `playback` and each frame's `transition`, and in the file, so a
+  file a later version wrote keeps every field when this version saves it again.
 
-Every device of a group is checked against `built_on` when the group plays the pattern. The rules apply in this order:
+### The fit
+
+Every device of a group is checked against `built_on` when the group plays the pattern. The
+rules apply in this order:
 
 1. **Exact**: the same LED count and the same arrangement. LED n gets color n.
-2. **One LED**: the device has one LED. It takes the first color that is on, and stays off when every color is off. A pattern built on one LED of the same arrangement is Exact and copies.
-3. **Stretched**: the same arrangement and another count. Each LED takes the color of the pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of the way round stays a quarter of the way round. On a strip, the first LED takes the first color and the last takes the last. A grid with another count is stretched in LED order.
-4. **Other shape**: another arrangement. Laid along the LED order by the strip rule, whatever the two shapes are. Equal counts copy, LED for LED.
+2. **One LED**: the device has one LED. It takes the first color that is on, and stays off
+   when every color is off. A pattern built on one LED of the same arrangement is Exact,
+   and copies.
+3. **Stretched**: the same arrangement and another count. Each LED takes the color of the
+   pattern LED at the same position. On a ring, LED 0 stays at the top and a LED a quarter of
+   the way round stays a quarter of the way round. On a strip, the first LED takes the first
+   color and the last takes the last. A grid with another count is stretched in LED order
+   for now; a two-dimensional fit is a later release.
+4. **Other shape**: another arrangement. Laid along the LED order by the strip rule, whatever
+   the two shapes are. Equal counts copy, LED for LED.
 
-Every device gets one of these fits. The open group says how each device landed: "Stretched", "Built for a different shape" or "One LED shows the first color". A group plays a pattern as it plays any effect: its effect is the pattern's id. By default every device of the group shows the whole pattern (**Each light**). The group can instead run it once through all its lights' LEDs as **One ring** or **One line**, in the order of its device list. The group's mode does nothing while a pattern plays. Group brightness, then global brightness, warmth and white balance apply as they do to a canvas effect. Editing a saved pattern changes every group that plays it at once.
+Nothing is refused. The open group says how each device landed: "Stretched", "Built for a
+different shape" or "One LED shows the first color".
 
-A pattern a group plays is only deleted with `?force=true`. Without it the delete answers 409 and names the scenes that play the pattern. A successful delete leaves those groups dark until they are set to another effect, and the answer's `note` says which group went dark. The answer's `favorite_removed` is true when the delete also removed the pattern from the favorites.
+### How a group plays one
+
+A group plays a pattern as it plays any effect: its effect is the pattern's id. By default every
+device of the group shows the whole pattern (**Each light**). The group can instead run it once
+through all its lights' LEDs as **One ring** or **One line**, in the order of its device list.
+The group's mode does nothing while a pattern plays (the app hides the control, and the saved
+mode is kept for when the group plays a canvas effect again). Group brightness, then global brightness, warmth and white balance apply
+exactly as they do to a canvas effect.
+
+Editing a saved pattern changes every group that plays it, at once. A pattern a group of any
+scene plays is only deleted with `?force=true`; the refusal names the scenes, and a forced
+delete leaves that group dark and says why.
