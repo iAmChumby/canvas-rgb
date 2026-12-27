@@ -261,7 +261,10 @@ The host adds these:
 | `canvas.id`, `canvas.width`, `canvas.height`, `canvas.style` | The canvas' own values (`style` is an ignored object). Setting `width` or `height` clears the canvas and resets its 2D context state; edges past 4096 throw a `RangeError`. |
 | `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
 | `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
-| `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
+| `setTimeout(fn, delay)` | Queues a one-shot callback on the effect clock and returns a numeric id. A missing, negative or NaN delay counts as zero. Shares a 128-timer cap with `setInterval`. |
+| `clearTimeout(id)` | Cancels a pending timeout or interval with that id. |
+| `setInterval(fn, delay)` | Repeats a callback on the effect clock (minimum 16 ms, at most one catch-up firing per frame) and returns a numeric id. Shares a 128-timer cap with `setTimeout`; exceeding it throws a `RangeError`. |
+| `clearInterval(id)` | Stops an active interval or timeout with that id. |
 | `Math.random()` | A seeded generator. A run is reproducible. |
 | `performance.now()` | The effect's clock in milliseconds. |
 | `Date.now()` | The effect's clock in milliseconds. |
@@ -284,6 +287,9 @@ Properties:
 | `lineJoin` | `"miter"` (the default), `"round"`, `"bevel"`. |
 | `miterLimit` | A finite positive number (default 10). |
 | `lineDashOffset` | A finite number (default 0). |
+| `shadowBlur` | A finite non-negative number, clamped to 64 px (default 0). |
+| `shadowColor` | A CSS color string (default `"rgba(0, 0, 0, 0)"`). |
+| `shadowOffsetX`, `shadowOffsetY` | Finite numbers in logical pixels (default 0). |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
 
 Methods:
@@ -354,12 +360,9 @@ nothing, and it writes a line to the log.
 - Text: `strokeText`, `measureText`, and the text state `font`, `textAlign`,
   `textBaseline`. `fillText` draws nothing.
 - Paths: `isPointInPath`, `arcTo`, `roundRect`.
-- Shadows: `shadowBlur`, `shadowColor`, `shadowOffsetX`, `shadowOffsetY`.
 - Images: `createPattern`, and `drawImage` from non-canvas sources (such as images or URLs).
 - Filters: `filter`.
 - Smoothing: `imageSmoothingEnabled`.
-- Timers: `setInterval` and `clearTimeout` are not there. `setTimeout` runs a callback on the
-  first frame at or after its due time on the effect clock.
 - The DOM: there is no `document.createElement` for tags other than `"canvas"`, no
   `localStorage`. Mouse, keyboard, resize and other non-load events passed to
   `addEventListener` are accepted and never fire.
