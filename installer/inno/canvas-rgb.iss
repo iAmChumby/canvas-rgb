@@ -52,7 +52,11 @@ LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\app\src-tauri\icons\icon.ico
 UninstallDisplayIcon={app}\canvas-rgb.exe
 OutputDir={#OutDir}
+#ifdef TestFailures
+OutputBaseFilename=canvas-rgb-setup-{#AppVersion}-test-failures
+#else
 OutputBaseFilename=canvas-rgb-setup-{#AppVersion}
+#endif
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -66,6 +70,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 ; Prebuilt binaries (target\release, staged by build-installer.ps1) and the installer scripts.
 Source: "{#PayloadDir}\canvas-rgbd.exe";    DestDir: "{app}"; Flags: ignoreversion
+#ifdef TestFailures
+; /FAIL=copy: a real copy error right after the first file. The source is never there.
+Source: "{tmp}\canvas-rgb-missing-on-purpose"; DestDir: "{app}"; Flags: external; Check: FailAt('copy')
+#endif
 Source: "{#PayloadDir}\canvas-rgb.exe";     DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\canvas-rgb-svc.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\canvas-rgb-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -171,6 +179,15 @@ begin
     end;
   end;
 end;
+
+#ifdef TestFailures
+// Only in a test build (tools\build-installer.ps1 -TestFailures, #1100): /FAIL=prepare|copy|elevated|user
+// makes Setup fail at that point, so its failure paths can be run. A released Setup has none of this.
+function FailAt(const Point: String): Boolean;
+begin
+  Result := Lowercase(GetParam('FAIL', '')) = Point;
+end;
+#endif
 
 // True for /VERYSILENT. Inno has WizardSilent for both /SILENT and /VERYSILENT, and no separate test.
 function IsVerySilent: Boolean;
@@ -745,6 +762,13 @@ begin
   // already stopped, and cannot see that for itself (#60).
   FStoppedRunningService := StoppedRunningService();
   DeleteFile(StoppedServiceMarkerPath);
+#ifdef TestFailures
+  if FailAt('prepare') then
+  begin
+    Result := PrepFail('Test failure: setup stopped after closing canvas-rgb (/FAIL=prepare).');
+    Exit;
+  end;
+#endif
   // An earlier run's result file stays until this run writes its own: a repair that is killed
   // here must not look like one that finished. The tray reads only a report newer than its start.
 end;
@@ -850,6 +874,9 @@ begin
   WizardForm.StatusLabel.Caption := 'Setting up canvas-rgb to run in the background...';
   Ran := RunPs(ExpandConstant('{app}\installer\setup-elevated.ps1'), Args, False, Code);
   if Ran then FElevatedStepRan := True;
+#ifdef TestFailures
+  if FailAt('elev' + 'ated') then Code := 1;
+#endif
   if (not Ran) or (Code <> 0) then
   begin
     FFailCode := 10;
@@ -865,7 +892,11 @@ begin
   begin
     WizardForm.StatusLabel.Caption := 'Setting up canvas-rgb for your account...';
     Args := '-InstallDir "' + ExpandConstant('{app}') + '" -SignalRgb ' + GetSignalRgb;
-    if not RunPs(ExpandConstant('{app}\installer\setup-user.ps1'), Args, True, Code) or ((Code <> 0) and (Code <> 3)) then
+    Ran := RunPs(ExpandConstant('{app}\installer\setup-user.ps1'), Args, True, Code);
+#ifdef TestFailures
+    if FailAt('user') then Code := 1;
+#endif
+    if (not Ran) or ((Code <> 0) and (Code <> 3)) then
     begin
       FFailCode := 11;
       FFailText := 'Setup could not set up canvas-rgb for your account (code ' + IntToStr(Code) + '). The background part is installed. Run this setup again to finish.';

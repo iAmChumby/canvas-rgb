@@ -256,7 +256,7 @@ try {
         foreach ($m in 'FPrepError := Text;') { Assert-True ($iss.Contains($m)) "PrepareToInstall failures are remembered ($m)" }
         $p = $iss.IndexOf('function PrepareToInstall'); $q = $iss.IndexOf('procedure CurStepChanged')
         $prep = $iss.Substring($p, $q - $p)
-        Assert-True ((([regex]::Matches($prep, 'Result := PrepFail\(')).Count) -eq 6) 'all six PrepareToInstall failures go through PrepFail (install folder #46, Visual C++ runtime #1098)'
+        Assert-True ((([regex]::Matches((Get-IssReleased $prep), 'Result := PrepFail\(')).Count) -eq 6) 'all six PrepareToInstall failures go through PrepFail (install folder #46, Visual C++ runtime #1098)'
         Assert-True (-not ($prep -match "Result := '[^']")) 'no failure bypasses PrepFail'
     }
     Test-Case 'iss and tray agree on the installer switches (no /SUPPRESSMSGBOXES: the failure page must show)' {
@@ -279,6 +279,26 @@ try {
         $iFalse = $b.IndexOf('Result := False', $iFail)
         Assert-True ($iFalse -gt $iFail) 'every other non-zero code (and a failed launch) must still abort'
         Assert-True (-not $b.Substring($i2, $iFail - $i2).Contains('Result := False')) 'the exit 2 branch must not abort the uninstall'
+    }
+
+    Test-Case 'a released Setup has no way to be told to fail: every /FAIL read is inside #ifdef TestFailures (#1100)' {
+        $released = Get-IssReleased $iss
+        Assert-True ($released -notmatch "FailAt|GetParam\('FAIL'|canvas-rgb-missing-on-purpose") 'left in a released build'
+        Assert-True ($iss -notmatch '(?m)^\s*#define\s+TestFailures\b') 'the script never defines it itself'
+        foreach ($w in 'release.yml', 'test-build.yml') {
+            $y = Get-Content -LiteralPath (Join-Path $instDir "..\.github\workflows\$w") -Raw
+            Assert-True ($y -notmatch 'TestFailures') "$w must not build one"
+        }
+    }
+    Test-Case 'a test build can fail at each of the four points, and is named so (#1100)' {
+        $code = Remove-IssComments $iss.Substring($iss.IndexOf('[Code]'))
+        foreach ($p in "'prepare'", "'elev' + 'ated'", "'user'") { Assert-True ($code.Contains("FailAt($p)")) "no $p" }
+        Assert-True ($iss -match "canvas-rgbd\.exe[^\r\n]*\r?\n#ifdef TestFailures\r?\n[\s\S]*?canvas-rgb-missing-on-purpose[^\r\n]*external[^\r\n]*Check: FailAt\('copy'\)") 'copy: fails after the first file'
+        $p = Get-IssFunction 'function PrepareToInstall'
+        Assert-True ($p.IndexOf("FailAt('prepare')") -gt $p.IndexOf('FStoppedRunningService := StoppedRunningService()')) 'prepare: after the stop step'
+        Assert-True ($iss -match '(?m)^#ifdef TestFailures\r?\nOutputBaseFilename=canvas-rgb-setup-\{#AppVersion\}-test-failures') 'its own file name'
+        $b = Get-Content -LiteralPath (Join-Path $instDir '..\tools\build-installer.ps1') -Raw
+        Assert-True ($b -match '\[switch\]\$TestFailures' -and $b -match "if \(\`$TestFailures\) \{[^}]*'/DTestFailures'") 'build-installer.ps1 -TestFailures'
     }
 
     Test-Case 'iss: every payload script the [Code] section runs is a [Files] source' {
