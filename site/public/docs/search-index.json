@@ -543,7 +543,7 @@
     "title": "Check an effect",
     "hint": "effects",
     "href": "/docs/cli/effects-check",
-    "keywords": "check an effect effects checks an effect with the same parser the daemon uses and renders 120 frames. no daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a gif and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the png. the library tile is always drawn at the effect's own defaults. /docs/cli/effects-check"
+    "keywords": "check an effect effects checks an effect with the same parser the daemon uses and renders 120 frames. no daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a gif and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the png. the library tile is always drawn at the effect's own defaults. without `--strict`, only script errors, time limits, files that do not load, and pictures that stay fully black exit 1; still, single-color, ignored-tag, and library-picture findings are plain notes with exit 0. `--strict` applies the full shipped-effect standard and exits 1 when any check misses. /docs/cli/effects-check"
   },
   {
     "title": "Read effect source",

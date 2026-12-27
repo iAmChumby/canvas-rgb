@@ -8,7 +8,7 @@ daemon, an untrusted listener, or no answer. Under `--json` a failed `scenes cre
 prints one document,
 `{"saved": false, "run": ..., "error": "<the sentence>"}`; read `error` and repeat it. Two
 differ: `effects check` that found problems prints its report instead, with the reasons in
-`problems`, and `saved` is `true` when the change was made and only the run record failed. Every
+`problems` (and non-failing observations in `notes`), and `saved` is `true` when the change was made and only the run record failed. Every
 failure also prints `error: <the sentence>` on stderr, and other commands under `--json` print
 the API's error body, whole.
 

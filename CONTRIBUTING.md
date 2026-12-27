@@ -102,7 +102,7 @@ size and saves a picture of each page. Put the ones you changed in the pull requ
 ## Effects
 
 An effect is one HTML file in the SignalRGB format. The guide is [docs/effects.md](docs/effects.md).
-Check an effect with `canvas-rgb effects check <file>` before you send it. The check needs no daemon.
+Check an effect with `canvas-rgb effects check --strict <file>` before you send it. The check needs no daemon.
 
 ## Devices
 

@@ -1,0 +1,397 @@
+//! End-to-end tests for `canvas-rgb effects check` (#1154).
+//!
+//! Runs the built `canvas-rgb-cli` binary with no daemon involved and checks the exit code,
+//! stdout/stderr wording, and `--json` fields that a person or script actually sees.
+
+use canvas_proto::Effect;
+use std::path::PathBuf;
+use std::process::Command;
+
+struct TempHtml {
+    path: PathBuf,
+}
+
+impl TempHtml {
+    fn new(name: &str, contents: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "canvas-rgb-check-cli-{}-{name}-{nanos}.html",
+            std::process::id()
+        ));
+        std::fs::write(&path, contents).expect("write temp html");
+        Self { path }
+    }
+
+    fn path(&self) -> &str {
+        self.path.to_str().expect("utf8 path")
+    }
+}
+
+impl Drop for TempHtml {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn run_check(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_canvas-rgb-cli"))
+        .args(["effects", "check"])
+        .args(args)
+        .output()
+        .expect("run canvas-rgb-cli");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn assert_no_internal_tile_jargon(text: &str) {
+    let lower = text.to_ascii_lowercase();
+    for word in ["recipe", "bar", "seam", "dark_on_purpose", "loop_jump_on_purpose"] {
+        assert!(!lower.contains(word), "found forbidden word {word:?} in:\n{text}");
+    }
+}
+
+const SOLID_BLUE: &str = r##"<head><title>Solid Blue</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    ctx.fillStyle = "#3366ff";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const BREATHING_BLUE: &str = r##"<head><title>Breathing Blue</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var t = 0;
+  function draw() {
+    t++;
+    var v = Math.round(90 + 70 * Math.sin(t * Math.PI * 2 / 60));
+    ctx.fillStyle = "rgb(20, 80, " + v + ")";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const DARK_PULSE: &str = r##"<head><title>Dark Pulse</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var t = 0;
+  function draw() {
+    t++;
+    var v = 4 + (t % 6);
+    ctx.fillStyle = "rgb(" + v + "," + v + "," + v + ")";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const ALWAYS_BLACK: &str = r##"<head><title>Always Black</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const SCRIPT_ERROR: &str = r##"<head><title>Script Error</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    ctx.fillStyle = "#3366ff";
+    ctx.fillRect(0, 0, 320, 200);
+    noSuchFunction();
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const BAD_THUMB_TAG: &str = r##"<head>
+  <title>Bad Thumb Tag</title>
+  <meta thumbnail warm_up="0" loop="1s" />
+</head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  var t = 0;
+  function draw() {
+    t++;
+    var v = Math.round(170 + 60 * Math.sin(t * Math.PI * 2 / 60));
+    var g = ctx.createLinearGradient(0, 0, 320, 0);
+    g.addColorStop(0, "rgb(" + v + "," + (255 - v) + ",200)");
+    g.addColorStop(1, "rgb(100,180,220)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+#[test]
+fn solid_color_passes_with_plain_notes_and_strict_fails() {
+    let file = TempHtml::new("solid", SOLID_BLUE);
+    let (code, stdout, stderr) = run_check(&[file.path()]);
+    assert_eq!(code, Some(0), "solid color must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(!stderr.contains("likely broken"), "stderr:\n{stderr}");
+    assert!(stdout.contains("note "), "expected note lines:\n{stdout}");
+    assert!(!stdout.contains("problem "), "unexpected problem lines:\n{stdout}");
+    assert_no_internal_tile_jargon(&stdout);
+
+    let (strict_code, strict_out, strict_err) = run_check(&["--strict", file.path()]);
+    assert_eq!(strict_code, Some(1), "strict mode must exit 1 for solid color\nstdout:\n{strict_out}");
+    assert!(strict_err.contains("likely broken"), "strict stderr:\n{strict_err}");
+}
+
+#[test]
+fn breathing_effect_passes_with_plain_notes_and_strict_fails() {
+    let file = TempHtml::new("breathing", BREATHING_BLUE);
+    let (code, stdout, stderr) = run_check(&[file.path()]);
+    assert_eq!(code, Some(0), "breathing effect must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(!stderr.contains("likely broken"), "stderr:\n{stderr}");
+    assert!(!stdout.contains("problem "), "unexpected problem lines:\n{stdout}");
+    assert_no_internal_tile_jargon(&stdout);
+
+    let (strict_code, strict_out, strict_err) = run_check(&["--strict", file.path()]);
+    assert_eq!(strict_code, Some(1), "strict mode must exit 1 for flat breathing\nstdout:\n{strict_out}");
+    assert!(strict_err.contains("likely broken"), "strict stderr:\n{strict_err}");
+}
+
+#[test]
+fn dark_effect_passes_with_plain_library_note_and_strict_fails() {
+    let file = TempHtml::new("dark", DARK_PULSE);
+    let (code, stdout, stderr) = run_check(&[file.path()]);
+    assert_eq!(code, Some(0), "dark effect must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(!stderr.contains("likely broken"), "stderr:\n{stderr}");
+    assert!(
+        stdout.contains("note") && stdout.contains("The picture in the library is dark:"),
+        "expected plain dark library note:\n{stdout}"
+    );
+    assert_no_internal_tile_jargon(&stdout);
+
+    let (strict_code, strict_out, strict_err) = run_check(&["--strict", file.path()]);
+    assert_eq!(strict_code, Some(1), "strict mode must exit 1 for dark effect\nstdout:\n{strict_out}");
+    assert!(strict_err.contains("likely broken"), "strict stderr:\n{strict_err}");
+}
+
+#[test]
+fn fully_black_effect_fails_as_likely_broken() {
+    let file = TempHtml::new("black", ALWAYS_BLACK);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(1), "fully black effect must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stderr.contains("likely broken"), "stderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert_eq!(json["black"], true);
+    let problems = json["problems"].as_array().expect("problems array");
+    assert!(
+        problems.iter().any(|p| p.as_str().unwrap_or("").contains("black")),
+        "expected black problem in {problems:?}"
+    );
+}
+
+#[test]
+fn script_error_fails_as_likely_broken() {
+    let file = TempHtml::new("err", SCRIPT_ERROR);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(1), "script error must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stderr.contains("likely broken"), "stderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert!(!json["problems"].as_array().expect("problems").is_empty());
+}
+
+#[test]
+fn bad_thumbnail_tag_is_note_by_default_and_problem_in_strict() {
+    let file = TempHtml::new("bad-thumb", BAD_THUMB_TAG);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(0), "bad thumbnail tag must exit 0 by default\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert!(json["problems"].as_array().expect("problems").is_empty());
+    let notes = json["notes"].as_array().expect("notes array");
+    assert!(
+        notes.iter().any(|n| n.as_str().unwrap_or("").contains("<meta thumbnail>")),
+        "expected thumbnail tag note in {notes:?}"
+    );
+
+    let (strict_code, strict_out, _) = run_check(&["--json", "--strict", file.path()]);
+    assert_eq!(strict_code, Some(1), "strict mode must exit 1 for bad thumbnail tag\nstdout:\n{strict_out}");
+    let strict_json: serde_json::Value = serde_json::from_str(&strict_out).expect("valid json");
+    assert!(
+        strict_json["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .any(|p| p.as_str().unwrap_or("").contains("<meta thumbnail>")),
+        "expected thumbnail tag problem in {strict_json:?}"
+    );
+}
+
+#[test]
+fn json_keeps_existing_fields_and_separates_problems_and_notes() {
+    let file = TempHtml::new("json-shape", SOLID_BLUE);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    for key in [
+        "name",
+        "description",
+        "properties",
+        "frames",
+        "mean_frame_ms",
+        "max_frame_ms",
+        "moves",
+        "flat",
+        "black",
+        "png",
+        "tile",
+        "errors",
+        "warnings",
+        "diagnostics",
+        "problems",
+        "notes",
+    ] {
+        assert!(json.get(key).is_some(), "missing json key {key:?} in {json}");
+    }
+    assert_eq!(json["moves"], false);
+    assert_eq!(json["flat"], true);
+    assert_eq!(json["black"], false);
+    assert!(json["problems"].as_array().expect("problems").is_empty());
+    assert!(!json["notes"].as_array().expect("notes").is_empty());
+}
+
+const SOUND_ONLY_WHEN_LOUD: &str = r##"<head><title>Sound Only</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    var f = engine.audio.freq[0];
+    ctx.fillStyle = f > 0 ? "rgb(" + Math.min(255, Math.round(f * 2.5)) + ", 80, 180)" : "#000000";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const SOUND_THROWS_ON_REAL_FREQ: &str = r##"<head><title>Sound Crash</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    if (engine.audio.freq[0] > 0) {
+      throw new Error("boom on real freq");
+    }
+    ctx.fillStyle = "#3366ff";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+const SOUND_ALWAYS_BLACK: &str = r##"<head><title>Sound Black</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  function draw() {
+    var _unused = engine.audio.freq[0];
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, 320, 200);
+    window.requestAnimationFrame(draw);
+  }
+  window.requestAnimationFrame(draw);
+</script>"##;
+
+#[test]
+fn sound_effect_black_in_silence_passes_with_synthetic_sound() {
+    let file = TempHtml::new("sound-ok", SOUND_ONLY_WHEN_LOUD);
+    let (code, stdout, stderr) = run_check(&[file.path()]);
+    assert_eq!(code, Some(0), "sound effect must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(!stderr.contains("likely broken"), "stderr:\n{stderr}");
+    assert!(stdout.contains("made-up"), "text output must say made-up sound:\n{stdout}");
+
+    let (jcode, jout, jerr) = run_check(&["--json", file.path()]);
+    assert_eq!(jcode, Some(0), "stdout:\n{jout}\nstderr:\n{jerr}");
+    let json: serde_json::Value = serde_json::from_str(&jout).expect("valid json");
+    assert_eq!(json["black"], false);
+    assert_eq!(json["moves"], true);
+    assert!(json["problems"].as_array().expect("problems").is_empty());
+}
+
+#[test]
+fn sound_effect_that_throws_on_real_freq_fails() {
+    let file = TempHtml::new("sound-crash", SOUND_THROWS_ON_REAL_FREQ);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(1), "sound crash must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stderr.contains("likely broken"), "stderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    let errs = json["errors"].as_array().expect("errors");
+    assert!(
+        errs.iter().any(|e| e.as_str().unwrap_or("").contains("boom on real freq")),
+        "expected sound error in {errs:?}"
+    );
+}
+
+#[test]
+fn sound_effect_black_even_with_made_up_sound_fails() {
+    let file = TempHtml::new("sound-black", SOUND_ALWAYS_BLACK);
+    let (code, stdout, stderr) = run_check(&["--json", file.path()]);
+    assert_eq!(code, Some(1), "always-black sound effect must exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+    assert_eq!(json["black"], true);
+}
+
+#[test]
+fn non_sound_effect_renders_byte_for_byte_identically() {
+    let source = BREATHING_BLUE;
+    let out = std::env::temp_dir().join(format!("canvas-rgb-check-nosound-{}.png", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let report = canvas_daemon::cli::check_source(source, Some(out.to_str().unwrap())).expect("check_source");
+    let got_png = std::fs::read(&out).expect("png");
+    let _ = std::fs::remove_file(&out);
+
+    // Reference: direct HtmlEffect render with Inputs::default() on frame 60.
+    let mut effect = canvas_html::HtmlEffect::from_source("check", source, &canvas_proto::props::Props::new())
+        .expect("build");
+    let schema = effect.schema();
+    assert!(!schema.needs.audio);
+    effect.init(&schema.defaults());
+    let mut canvas = canvas_proto::Canvas::new(320, 200);
+    let inputs = canvas_proto::Inputs::default();
+    for frame in 0..=60 {
+        effect.update(1.0 / 60.0, &mut canvas, &inputs);
+        if frame == 60 {
+            let mut rgb = Vec::with_capacity(320 * 200 * 3);
+            for pixel in &canvas.pixels {
+                for value in pixel {
+                    rgb.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
+                }
+            }
+            let ref_path = std::env::temp_dir().join(format!("canvas-rgb-check-nosound-ref-{}.png", std::process::id()));
+            let file = std::fs::File::create(&ref_path).expect("create ref");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 320, 200);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().expect("hdr");
+            writer.write_image_data(&rgb).expect("img");
+            drop(writer);
+            let ref_png = std::fs::read(&ref_path).expect("read ref");
+            let _ = std::fs::remove_file(&ref_path);
+            assert_eq!(got_png, ref_png, "non-sound effect PNG drifted");
+            assert!(report.moves);
+        }
+    }
+}

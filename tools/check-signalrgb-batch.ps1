@@ -16,23 +16,17 @@ $ErrorActionPreference = 'Stop'
 $features = [ordered]@{
     'drawing text (fillText, strokeText, measureText)' = '\.(fillText|strokeText|measureText)\s*\('
     'text settings (font, textAlign, textBaseline)'    = '\.(font|textAlign|textBaseline)\s*=(?!=)'
-    'clip'                                             = '\.clip\s*\('
     'other paths (isPointInPath, arcTo, roundRect)'    = '\.(isPointInPath|arcTo|roundRect)\s*\('
-    'line settings (lineCap, lineJoin, dashes)'        = '\.(lineCap|lineJoin|miterLimit|lineDashOffset)\s*=(?!=)|\.(setLineDash|getLineDash)\s*\('
-    'shadows'                                          = '\.shadow(Blur|Color|OffsetX|OffsetY)\s*=(?!=)'
-    'drawImage'                                        = '\.drawImage\s*\('
+    'createConicGradient'                              = '\.createConicGradient\s*\('
     'createPattern'                                    = '\.createPattern\s*\('
     'filter'                                           = '\.filter\s*=(?!=)'
     'imageSmoothingEnabled'                            = '\.imageSmoothingEnabled\s*='
-    'setInterval or clearTimeout'                      = '\b(setInterval|clearInterval|clearTimeout)\s*\('
-    'document.createElement'                           = '\bdocument\s*\.\s*createElement\s*\('
-    'addEventListener'                                 = '\baddEventListener\s*\('
-    'document.body or window size'                     = '\bdocument\s*\.\s*body\b|\bwindow\s*\.\s*inner(Width|Height)\b'
+    'document.querySelectorAll'                        = '\bdocument\s*\.\s*querySelectorAll\s*\('
+    'WebGL'                                            = 'getContext\s*\(\s*["''](?:experimental-)?webgl2?["'']|\bWebGL\w*'
     'localStorage'                                     = '\blocalStorage\b'
     'network (fetch, XMLHttpRequest, WebSocket)'       = '\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b'
     'module scripts'                                   = '<script[^>]*\btype\s*=\s*["'']module["'']'
     'external scripts'                                 = '<script[^>]*\bsrc\s*='
-    'sound (engine.audio)'                             = '\bengine\s*\.\s*audio\b'
 }
 
 # What the check said, by the words it used. The first that fits wins.
@@ -60,7 +54,11 @@ if ($files.Count -eq 0) { throw "no .html files in $Dir" }
 
 $featureCounts = [ordered]@{}
 foreach ($name in $features.Keys) { $featureCounts[$name] = 0 }
-$outcomeCounts = [ordered]@{ 'runs with no script error' = 0 }
+$outcomeCounts = [ordered]@{
+    'runs with no script error' = 0
+    'still picture'             = 0
+    'black picture'             = 0
+}
 foreach ($name in $outcomes.Keys) { $outcomeCounts[$name] = 0 }
 $outcomeCounts['could not be read'] = 0
 $outcomeCounts['unknown: the check gave no answer'] = 0
@@ -111,8 +109,14 @@ try {
         try { $report = ($printed -join "`n") | ConvertFrom-Json } catch { $report = $null }
         if ($report -and $null -ne $report.frames) {
             if (@($report.warnings).Count -gt 0) { $ignored++ }
-            $errors = @($report.errors) -join "`n"
-            if (-not $errors) { $outcomeCounts['runs with no script error']++; continue }
+            $tileErrors = if ($report.tile -and $report.tile.errors) { @($report.tile.errors) } else { @() }
+            $errors = (@(@($report.errors) + $tileErrors) | Where-Object { $_ }) -join "`n"
+            if (-not $errors) {
+                if ($report.black -eq $true) { $outcomeCounts['black picture']++ }
+                if ($report.moves -eq $false) { $outcomeCounts['still picture']++ }
+                $outcomeCounts['runs with no script error']++
+                continue
+            }
         } else {
             # A file that does not load has no report: the sentence is on stderr.
             $errors = $complained -join "`n"

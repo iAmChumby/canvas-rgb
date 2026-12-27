@@ -7567,7 +7567,7 @@ Most commands talk to the daemon over the local API. The client checks who holds
 
 ## JSON output
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `preview lights` builds `{"frames": [{"lights": {"<light id>": ["#rrggbb"]}}]}`, and `preview effect` and `preview group` build `{"files": [{"file", "width", "height", "bytes"}]}`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `config export` prints `file` and `bytes`. `diag dump-frames` prints `out`, `effect`, `frames`, `fps`, `width` and `height`. `quit` prints `quitting` when the daemon closed before it answered. `rollback` prints `available`, `version`, `from` and `settings_copy`.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times, `black`, `problems`, `notes` and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `preview lights` builds `{"frames": [{"lights": {"<light id>": ["#rrggbb"]}}]}`, and `preview effect` and `preview group` build `{"files": [{"file", "width", "height", "bytes"}]}`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `config export` prints `file` and `bytes`. `diag dump-frames` prints `out`, `effect`, `frames`, `fps`, `width` and `height`. `quit` prints `quitting` when the daemon closed before it answered. `rollback` prints `available`, `version`, `from` and `settings_copy`.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`, except that when the daemon already saved the change and only the run record could not be written, `saved` is `true`, and when `effects check` found problems after building its report, stdout holds that report alone. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 With `--json`, every `chains` command prints the API's answer unchanged.
 
@@ -7598,7 +7598,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb effects list`](/docs/cli/effects-list)
 - [`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`](/docs/cli/effects-activate)
 - [`canvas-rgb effects import <file> [--replace] [--name <name>] [--run <run>]`](/docs/cli/effects-import)
-- [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`](/docs/cli/effects-check)
+- [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]... [--strict]`](/docs/cli/effects-check)
 - [`canvas-rgb effects source <id> [--out <file>]`](/docs/cli/effects-source)
 - [`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`](/docs/cli/effects-delete)
 - [`canvas-rgb effects show <effect>`](/docs/cli/effects-show)
@@ -8278,10 +8278,10 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-check.md
 ## Syntax
 
 ```sh
-canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...
+canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]... [--strict]
 ```
 
-Checks an effect with the same parser the daemon uses and renders 120 frames. No daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a GIF and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the PNG. The library tile is always drawn at the effect's own defaults.
+Checks an effect with the same parser the daemon uses and renders 120 frames. No daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a GIF and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the PNG. The library tile is always drawn at the effect's own defaults. Without `--strict`, only script errors, time limits, files that do not load, and pictures that stay fully black exit 1; still, single-color, ignored-tag, and library-picture findings are plain notes with exit 0. `--strict` applies the full shipped-effect standard and exits 1 when any check misses.
 
 ## Flags
 
@@ -8290,6 +8290,7 @@ Checks an effect with the same parser the daemon uses and renders 120 frames. No
 | `--png` | `<path>` | Write frame 60 as a PNG. |
 | `--preview` | `<dir>` | Write the library tile as a GIF and a contact sheet of its frames into this folder. |
 | `--prop` | `<key=value>` | A property to draw the 120 frames and the PNG with, as `key=value`. Repeatable. The library tile is always drawn at the defaults. |
+| `--strict` | `—` | Check the library picture, movement and color strictly, exiting 1 if any check misses. |
 
 ## Exit codes
 
@@ -11783,7 +11784,7 @@ A pixel counts as lit when its lightness, the CIE L* of its color, is at least 1
 - The largest step between consecutive frames is at most 10% mean absolute difference. The last frame is compared with the first only by the seam bar.
 - At most three rows completely unlit at the top or the bottom of a frame. Rows are counted per frame, so a band that some other frame lit still fails.
 
-`effects check` prints the tile's scores and fails a tile under the bar.
+`effects check --strict` prints the tile's scores and fails a tile under the bar. Without `--strict`, `effects check` prints plain notes for the library picture and keeps exit 0.
 
 ## Check the effect
 
@@ -11791,7 +11792,7 @@ A pixel counts as lit when its lightness, the CIE L* of its color, is at least 1
 canvas-rgb effects check sample-effect.html
 ```
 
-The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile and prints its scores. The command exits non-zero when the file does not parse, when a load warning is reported, when a script reports an error while frames are rendered, when every frame is the same, when the picture is one flat color, or when the tile is under the bar.
+The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile. When an effect needs audio, `effects check` feeds it the same made-up moving sound used for library pictures (no audio device is opened). By default, the command exits non-zero only for a file that does not parse or load, a script error (including while drawing the library picture), a time limit, or a picture that stays fully black; still, single-color, ignored-tag, and library-picture findings are plain notes with exit 0. With `--json`, `problems`, `notes` and `black` are separate fields. Pass `--strict` to exit non-zero for load warnings, still or single-color pictures, and library tiles under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -11831,7 +11832,7 @@ DELETE /api/v1/effects/html:sample-effect
 
 ## A complete example
 
-This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, because `effects check` fails a picture that is one flat color or too dark.
+This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, so it also passes `effects check --strict` and the shipped-effect tile bar.
 
 ```html
 <head>

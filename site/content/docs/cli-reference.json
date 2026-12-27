@@ -408,6 +408,11 @@
           "flag": "--prop",
           "meaning": "A property to draw the 120 frames and the PNG with, as `key=value`. Repeatable. The library tile is always drawn at the defaults.",
           "value": "<key=value>"
+        },
+        {
+          "flag": "--strict",
+          "meaning": "Check the library picture, movement and color strictly, exiting 1 if any check misses.",
+          "value": "—"
         }
       ],
       "needsDaemon": false,

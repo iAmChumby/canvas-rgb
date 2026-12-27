@@ -171,7 +171,7 @@ A pixel counts as lit when its lightness, the CIE L* of its color, is at least 1
 - The largest step between consecutive frames is at most 10% mean absolute difference. The last frame is compared with the first only by the seam bar.
 - At most three rows completely unlit at the top or the bottom of a frame. Rows are counted per frame, so a band that some other frame lit still fails.
 
-`effects check` prints the tile's scores and fails a tile under the bar.
+`effects check --strict` prints the tile's scores and fails a tile under the bar. Without `--strict`, `effects check` prints plain notes for the library picture and keeps exit 0.
 
 ## Check the effect
 
@@ -179,7 +179,7 @@ A pixel counts as lit when its lightness, the CIE L* of its color, is at least 1
 canvas-rgb effects check sample-effect.html
 ```
 
-The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile and prints its scores. The command exits non-zero when the file does not parse, when a load warning is reported, when a script reports an error while frames are rendered, when every frame is the same, when the picture is one flat color, or when the tile is under the bar.
+The check needs no daemon. It uses the same parser the daemon uses, renders 120 frames and prints the name, the properties, the frame times, and whether the picture moves or is one flat color. It also renders the library tile. When an effect needs audio, `effects check` feeds it the same made-up moving sound used for library pictures (no audio device is opened). By default, the command exits non-zero only for a file that does not parse or load, a script error (including while drawing the library picture), a time limit, or a picture that stays fully black; still, single-color, ignored-tag, and library-picture findings are plain notes with exit 0. With `--json`, `problems`, `notes` and `black` are separate fields. Pass `--strict` to exit non-zero for load warnings, still or single-color pictures, and library tiles under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -219,7 +219,7 @@ DELETE /api/v1/effects/html:sample-effect
 
 ## A complete example
 
-This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, because `effects check` fails a picture that is one flat color or too dark.
+This is the whole file. A blue pulse that reads its speed from the property each frame. It shades from one blue to another and never goes dark, so it also passes `effects check --strict` and the shipped-effect tile bar.
 
 ```html
 <head>

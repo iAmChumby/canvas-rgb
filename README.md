@@ -73,8 +73,8 @@ its stick and trigger ranges.
   [CLI reference](site/content/docs/cli.md) lists them all.
 - New devices are adapters, a Rust module behind one of the three adapter traits in
   `crates/canvas-proto/src/traits.rs`. [docs/adapters.md](docs/adapters.md) walks through one.
-- An effect is one HTML file. `canvas-rgb effects check my-effect.html` tells you whether it parses,
-  moves and shows more than one color before you install it. The repo ships an agent skill for
+- An effect is one HTML file. `canvas-rgb effects check my-effect.html` checks whether it loads,
+  runs without errors, and draws more than black (add `--strict` for the shipped-effect bar). The repo ships an agent skill for
   writing them in `.agents/skills/canvas-rgb-effect`.
 - An agent can build a scene for you with the skill in
   [`.agents/skills/canvas-rgb-scene/SKILL.md`](.agents/skills/canvas-rgb-scene/SKILL.md). It saves
