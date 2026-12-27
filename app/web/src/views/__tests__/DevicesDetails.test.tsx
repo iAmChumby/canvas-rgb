@@ -253,6 +253,19 @@ describe("a panel that opens below the list's foot (#715)", () => {
 describe("Blink where identify cannot light, and beside white (#715)", () => {
   const blinkKey = (d: DeviceInfo) => screen.getByRole("button", { name: `Blink ${d.name}` }) as HTMLButtonElement;
 
+  // #1089: the rings of a pad with no saved profile stay dark; the row that lists them says why.
+  it("says on a stick ring that the controller has no saved profile (#1089)", async () => {
+    const why =
+      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+    const read = vi.spyOn(api, "peripheral").mockResolvedValue({ problem: why } as never);
+    const d = device({ id: "ring:8bitdo-ultimate-2", name: "8BitDo rings" });
+    await show([d], [lightOf(d, { arrangement: "ring" })]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Details for 8BitDo rings/ })[0]!);
+    expect(await screen.findByText(why)).toBeTruthy();
+    // A plain read of what the service already knows: the pad is not asked.
+    expect(read.mock.calls).toEqual([["eightbitdo-ultimate-2:2dc8"]]);
+  });
+
   it("is off on a stick ring, says why in Details, and Blink LED 1 is off too", async () => {
     const d = device({ id: "ring:pad", name: "Left stick" });
     await show([d], [lightOf(d, { arrangement: "ring" })]);

@@ -98,6 +98,14 @@ const FIXTURE_TEXT: &str = include_str!("../tests/fixtures/ring_profile.txt");
 /// `ff 00 8b 00`. The S3 tool's tests run on it, so the layout they check is the pad's own.
 const REAL_TEXT: &str = include_str!("../tests/fixtures/pad_profile_real.txt");
 
+/// What a pad with no saved profile for its mode answers (#1089, read on a cable 2026-12-26):
+/// erased flash but for mode 1 (DInput) and slot 3, where the slots are 0 to 2.
+pub fn blank_profile_image() -> Vec<u8> {
+    let mut image = vec![0xFF; codec::IMAGE_LEN];
+    image[codec::MODE..codec::MODE + 4].copy_from_slice(&[0x01, 0x00, 0x03, 0x00]);
+    image
+}
+
 /// The real pad's profile, read the way a saved probe file is read.
 pub fn real_profile_capture() -> ProfileCapture {
     ProfileCapture::from_text(REAL_TEXT).expect("the checked-in real profile is valid")

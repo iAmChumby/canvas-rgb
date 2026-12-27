@@ -195,6 +195,8 @@ pub enum Held {
     StoreHoldUntil(u64),
     /// The store cannot be written: no write goes out for the rest of the run.
     StoreDead,
+    /// The pad has no saved profile for its mode, so there is no record to write (#1089).
+    NoProfile,
 }
 
 /// What the adapter knows about its writes. It never says what the rings show: the light cannot
@@ -380,6 +382,14 @@ impl RingLightAdapter {
         }
     }
 
+    /// Holds the frame of a pad with no saved profile, and says so in the log once.
+    fn hold_no_profile(&mut self) {
+        self.status.held = Some(Held::NoProfile);
+        if let Some(why) = self.handle.take_no_profile_log() {
+            tracing::warn!("the ring lights are not set: {why}");
+        }
+    }
+
     /// Which gate, if any, holds a write at `now_ms`.
     fn held_at(&self, now_ms: u64) -> Option<Held> {
         if !self.handle.writes_enabled() {
@@ -465,6 +475,10 @@ impl DeviceAdapter for RingLightAdapter {
         let hash = frame_hash(&words);
         let now_ms = self.clock.unix_ms();
         self.load_stored(now_ms);
+        if self.handle.no_profile().is_some() {
+            self.hold_no_profile();
+            return Ok(());
+        }
         if self.shown == Some(hash) {
             self.status.held = None;
             return Ok(());
@@ -484,7 +498,7 @@ impl DeviceAdapter for RingLightAdapter {
             self.status.held = Some(Held::StoreDead);
             return Ok(());
         }
-        self.status.last_sent_ms = Some(now_ms);
+        let sent_before = self.status.last_sent_ms.replace(now_ms);
         self.status.complete = false;
 
         let handle = self.handle.clone();
@@ -500,7 +514,11 @@ impl DeviceAdapter for RingLightAdapter {
                 if !handle.idle_for().is_some_and(|idle| idle >= IDLE_BEFORE_WRITE) {
                     return Err(Held::NotIdle);
                 }
-                Ok(write_still(v, pace, &words))
+                let still = write_still(v, pace, &words);
+                if let Ok(Some(why)) = still {
+                    handle.set_no_profile(Some(why));
+                }
+                Ok(still)
             })
         })
         .await
@@ -521,7 +539,15 @@ impl DeviceAdapter for RingLightAdapter {
                 let _ = self.persist(None);
                 Ok(())
             }
-            Some(Ok(Ok(()))) => {
+            Some(Ok(Ok(Some(_)))) => {
+                // Only reads went out, so the attempt does not count.
+                self.status.last_sent_ms = sent_before;
+                self.attempts_ms.pop_back();
+                let _ = self.persist(None);
+                self.hold_no_profile();
+                Ok(())
+            }
+            Some(Ok(Ok(None))) => {
                 self.shown = Some(hash);
                 self.shown_colors = colors.to_vec();
                 self.status.complete = true;
@@ -625,18 +651,23 @@ pub(super) fn prepare_from(
 }
 
 /// Writes the colour set into the active profile's custom ring record, checking before and after.
-/// Blocking, with the channel to itself.
+/// Blocking, with the channel to itself. `Some` is why nothing was written: the pad has no saved
+/// profile.
 fn write_still(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     words: &[[u8; 4]; CUSTOM_COLOURS],
-) -> Result<(), AdapterError> {
-    let prepared = prepare_from(read_image(vendor, pace)?, words, None)?;
-    if prepared.is_noop() {
-        // The pad already holds this set: nothing to send beyond the reads.
-        return Ok(());
+) -> Result<Option<&'static str>, AdapterError> {
+    let image = read_image(vendor, pace)?;
+    if codec::active_profile(&image).is_none() {
+        return Ok(Some(super::no_profile_words(&image)));
     }
-    put_and_verify(vendor, pace, &prepared)
+    let prepared = prepare_from(image, words, None)?;
+    // A noop: the pad already holds this set, nothing to send beyond the reads.
+    if !prepared.is_noop() {
+        put_and_verify(vendor, pace, &prepared)?;
+    }
+    Ok(None)
 }
 
 /// Writes the prepared record in one session, reads the image back and compares it with what it
@@ -920,6 +951,24 @@ mod tests {
         let words = pack_ring_colours(&frame);
         assert!(words[..12].iter().all(|w| *w == [0, 0, 255, 0]), "left stick: red");
         assert!(words[12..].iter().all(|w| *w == [255, 0, 0, 0]), "right stick: blue");
+    }
+
+    #[tokio::test]
+    async fn a_pad_with_no_saved_profile_is_logged_about_once_1089() {
+        let logs = crate::test_logs::LogBuf::default();
+        let _guard = logs.install();
+        let mut r = rig().await;
+        r.pad.set_image(fake_pad::blank_profile_image());
+        let id = ring_device_id();
+        for _ in 0..4 {
+            let _ = r.adapter.write_frame(&id, &solid(255, 0, 0)).await;
+            r.clock.advance(11_000);
+        }
+        let (reads, writes, commits, states) = counts(&r.pad);
+        assert_eq!((writes, commits, states), (0, 0, 0), "nothing is written");
+        assert_eq!(reads, 36, "a blank pad is not read again for every frame");
+        assert_eq!(logs.text().matches("WARN").count(), 1, "{}", logs.text());
+        assert!(logs.text().contains("no saved profile"), "{}", logs.text());
     }
 
     #[tokio::test]

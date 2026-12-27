@@ -69,7 +69,8 @@ fn parse_fresh(query: Option<&str>) -> Result<bool, ApiFailure> {
 /// empty too, and `problem` says in plain words what happened ([`user_words`]).
 ///
 /// A connection that carries no settings (a pad over Bluetooth) answers a schema with no
-/// sections, no values and the reason in `problem`, and the device is not read.
+/// sections, no values and the reason in `problem`, and the device is not read. A pad with no
+/// saved profile answers the same way, but `?fresh=true` does read it again (#1089).
 pub async fn get_peripheral(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
@@ -81,26 +82,31 @@ pub async fn get_peripheral(
     let info = find_info(&app, &device)
         .await
         .ok_or_else(|| ApiFailure::not_found(no_longer_there("The device")))?;
-    let (schema, unavailable) =
+    let (_, unavailable, recheckable) =
+        app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+    let read = if fresh && access.reads && (unavailable.is_none() || recheckable) {
+        Some(app.peripherals.read_fresh_stamped(&device).await)
+    } else {
+        None
+    };
+    // Described after the read: it may have found, or ended, a reason for no settings.
+    let (schema, unavailable, _) =
         app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
     let (values, problem, read_at_ms) = if let Some(why) = unavailable {
-        // Nothing to read over this connection, whatever the access is: say why, on a plain GET
+        // Nothing to show from this device, whatever the access is: say why, on a plain GET
         // too, and promise no later read.
         (Props::new(), Some(why.to_string()), None)
     } else if access.reads {
-        if fresh {
-            match app.peripherals.read_fresh_stamped(&device).await {
-                Ok((values, read_at_ms)) => (values, None, Some(read_at_ms)),
-                Err(error) => {
-                    tracing::warn!(device = %id, error = %error, "the peripheral did not answer the read");
-                    (Props::new(), Some(user_words(&error)), None)
-                }
+        match read {
+            Some(Ok((values, read_at_ms))) => (values, None, Some(read_at_ms)),
+            Some(Err(error)) => {
+                tracing::warn!(device = %id, error = %error, "the peripheral did not answer the read");
+                (Props::new(), Some(user_words(&error)), None)
             }
-        } else {
-            match app.peripherals.kept_stamped(&device) {
+            None => match app.peripherals.kept_stamped(&device) {
                 Some((values, read_at_ms)) => (values, None, Some(read_at_ms)),
                 None => (Props::new(), Some(NOT_READ_YET.to_string()), None),
-            }
+            },
         }
     } else {
         (Props::new(), Some(READS_OFF.to_string()), None)

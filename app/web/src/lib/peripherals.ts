@@ -121,6 +121,9 @@ export function isUnread(detail: PeripheralDetail): boolean {
   return detail.access.reads && detail.read_at_ms == null && Object.keys(detail.values).length === 0;
 }
 
+/** How the daemon's `problem` starts for a controller with no saved profile (#1089). */
+export const NO_PROFILE_PROBLEM = "This controller has no saved profile";
+
 /** The words for a setting the device did not report: a tooltip and the screen reader's text (#276). */
 export const NOT_READ_WORDS = "not read from the device";
 

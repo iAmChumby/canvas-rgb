@@ -46,6 +46,7 @@ import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
   choiceWord,
   isUnread,
+  NO_PROFILE_PROBLEM,
   known,
   kindWord,
   NOT_READ_WORDS,
@@ -981,6 +982,10 @@ function PeripheralDetail({
   // No settings on this connection: one frame says why, in the daemon's words, and nothing that
   // reads or changes a setting can be pressed. The saved access is left as it is.
   const noSettings = hasNoSettings(detail);
+  // No settings because the pad holds no saved profile, not because of its connection: one can be
+  // saved at any time, so Read again stays (#1089).
+  const noProfile = noSettings && (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM);
+  const noRead = noSettings && !noProfile;
   // Nothing was read yet: a frame that says so replaces the controls (no setting is made up).
   const unread = !noSettings && isUnread(detail);
   // Reads off: the daemon has read nothing and will read nothing until Read is turned on, so the
@@ -992,12 +997,12 @@ function PeripheralDetail({
   // exchanges with the pointer's own reports among them. The pad's read is 36 chunks of its
   // profile image with no pointer in it, so the pad's tooltip promises the read and no more
   // (#387).
-  const readAgainWords = noSettings
+  const readAgainWords = noRead
     ? `The ${noun}'s settings cannot be read over this connection.`
     : isMouse
     ? `Reads the settings from the ${noun} again, to pick up changes made on the ${noun} itself. The ${noun} may stutter briefly while it reads.`
     : `Reads the settings from the ${noun} again, to pick up changes made on the ${noun} itself.`;
-  const readWords = noSettings
+  const readWords = noRead
     ? `Opens the ${noun}. Its settings cannot be read over this connection.`
     : `Opens the ${noun} and asks for its settings. It changes nothing on the ${noun}.`;
   const nowMs = useNowMs(30_000);
@@ -1153,7 +1158,7 @@ function PeripheralDetail({
                   size="sm"
                   variant={unread ? "primary" : "default"}
                   icon={<ArrowsClockwise size={16} />}
-                  disabled={noSettings || !reads || reading}
+                  disabled={noRead || !reads || reading}
                   onClick={onReadAgain}
                 >
                   Read again
@@ -1162,7 +1167,9 @@ function PeripheralDetail({
             </Tooltip>
             <Tooltip
               label={
-                noSettings
+                noProfile
+                  ? `The ${noun} has no saved profile to change.`
+                  : noSettings
                   ? `The ${noun}'s settings cannot be changed over this connection.`
                   : `Lets canvas-rgb change the settings on the ${noun}.`
               }
@@ -1191,12 +1198,16 @@ function PeripheralDetail({
         <div data-role="no-settings">
           <FaultNote
             parts={{
-              affected: `The ${noun}'s settings cannot be read or changed over this connection.`,
+              affected: noProfile
+                ? `The ${noun}'s settings cannot be read or changed.`
+                : `The ${noun}'s settings cannot be read or changed over this connection.`,
               cause: detail.problem,
               // C3: pad-specific advice only for a game controller. The spine has no typed
               // personality field for Bluetooth, so that one branch still follows the adapter's
               // plain sentence; every other kind gets a neutral next step.
-              fix: info.kind === "game_controller"
+              fix: noProfile
+                ? "Save a profile for this mode in 8BitDo's own app, then press Read again."
+                : info.kind === "game_controller"
                 ? (detail.problem ?? "").startsWith("Over Bluetooth")
                   ? "Connect through the 2.4G receiver or a USB cable to change its profiles."
                   : "Switch to XInput mode and connect through the 2.4G receiver or a USB cable."
