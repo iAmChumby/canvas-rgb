@@ -15,6 +15,7 @@
 mod color;
 mod js;
 mod parse;
+pub use parse::Position;
 mod raster;
 
 use canvas_proto::{
@@ -52,6 +53,100 @@ fn thrown_message(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
         return js::shortened(message);
     }
     js::shortened(thrown.as_string().and_then(|text| text.to_string().ok()).unwrap_or_else(|| error.to_string()))
+}
+
+/// The name a `<script>` block is compiled under, so a stack says which block it is in.
+fn script_file_name(block: usize) -> String {
+    match block {
+        0 => "eval_script".to_string(),
+        n => format!("eval_script_{n}"),
+    }
+}
+
+/// Splits a thrown error message into the message text and its stack trace.
+fn split_stack(message: &str) -> (&str, &str) {
+    match message.find("\n    at ") {
+        Some(at) => (&message[..at], &message[at..]),
+        None => (message, ""),
+    }
+}
+
+/// Converts a 1-indexed UTF-8 byte column on `line_text` into a 1-indexed character column.
+fn byte_column_to_char_column(line_text: &str, byte_column: u32) -> u32 {
+    let target = byte_column.saturating_sub(1) as usize;
+    let mut bytes = 0usize;
+    let mut chars = 0u32;
+    for c in line_text.chars() {
+        if bytes >= target {
+            break;
+        }
+        bytes += c.len_utf8();
+        chars += 1;
+    }
+    chars + 1
+}
+
+/// Splits a thrown message into the block its first stack position is in, and the message with
+/// every stack position written as `eval_script:<line>:<col>`, the form its readers look for.
+fn name_blocks(message: &str) -> (Option<usize>, String) {
+    let (head, stack) = split_stack(message);
+    let mut block = None;
+    let mut out = String::with_capacity(message.len());
+    out.push_str(head);
+    let mut rest = stack;
+    while let Some(at) = rest.find("eval_script") {
+        let (prefix, tail) = rest.split_at(at + "eval_script".len());
+        out.push_str(prefix);
+        rest = tail;
+        let digits = tail.strip_prefix('_').map(|t| (t, t.find(|c: char| !c.is_ascii_digit()).unwrap_or(t.len())));
+        match digits {
+            Some((t, end)) if end > 0 && t[end..].starts_with(':') => {
+                block = block.or_else(|| t[..end].parse().ok());
+                rest = &t[end..];
+            }
+            _ if tail.starts_with(':') => block = block.or(Some(0)),
+            _ => {}
+        }
+    }
+    out.push_str(rest);
+    (block, out)
+}
+
+/// Where in the file a load or frame error happened: its `script <n>:` prefix names the block
+/// and the first `eval_script:<line>:<col>` in its stack trace the place in it. `None` when it
+/// gave no line.
+pub fn error_position(html: &str, message: &str) -> Option<Position> {
+    let (head, stack) = split_stack(message);
+    let at = stack.find("eval_script:")?;
+    let block = head
+        .strip_prefix("script: ")
+        .unwrap_or(head)
+        .strip_prefix("script ")
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(n, _)| n.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut numbers = stack[at + "eval_script:".len()..]
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|n| n.parse::<u32>().ok());
+    let line = numbers.next()??;
+    let column = numbers.next().flatten().unwrap_or(1);
+    let parsed = parse::parse(html);
+    let start = *parsed.script_starts.get(block)?;
+    let char_column = parsed
+        .scripts
+        .get(block)
+        .and_then(|script| script.split('\n').nth(line.saturating_sub(1) as usize))
+        .map_or(column, |text| byte_column_to_char_column(text, column));
+    // The block's first line is the rest of the `<script>` tag's line.
+    Some(Position {
+        line: start.line + line.saturating_sub(1),
+        column: if line <= 1 { start.column + char_column.saturating_sub(1) } else { char_column },
+    })
+}
+
+/// The file line of the canvas tag, for the error that refuses its size.
+pub fn canvas_line(html: &str) -> Option<u32> {
+    parse::parse(html).canvas_line
 }
 
 /// How many animation-frame and timer callbacks wait for a later frame. Compared before and
@@ -143,6 +238,7 @@ pub struct HtmlEffect {
     runtime: JsRuntime,
     /// Things in the file that were ignored and the effect still loaded (a bad thumbnail tag).
     warnings: Vec<String>,
+    warning_lines: Vec<u32>,
     /// The fractional frame accumulator.
     accumulator: f32,
     /// The effect clock in seconds, driven by the sum of `dt`.
@@ -262,7 +358,8 @@ impl HtmlEffect {
         // property less. A bad property never takes the effect away.
         let mut warnings: Vec<String> = Vec::new();
         let mut properties = Vec::new();
-        for meta in &parsed.metas {
+        let mut warning_lines: Vec<u32> = Vec::new();
+        for (meta, &line) in parsed.metas.iter().zip(&parsed.meta_lines) {
             let Some(key) = meta.attr("property") else { continue };
             if key.is_empty() {
                 continue;
@@ -272,11 +369,13 @@ impl HtmlEffect {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     warnings.push(ignored_part(&format!("<meta property={key:?}> tag"), &error));
+                    warning_lines.push(line);
                     continue;
                 }
             };
             if let Some(note) = note {
                 warnings.push(kept_part(&format!("<meta property={key:?}> tag"), &note));
+                warning_lines.push(line);
             }
             properties.push(PropertyDef { key: key.to_string(), label, kind });
         }
@@ -300,6 +399,7 @@ impl HtmlEffect {
                     Ok(recipe) => Some(recipe),
                     Err(error) => {
                         warnings.push(ignored_part("<meta thumbnail> tag", &error));
+                        warning_lines.push(parsed.thumbnail_line.unwrap_or(1));
                         None
                     }
                 },
@@ -338,6 +438,7 @@ impl HtmlEffect {
             failure: None,
             ended_by: None,
             warnings,
+            warning_lines,
             values: Props::new(),
             loaded: false,
             frame_budget_ms: FRAME_BUDGET_MS,
@@ -485,6 +586,7 @@ impl HtmlEffect {
             let result = self.runtime.context.with(|ctx| {
                 let mut options = rquickjs::context::EvalOptions::default();
                 options.strict = false;
+                options.filename = Some(script_file_name(i));
                 ctx.eval_with_options::<(), _>(body.as_bytes(), options).map_err(|e| thrown_message(&ctx, &e))
             });
             let timed_out = self.runtime.deadline.timed_out();
@@ -496,7 +598,9 @@ impl HtmlEffect {
                         "the effect's script ran longer than {load_budget_ms} ms"
                     )));
                 }
-                return Err(HtmlError::Script(format!("script {i}: {message}")));
+                // The block the throw happened in, which may be a function of an earlier one.
+                let (block, message) = name_blocks(&message);
+                return Err(HtmlError::Script(format!("script {}: {message}", block.unwrap_or(i))));
             }
         }
         Ok(())
@@ -636,7 +740,10 @@ impl HtmlEffect {
                 Err(HtmlError::Timeout(format!("the effect's script ran longer than {budget_ms} ms")))
             }
             Ok(None) => Ok(()),
-            Ok(Some(message)) | Err(message) => Err(HtmlError::Script(message)),
+            Ok(Some(message)) | Err(message) => Err(HtmlError::Script(match name_blocks(&message) {
+                (Some(block), message) if block > 0 => format!("script {block}: {message}"),
+                (_, message) => message,
+            })),
         }
     }
 
@@ -695,6 +802,11 @@ impl HtmlEffect {
     /// did not parse. The effect runs as if the tag were not there.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The file line of each entry of [`HtmlEffect::warnings`].
+    pub fn warning_lines(&self) -> &[u32] {
+        &self.warning_lines
     }
 
     /// Copies the rendered pixels into the engine's canvas, resampling if the render
@@ -1136,6 +1248,71 @@ mod tests {
     /// (`canvas-daemon`'s `thumbnail::build_error_depends_on_load`). If the wording here
     /// changes, a busy machine would be treated as a broken effect again (#56), so the prefix
     /// is pinned. The daemon pins the other side with the real variant's text.
+    /// #1136: error columns count characters as an editor shows them, not UTF-8 bytes, across
+    /// accents, Japanese and emoji, in the first and a later script block, and with text before
+    /// the script on the same line.
+    #[test]
+    fn error_columns_count_characters_not_utf8_bytes() {
+        let cases: &[(&str, &str, super::Position)] = &[
+            // Inline first script: `<script>` (8) + `var s='café ✨ 😀'; ` (18 chars) => col 27.
+            (
+                "first script inline",
+                "<script>var s='café ✨ 😀'; missing_na2();</script>",
+                super::Position { line: 1, column: 27 },
+            ),
+            // Non-ASCII both before `<script>` and inside it on the same line:
+            // `<!-- café ✨ 😀 -->` (17) + `<script>` (8) + `var s='日本語'; ` (13) => col 39.
+            (
+                "text before script on same line",
+                "<!-- café ✨ 😀 --><script>var s='日本語'; missing_pre();</script>",
+                super::Position { line: 1, column: 39 },
+            ),
+            // Later line in first script: `var s='café ✨ 😀'; ` (18 chars) => col 19.
+            (
+                "later line in first script",
+                "<script>\nvar s='café ✨ 😀'; missing_na3();\n</script>",
+                super::Position { line: 2, column: 19 },
+            ),
+            // Later script block with Japanese, accents and emoji before the error:
+            // `var s='日本語 café ✨ 😀'; ` (22 chars) => col 23.
+            (
+                "later script block",
+                "<title>T</title>\n<script>var a = 1;</script>\n<script>\nvar s='日本語 café ✨ 😀'; missing_jp();\n</script>",
+                super::Position { line: 4, column: 23 },
+            ),
+        ];
+        for (label, html, want) in cases {
+            let err = super::HtmlEffect::from_source("test", html, &super::Props::new())
+                .err()
+                .expect("effect should fail to load");
+            let got = super::error_position(html, &err.to_string());
+            assert_eq!(got, Some(*want), "{label}: raw error was {err}");
+        }
+    }
+
+    /// #1136: a thrown message containing `eval_script:1:1` must not move the reported block,
+    /// line or column; the place comes from the stack trace only.
+    #[test]
+    fn thrown_message_with_eval_script_does_not_move_the_place() {
+        let html = "<title>T</title>\n<script>var a=1;</script>\n<script>\nthrow new Error('bad eval_script:1:1');\n</script>";
+        let err = super::HtmlEffect::from_source("test", html, &super::Props::new())
+            .err()
+            .expect("effect should fail to load");
+        let got = super::error_position(html, &err.to_string());
+        assert_eq!(got, Some(super::Position { line: 4, column: 11 }), "raw error was {err}");
+
+        let html2 = "<script>\nthrow new Error('bad eval_script_1:1:1');\n</script>";
+        let err2 = super::HtmlEffect::from_source("test", html2, &super::Props::new())
+            .err()
+            .expect("effect should fail to load");
+        assert!(err2.to_string().contains("eval_script_1:1:1"), "message kept verbatim: {err2}");
+        assert_eq!(
+            super::error_position(html2, &err2.to_string()),
+            Some(super::Position { line: 2, column: 11 }),
+            "raw error was {err2}"
+        );
+    }
+
     #[test]
     fn a_timeout_reads_with_the_prefix_the_daemon_matches() {
         let text = HtmlError::Timeout("the effect's script ran longer than 2000 ms".into()).to_string();

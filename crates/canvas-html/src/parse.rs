@@ -40,6 +40,52 @@ pub struct ParsedEffect {
     pub thumbnail: Option<MetaTag>,
     /// The canvas element's attributes (`id`, `width`, `height`).
     pub canvas: Option<MetaTag>,
+    /// Where each entry of `scripts` starts in the file.
+    pub script_starts: Vec<Position>,
+    /// The file line of each entry of `metas`.
+    pub meta_lines: Vec<u32>,
+    /// The file line of the thumbnail tag.
+    pub thumbnail_line: Option<u32>,
+    /// The file line of the canvas tag.
+    pub canvas_line: Option<u32>,
+}
+
+/// A place in the effect file: the line and column an editor shows, both counted from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub line: u32,
+    pub column: u32,
+}
+
+/// Counts lines forward through a file, so the whole parse reads it once.
+#[derive(Default)]
+struct Lines {
+    at: usize,
+    line: u32,
+    /// The characters before `at` on its line.
+    column: u32,
+}
+
+impl Lines {
+    /// The position of byte `to`, which must not be behind the last one asked for.
+    fn position(&mut self, html: &str, to: usize) -> Position {
+        // Only the bytes since the last call are read, so a file on one long line stays linear.
+        #[cfg(test)]
+        scan_work::add(to - self.at);
+        for c in html[self.at..to].chars() {
+            match c {
+                '\n' => {
+                    self.line += 1;
+                    self.column = 0;
+                }
+                // A byte order mark is not a column an editor shows.
+                '\u{feff}' if self.line == 0 && self.column == 0 => {}
+                _ => self.column += 1,
+            }
+        }
+        self.at = to;
+        Position { line: self.line + 1, column: self.column + 1 }
+    }
 }
 
 /// How the scanner reads the text of an element and skips past its close tag.
@@ -65,6 +111,7 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
     let mut out = ParsedEffect::default();
     let bytes = html.as_bytes();
     let mut i = 0usize;
+    let mut lines = Lines::default();
 
     while i < bytes.len() {
         // Find the next '<'. Text outside tags is ignored.
@@ -118,9 +165,11 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
                 let attrs = parse_attrs(raw);
                 let tag = MetaTag { attrs };
                 if tag.attr("property").is_some() {
+                    out.meta_lines.push(lines.position(html, tag_start).line);
                     out.metas.push(tag);
                 } else if tag.attr("thumbnail").is_some() {
                     if out.thumbnail.is_none() {
+                        out.thumbnail_line = Some(lines.position(html, tag_start).line);
                         out.thumbnail = Some(tag);
                     }
                 } else if out.description.is_none() {
@@ -133,6 +182,7 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
             }
             "canvas" => {
                 if out.canvas.is_none() {
+                    out.canvas_line = Some(lines.position(html, tag_start).line);
                     out.canvas = Some(MetaTag { attrs: parse_attrs(raw) });
                 }
             }
@@ -142,6 +192,7 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
                 let has_src = attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("src"));
                 let body = scanner.read_text(html, i, "script");
                 if !has_src {
+                    out.script_starts.push(lines.position(html, i));
                     out.scripts.push(body);
                 }
                 i = scanner.skip_past_close(html, i, "script");
@@ -984,6 +1035,8 @@ mod fuzz {
             &("<script>".to_string() + &"x".repeat(100 * 1024)),
         );
         check("mixed-case tags", &"<SCRIPT></ScRiPt>".repeat(1_000));
+        // Lines and columns are counted forward too: all of these are on one line (#1136).
+        check("10,000 metas and scripts on one line", &"<meta property=a><script></script>".repeat(10_000));
         // The unclosed tag above must not make every later tag search to the end of the file.
         check(
             "many titles and one close at the end",
