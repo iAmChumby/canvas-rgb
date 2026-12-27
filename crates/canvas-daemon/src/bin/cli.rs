@@ -109,7 +109,7 @@ fn print_output(cli: &Cli, output: cli::Output) {
     }
 }
 
-/// `canvas-rgb effects check <file> [--png <path>] [--prop k=v]...`.
+/// `canvas-rgb effects check <file> [--png <path>] [--prop k=v]... [--strict]`.
 ///
 /// No daemon is involved: the file is parsed and rendered here.
 fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), CliError> {
@@ -126,19 +126,39 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
     };
 
     let mut problems: Vec<String> = Vec::new();
-    if !report.moves {
-        problems.push(canvas_daemon::thumbnail::NO_MOVEMENT.to_string());
-    }
-    if report.flat {
-        problems.push(canvas_daemon::thumbnail::FLAT_COLOUR.to_string());
-    }
+    let mut notes: Vec<String> = Vec::new();
     if !report.errors.is_empty() {
         problems.push("the script reported an error while the frames were rendered".to_string());
+    } else if report.black {
+        problems.push("the picture stays fully black".to_string());
     }
-    match &tile {
-        Some(tile) => problems.extend(tile.problems.iter().map(|p| format!("tile: {p}"))),
-        // With no tile, nothing else would say what was ignored.
-        None => problems.extend(report.warnings.iter().cloned()),
+    if args.strict {
+        if !report.moves {
+            problems.push(canvas_daemon::thumbnail::NO_MOVEMENT.to_string());
+        }
+        if report.flat {
+            problems.push(canvas_daemon::thumbnail::FLAT_COLOUR.to_string());
+        }
+        match &tile {
+            Some(tile) => problems.extend(tile.problems.iter().map(|p| format!("tile: {p}"))),
+            // With no tile, nothing else would say what was ignored.
+            None => problems.extend(report.warnings.iter().cloned()),
+        }
+    } else {
+        if !report.black && !report.moves {
+            notes.push("The picture does not move: every frame is the same.".to_string());
+        }
+        if !report.black && report.flat {
+            notes.push("The picture is one solid color.".to_string());
+        }
+        match &tile {
+            Some(tile) => {
+                problems.extend(tile.errors.iter().map(|e| format!("tile: {e}")));
+                notes.extend(tile.warnings.iter().cloned());
+                notes.extend(tile.notes.iter().cloned());
+            }
+            None => notes.extend(report.warnings.iter().cloned()),
+        }
     }
 
     let report_json = serde_json::json!({
@@ -154,6 +174,7 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         "max_frame_ms": report.max_frame_ms,
         "moves": report.moves,
         "flat": report.flat,
+        "black": report.black,
         "png": report.png,
         "tile": tile.as_ref().map(|t| serde_json::json!({
             "lit_first": t.score.lit_first,
@@ -172,6 +193,8 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
             },
             "dark_on_purpose": t.recipe.as_ref().and_then(|r| r.dark_on_purpose.clone()),
             "problems": t.problems,
+            "errors": t.errors,
+            "notes": t.notes,
             "gif": t.gif,
             "sheet": t.sheet,
         })),
@@ -179,6 +202,7 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         "warnings": report.warnings,
         "diagnostics": report.diagnostics,
         "problems": problems,
+        "notes": notes,
     });
 
     if !cli.json {
@@ -221,42 +245,50 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         if let Some(png) = &report.png {
             let _ = writeln!(text, "png         {png}");
         }
+        if report.synthetic_audio {
+            let _ = writeln!(
+                text,
+                "sound       checked with a made-up moving sound (no audio device opened)"
+            );
+        }
         if let Some(tile) = &tile {
-            let s = &tile.score;
-            let _ = writeln!(
-                text,
-                "tile        {:.0} % lit on average ({:.0} % first frame, {:.0} % last), {} of {} rows and {} of {} columns lit at some point over the loop",
-                s.lit_avg * 100.0,
-                s.lit_first * 100.0,
-                s.lit_last * 100.0,
-                s.rows_lit,
-                canvas_daemon::thumbnail::HEIGHT,
-                s.cols_lit,
-                canvas_daemon::thumbnail::WIDTH
-            );
-            let _ = writeln!(
-                text,
-                "tile seam   {:.1} % where the loop restarts, {:.1} % for a normal step, {:.1} % for the biggest step, {} rows of black at the top or the bottom of a frame",
-                s.seam * 100.0,
-                s.step * 100.0,
-                s.max_step * 100.0,
-                s.band_rows
-            );
-            let _ = writeln!(
-                text,
-                "tile bar    {:.0} % lit on average (a pixel is lit when its lightness is at least {:.0} of 100), every row and column {:.0} % lit at some point over the loop, seam under {:.0} %, no step over {:.0} %, at most {} rows of black at the top or the bottom of a frame",
-                canvas_daemon::thumbnail::BAR_LIT_AVG * 100.0,
-                canvas_daemon::thumbnail::LIT_LIGHTNESS,
-                canvas_daemon::thumbnail::BAR_LINE_SHARE * 100.0,
-                canvas_daemon::thumbnail::BAR_SEAM * 100.0,
-                canvas_daemon::thumbnail::BAR_MAX_STEP * 100.0,
-                canvas_daemon::thumbnail::BAR_BAND_ROWS
-            );
-            if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.loop_jump_on_purpose.as_deref()) {
-                let _ = writeln!(text, "tile jump   on purpose: {reason}");
-            }
-            if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.dark_on_purpose.as_deref()) {
-                let _ = writeln!(text, "tile dark   on purpose: {reason}");
+            if args.strict {
+                let s = &tile.score;
+                let _ = writeln!(
+                    text,
+                    "tile        {:.0} % lit on average ({:.0} % first frame, {:.0} % last), {} of {} rows and {} of {} columns lit at some point over the loop",
+                    s.lit_avg * 100.0,
+                    s.lit_first * 100.0,
+                    s.lit_last * 100.0,
+                    s.rows_lit,
+                    canvas_daemon::thumbnail::HEIGHT,
+                    s.cols_lit,
+                    canvas_daemon::thumbnail::WIDTH
+                );
+                let _ = writeln!(
+                    text,
+                    "tile seam   {:.1} % where the loop restarts, {:.1} % for a normal step, {:.1} % for the biggest step, {} rows of black at the top or the bottom of a frame",
+                    s.seam * 100.0,
+                    s.step * 100.0,
+                    s.max_step * 100.0,
+                    s.band_rows
+                );
+                let _ = writeln!(
+                    text,
+                    "tile bar    {:.0} % lit on average (a pixel is lit when its lightness is at least {:.0} of 100), every row and column {:.0} % lit at some point over the loop, seam under {:.0} %, no step over {:.0} %, at most {} rows of black at the top or the bottom of a frame",
+                    canvas_daemon::thumbnail::BAR_LIT_AVG * 100.0,
+                    canvas_daemon::thumbnail::LIT_LIGHTNESS,
+                    canvas_daemon::thumbnail::BAR_LINE_SHARE * 100.0,
+                    canvas_daemon::thumbnail::BAR_SEAM * 100.0,
+                    canvas_daemon::thumbnail::BAR_MAX_STEP * 100.0,
+                    canvas_daemon::thumbnail::BAR_BAND_ROWS
+                );
+                if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.loop_jump_on_purpose.as_deref()) {
+                    let _ = writeln!(text, "tile jump   on purpose: {reason}");
+                }
+                if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.dark_on_purpose.as_deref()) {
+                    let _ = writeln!(text, "tile dark   on purpose: {reason}");
+                }
             }
             if let Some(gif) = &tile.gif {
                 let _ = writeln!(text, "tile gif    {gif}");
@@ -270,6 +302,9 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         }
         for problem in &problems {
             let _ = writeln!(text, "problem     {problem}");
+        }
+        for note in &notes {
+            let _ = writeln!(text, "note        {note}");
         }
         write_stdout(&text);
     }

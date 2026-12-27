@@ -9,18 +9,22 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) "canvas-rgb-batch-$PID"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $fake = "$dir-cli.ps1"
 
-[IO.File]::WriteAllText((Join-Path $dir 'good.html'), '<script>ctx.fillRect(0,0,1,1); // ctx.drawImage(a)</script>')
-[IO.File]::WriteAllText((Join-Path $dir 'draws.html'), '<script>ctx.drawImage(a); ctx.shadowBlur = 4; var x = list.filter(f);</script>')
-[IO.File]::WriteAllText((Join-Path $dir 'throws.html'), '<script>ctx.drawImage(a); ctx.lineCap = "round"; secretName();</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'good.html'), '<script>ctx.fillRect(0,0,1,1); // ctx.createConicGradient(0,0,0)</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'missing.html'), '<script>ctx.createConicGradient(0,0,0); ctx.drawImage(a); ctx.shadowBlur = 4; var x = list.filter(f);</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'still.html'), '<script>document.querySelectorAll("canvas"); ctx.createConicGradient(0,0,0); canvas.getContext("webgl2"); ctx.lineCap = "round";</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'black.html'), '<script>black()</script>')
+[IO.File]::WriteAllText((Join-Path $dir 'throws.html'), '<script>secretName();</script>')
 [IO.File]::WriteAllText((Join-Path $dir 'silent.html'), '<script>ok()</script>')
 [IO.File]::WriteAllText($fake, @'
 $leaf = Split-Path -Leaf $args[2]
 if ($leaf -notmatch '^\d+\.html$') { exit 9 }
 switch -Wildcard ([IO.File]::ReadAllText($args[2])) {
-    '*fillRect*'   { '{ "frames": 120, "errors": [], "warnings": [] }'; exit 0 }
-    '*filter(f)*'  { '{ "frames": 1, "errors": ["line 1, col 9: TypeError: not a function"], "warnings": ["line 1: x"] }'; exit 1 }
-    '*secretName*' { Write-Error "line 1, col 70: Error: 'secretName' is not defined"; exit 1 }
-    default        { exit 3 }
+    '*fillRect*'          { '{ "frames": 120, "moves": true, "black": false, "errors": [], "warnings": [] }'; exit 0 }
+    '*querySelectorAll*'  { '{ "frames": 120, "moves": false, "black": false, "errors": [], "warnings": [] }'; exit 0 }
+    '*black()*'           { '{ "frames": 120, "moves": false, "black": true, "errors": [], "warnings": [] }'; exit 1 }
+    '*filter(f)*'         { '{ "frames": 1, "errors": ["line 1, col 9: TypeError: not a function"], "warnings": ["line 1: x"] }'; exit 1 }
+    '*secretName*'        { Write-Error "line 1, col 70: Error: 'secretName' is not defined"; exit 1 }
+    default               { exit 3 }
 }
 '@)
 
@@ -28,20 +32,26 @@ try {
     $script:out = (& $batch -Dir $dir -Cli $fake) -join "`n"
 
     Test-Case 'features are counted by how many effects use them, comments aside' {
-        Assert-True ($out.Contains('| drawImage | 2 of 4 |')) $out
-        Assert-True ($out.Contains('| shadows | 1 of 4 |')) $out
+        Assert-True ($out.Contains('| createConicGradient | 2 of 6 |')) $out
+        Assert-True ($out.Contains('| document.querySelectorAll | 1 of 6 |')) $out
+        Assert-True ($out.Contains('| WebGL | 1 of 6 |')) $out
+        Assert-True (-not $out.Contains('| drawImage |')) 'drawImage is now supported'
+        Assert-True (-not $out.Contains('| shadows |')) 'shadows are now supported'
+        Assert-True (-not $out.Contains('| line settings')) 'line settings are now supported'
         Assert-True (-not $out.Contains('| filter |')) 'an array filter is not the canvas filter'
-        Assert-True ($out.IndexOf('| drawImage |') -lt $out.IndexOf('| shadows |')) 'the most used comes first'
+        Assert-True ($out.IndexOf('| createConicGradient |') -lt $out.IndexOf('| WebGL |')) 'the most used comes first'
     }
-    Test-Case 'results are counted, and a check with no answer is unknown, never a pass' {
-        Assert-True ($out.Contains('| runs with no script error | 1 of 4 |')) $out
-        Assert-True ($out.Contains('| calls a method that is missing | 1 of 4 |')) $out
-        Assert-True ($out.Contains('| calls a name that does not exist | 1 of 4 |')) $out
-        Assert-True ($out.Contains('| unknown: the check gave no answer | 1 of 4 |')) $out
-        Assert-True ($out.Contains('1 of 4 effects had a part')) $out
+    Test-Case 'results are counted, with still and black pictures as their own rows, and no answer is unknown' {
+        Assert-True ($out.Contains('| runs with no script error | 3 of 6 |')) $out
+        Assert-True ($out.Contains('| still picture | 2 of 6 |')) $out
+        Assert-True ($out.Contains('| black picture | 1 of 6 |')) $out
+        Assert-True ($out.Contains('| calls a method that is missing | 1 of 6 |')) $out
+        Assert-True ($out.Contains('| calls a name that does not exist | 1 of 6 |')) $out
+        Assert-True ($out.Contains('| unknown: the check gave no answer | 1 of 6 |')) $out
+        Assert-True ($out.Contains('1 of 6 effects had a part')) $out
     }
     Test-Case 'nothing of an effect is printed' {
-        Assert-True (-not ($out -match 'secretName|draws\.html|throws\.html')) $out
+        Assert-True (-not ($out -match 'secretName|missing\.html|throws\.html|still\.html|black\.html')) $out
     }
     Test-Case 'a folder git tracks is refused' {
         $said = ''

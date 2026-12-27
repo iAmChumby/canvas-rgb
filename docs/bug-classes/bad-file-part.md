@@ -16,7 +16,7 @@ runs without it.
   one property less) and the effect runs. Two tests over both kinds
   (`crates/canvas-html/tests/effects.rs`: `a_bad_property_meta_is_ignored_with_a_warning_and_the_effect_still_runs`
   and `a_bad_thumbnail_meta_is_ignored_with_a_warning_and_the_effect_still_runs`), and the
-  daemon lists the warnings as problems in `canvas-rgb effects check`.
+  daemon lists the warnings as problems in `canvas-rgb effects check --strict` (and as notes without `--strict`).
 - Sibling (#16, found in review): a number property with a minimum above its maximum, or a
   `NaN` or infinite minimum, maximum or default, loaded with no warning and then panicked in
   `f64::clamp` when the property was set. It is the same class (a part of the file that cannot

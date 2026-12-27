@@ -659,6 +659,53 @@ pub fn problems(score: &TileScore, recipe: Option<&ThumbnailRecipe>) -> Vec<Stri
     out
 }
 
+/// Plain notes about how the library picture looks. These do not mean the effect is broken,
+/// so `effects check` keeps exit 0 without `--strict`.
+pub fn notes(score: &TileScore, recipe: Option<&ThumbnailRecipe>) -> Vec<String> {
+    let mut out = Vec::new();
+    let dark = recipe.and_then(|r| r.dark_on_purpose.as_deref()).is_some();
+    let jumps = recipe.and_then(|r| r.loop_jump_on_purpose.as_deref()).is_some();
+    if !dark && score.lit_avg < BAR_LIT_AVG {
+        out.push(format!(
+            "The picture in the library is dark: {:.0} % of it is lit.",
+            score.lit_avg * 100.0
+        ));
+    }
+    if score.rows_lit < HEIGHT as usize {
+        out.push(format!(
+            "Part of the picture in the library stays dark: {} of {} rows are lit.",
+            score.rows_lit,
+            HEIGHT
+        ));
+    }
+    if score.cols_lit < WIDTH as usize {
+        out.push(format!(
+            "Part of the picture in the library stays dark: {} of {} columns are lit.",
+            score.cols_lit,
+            WIDTH
+        ));
+    }
+    if !jumps && score.seam > BAR_SEAM {
+        out.push(format!(
+            "The picture in the library jumps when it restarts: {:.1} % changes between the end and the start.",
+            score.seam * 100.0
+        ));
+    }
+    if score.max_step > BAR_MAX_STEP {
+        out.push(format!(
+            "The picture in the library changes suddenly between two frames: {:.1} % changes at once.",
+            score.max_step * 100.0
+        ));
+    }
+    if score.band_rows > BAR_BAND_ROWS {
+        out.push(format!(
+            "The picture in the library has {} dark rows along the top or bottom edge.",
+            score.band_rows
+        ));
+    }
+    out
+}
+
 /// The synthetic capture data handed to an effect, for the inputs it asks for.
 ///
 /// The data moves, once round per loop: the picture or the spectrum at `time` equals the one
@@ -733,7 +780,7 @@ fn gradient_screen(phase: f64) -> ScreenFrame {
 }
 
 /// The sloped spectrum with a wave running up through its bands once per loop (`phase` 0..1).
-fn moving_spectrum(phase: f64) -> AudioSpectrum {
+pub(crate) fn moving_spectrum(phase: f64) -> AudioSpectrum {
     let mut spectrum = sloped_spectrum();
     let bands = spectrum.magnitudes.len() as f64;
     for (i, magnitude) in spectrum.magnitudes.iter_mut().enumerate() {
@@ -1488,5 +1535,33 @@ mod tests {
             None,
             "a timeout was remembered past the retry interval"
         );
+    }
+
+    #[test]
+    fn library_picture_notes_use_plain_words() {
+        let bad = TileScore {
+            lit_first: 0.12,
+            lit_last: 0.12,
+            lit_avg: 0.12,
+            rows_lit: 10,
+            cols_lit: 12,
+            seam: 0.25,
+            step: 0.05,
+            max_step: 0.30,
+            band_rows: 5,
+        };
+        let list = notes(&bad, None);
+        assert_eq!(list.len(), 6, "{list:?}");
+        assert_eq!(list[0], "The picture in the library is dark: 12 % of it is lit.");
+        let joined = list.join("\n").to_ascii_lowercase();
+        for forbidden in ["recipe", "bar", "seam", "dark_on_purpose", "loop_jump_on_purpose"] {
+            assert!(!joined.contains(forbidden), "found {forbidden:?} in:\n{joined}");
+        }
+        let exempt = ThumbnailRecipe {
+            dark_on_purpose: Some("night sky".into()),
+            loop_jump_on_purpose: Some("strobe".into()),
+            ..Default::default()
+        };
+        assert_eq!(notes(&bad, Some(&exempt)).len(), 4);
     }
 }

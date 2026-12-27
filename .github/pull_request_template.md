@@ -41,7 +41,7 @@ For a UI change, attach screenshots at 1440 px and 900 px wide.
 - [ ] Tests cover the new behavior. Device protocol tests run on a fake transport or opener.
 - [ ] Code follows the surrounding code.
 - [ ] For a UI change: screenshots are attached (1440 px and 900 px).
-- [ ] For an effect: `canvas-rgb effects check` passes (see docs/effects.md).
+- [ ] For an effect: `canvas-rgb effects check --strict` passes (see docs/effects.md).
 - [ ] For a new protocol: the NOTICE and docs/thanks.md credit the people whose work it used (see docs/adapters.md).
 - [ ] Docs that describe what this PR changes were updated in this PR (the doc-reference check catches names that no longer exist; it cannot catch a description that is now wrong).
 - [ ] No secrets, API tokens or personal paths are in the diff or the output pasted here.
