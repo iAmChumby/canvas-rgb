@@ -58,8 +58,93 @@ pub struct CheckReport {
     pub flat: bool,
     /// Where the PNG was written, when one was asked for.
     pub png: Option<String>,
-    /// The script errors the runtime reported while the frames were rendered.
+    /// The script errors the runtime reported while the frames were rendered, each with its
+    /// line in the file.
     pub errors: Vec<String>,
+    /// The parts of the file that were ignored or replaced, each with its line.
+    pub warnings: Vec<String>,
+    /// `errors` and `warnings` as data.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// One error or warning of a checked file.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Diagnostic {
+    /// `error` or `warning`.
+    pub severity: &'static str,
+    pub message: String,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    /// `missing_api`, `syntax`, `runtime` or `meta`.
+    pub kind: &'static str,
+}
+
+/// A script error with the line and column an editor shows. An error with no position keeps
+/// the runtime's own words.
+fn script_diagnostic(source: &str, raw: &str) -> Diagnostic {
+    let position = canvas_html::error_position(source, raw);
+    // The engine calls a syntax error plain `Error`; its stack names no function.
+    let syntax = raw.contains("\n    at eval_script:");
+    let message = match position {
+        Some(at) => {
+            let mut what = raw.split("\n    at ").next().unwrap_or(raw).trim();
+            what = what.strip_prefix("script: ").unwrap_or(what);
+            if let Some((block, rest)) = what.strip_prefix("script ").and_then(|w| w.split_once(": ")) {
+                if block.parse::<usize>().is_ok() {
+                    what = rest;
+                }
+            }
+            let what = match what.strip_prefix("Error: ").filter(|_| syntax) {
+                Some(rest) => format!("SyntaxError: {rest}"),
+                None => what.to_string(),
+            };
+            format!("line {}, col {}: {what}", at.line, at.column)
+        }
+        None => raw.to_string(),
+    };
+    let kind = if raw.contains("is not defined") || raw.contains("not a function") {
+        "missing_api"
+    } else if syntax {
+        "syntax"
+    } else {
+        "runtime"
+    };
+    Diagnostic {
+        severity: "error",
+        message,
+        line: position.map(|p| p.line),
+        column: position.map(|p| p.column),
+        kind,
+    }
+}
+
+/// The sentence for a file that did not load.
+fn load_failure(source: &str, raw: &str) -> String {
+    let diagnostic = script_diagnostic(source, raw);
+    if diagnostic.line.is_some() {
+        return diagnostic.message;
+    }
+    let sentence = crate::user_effects::load_error_sentence_for("effect", raw);
+    match canvas_html::canvas_line(source) {
+        Some(line) if raw.contains("per edge") => format!("line {line}: {sentence}"),
+        _ => sentence,
+    }
+}
+
+/// The loader's warnings, each behind the line of the tag it is about.
+fn warning_diagnostics(effect: &canvas_html::HtmlEffect) -> Vec<Diagnostic> {
+    effect
+        .warnings()
+        .iter()
+        .zip(effect.warning_lines())
+        .map(|(warning, &line)| Diagnostic {
+            severity: "warning",
+            message: format!("line {line}: {warning}"),
+            line: Some(line),
+            column: None,
+            kind: "meta",
+        })
+        .collect()
 }
 
 /// Checks a SignalRGB-format HTML effect file, with no daemon involved.
@@ -143,7 +228,7 @@ pub fn check_source_with(source: &str, png: Option<&str>, prop_args: &[String]) 
 fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> Result<CheckReport, String> {
     let pairs = parse_prop_args(prop_args)?;
     let mut effect = canvas_html::HtmlEffect::from_source("check", source, &canvas_proto::props::Props::new())
-        .map_err(|e| crate::user_effects::load_error_sentence(&e.to_string()))?;
+        .map_err(|e| load_failure(source, &e.to_string()))?;
     let schema = effect.schema();
     let mut props = schema.defaults();
     props.extend(typed_props(&pairs, |key| {
@@ -198,6 +283,13 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         (None, _) => None,
     };
 
+    let mut diagnostics: Vec<Diagnostic> =
+        effect.errors().iter().map(|e| script_diagnostic(source, e)).collect();
+    let errors = diagnostics.iter().map(|d| d.message.clone()).collect();
+    let warned = warning_diagnostics(&effect);
+    let warnings = warned.iter().map(|d| d.message.clone()).collect();
+    diagnostics.extend(warned);
+
     Ok(CheckReport {
         name: schema.name,
         description: schema.description,
@@ -216,7 +308,9 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         moves,
         flat,
         png: png_path,
-        errors: effect.errors().to_vec(),
+        errors,
+        warnings,
+        diagnostics,
     })
 }
 
@@ -344,16 +438,18 @@ fn check_tile_inner(source: &str, path: &str, preview_dir: Option<&str>) -> Resu
         &canvas_proto::props::Props::new(),
         crate::thumbnail::TILE_SEED,
     )
-    .map_err(|e| crate::user_effects::load_error_sentence(&e.to_string()))?
+    .map_err(|e| load_failure(source, &e.to_string()))?
     // A tile frame is never dropped for being slow, so the check scores the same picture on
     // any machine.
     .tile_mode();
     let schema = effect.schema();
     let body = crate::thumbnail::render(&mut effect, &schema.defaults())?;
     let score = crate::thumbnail::score(&body).ok_or("the tile render was malformed")?;
-    let mut problems: Vec<String> = effect.warnings().to_vec();
+    let mut problems: Vec<String> = warning_diagnostics(&effect).into_iter().map(|d| d.message).collect();
     // A frame that failed is a failure of the tile, not a quietly different picture.
-    problems.extend(effect.errors().iter().map(|e| format!("the script failed while the tile was drawn: {e}")));
+    problems.extend(effect.errors().iter().map(|e| {
+        format!("the script failed while the tile was drawn: {}", script_diagnostic(source, e).message)
+    }));
     problems.extend(crate::thumbnail::problems(&score, schema.thumbnail.as_ref()));
 
     let (mut gif, mut sheet) = (None, None);

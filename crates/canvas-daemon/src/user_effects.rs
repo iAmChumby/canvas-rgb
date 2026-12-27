@@ -185,15 +185,19 @@ pub fn error_position(error: &str) -> (Option<u32>, Option<u32>) {
 /// A load that ran out of time says how busy the machine was, not what the draft is, so it is
 /// said in words a person can read instead of the runtime's `timeout: ` prefix. Any other
 /// error is the runtime's own text, which names the script and, where it has one, the line.
-pub fn load_error_sentence(error: &str) -> String {
+pub fn load_error_sentence_for(subject: &str, error: &str) -> String {
     if crate::thumbnail::build_error_depends_on_load(error) {
         format!(
-            "the draft took too long to load and was stopped: {}",
+            "the {subject} took too long to load and was stopped: {}",
             error.trim_start_matches("timeout: ")
         )
     } else {
         error.to_string()
     }
+}
+
+pub fn load_error_sentence(error: &str) -> String {
+    load_error_sentence_for("draft", error)
 }
 
 /// How often the effects folder is rescanned.
