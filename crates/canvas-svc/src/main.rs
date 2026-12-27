@@ -2,7 +2,7 @@
 //! `--console` runs the same logic in the foreground (Ctrl+C restores BIOS and exits);
 //! `--restore-bios` hands every header back to BIOS and exits (the uninstaller calls it);
 //! `--confirm-channel-map <name>` records that the named channel map was checked against
-//! LibreHardwareMonitor on this board, which unlocks fan writes.
+//! LibreHardwareMonitor on this board. Only older versions unlock fan writes by it.
 //!
 //! Every start secures the machine home (`%ProgramData%\canvas-rgb`) before anything is read,
 //! logged, or launched.
@@ -39,7 +39,7 @@ fn main() -> ExitCode {
         let boot = app::secure_boot(&home, windows_acl());
         return match app::confirm_channel_map(&boot, name) {
             Ok(()) => {
-                tracing::info!(map = %name, "channel map confirmed in chip.toml; fan writes are now allowed");
+                tracing::info!(map = %name, "channel map saved in chip.toml for older versions; this one decides which fans it may set by the motherboard's name, so this unlocks nothing");
                 ExitCode::SUCCESS
             }
             Err(e) => {

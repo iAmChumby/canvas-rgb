@@ -448,8 +448,8 @@ mod tests {
                 None,
                 temps,
                 Default::default(),
-                Some("msi_alt1".into()),
             );
+            fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
             fans.startup(t0);
             fans
         };

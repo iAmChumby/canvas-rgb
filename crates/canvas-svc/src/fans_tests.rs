@@ -46,7 +46,11 @@ fn controller_with(
     let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config, confirmed_map);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config);
+    // A confirmation is what let these tests write; it is now the checked board's name (#1145).
+    if confirmed_map == confirmed() {
+        fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
+    }
     fans.startup(now);
     fans
 }
@@ -63,7 +67,6 @@ fn rig(config: FansFile, now: Instant) -> Rig {
     Rig { dir, chip, cpu, fans }
 }
 
-const UNCONFIRMED_TEXT: &str = "the fan layout of this motherboard (msi_alt1) is not confirmed yet";
 
 /// The registers a restore to auto may write: the two fan-mode registers, and the command
 /// register for the configuration handshake around a mode change.
@@ -81,7 +84,8 @@ fn locked_rig(t0: Instant) -> (Rig, FakeIsaLock) {
         Nct6687::detect_at_with(chip.clone(), MSI_ALT1_MAP, crate::chip::SIO_PORT, Box::new(lock.clone())).unwrap(),
     );
     let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     (Rig { dir, chip, cpu, fans }, lock)
 }
@@ -298,7 +302,8 @@ fn the_processor_sensor_is_named_in_plain_words() {
     let cpu = FakeTemp::new(40.0);
     let chip: Box<dyn FanChip> = Box::new(Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap());
     let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip), None, temps, FansFile::default(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip), None, temps, FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     let curve: FanMode = serde_json::from_str(
         r#"{"mode":"curve","source":{"type":"cpu"},"points":[{"temp_c":30,"percent":20},{"temp_c":70,"percent":100}]}"#,
@@ -320,7 +325,7 @@ fn the_processor_sensor_is_named_in_plain_words() {
 fn a_sensor_that_reads_its_rating_sets_the_cpu_hot_limits() {
     let dir = tempfile::tempdir().unwrap();
     let temps = BTreeMap::from([(TempSource::Cpu, Box::new(RatedCpu) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default(), None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default());
     fans.set_rated(Some("Intel(R) Core(TM) Ultra 7 265K"), None);
     fans.tick(Instant::now());
     let status = fans.status();
@@ -351,25 +356,12 @@ fn unconfirmed_writes_nothing_and_every_header_says_why() {
     let status = fans.status();
     for h in &status.headers {
         assert!(h.on_bios, "{} reports BIOS", h.id);
-        assert_eq!(h.override_reason.as_deref(), Some(UNCONFIRMED_TEXT), "{} carries the reason", h.id);
+        assert_eq!(h.override_reason.as_deref(), Some(crate::fans::UNLISTED_REASON), "{} carries the reason", h.id);
     }
     // Reads still work.
     assert!(status.headers.iter().any(|h| h.rpm.is_some()));
     let saved = store::load_fans(&paths::fans_path(dir.path())).unwrap().unwrap();
     assert_eq!(saved.profiles[0].headers.get("sys_fan1"), Some(&FanMode::Fixed { percent: 50 }));
-}
-
-#[test]
-fn a_confirmation_for_a_different_map_is_treated_as_unconfirmed() {
-    let t0 = Instant::now();
-    let dir = tempfile::tempdir().unwrap();
-    let chip = FakeChip::new(MSI_ALT1_MAP);
-    let cpu = FakeTemp::new(40.0);
-    let mut fans = controller_with(&dir, &chip, &cpu, FansFile::default(), t0, Some("default".into()));
-    assert!(!fans.writes_allowed());
-    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
-    assert!(chip.writes_log().is_empty(), "no register was written: {:?}", chip.writes_log());
-    assert!(!chip.manual(SYS_FAN1));
 }
 
 /// #1130: the standard table is what an unlisted board is read with. A `chip.toml` naming it
@@ -383,7 +375,8 @@ fn a_confirmation_of_the_standard_table_writes_nothing() {
     let cpu = FakeTemp::new(40.0);
     let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu) as Box<dyn TempReader>)]);
     let mut fans =
-        FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default(), Some("default".into()));
+        FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
     assert!(!fans.writes_allowed());
@@ -434,7 +427,7 @@ fn restore_bios_writes_only_the_mode_register_while_unconfirmed() {
     // `--restore-bios` builds its own chip and never consults chip.toml.
     let before = r.chip.written_regs().len();
     let mut chip = Nct6687::detect(r.chip.clone(), MSI_ALT1_MAP).unwrap();
-    FanController::restore_from_file(r.dir.path(), &mut chip, false).unwrap();
+    FanController::restore_from_file(r.dir.path(), &mut chip, |_| false).unwrap();
     let after = r.chip.written_regs();
     assert!(after.len() > before, "restore wrote something");
     assert!(after[before..].iter().all(|reg| is_restore_reg(*reg)), "only restore registers: {:?}", &after[before..]);
@@ -686,7 +679,7 @@ fn restore_all_leaves_every_header_on_bios_with_no_record() {
 fn a_chip_that_is_absent_reports_no_headers_and_refuses_modes() {
     let t0 = Instant::now();
     let dir = tempfile::tempdir().unwrap();
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default(), None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default());
     fans.startup(t0);
     let status = fans.status();
     assert!(status.chip.is_none());
@@ -699,7 +692,7 @@ fn a_chip_that_is_absent_reports_no_headers_and_refuses_modes() {
 #[test]
 fn status_reports_the_chip_problem_from_the_open_and_stays_unchecked_without_one() {
     let dir = tempfile::tempdir().unwrap();
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default(), None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default());
     // No open was tried: an old service, so no note and no healthy observation.
     assert!(!fans.status().chip_checked);
     assert_eq!(fans.status().chip_problem, None);
@@ -773,7 +766,7 @@ fn restore_from_file_hands_every_controllable_header_back() {
     assert!(r.chip.manual(SYS_FAN1) && r.chip.manual(CPU_FAN));
     // Simulates the panic hook or `--restore-bios` with no controller in memory.
     let mut chip = Nct6687::detect(r.chip.clone(), MSI_ALT1_MAP).unwrap();
-    let count = FanController::restore_from_file(r.dir.path(), &mut chip, true).unwrap();
+    let count = FanController::restore_from_file(r.dir.path(), &mut chip, |_| true).unwrap();
     assert_eq!(count, MSI_ALT1_MAP.channels.iter().filter(|c| c.controllable()).count());
     assert!(!r.chip.manual(SYS_FAN1) && !r.chip.manual(CPU_FAN));
     assert!(!paths::bios_state_path(r.dir.path()).exists());
@@ -867,7 +860,8 @@ fn a_failed_handback_keeps_bios_state_json_for_the_next_start() {
         Box::new(FlakyHandback { inner: Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap(), fail: fail.clone() });
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, FansFile::default(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
     let path = paths::bios_state_path(dir.path());
@@ -901,7 +895,8 @@ fn with_no_chip_the_recorded_bios_state_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let path = recorded_state_file(&dir);
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> = BTreeMap::new();
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.restore_all("test stop");
     assert!(path.exists(), "nothing was handed back, so the record must stay");
@@ -920,7 +915,8 @@ fn a_failed_startup_restore_does_not_apply_the_profile() {
     config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 60 });
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     assert!(path.exists(), "record kept");
     assert!(!chip.manual(SYS_FAN1), "no profile may take a header while the hand-back is failing");
@@ -1408,11 +1404,197 @@ fn an_oscillating_hot_temperature_still_raises_the_curve_at_once() {
 
 const MS7E56: &str = "PRO B850-P WIFI (MS-7E56)";
 
+// ---- #1145: one header at a time ----
+
+const LISTED_BOARD: &str = "MAG X870 TOMAHAWK WIFI (MS-7E51)";
+
+fn passed(headers: &[&str]) -> Option<store::TestedBoard> {
+    Some(store::TestedBoard {
+        board: LISTED_BOARD.to_ascii_lowercase(),
+        headers: headers.iter().map(|h| h.to_string()).collect(),
+        app_version: "1".into(),
+        at_ms: 1,
+    })
+}
+
+fn every_header(mode: FanMode) -> FansFile {
+    let mut file = FansFile::default();
+    for id in ["cpu_fan", "pump_fan", "sys_fan1", "sys_fan2", "sys_fan3", "sys_fan4", "sys_fan5", "sys_fan6"] {
+        file.profiles[0].headers.insert(id.into(), mode.clone());
+    }
+    file
+}
+
+struct Listed {
+    _dir: TempDir,
+    chip: FakeChip,
+    cpu: FakeTemp,
+    lock: FakeIsaLock,
+    fans: FanController,
+}
+
+/// A listed board on which `headers` passed, not started yet.
+fn listed_unstarted(headers: &[&str], file: FansFile) -> Listed {
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(MSI_ALT1_MAP);
+    let cpu = FakeTemp::new(40.0);
+    let lock = FakeIsaLock::default();
+    let chip_box: Box<dyn FanChip> = Box::new(
+        Nct6687::detect_at_with(chip.clone(), MSI_ALT1_MAP, crate::chip::SIO_PORT, Box::new(lock.clone())).unwrap(),
+    );
+    let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, file);
+    fans.set_board_product(Some(LISTED_BOARD.into()));
+    fans.set_tested_board(passed(headers));
+    fans.set_state_trusted(true);
+    Listed { _dir: dir, chip, cpu, lock, fans }
+}
+
+fn listed(headers: &[&str], file: FansFile, t0: Instant) -> Listed {
+    let mut rig = listed_unstarted(headers, file);
+    rig.fans.startup(t0);
+    rig
+}
+
+fn secs(t0: Instant, s: u64) -> Instant {
+    t0 + Duration::from_secs(s)
+}
+
+#[test]
+fn a_listed_board_writes_only_its_tested_headers() {
+    let t0 = Instant::now();
+    let mut r = listed(&["sys_fan1"], every_header(FanMode::Fixed { percent: 50 }), t0);
+    for s in 1..=70 {
+        r.fans.tick(secs(t0, s));
+    }
+    assert!(r.chip.manual(SYS_FAN1) && r.chip.duty_raw(SYS_FAN1) == 128);
+    r.fans.restore_all("service stop");
+    assert!(!r.chip.manual(SYS_FAN1));
+    for (reg, value) in r.chip.writes_log() {
+        assert!(reg == 0x265 || is_restore_reg(reg), "wrote {reg:#x}");
+        assert!(reg != SYS_MODE_REG || value & !0x80 == 0, "another header's manual bit: {value:#x}");
+        assert!(reg != MODE_REG, "cpu_fan and pump_fan are not this run's to touch");
+    }
+}
+
+#[test]
+fn a_listed_board_says_why_each_header_stays_with_the_bios() {
+    let t0 = Instant::now();
+    let mut r = listed(&["sys_fan1"], FansFile::default(), t0);
+    let status = r.fans.status();
+    assert!(!status.read_only);
+    assert_eq!(header(&status, "sys_fan1").override_reason, None);
+    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some(crate::fans::DID_NOT_PASS_REASON));
+    r.fans.set_tested_board(None);
+    let status = r.fans.status();
+    assert!(status.read_only);
+    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some("Run the fan test to control this fan."));
+}
+
+#[test]
+fn fixed_mode_on_a_listed_board_with_no_cpu_temperature_is_handed_back() {
+    let t0 = Instant::now();
+    let mut r = listed(&["sys_fan1"], every_header(FanMode::Fixed { percent: 50 }), t0);
+    r.fans.tick(secs(t0, 1));
+    r.cpu.set(None);
+    r.fans.tick(secs(t0, 2));
+    r.fans.tick(secs(t0, 3));
+    assert!(r.chip.manual(SYS_FAN1), "within the timeout");
+    r.fans.tick(secs(t0, 4));
+    assert!(!r.chip.manual(SYS_FAN1));
+    let h = header_status(&mut r.fans, "sys_fan1");
+    assert_eq!(h.override_reason.as_deref(), Some("No CPU temperature, so this fan stays with your BIOS."));
+}
+
+#[test]
+fn fixed_mode_on_a_listed_board_with_no_cpu_temperature_is_refused_at_engage() {
+    let t0 = Instant::now();
+    let mut r = listed_unstarted(&["sys_fan1"], every_header(FanMode::Fixed { percent: 50 }));
+    r.cpu.set(None);
+    r.fans.startup(t0);
+    for s in 1..=5 {
+        r.fans.tick(secs(t0, s));
+    }
+    assert!(!r.chip.manual(SYS_FAN1) && !r.chip.written_regs().contains(&0x265), "{:?}", r.chip.writes_log());
+    let h = header_status(&mut r.fans, "sys_fan1");
+    assert_eq!(h.override_reason.as_deref(), Some(crate::fans::NO_CPU_REASON));
+    r.cpu.set(Some(40.0));
+    r.fans.tick(secs(t0, 6));
+    assert!(r.chip.manual(SYS_FAN1) && r.chip.duty_raw(SYS_FAN1) == 128, "taken once it can be read");
+}
+
+#[test]
+fn the_owner_board_keeps_a_fixed_duty_when_the_reading_is_lost() {
+    let t0 = Instant::now();
+    let mut r = rig(FansFile::default(), t0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    r.cpu.set(None);
+    for s in 1..=20 {
+        r.fans.tick(secs(t0, s));
+    }
+    assert!(r.chip.manual(SYS_FAN1) && r.chip.duty_raw(SYS_FAN1) == 128);
+}
+
+/// A duty register nobody has watched on this board may hold anything, so a listed board's
+/// header is never manual while it waits for a curve's first reading.
+#[test]
+fn a_listed_board_takes_a_curve_header_only_with_its_first_duty() {
+    for source in [TempSource::Cpu, TempSource::Board("board_temp0".into())] {
+        let t0 = Instant::now();
+        let curve = FanMode::Curve { source: source.clone(), points: vec![point(30.0, 40), point(80.0, 100)] };
+        let mut r = listed_unstarted(&["sys_fan1"], every_header(curve));
+        r.chip.set_board_temp(0, 55.0);
+        r.fans.startup(t0);
+        assert!(r.chip.manual(SYS_FAN1), "{source:?}");
+        assert!(r.chip.written_regs().contains(&0x265), "{source:?}: the duty came with the takeover");
+    }
+}
+
+/// #924 and #1145: the readback takes its own short turns, so another program is not kept
+/// waiting for as long as a duty takes to settle.
+#[test]
+fn the_turn_is_given_back_once_the_first_duty_is_written() {
+    let t0 = Instant::now();
+    let mut r = listed_unstarted(&["sys_fan1"], FansFile::default());
+    r.fans.startup(t0);
+    let chip = r.chip.clone();
+    let at_release = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&at_release);
+    r.lock.other_takes_it_when(move || {
+        if chip.duty_raw(SYS_FAN1) == 128 {
+            seen.lock().unwrap().push(chip.duty_reads(SYS_FAN1));
+        }
+        false
+    });
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    // The one read is the takeover's own, saving what the BIOS had.
+    assert_eq!(at_release.lock().unwrap().first(), Some(&1), "given back before the duty was read back");
+}
+
+/// Graphics fans follow the motherboard's: none until one header may be written.
+#[test]
+fn graphics_fans_wait_until_a_motherboard_header_may_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpu = crate::fakes::FakeGpuFans::new(1);
+    let board = FakeChip::new(MSI_ALT1_MAP);
+    let chip = crate::gpu_fans::CompositeChip::new(
+        Some(Box::new(Nct6687::detect(board, MSI_ALT1_MAP).unwrap())),
+        Some(Box::new(gpu)),
+    );
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), FansFile::default());
+    fans.set_board_product(Some(LISTED_BOARD.into()));
+    let gpu_channel = 9;
+    assert!(!fans.may_write(gpu_channel));
+    assert_eq!(header_status(&mut fans, "gpu_fan1").override_reason.as_deref(), Some(crate::fans::GPU_WAITS_REASON));
+    fans.set_tested_board(passed(&["sys_fan1"]));
+    assert!(fans.may_write(gpu_channel));
+}
+
 fn board_controller(dir: &tempfile::TempDir, chip: &FakeChip, cpu: &FakeTemp, config: FansFile, now: Instant, board: Option<&str>) -> FanController {
     let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config);
     fans.set_board_product(board.map(str::to_string));
     fans.startup(now);
     fans
@@ -1475,7 +1657,7 @@ fn an_unknown_board_reports_every_header_available() {
     assert!(status.headers.iter().all(|h| h.available), "every header is available on an unknown board");
     let writes_before = chip.writes();
     fans.set_header_mode("sys_fan5", FanMode::Fixed { percent: 45 }, t0).unwrap();
-    assert!(chip.writes() > writes_before, "a present header is written as before");
+    assert_eq!(chip.writes(), writes_before, "#1145: an unlisted board is never written");
 }
 
 #[test]
@@ -1503,29 +1685,22 @@ fn the_header_override_shows_sys_fan5_anyway_and_hides_sys_fan3() {
 }
 
 #[test]
-fn a_stuck_zero_header_is_handed_back_on_an_unknown_board_and_left_alone_on_ms7e56() {
-    // The #128 symptom on the fakes: the unrouted channel's read register stays at 0, so a
-    // write to it fails readback and the header is handed back to BIOS. On MS-7E56 the table
-    // marks it absent: the write is refused and nothing is handed back.
+fn a_stuck_zero_header_is_left_alone_on_an_unknown_board_and_on_ms7e56() {
+    // The #128 symptom on the fakes: the unrouted channel's read register stays at 0. An unknown
+    // board is never written (#1145); on MS-7E56 the table marks the header absent.
     let t0 = Instant::now();
-    let dir = tempfile::tempdir().unwrap();
-    let chip = FakeChip::new(MSI_ALT1_MAP);
-    let cpu = FakeTemp::new(40.0);
-    let mut fans = board_controller(&dir, &chip, &cpu, FansFile::default(), t0, Some("Some other board"));
-    chip.set_stuck_zero_duty(6, true);
-    fans.set_header_mode("sys_fan5", FanMode::Fixed { percent: 39 }, t0).unwrap();
-    let reason = header(&fans.status(), "sys_fan5").override_reason.clone().unwrap_or_default();
-    assert!(reason.starts_with("write failed:"), "unknown board: the stuck header is handed back: {reason:?}");
-
-    let dir = tempfile::tempdir().unwrap();
-    let chip = FakeChip::new(MSI_ALT1_MAP);
-    let mut fans = board_controller(&dir, &chip, &cpu, FansFile::default(), t0, Some(MS7E56));
-    chip.set_stuck_zero_duty(6, true);
-    let writes_before = chip.writes();
-    assert!(fans.set_header_mode("sys_fan5", FanMode::Fixed { percent: 39 }, t0).is_err());
-    let h = header(&fans.status(), "sys_fan5").clone();
-    assert_eq!(h.override_reason, None, "MS-7E56: no handback, no write failure");
-    assert_eq!(chip.writes(), writes_before, "MS-7E56: nothing written");
+    for (board, refused) in [("Some other board", false), (MS7E56, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let chip = FakeChip::new(MSI_ALT1_MAP);
+        let cpu = FakeTemp::new(40.0);
+        let mut fans = board_controller(&dir, &chip, &cpu, FansFile::default(), t0, Some(board));
+        chip.set_stuck_zero_duty(6, true);
+        let writes_before = chip.writes();
+        assert_eq!(fans.set_header_mode("sys_fan5", FanMode::Fixed { percent: 39 }, t0).is_err(), refused);
+        let reason = header(&fans.status(), "sys_fan5").override_reason.clone();
+        assert!(!reason.unwrap_or_default().starts_with("write failed:"), "{board}: no write, so no failure");
+        assert_eq!(chip.writes(), writes_before, "{board}: nothing written");
+    }
 }
 
 #[test]
@@ -1649,7 +1824,7 @@ fn issue146_with_no_chip_every_header_is_refused() {
     let cpu = FakeTemp::new(40.0);
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default(), None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default());
     fans.startup(t0);
     for available in [Some(false), Some(true)] {
         let err = match available {
@@ -2002,7 +2177,8 @@ fn issue255_the_gpu_kind_is_covered() {
         (TempSource::Gpu, Box::new(gpu_temp.clone()) as Box<dyn TempReader>),
     ]);
     let config = FansFile { hot_limits: HotLimits { cpu_c: None, gpu_c: Some(50.0), board_c: None }, ..Default::default() };
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(composite)), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(composite)), None, temps, config);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     let curve = FanMode::Curve { source: TempSource::Gpu, points: vec![point(30.0, 30), point(70.0, 30)] };
     fans.set_header_mode("gpu_fan1", curve, t0).unwrap();
@@ -3278,7 +3454,8 @@ fn issue912_a_curve_repaired_to_one_speed_keeps_its_sensor_and_its_protection() 
         (TempSource::Cpu, Box::new(cpu) as Box<dyn TempReader>),
         (TempSource::Gpu, Box::new(gpu) as Box<dyn TempReader>),
     ]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(nct)), None, temps, file, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(nct)), None, temps, file);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.set_gpu_rated_max_c(Some(95.0));
     fans.correct_curve_temps();
     fans.startup(t0);
@@ -3411,7 +3588,8 @@ fn startup_in_safe_mode_restores_bios_and_does_not_apply_the_profile() {
     let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup_in_mode(t0, true);
     assert!(fans.hold_active());
     assert_eq!(fans.fans_on_bios(), Some(true));
@@ -3429,7 +3607,8 @@ fn b2_a_safe_startup_whose_bios_restore_fails_still_sets_the_hold() {
     chip.set_drop_mode_writes(true);
     let dir = tempfile::tempdir().unwrap();
     let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup_in_mode(t0, true);
     assert!(fans.hold_active(), "the hold is on although the restore failed");
     assert_eq!(fans.fans_on_bios(), Some(false));
@@ -3516,7 +3695,7 @@ fn issue910_saving_a_profile_keeps_the_stored_curves_of_headers_the_chip_does_no
     let mut config = FansFile::default();
     config.profiles.iter_mut().find(|p| p.name == "Quiet").unwrap().headers.insert("sys_fan1".into(), curve.clone());
     let dir = tempfile::tempdir().unwrap();
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), config, None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), config);
     fans.startup(t0);
     assert!(fans.status().headers.is_empty(), "no chip reports no headers");
 
@@ -3546,7 +3725,6 @@ fn issue910_with_only_graphics_fans_a_save_keeps_the_board_curves() {
         None,
         BTreeMap::new(),
         config,
-        None,
     );
     fans.set_saved_gpu_fans_without_board(true);
     fans.startup(t0);
@@ -3678,7 +3856,7 @@ fn issue910_a_new_unreported_header_is_saved_as_sent_and_imported_configs_keep_t
     let t0 = Instant::now();
     let curve = FanMode::Curve { source: TempSource::Cpu, points: vec![point(30.0, 30), point(70.0, 100)] };
     let dir = tempfile::tempdir().unwrap();
-    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default(), None);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, Some("no chip".into()), BTreeMap::new(), FansFile::default());
     fans.startup(t0);
     fans.put_profile(
         FanProfile {
@@ -3815,7 +3993,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     let mut gpu = crate::fakes::FakeGpuFans::new(1);
     gpu.set_speed(0, 60).unwrap();
     let mut chip = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
-    let res = FanController::restore_from_file(dir.path(), &mut chip, true);
+    let res = FanController::restore_from_file(dir.path(), &mut chip, |_| true);
     assert!(res.is_err(), "restore_from_file must fail when sys_fan1 was not restored: {res:?}");
     assert!(state_path.exists(), "bios-state.json must be kept when board headers were not restored");
     assert!(!gpu.manual_of(0), "the GPU fan that IS present must still be restored");
@@ -3827,7 +4005,6 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
         Some("NCT missing".into()),
         BTreeMap::new(),
         FansFile::default(),
-        None,
     );
     fans.set_state_trusted(true);
     assert!(!fans.restore_all("test"), "restore_all must return false when sys_fan1 is missing");
@@ -3838,7 +4015,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     gpu_only.headers.insert("gpu_fan1".into(), store::SavedHeader { manual: false, duty_percent: Some(30) });
     store::save_bios_state(&state_path, &gpu_only).unwrap();
     let mut chip2 = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu.clone())));
-    assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2, true).unwrap(), 1);
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut chip2, |_| true).unwrap(), 1);
     assert!(!state_path.exists(), "bios-state.json is removed when every saved header was restored");
 
     // F3: a missing GPU header alone (card replaced or NVML gone) must NOT block uninstall/restore.
@@ -3848,7 +4025,7 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
     let nct = FakeChip::new(MSI_ALT1_MAP);
     let mut board_only = Nct6687::detect(nct.clone(), MSI_ALT1_MAP).unwrap();
     assert!(
-        FanController::restore_from_file(dir.path(), &mut board_only, true).is_ok(),
+        FanController::restore_from_file(dir.path(), &mut board_only, |_| true).is_ok(),
         "missing GPU header must not block restore_from_file"
     );
     assert!(!state_path.exists(), "bios-state.json must be removed when only a GPU header was missing");
@@ -3860,8 +4037,8 @@ fn issue923_a140_gpu_only_restore_fails_when_saved_state_names_board_headers() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        confirmed(),
     );
+    board_fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     board_fans.set_state_trusted(true);
     assert!(board_fans.restore_all("test"), "missing GPU header must not fail restore_all");
     assert!(!state_path.exists(), "bios-state.json must be removed by restore_all when only GPU header was missing");
@@ -3970,7 +4147,6 @@ fn issue923_f5_leaving_hold_with_unconfirmed_map_schedules_stuck_retry() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        None,
     );
     fans.set_state_trusted(true);
     fans.startup_in_mode(t0, true);
@@ -4002,8 +4178,8 @@ fn issue923_leaving_hold_keeps_driving_a_fan_the_hold_could_not_release() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        confirmed(),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
     assert!(chip.manual(SYS_FAN1));
@@ -4035,8 +4211,8 @@ fn issue922_a_release_that_works_later_clears_its_failure_note() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        confirmed(),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
     chip.set_drop_mode_writes(true);
@@ -4076,8 +4252,8 @@ fn issue922_a_safety_reason_survives_a_release_that_failed_once() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        confirmed(),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
     // The chip stops taking duty writes: the safety logic hands the fan back.
@@ -4108,10 +4284,10 @@ fn issue923_a_damaged_record_blocks_the_restore_only_without_the_board_chip() {
     std::fs::write(&path, b"{ cut").unwrap();
     let gpu = crate::fakes::FakeGpuFans::new(1);
     let mut gpu_only = crate::gpu_fans::CompositeChip::new(None, Some(Box::new(gpu)));
-    assert!(FanController::restore_from_file(dir.path(), &mut gpu_only, true).is_err());
+    assert!(FanController::restore_from_file(dir.path(), &mut gpu_only, |_| true).is_err());
     assert!(path.exists());
     let mut board = Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap();
-    assert!(FanController::restore_from_file(dir.path(), &mut board, true).is_ok());
+    assert!(FanController::restore_from_file(dir.path(), &mut board, |_| true).is_ok());
     assert!(!path.exists());
 }
 
@@ -4131,8 +4307,8 @@ fn issue923_handback_stays_stuck_until_read_confirms_bios() {
         None,
         BTreeMap::new(),
         FansFile::default(),
-        confirmed(),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     fans.set_header_mode("gpu_fan1", FanMode::Fixed { percent: 60 }, t0).unwrap();
     assert!(gpu.manual_of(0));
@@ -4209,8 +4385,8 @@ fn issue923_a145_gpu_curve_to_fixed_does_not_keep_gpu_ceiling_latch() {
         None,
         temps,
         FansFile::default(),
-        confirmed(),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.set_rated(Some("AMD Ryzen 7 7800X3D 8-Core Processor"), Some(91.0));
     fans.startup(t0);
     let gpu_ceiling = fans
@@ -4308,7 +4484,8 @@ fn issue922_a142_hot_limit_save_works_when_gpu_or_board_is_missing() {
         Some(Box::new(Nct6687::detect(nct, MSI_ALT1_MAP).unwrap())),
         Some(Box::new(gpu)),
     );
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), cfg.clone(), confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), cfg.clone());
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
     let mut updated = fans.config().clone();
     updated.hot_limits.cpu_c = Some(72.0);
@@ -4328,8 +4505,8 @@ fn issue922_a142_hot_limit_save_works_when_gpu_or_board_is_missing() {
         Some("NCT missing".into()),
         BTreeMap::new(),
         cfg2,
-        Some(crate::gpu_fans::NVML_ONLY_MAP.to_string()),
     );
+    fans2.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans2.startup(t0);
     let mut updated2 = fans2.config().clone();
     updated2.hot_limits.gpu_c = Some(75.0);
@@ -4354,7 +4531,8 @@ fn issue922_a143_one_failed_startup_restore_skips_only_that_fan_and_retries() {
     config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 55 });
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.startup(t0);
 
     // sys_fan1 restored cleanly so it should follow the profile.
@@ -4398,7 +4576,8 @@ fn issue922_f1_startup_keeps_unconfirmed_entries_in_bios_state() {
     config.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 55 });
     let temps: BTreeMap<TempSource, Box<dyn TempReader>> =
         BTreeMap::from([(TempSource::Cpu, Box::new(FakeTemp::new(40.0)) as Box<dyn TempReader>)]);
-    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config, confirmed());
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(boxed), None, temps, config);
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.set_state_trusted(true);
     fans.startup(t0);
 
@@ -4435,7 +4614,7 @@ fn save_record(dir: &TempDir, headers: &[&str]) {
 /// A controller on an unconfirmed board, not yet started.
 fn unconfirmed_unstarted(dir: &TempDir, chip: &FakeChip) -> FanController {
     let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap());
-    FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default(), None)
+    FanController::new(dir.path().to_path_buf(), Some(chip_box), None, BTreeMap::new(), FansFile::default())
 }
 
 #[test]
@@ -4523,7 +4702,7 @@ fn restore_from_file_on_an_unconfirmed_board_with_no_record_writes_nothing() {
     held_by_another_program(&chip, SYS_FAN1);
     let before = chip.writes_log().len();
     let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
-    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, false).unwrap(), 0);
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, |_| false).unwrap(), 0);
     assert_eq!(chip.writes_log().len(), before, "no register was written");
     assert!(chip.manual(SYS_FAN1));
 }
@@ -4536,7 +4715,7 @@ fn restore_from_file_on_an_unconfirmed_board_restores_the_recorded_header() {
     held_by_another_program(&chip, CPU_FAN);
     save_record(&dir, &["sys_fan1"]);
     let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
-    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, false).unwrap(), 1);
+    assert_eq!(FanController::restore_from_file(dir.path(), &mut open, |_| false).unwrap(), 1);
     assert!(!chip.manual(SYS_FAN1));
     assert!(chip.manual(CPU_FAN), "the other program's setting stands");
     assert!(!paths::bios_state_path(dir.path()).exists());
@@ -4550,6 +4729,6 @@ fn restore_from_file_on_an_unconfirmed_board_with_a_damaged_record_restores_ever
     held_by_another_program(&chip, CPU_FAN);
     std::fs::write(paths::bios_state_path(dir.path()), b"{ cut").unwrap();
     let mut open = Nct6687::detect(chip.clone(), MSI_ALT1_MAP).unwrap();
-    FanController::restore_from_file(dir.path(), &mut open, false).unwrap();
+    FanController::restore_from_file(dir.path(), &mut open, |_| false).unwrap();
     assert!(!chip.manual(SYS_FAN1) && !chip.manual(CPU_FAN));
 }

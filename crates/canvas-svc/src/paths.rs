@@ -23,6 +23,12 @@ pub fn bios_state_path(home: &Path) -> PathBuf {
     home.join(BIOS_STATE_FILE)
 }
 
+/// A `bios-state.json` set aside because it names another board (#1145). `board` is a file-safe
+/// key: the board's MS code, or its name.
+pub fn aside_bios_state_path(home: &Path, board: &str) -> PathBuf {
+    home.join(format!("bios-state.aside-{board}.json"))
+}
+
 /// The service's own record of the confirmed channel map (`chip.toml`).
 pub const CHIP_FILE: &str = "chip.toml";
 

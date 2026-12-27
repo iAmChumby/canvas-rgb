@@ -66,7 +66,6 @@ fn core(fake_port: u16, boot: Rgb8, home: &TempDir) -> (Core, FakeProcesses) {
         None,
         BTreeMap::new(),
         FansFile { boot_color: Some(boot), ..FansFile::default() },
-        None,
     );
     let daemon = DaemonSupervisor::new(
         PathBuf::from(r"C:\svc\canvas-rgbd.exe"),
@@ -189,8 +188,8 @@ fn core_with_chip(home: &TempDir, chip: &FakeChip, board: Option<&str>, now: Ins
         None,
         temps,
         FansFile::default(),
-        Some(MSI_ALT1_MAP.name.to_string()),
     );
+    fans.set_board_product(Some(canvas_proto::fan_boards::OWNER_BOARD.into()));
     fans.set_board_product(board.map(str::to_string));
     fans.startup(now);
     core_with_fans(fans, home)
