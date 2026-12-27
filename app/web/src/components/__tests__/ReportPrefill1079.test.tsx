@@ -33,7 +33,7 @@ vi.mock("@/lib/host", async (original) => ({
 afterEach(() => cleanup());
 
 async function previewText(): Promise<string> {
-  const pre = await screen.findByLabelText("Report issue preview");
+  const pre = await screen.findByLabelText("Report preview");
   return pre.textContent ?? "";
 }
 

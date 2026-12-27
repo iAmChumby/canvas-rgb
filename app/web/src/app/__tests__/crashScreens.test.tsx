@@ -24,7 +24,7 @@ describe("crash and unknown-address screens (#886)", () => {
   it("opens the report without the tray, with our title and not the thrown words", async () => {
     render(<PageError error={new Error("C:\\secret\\boom")} />);
     fireEvent.click(screen.getByRole("button", { name: "Report issue" }));
-    const preview = await screen.findByLabelText("Report issue preview");
+    const preview = await screen.findByLabelText("Report preview");
     expect(preview.textContent).toContain("This page stopped working.");
     expect(preview.textContent).not.toContain("secret");
   });

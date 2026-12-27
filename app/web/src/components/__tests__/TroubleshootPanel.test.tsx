@@ -140,7 +140,7 @@ describe("Fix a problem", () => {
     render(<TroubleshootPanel onFindings={found} />);
     await pick("Fans aren't working");
     await pick("Report with these findings");
-    const preview = (await screen.findByLabelText("Report issue preview")).textContent;
+    const preview = (await screen.findByLabelText("Report preview")).textContent;
     expect(preview).toContain("Picked: Fans aren't working");
     expect(preview).toContain("[Problem] Title pawnio: Summary pawnio");
     expect(preview).toContain("Next: Next step");
@@ -172,7 +172,7 @@ describe("Fix a problem", () => {
     expect(diagCheck).toHaveBeenCalledWith("service_down");
     expect(headline()).toBe("1 problem found");
     await pick("Report issue");
-    expect((await screen.findByLabelText("Report issue preview")).textContent).toContain("Summary service");
+    expect((await screen.findByLabelText("Report preview")).textContent).toContain("Summary service");
   });
 
   it("a Fix a problem link opens Help with that problem already being checked", async () => {

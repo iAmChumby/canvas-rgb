@@ -79,17 +79,23 @@ mod check_tests {
 /// Lists what a diagnostics bundle would hold, with the daemon down (#575). The tray does not
 /// need the daemon: it reads the same files through `canvas-diag` as the API route does.
 #[tauri::command]
-pub fn diag_bundle_list() -> Result<DiagBundle, String> {
-    Ok(canvas_diag::bundle::Bundle::new().list())
+pub async fn diag_bundle_list() -> Result<DiagBundle, String> {
+    tauri::async_runtime::spawn_blocking(|| canvas_diag::bundle::Bundle::new().list())
+        .await
+        .map_err(scrub_error)
 }
 
 /// Writes a diagnostics bundle and answers with where it went. No daemon, no network.
 #[tauri::command]
-pub fn diag_bundle_save() -> Result<DiagBundle, String> {
+pub async fn diag_bundle_save() -> Result<DiagBundle, String> {
     // No destination argument: the zip always goes to the app's diagnostics folder and never
     // overwrites an existing file (P2).
-    let scrubber = canvas_diag::scrub::Scrubber::from_env();
-    canvas_diag::bundle::Bundle::new().write(&scrubber).map_err(scrub_error)
+    tauri::async_runtime::spawn_blocking(|| {
+        let scrubber = canvas_diag::scrub::Scrubber::from_env();
+        canvas_diag::bundle::Bundle::new().write(&scrubber).map_err(scrub_error)
+    })
+    .await
+    .map_err(scrub_error)?
 }
 
 /// Only a `.zip` file directly inside the one diagnostics folder may be revealed (F6).
@@ -120,6 +126,14 @@ pub fn reveal_diag_bundle<R: Runtime>(app: AppHandle<R>, path: String) -> Result
 #[cfg(test)]
 mod reveal_tests {
     use super::*;
+
+    /// A plain command runs on the window's thread, which then stands still until it returns.
+    #[test]
+    fn listing_and_saving_do_not_run_on_the_windows_thread() {
+        fn not_blocking<F: std::future::Future>(_: F) {}
+        not_blocking(diag_bundle_list());
+        not_blocking(diag_bundle_save());
+    }
 
     #[test]
     fn only_a_zip_directly_in_the_diagnostics_folder_can_be_revealed() {
