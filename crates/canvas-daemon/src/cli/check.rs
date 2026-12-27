@@ -17,6 +17,9 @@ pub struct CheckArgs {
     /// library tile is always drawn at the defaults (#377).
     #[arg(long = "prop", value_name = "KEY=VALUE")]
     pub props: Vec<String>,
+    /// Check the library picture, movement and color strictly, exiting 1 if any check misses.
+    #[arg(long)]
+    pub strict: bool,
 }
 
 /// The canvas the check renders on: the same size the daemon uses.
@@ -56,6 +59,10 @@ pub struct CheckReport {
     pub moves: bool,
     /// The picture is one flat color.
     pub flat: bool,
+    /// Every rendered frame stayed fully black.
+    pub black: bool,
+    /// True when the effect needs audio and was checked with a made-up moving sound.
+    pub synthetic_audio: bool,
     /// Where the PNG was written, when one was asked for.
     pub png: Option<String>,
     /// The script errors the runtime reported while the frames were rendered, each with its
@@ -237,18 +244,34 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
     effect.init(&props);
 
     let mut canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
-    let inputs = canvas_proto::Inputs::default();
+    let synthetic_audio = schema.needs.audio;
     let step = 1.0 / 60.0;
+    let default_inputs = canvas_proto::Inputs::default();
 
     let mut times: Vec<f64> = Vec::with_capacity(CHECK_FRAMES as usize);
     let mut hashes: Vec<u64> = Vec::with_capacity(CHECK_FRAMES as usize);
+    let mut all_black = true;
     let mut shot: Option<Vec<u8>> = None;
 
     for frame in 0..CHECK_FRAMES {
+        let inputs = if synthetic_audio {
+            let time = frame as f64 * step as f64;
+            let phase = (time / 2.0).fract();
+            canvas_proto::Inputs {
+                time,
+                audio: Some(std::sync::Arc::new(crate::thumbnail::moving_spectrum(phase))),
+                ..Default::default()
+            }
+        } else {
+            default_inputs.clone()
+        };
         let started = std::time::Instant::now();
         effect.update(step, &mut canvas, &inputs);
         times.push(started.elapsed().as_secs_f64() * 1000.0);
         hashes.push(frame_hash(&canvas));
+        if all_black && !is_all_black(&canvas) {
+            all_black = false;
+        }
         if frame == CHECK_PNG_FRAME {
             shot = Some(rgb_bytes(&canvas));
         }
@@ -264,6 +287,7 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
     let moves = hashes.iter().any(|h| *h != hashes[0]);
     // A flat picture is one colour across the whole canvas.
     let flat = distinct_colours(&canvas) <= 1;
+    let black = !times.is_empty() && all_black;
 
     let mean_frame_ms = if times.is_empty() {
         0.0
@@ -307,6 +331,8 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         max_frame_ms,
         moves,
         flat,
+        black,
+        synthetic_audio,
         png: png_path,
         errors,
         warnings,
@@ -351,6 +377,13 @@ pub(super) fn frame_hash(canvas: &canvas_proto::Canvas) -> u64 {
         }
     }
     hash
+}
+
+/// True when every pixel on the canvas rounds to black.
+fn is_all_black(canvas: &canvas_proto::Canvas) -> bool {
+    canvas.pixels.iter().all(|pixel| {
+        pixel.iter().all(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8 == 0)
+    })
 }
 
 /// How many different colors the canvas holds.
@@ -398,6 +431,12 @@ pub struct TileCheck {
     pub score: crate::thumbnail::TileScore,
     /// What the tile fails of the bar. Empty when it passes.
     pub problems: Vec<String>,
+    /// Script errors reported while the library picture was drawn.
+    pub errors: Vec<String>,
+    /// Parts of the file ignored while the library picture was loaded.
+    pub warnings: Vec<String>,
+    /// Plain notes about the library picture.
+    pub notes: Vec<String>,
     /// The recipe the file carries (`<meta thumbnail ...>`), when it has one.
     pub recipe: Option<canvas_proto::props::ThumbnailRecipe>,
     /// The GIF of the tile, when a preview folder was given.
@@ -445,11 +484,16 @@ fn check_tile_inner(source: &str, path: &str, preview_dir: Option<&str>) -> Resu
     let schema = effect.schema();
     let body = crate::thumbnail::render(&mut effect, &schema.defaults())?;
     let score = crate::thumbnail::score(&body).ok_or("the tile render was malformed")?;
-    let mut problems: Vec<String> = warning_diagnostics(&effect).into_iter().map(|d| d.message).collect();
+    let warnings: Vec<String> = warning_diagnostics(&effect).into_iter().map(|d| d.message).collect();
     // A frame that failed is a failure of the tile, not a quietly different picture.
-    problems.extend(effect.errors().iter().map(|e| {
-        format!("the script failed while the tile was drawn: {}", script_diagnostic(source, e).message)
-    }));
+    let errors: Vec<String> = effect
+        .errors()
+        .iter()
+        .map(|e| format!("the script failed while the tile was drawn: {}", script_diagnostic(source, e).message))
+        .collect();
+    let notes = crate::thumbnail::notes(&score, schema.thumbnail.as_ref());
+    let mut problems = warnings.clone();
+    problems.extend(errors.iter().cloned());
     problems.extend(crate::thumbnail::problems(&score, schema.thumbnail.as_ref()));
 
     let (mut gif, mut sheet) = (None, None);
@@ -466,7 +510,7 @@ fn check_tile_inner(source: &str, path: &str, preview_dir: Option<&str>) -> Resu
         gif = Some(gif_path.to_string_lossy().into_owned());
         sheet = Some(sheet_path.to_string_lossy().into_owned());
     }
-    Ok(TileCheck { score, problems, recipe: schema.thumbnail, gif, sheet })
+    Ok(TileCheck { score, problems, errors, warnings, notes, recipe: schema.thumbnail, gif, sheet })
 }
 
 /// The width, height and RGB frames of a thumbnail body.

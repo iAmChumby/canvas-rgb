@@ -4447,6 +4447,7 @@ fn under_json_every_failure_of_an_effects_command_is_one_document() {
                 png: None,
                 preview: None,
                 props: vec![],
+                strict: false,
             })),
             None,
         ),
@@ -4551,6 +4552,7 @@ fn effects_check_failure_document_returns_its_report_when_built() {
         png: None,
         preview: None,
         props: vec![],
+        strict: false,
     }));
     let report = serde_json::json!({ "name": "Flat", "problems": ["the picture is one flat color"] });
     let refused = CliError::Refused {

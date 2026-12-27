@@ -88,8 +88,8 @@ defaults says how its tile is rendered with one optional tag:
 
 A tag that does not parse (`loop="4.5s"`, a `props` key the file does not have, a value
 that is not valid for its property, `yes` for a boolean) is ignored with a warning: the
-effect loads and runs with the default tile, and `effects check` lists the warning as a
-problem. The tile never changes how the effect runs on the lights.
+effect loads and runs with the default tile, and `effects check --strict` lists the warning as a
+problem (without `--strict`, it is a note). The tile never changes how the effect runs on the lights.
 
 A property tag the file describes badly (a color with no default, a combobox with no
 values) is ignored the same way: the effect loads and runs, the editor shows one property
@@ -133,8 +133,9 @@ not lit and a vivid blue or violet is):
   black across a tile is a broken tile. The rows are counted per frame, so a band that only
   some other frame of the loop lit still fails.
 
-`effects check` prints the tile's scores and fails a tile under the bar. The thresholds
-are the tile quality constants the daemon uses.
+`effects check --strict` prints the tile's scores and fails a tile under the bar. Without
+`--strict`, `effects check` reports library-picture findings as plain notes and keeps exit 0.
+The thresholds are the tile quality constants the daemon uses.
 
 ## The globals rule
 
@@ -430,13 +431,25 @@ In a checkout, `tools/check-signalrgb-batch.ps1 -Dir <folder> -Cli <canvas-rgb>`
 of effects and counts which missing features come up most. It prints counts only. Keep the folder
 outside git (under `.build/`): someone else's effect never goes into the repository.
 
-It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
-prints how lit it is, whether every row and column is lit, and how much the loop jumps
-where it restarts, next to the bar.
+It also renders the effect's library tile (see [The library tile](#the-library-tile)). When an
+effect needs audio, `effects check` feeds it the same made-up moving sound used for library
+pictures (no audio device is opened).
 
-The command exits non-zero when the file does not parse, when a load warning is reported,
-when every frame is the same or the picture is one flat color (both mean the effect is
-probably broken), and when the tile is under the bar.
+By default, `effects check` separates findings into two kinds:
+
+- **`problem`** (exit 1, `"the effect is likely broken"`): a script error (including during
+  the library tile render), a time limit, a file that does not load, or a picture that stays
+  fully black on every frame.
+- **`note`** (exit 0): a picture that never moves, a picture of one solid color, ignored
+  `<meta>` tags, and library-picture notes written in plain words (dark, jumps on restart,
+  sudden change, dark rows). A solid color or breathing effect passes with exit 0.
+
+With `--json`, `problems` and `notes` are separate arrays alongside the existing fields, and
+`black` reports whether every rendered frame stayed fully black.
+
+Pass `--strict` to apply the full standard used for effects shipped in this repository:
+it prints the tile scores and exits non-zero when a load warning is reported, when every frame
+is the same or the picture is one flat color, or when the library tile is under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -644,8 +657,8 @@ Check it before you install it:
 canvas-rgb effects check comet.html
 ```
 
-The background is a lit blue on purpose: a near-black one fails the tile bar (see
-[The library tile](#the-library-tile)).
+The background is a lit blue on purpose: a near-black one fails `effects check --strict` and
+the shipped-effect tile bar (see [The library tile](#the-library-tile)).
 
 ## Patterns
 

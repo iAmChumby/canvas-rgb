@@ -75,29 +75,36 @@ canvas-rgb effects check my-effect.html
 The check needs no daemon. It parses the file, renders 120 frames and prints the name,
 the properties, the frame times and whether the picture moves.
 
-Fix the file and run the check again until it passes. A check that exits non-zero means
-one of:
+Fix the file and run the check again until it passes. By default, a check that exits non-zero
+means a **problem**:
 
 - the file does not parse: the message is the parser's own, and it names the problem
-- the script threw: the error is named, with the line in the script
+- the script threw (including while drawing the library picture): the error is named, with
+  the line in the script
 - the script ran over its deadline: the message says how long it had
 - the script allocated past its 256 MB: the error says "out of memory" (or "string too
   long" for one string over 1 GB)
-- every frame is the same: the effect does not move
-- the picture is one flat color: nothing is being drawn
+- the picture stays fully black on every frame
 - the file is over 1048576 bytes: the message is `{file} is over 1048576 bytes, more than an
   effect file may hold`, the same cap an import has
+
+A still picture, a single solid color, an ignored `<meta>` tag, and library-picture checks
+are reported as plain **notes** and keep exit 0. A solid color or breathing effect passes.
 
 `--png frame.png` writes frame 60 as a PNG, which is the quickest way to see what an
 effect actually draws.
 
-### The library tile has to pass too
+### Shipped effects must pass `--strict` too
 
-The same command renders the effect's library tile (64x40, 24 frames) the way the daemon
-does and scores it against the bar in the guide ("The library tile"): at least 60 %
-lit on average, every row and column lit, no jump of more than 10 % where the loop
-restarts. A tile under the bar makes the check exit non-zero. The numbers are printed as
-`tile`, `tile seam` and `tile bar`.
+```
+canvas-rgb effects check my-effect.html --strict
+```
+
+With `--strict`, the command scores the effect's library tile (64x40, 24 frames) the way the
+daemon does and checks it against the bar in the guide ("The library tile"): at least
+60 % lit on average, every row and column lit, no jump of more than 10 % where the loop
+restarts. Still pictures, one flat color, ignored `<meta>` tags, and tiles under the bar all
+make `--strict` exit non-zero. The numbers are printed as `tile`, `tile seam` and `tile bar`.
 
 ```
 canvas-rgb effects check my-effect.html --preview tile-preview
@@ -118,8 +125,8 @@ check again; do not change the effect to suit the tile:
   exempts the lit share only);
 - the loop is meant to jump (a strobe): `loop_jump_on_purpose="why"` (exempts the seam only).
 
-A `<meta thumbnail>` tag that does not parse is ignored with a warning, and the check lists
-it: read the problem lines.
+A `<meta thumbnail>` tag that does not parse is ignored with a warning: without `--strict`
+it is a note, and with `--strict` it fails the check. Read the note and problem lines.
 
 ## 4. Install it
 

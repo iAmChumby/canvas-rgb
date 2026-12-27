@@ -17,6 +17,7 @@ mod app_cli;
 mod capture_wiring;
 mod chain_clash;
 mod chain_detach;
+mod cli_effects_check;
 mod cli_fans;
 mod console_window;
 mod devices;

@@ -3,10 +3,10 @@
 ## Syntax
 
 ```sh
-canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...
+canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]... [--strict]
 ```
 
-Checks an effect with the same parser the daemon uses and renders 120 frames. No daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a GIF and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the PNG. The library tile is always drawn at the effect's own defaults.
+Checks an effect with the same parser the daemon uses and renders 120 frames. No daemon needed. `--png` writes frame 60. `--preview` writes the library tile as a GIF and a contact sheet into the folder. `--prop` repeats to set a property for the 120 frames and the PNG. The library tile is always drawn at the effect's own defaults. Without `--strict`, only script errors, time limits, files that do not load, and pictures that stay fully black exit 1; still, single-color, ignored-tag, and library-picture findings are plain notes with exit 0. `--strict` applies the full shipped-effect standard and exits 1 when any check misses.
 
 ## Flags
 
@@ -15,6 +15,7 @@ Checks an effect with the same parser the daemon uses and renders 120 frames. No
 | `--png` | `<path>` | Write frame 60 as a PNG. |
 | `--preview` | `<dir>` | Write the library tile as a GIF and a contact sheet of its frames into this folder. |
 | `--prop` | `<key=value>` | A property to draw the 120 frames and the PNG with, as `key=value`. Repeatable. The library tile is always drawn at the defaults. |
+| `--strict` | `—` | Check the library picture, movement and color strictly, exiting 1 if any check misses. |
 
 ## Exit codes
 
