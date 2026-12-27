@@ -6,6 +6,24 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.25.3] - 2026-12-27
+
+### Added
+
+- The site says why Windows warns about setup, how to check the file, and who may approve a release. (#1105)
+
+### Changed
+
+- Setup on Windows 10 now stops at once and says canvas-rgb needs Windows 11, and nothing is changed. (#1097)
+
+### Fixed
+
+- Setup now downloads and installs the Microsoft Visual C++ runtime on a PC that lacks it, so canvas-rgb can start there. (#1098)
+
+### Removed
+
+- The Experimental builds switch is gone. If you had it on, you now get normal releases. (#1101)
+
 ## [0.25.2] - 2026-12-27
 
 ### Fixed
@@ -1192,7 +1210,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...HEAD
+[0.25.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...v0.25.3
 [0.25.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...v0.25.2
 [0.25.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...v0.25.0

@@ -4,7 +4,7 @@ import { CopyButton } from "./CopyButton";
 const PAWNIO = "https://github.com/namazso/PawnIO";
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-const SETUP = "canvas-rgb-setup-0.25.2.exe";
+const SETUP = "canvas-rgb-setup-0.25.3.exe";
 const VERSION = SETUP.slice("canvas-rgb-setup-".length, -".exe".length);
 // Tie the Download button to the same release whose file name and SHA-256 sit beside it.
 const DOWNLOAD = `${REPO}/releases/download/v${VERSION}/${SETUP}`;
