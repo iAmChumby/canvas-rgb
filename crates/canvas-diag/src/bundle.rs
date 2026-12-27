@@ -1,10 +1,11 @@
 //! The diagnostics zip: one code path for the daemon route and the tray command (#575, R1/R3/R5).
 //!
 //! `GET` lists what the zip would hold, before the person saves; `POST` writes it and answers
-//! with the path, the file list and how many names were replaced. Every text file is scrubbed
-//! first, then every device id and OpenRGB location is replaced with a per-bundle alias that is
-//! the same in every file and log. The token file is never in the list. Machine logs are read
-//! only after the fail-closed check in [`crate::service_logs`].
+//! with the path, the file list and how many names were replaced. Every device id and OpenRGB
+//! location is replaced first with a per-bundle alias that is the same in every file and log,
+//! so a device id holding a user name, MAC or email is replaced whole; then every text file is
+//! scrubbed. The token file is never in the list. Machine logs are read only after the fail-closed
+//! check in [`crate::service_logs`].
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -19,11 +20,14 @@ use crate::service_logs::{self, LogFs, RealLogFs};
 pub const CONFIG_FILES: &[&str] = &[
     "config.toml",
     "layouts.json",
+    "lights.json",
+    "scenes.json",
     "zones.json",
     "effects.json",
     "stacks.json",
     "patterns.json",
     "displays.json",
+    "peripherals.json",
     "fans.last.toml",
 ];
 
@@ -214,9 +218,11 @@ impl Bundle {
         let mut files = sources.notices;
         let mut replaced = 0u32;
         for (source, text) in sources.files.iter().zip(texts.iter()) {
-            let (scrubbed, n) = scrubber.scrub_count(text);
+            // Alias device ids before scrubbing: an id can hold a user name, MAC or email, and
+            // scrubbing first would rewrite only that part and leave the rest unaliased.
+            let (aliased, n) = apply_aliases(text, &aliases);
             replaced = replaced.saturating_add(n);
-            let (scrubbed, n) = apply_aliases(&scrubbed, &aliases);
+            let (scrubbed, n) = scrubber.scrub_count(&aliased);
             replaced = replaced.saturating_add(n);
             zip.start_file(source.name.clone(), options)?;
             zip.write_all(scrubbed.as_bytes())?;
@@ -269,7 +275,11 @@ fn aliases_for(texts: &[String]) -> Vec<(String, String)> {
             }
         }
     }
-    let mut sorted: Vec<String> = found.into_iter().collect();
+    // A light keeps its device's number: `openrgb:AB#z0` becomes `device-1#z0`, so a report
+    // still shows which lights belong together (#1128).
+    let mut sorted: Vec<String> = found.iter().map(|id| device_of_light(id).to_string()).collect();
+    sorted.sort();
+    sorted.dedup();
     // Longest first: `openrgb:AB` must not eat the start of `openrgb:ABC` (P4). Ties are
     // lexicographic so one bundle always assigns the same aliases.
     sorted.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
@@ -278,6 +288,24 @@ fn aliases_for(texts: &[String]) -> Vec<(String, String)> {
         .enumerate()
         .map(|(i, id)| (id, format!("device-{}", i + 1)))
         .collect()
+}
+
+/// The device a light id belongs to: the id without its `#z<zone>` or `#z<zone>p<piece>` end.
+/// Any other id is returned whole.
+fn device_of_light(id: &str) -> &str {
+    let Some((device, light)) = id.rsplit_once("#z") else {
+        return id;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let is_light = match light.split_once('p') {
+        Some((zone, piece)) => digits(zone) && digits(piece),
+        None => digits(light),
+    };
+    if is_light && !device.is_empty() {
+        device
+    } else {
+        id
+    }
 }
 
 /// Recursively collects every string in a JSON value that names a device.
@@ -311,7 +339,10 @@ fn looks_like_device_id(text: &str) -> bool {
     let Some((prefix, rest)) = text.split_once(':') else {
         return false;
     };
-    scrub::ADAPTER_PREFIXES.contains(&prefix) && rest.len() >= 2 && !rest.contains(' ') && !rest.contains('/')
+    scrub::ADAPTER_PREFIXES.iter().any(|p| p.eq_ignore_ascii_case(prefix))
+        && rest.len() >= 2
+        && !rest.contains(' ')
+        && !rest.contains('/')
 }
 
 /// The location strings Windows and OpenRGB print for a USB device.
@@ -643,5 +674,145 @@ mod tests {
     #[test]
     fn the_token_is_never_in_the_file_list() {
         assert!(!CONFIG_FILES.contains(&"api-token"));
+    }
+
+    fn read_zip_entries(path: &str) -> std::collections::BTreeMap<String, String> {
+        let zip = std::fs::read(path).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            out.insert(entry.name().unwrap().to_string(), text);
+        }
+        out
+    }
+
+    #[test]
+    fn the_zip_includes_lights_scenes_and_peripherals() {
+        let (home, logs, machine) = tree();
+        std::fs::write(home.join("lights.json"), r#"{"schema_version":1,"lights":[],"chains":[]}"#).unwrap();
+        std::fs::write(home.join("scenes.json"), r#"{"schema_version":1,"active":"s1","scenes":[]}"#).unwrap();
+        std::fs::write(home.join("peripherals.json"), r#"{"schema_version":1,"peripherals":{}}"#).unwrap();
+        let bundle = Bundle::with_dirs(home, logs, PathBuf::from("machine/logs"), Box::new(machine));
+
+        let listed = bundle.list();
+        let list_names: Vec<_> = listed.files.iter().map(|f| f.name.as_str()).collect();
+        for want in ["config/lights.json", "config/scenes.json", "config/peripherals.json"] {
+            assert!(list_names.contains(&want), "list missing {want}: {list_names:?}");
+        }
+        assert!(!list_names.iter().any(|n| n.contains("api-token")), "{list_names:?}");
+
+        let written = bundle.write(&scrubber()).unwrap();
+        let entries = read_zip_entries(written.path.as_deref().unwrap());
+        for want in ["config/lights.json", "config/scenes.json", "config/peripherals.json"] {
+            assert!(entries.contains_key(want), "zip missing {want}: {:?}", entries.keys());
+        }
+        assert!(!entries.keys().any(|n| n.contains("api-token")), "{:?}", entries.keys());
+    }
+
+    #[test]
+    fn a_device_id_holding_a_name_mac_or_email_is_aliased_whole_and_consistently() {
+        let (home, logs, machine) = tree();
+        let name_id = "openrgb:Alice-KB";
+        let mac_id = "openrgb:AA:BB:CC:DD:EE:FF";
+        let email_id = "attack-shark-x6:alice@example.invalid";
+        std::fs::write(
+            home.join("zones.json"),
+            format!(r#"{{"schema_version":1,"sizes":{{"{name_id}":{{"0":10}},"{mac_id}":{{"0":5}}}}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("lights.json"),
+            format!(
+                r#"{{"schema_version":1,"lights":[{{"id":"{name_id}#z0","device_id":"{name_id}","zone_index":0,"arrangement":"strip"}},{{"id":"{mac_id}#z0","device_id":"{mac_id}","zone_index":0,"arrangement":"strip"}}],"chains":[]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("scenes.json"),
+            format!(
+                r#"{{"schema_version":1,"active":"s1","scenes":[{{"id":"s1","name":"Cozy Desk","rev":1,"groups":[{{"id":"g1","name":"Desk","members":["{name_id}#z0","{mac_id}#z0"],"plays":{{"type":"off"}}}}]}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("peripherals.json"),
+            format!(r#"{{"schema_version":1,"peripherals":{{"{email_id}":{{"reads":true,"writes":false}}}}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            logs.join("canvas-rgbd.log"),
+            format!("devices: {name_id} {mac_id} {email_id}\n"),
+        )
+        .unwrap();
+
+        let bundle = Bundle::with_dirs(home, logs, PathBuf::from("machine/logs"), Box::new(machine));
+        let written = bundle.write(&scrubber()).unwrap();
+        let entries = read_zip_entries(written.path.as_deref().unwrap());
+        let joined: String = entries.values().map(String::as_str).collect::<Vec<_>>().join("\n");
+
+        for secret in ["alice", "-KB", "AA:BB:CC:DD:EE:FF", "example.invalid", "<user>", "<mac>", "<email>"] {
+            assert!(!joined.to_ascii_lowercase().contains(&secret.to_ascii_lowercase()), "leaked {secret}: {joined}");
+        }
+
+        // Same device id must get the same device-N number across every file where it appears.
+        let log_line = entries["logs/canvas-rgbd.log"].trim();
+        let aliases: Vec<&str> = log_line.strip_prefix("devices: ").unwrap().split_whitespace().collect();
+        assert_eq!(aliases.len(), 3, "{log_line}");
+        let [name_alias, mac_alias, email_alias] = [aliases[0], aliases[1], aliases[2]];
+        assert_ne!(name_alias, mac_alias);
+        assert_ne!(name_alias, email_alias);
+        assert_ne!(mac_alias, email_alias);
+
+        let zones: serde_json::Value = serde_json::from_str(&entries["config/zones.json"]).unwrap();
+        assert!(zones["sizes"][name_alias].is_object(), "zones missing {name_alias}: {zones}");
+        assert!(zones["sizes"][mac_alias].is_object(), "zones missing {mac_alias}: {zones}");
+
+        let lights: serde_json::Value = serde_json::from_str(&entries["config/lights.json"]).unwrap();
+        assert_eq!(lights["lights"][0]["device_id"], name_alias, "{lights}");
+        assert_eq!(lights["lights"][1]["device_id"], mac_alias, "{lights}");
+
+        let peripherals: serde_json::Value = serde_json::from_str(&entries["config/peripherals.json"]).unwrap();
+        assert!(peripherals["peripherals"][email_alias].is_object(), "peripherals missing {email_alias}: {peripherals}");
+    }
+
+    #[test]
+    fn a_light_keeps_the_number_of_its_device() {
+        let texts = [
+            r#"{"id":"openrgb:Alice-KB#z0p12","device_id":"openrgb:Alice-KB"}"#.to_string(),
+            r#"{"members":["openrgb:Alice-KB#z0p12","openrgb:Only-A-Light#z3"]}"#.to_string(),
+            "wrote openrgb:Alice-KB#z0p12\n".to_string(),
+        ];
+        let aliases = aliases_for(&texts);
+        assert_eq!(aliases.len(), 2, "{aliases:?}");
+        let kb = &aliases.iter().find(|(id, _)| id == "openrgb:Alice-KB").unwrap().1;
+        let other = &aliases.iter().find(|(id, _)| id == "openrgb:Only-A-Light").unwrap().1;
+        assert_eq!(apply_aliases(&texts[0], &aliases).0, format!(r#"{{"id":"{kb}#z0p12","device_id":"{kb}"}}"#));
+        assert_eq!(apply_aliases(&texts[1], &aliases).0, format!(r#"{{"members":["{kb}#z0p12","{other}#z3"]}}"#));
+        assert_eq!(apply_aliases(&texts[2], &aliases).0, format!("wrote {kb}#z0p12\n"));
+
+        // Only a light's own ending goes: these are ids of their own.
+        for whole in ["hid:AB#zone", "hid:AB#z", "hid:AB#z1p", "hid:AB#z1x", "#z1"] {
+            assert_eq!(device_of_light(whole), whole);
+        }
+    }
+
+    #[test]
+    fn user_typed_scene_and_effect_names_stay_visible() {
+        let (home, logs, machine) = tree();
+        std::fs::write(
+            home.join("scenes.json"),
+            r#"{"schema_version":1,"active":"s1","scenes":[{"id":"s1","name":"Cozy Desk","rev":1,"groups":[{"id":"g1","name":"Warm Glow","members":[],"plays":{"type":"effect","effect":"html:aurora-night","props":{}}}]}]}"#,
+        )
+        .unwrap();
+        let bundle = Bundle::with_dirs(home, logs, PathBuf::from("machine/logs"), Box::new(machine));
+        let written = bundle.write(&scrubber()).unwrap();
+        let entries = read_zip_entries(written.path.as_deref().unwrap());
+        let scenes = &entries["config/scenes.json"];
+        assert!(scenes.contains("Cozy Desk"), "{scenes}");
+        assert!(scenes.contains("Warm Glow"), "{scenes}");
+        assert!(scenes.contains("aurora-night"), "{scenes}");
     }
 }

@@ -433,6 +433,49 @@ fn diag_bundle_list_and_out_is_refused_locally() {
 }
 
 #[test]
+fn diag_bundle_list_falls_back_locally_when_daemon_is_down() {
+    let fake_list = || canvas_proto::api::DiagBundle {
+        path: None,
+        files: vec![canvas_proto::api::DiagFile {
+            name: "config/lights.json".to_string(),
+            bytes: 12,
+        }],
+        replaced: 0,
+        service_logs: None,
+    };
+    for err in [
+        CliError::NotRunning("no daemon".to_string()),
+        CliError::NotTrusted("untrusted listener".to_string()),
+    ] {
+        let api = Fake::scripted(vec![Err(err)]);
+        let answer = json_of(diag_bundle_with_local_list(&api, &None, true, true, fake_list).unwrap());
+        assert_eq!(answer["files"][0]["name"], "config/lights.json", "{answer}");
+    }
+}
+
+#[test]
+fn diag_bundle_list_a_daemon_refusal_is_an_error_not_a_fallback() {
+    let called = std::cell::Cell::new(false);
+    let api = Fake::scripted(vec![Err(api_error(500, "the disk is full"))]);
+    let error = diag_bundle_with_local_list(&api, &None, true, false, || {
+        called.set(true);
+        canvas_proto::api::DiagBundle { path: None, files: vec![], replaced: 0, service_logs: None }
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("disk is full"), "{error}");
+    assert!(!called.get(), "must not fall back on an active refusal");
+
+    let api = Fake::scripted(vec![Err(CliError::NoAnswer("the daemon did not answer".to_string()))]);
+    let error = diag_bundle_with_local_list(&api, &None, true, false, || {
+        called.set(true);
+        canvas_proto::api::DiagBundle { path: None, files: vec![], replaced: 0, service_logs: None }
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("did not answer"), "{error}");
+    assert!(!called.get(), "must not fall back on NoAnswer");
+}
+
+#[test]
 fn run_dispatchers_reach_every_new_command() {
     let api = Fake::scripted(vec![
         Ok(settings_doc()),

@@ -11074,14 +11074,14 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/diag-bundle.md
 canvas-rgb diag bundle [--out <zip>] [--list]
 ```
 
-Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` asks the daemon what a bundle would hold and needs one; it cannot be given with `--out`.
+Zips the logs and the config. With no `--out` and a daemon running, the daemon writes the bundle and the command prints where it went. With `--out`, or when no daemon is running, the command writes it itself. Either way it goes to the app's own diagnostics folder: the path given to `--out` is not used, and the command prints where the zip is. A daemon that is up and refuses is an error, never a silent fallback to the local write. `--list` lists what a bundle would hold; when no daemon is running it reads locally. It cannot be given with `--out`.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--out` | `<zip>` | Write the bundle without asking the daemon. It always goes to the app's own diagnostics folder, whatever this path says, and the command prints where. |
-| `--list` | `—` | List what the bundle would hold, from the daemon. Needs a daemon. |
+| `--list` | `—` | List what the bundle would hold. Reads locally if the background service is not running. |
 
 ## Exit codes
 

@@ -2357,7 +2357,7 @@
         },
         {
           "flag": "--list",
-          "meaning": "List what the bundle would hold, from the daemon. Needs a daemon.",
+          "meaning": "List what the bundle would hold. Reads locally if the background service is not running.",
           "value": "—"
         }
       ],
