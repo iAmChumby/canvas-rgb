@@ -8,6 +8,10 @@ use std::io;
 /// One temperature source, read in degrees C.
 pub trait TempReader: Send {
     fn read_celsius(&mut self) -> io::Result<f32>;
+    /// The part's own rated maximum in degrees C, when the sensor can read it.
+    fn rated_max_c(&self) -> Option<f32> {
+        None
+    }
 }
 
 type NvmlInit = unsafe extern "C" fn() -> std::ffi::c_int;

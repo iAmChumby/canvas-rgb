@@ -839,7 +839,7 @@ function fansStatus(): FansStatus {
     };
   }).map((h) => (TACH_ONLY.includes(h.id) ? { ...h, pwm_percent: null } : h));
   const temperatures: TempReading[] = [
-    { source: { type: "cpu" }, label: "CPU Tctl", celsius: Math.round(r.cpu * 10) / 10 },
+    { source: { type: "cpu" }, label: "CPU", celsius: Math.round(r.cpu * 10) / 10 },
     { source: { type: "gpu" }, label: "GPU", celsius: Math.round(r.gpu * 10) / 10 },
     { source: { type: "board", name: "SYSTIN" }, label: "Board SYSTIN", celsius: Math.round(r.board * 10) / 10 },
   ];
