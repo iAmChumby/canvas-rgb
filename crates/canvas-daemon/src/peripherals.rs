@@ -13,8 +13,9 @@
 //! Both are off until the owner turns them on. A device that is not in `peripherals.json` has
 //! both off, so it is enumerated and never opened.
 //!
-//! The enumeration (`GET /peripherals`) never opens anything: the adapters read the HID
-//! metadata of the machine and do no I/O on the device itself. The hub asks an adapter who owns
+//! The enumeration never opens anything: the adapters read the HID metadata of the machine and
+//! do no I/O on the device itself. The list (`GET /peripherals`) opens one kind of device: one
+//! with reads on whose connection was lost ([`Peripheral::connection_lost`]). The hub asks an adapter who owns
 //! a device with `describe`, which is metadata only too, so the device that is opened is always
 //! the one the owner asked for.
 //!
@@ -276,6 +277,12 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         true
     }
 
+    /// True when the device's connection died under the adapter and nothing has opened or
+    /// closed it since. The list opens such a device again (#1088). The default is `false`.
+    fn connection_lost(&self) -> bool {
+        false
+    }
+
     /// The battery and whether it charges, from the device's own input reports, when the
     /// device is open (#566, #937). Passive: nothing is sent to the device. The outer `None`
     /// means no report is known; the inner `None` means a report is known but carries no
@@ -362,6 +369,10 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
     /// Bluetooth, and DInput with no vendor channel, carry no settings.
     fn settings_unavailable(&self) -> Option<&'static str> {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
+    }
+
+    fn connection_lost(&self) -> bool {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::connection_lost(self)
     }
 
     /// The battery byte of the gamepad report (DInput on a cable, and Bluetooth, #566). Over
@@ -818,8 +829,10 @@ impl PeripheralHub {
     }
 
     /// The listed devices with their battery, for the ones that are open and whose adapter reads
-    /// it from the device's own input reports ([`Peripheral::battery`], #566). Nothing is sent
-    /// and nothing is opened: a device that is not open keeps no battery.
+    /// it from the device's own input reports ([`Peripheral::battery`], #566). Nothing is sent.
+    /// The one device opened here is one whose connection was lost
+    /// ([`Peripheral::connection_lost`]) while its reads are on: it is tried once per list
+    /// (#1088). Any other device that is not open keeps no battery.
     ///
     /// The list never waits for a device: while a read or a write holds the adapters, the list
     /// is answered at once with each device's last battery reading.
@@ -843,6 +856,15 @@ impl PeripheralHub {
             if let Ok((index, _)) = owner_of(&mut adapters, &info.id).await {
                 // The adapter's own state, not the cached list's: the list is up to
                 // `DISCOVERY_CACHE` old.
+                if adapters[index].connection_lost() && self.reads_on(&info.id) {
+                    match adapters[index].connect().await {
+                        Ok(()) => info.connected = true,
+                        // Quiet: a pad that stays away is tried on every list.
+                        Err(error) => {
+                            tracing::debug!(device = %info.id, error = %error, "the lost device did not open");
+                        }
+                    }
+                }
                 if !adapters[index].is_connected() {
                     self.batteries.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
                     continue;
@@ -874,6 +896,11 @@ impl PeripheralHub {
             self.save_kept().await;
         }
         found
+    }
+
+    /// True when the access last applied to this device has its reads on.
+    fn reads_on(&self, device: &DeviceId) -> bool {
+        self.reads_applied.lock().unwrap_or_else(|e| e.into_inner()).get(device) == Some(&true)
     }
 
     /// What the device has: its sections, its properties and their ranges.

@@ -139,6 +139,14 @@ struct State {
     drop_next_commit: bool,
     /// Fail the next report the vendor side sends.
     fail_next_report: bool,
+    /// Counts the times the link dropped: a gamepad handle from an earlier link only errors.
+    link: u32,
+    /// The pad is not listed at all.
+    absent: bool,
+    /// The report every gamepad read brings, when the pad sends one.
+    report: Option<Vec<u8>>,
+    /// How many gamepad collections were opened.
+    gamepad_opens: usize,
     /// The image as it was before the writes since the last commit.
     before_write: Option<Vec<u8>>,
 }
@@ -269,8 +277,49 @@ impl FakePad {
         self.lock().open_error = Some(message.to_string());
     }
 
+    /// Every gamepad read brings `report`, as the pad's 120 reports a second over Bluetooth do.
+    pub fn send_gamepad(&self, report: &[u8]) {
+        self.lock().report = Some(report.to_vec());
+    }
+
+    /// The link drops: the handles open now only error. Windows goes on listing the pad.
+    pub fn drop_link(&self) {
+        self.lock().link += 1;
+    }
+
+    /// Whether the pad is listed at all.
+    pub fn set_listed(&self, listed: bool) {
+        self.lock().absent = !listed;
+    }
+
+    /// How many times the gamepad collection was opened.
+    pub fn gamepad_opens(&self) -> usize {
+        self.lock().gamepad_opens
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The fake's gamepad collection, as opened on one link.
+struct FakePadGamepad {
+    state: Arc<Mutex<State>>,
+    link: u32,
+}
+
+impl InputTransport for FakePadGamepad {
+    fn read_input(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.link != self.link {
+            return Err("The device is not connected. (os error 1167)".to_string());
+        }
+        let Some(report) = s.report.as_ref() else {
+            return Ok(0);
+        };
+        let n = report.len().min(buf.len());
+        buf[..n].copy_from_slice(&report[..n]);
+        Ok(n)
     }
 }
 
@@ -380,6 +429,9 @@ impl State {
 
 impl Opener for FakePad {
     fn personalities(&self) -> Vec<Personality> {
+        if self.lock().absent {
+            return Vec::new();
+        }
         vec![self.personality]
     }
 
@@ -400,11 +452,16 @@ impl Opener for FakePad {
         &self,
         personality: Personality,
     ) -> Result<Option<Box<dyn InputTransport>>, String> {
-        // A silent gamepad collection where the real pad has one: over Bluetooth it is the one
+        // A gamepad collection where the real pad has one: over Bluetooth it is the one
         // collection there is, so the adapter connects through it.
         Ok(personality
             .reads_gamepad_collection()
-            .then(|| Box::new(self.vendor()) as Box<dyn InputTransport>))
+            .then(|| {
+                let mut s = self.lock();
+                s.gamepad_opens += 1;
+                Box::new(FakePadGamepad { state: self.state.clone(), link: s.link })
+                    as Box<dyn InputTransport>
+            }))
     }
 
     fn open_collections(&self) -> Result<OpenedCollections, String> {
