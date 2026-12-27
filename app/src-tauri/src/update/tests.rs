@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use canvas_proto::tauri::{
-    CheckFailReason, EditorChoice, TrayPrefs, UpdateChannel, UpdateInfo, UpdatePhase, UpdateState,
+    CheckFailReason, EditorChoice, UpdateInfo, UpdatePhase, UpdateState,
 };
 use semver::Version;
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
@@ -202,12 +202,6 @@ impl FakeServer {
         self.release_at("/latest.json", "/setup.exe", version, signature, payload);
     }
 
-    /// The same on the experimental feed: its manifest at `/experimental.json` and its installer
-    /// at `/experimental-setup.exe`.
-    fn experimental_release(&self, version: &str, signature: &str, payload: Vec<u8>) {
-        self.release_at("/experimental.json", "/experimental-setup.exe", version, signature, payload);
-    }
-
     fn release_at(&self, manifest_path: &str, asset_path: &str, version: &str, signature: &str, payload: Vec<u8>) {
         let manifest = serde_json::json!({
             "version": version,
@@ -335,30 +329,14 @@ fn spawn_stub(stub: &Path) -> Result<Started, RunError> {
 }
 
 fn harness(current: &str, pubkey_file: &str, how: Launch) -> Harness {
-    harness_on(current, pubkey_file, how, UpdateChannel::Stable)
-}
-
-/// A harness whose tray reads the given channel: the prefs file says so before the tray starts.
-fn harness_on(current: &str, pubkey_file: &str, how: Launch, channel: UpdateChannel) -> Harness {
-    harness_full(current, pubkey_file, how, None, channel)
+    harness_with_service(current, pubkey_file, how, None)
 }
 
 fn harness_with_service(current: &str, pubkey_file: &str, how: Launch, service: Option<ServiceAsker>) -> Harness {
-    harness_full(current, pubkey_file, how, service, UpdateChannel::Stable)
-}
-
-fn harness_full(
-    current: &str,
-    pubkey_file: &str,
-    how: Launch,
-    service: Option<ServiceAsker>,
-    channel: UpdateChannel,
-) -> Harness {
     let server = FakeServer::start();
     let dir = TempDir::new();
     let settings = Settings {
         endpoint: server.url("/latest.json").parse().unwrap(),
-        experimental_endpoint: server.url("/experimental.json").parse().unwrap(),
         pubkey: fixture_text(pubkey_file),
         policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
         updates_dir: dir.path().join("updates"),
@@ -369,16 +347,6 @@ fn harness_full(
         progress_every: Duration::ZERO,
         download_timeout: TEST_DOWNLOAD_TIMEOUT,
     };
-    // The channel the person chose, as the prefs file would hold it. A stable tray has no prefs
-    // file at all: the defaults are the stable channel.
-    if channel != UpdateChannel::Stable {
-        crate::prefs::save(
-            &settings.prefs_path,
-            &crate::prefs::Loaded::new(TrayPrefs { editor: EditorChoice::React, channel }),
-        )
-        .unwrap();
-    }
-
     let mut ctx = mock_context(noop_assets());
     ctx.package_info_mut().version = v(current);
     ctx.config_mut().plugins.0.insert(
@@ -454,10 +422,6 @@ impl Harness {
     }
     fn installer(&self) -> PathBuf {
         self.dir.path().join("updates").join("canvas-rgb-setup-0.1.1.exe")
-    }
-    /// The downloaded installer under its own name (a dev build has its own).
-    fn installer_named(&self, name: &str) -> PathBuf {
-        self.dir.path().join("updates").join(name)
     }
     fn phases(&self) -> Vec<UpdatePhase> {
         self.states.lock().unwrap().iter().map(|s| s.phase.clone()).collect()
@@ -773,6 +737,7 @@ fn check_failures_are_told_apart() {
     h.server.set("/latest.json", Resp::ok(r#"{"version":"0.1.1","platforms":{}}"#));
     assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other }, "no windows entry");
     assert_eq!(h.stored().last_check, None, "no failure counts as a check");
+    assert!(matches!(h.stored().last_result, Some(LastResult::Failed { .. })), "the failure is what is kept");
 }
 
 #[test]
@@ -783,7 +748,6 @@ fn a_dead_server_is_offline() {
     let ctl = Controller::new(
         Settings {
             endpoint: format!("http://{}/latest.json", dead.host_port()).parse().unwrap(),
-            experimental_endpoint: h.server.url("/experimental.json").parse().unwrap(),
             pubkey: fixture_text("test.key.pub"),
             policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
             updates_dir: h.dir.path().join("u2"),
@@ -823,7 +787,6 @@ fn a_redirect_to_a_foreign_host_is_refused_and_one_to_an_allowed_host_is_followe
     let ctl = Controller::new(
         Settings {
             endpoint: moved.parse().unwrap(),
-            experimental_endpoint: h.server.url("/experimental.json").parse().unwrap(),
             pubkey: fixture_text("test.key.pub"),
             policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
             updates_dir: h.dir.path().join("u3"),
@@ -932,7 +895,6 @@ fn the_host_list_stops_a_download_before_any_request() {
     let strict = Controller::new(
         Settings {
             endpoint: h.server.url("/latest.json").parse().unwrap(),
-            experimental_endpoint: h.server.url("/experimental.json").parse().unwrap(),
             pubkey: fixture_text("test.key.pub"),
             policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
             updates_dir: h.dir.path().join("u4"),
@@ -1834,7 +1796,6 @@ fn an_http_download_address_is_refused_before_any_request() {
     good_release(&h);
     let settings = Settings {
         endpoint: h.server.url("/latest.json").parse().unwrap(),
-        experimental_endpoint: h.server.url("/experimental.json").parse().unwrap(),
         pubkey: fixture_text("test.key.pub"),
         policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
         updates_dir: h.dir.path().join("u5"),
@@ -2028,7 +1989,6 @@ fn a_download_that_never_ends_fails_at_the_deadline_the_test_sets() {
     let ctl = Arc::new(Controller::new(
         Settings {
             endpoint: h.server.url("/latest.json").parse().unwrap(),
-            experimental_endpoint: h.server.url("/experimental.json").parse().unwrap(),
             pubkey: fixture_text("test.key.pub"),
             policy: DownloadPolicy { https_only: false, hosts: vec!["127.0.0.1".into()] },
             updates_dir: h.dir.path().join("u9"),
@@ -2564,270 +2524,59 @@ fn after_a_restart_a_result_older_than_the_start_is_ignored() {
     }
 }
 
-// ---- the experimental update channel (#203) ----
+// ---- dev builds and the one feed (#1101) ----
 
-/// The dev build the tests offer: `payload.dev.sig` signs `payload.bin` for this version.
+/// The dev build the tests use as the running version.
 const DEV: &str = "0.1.2-dev.3";
-/// The installer name a dev build is written under: only the three numbers are used.
-const DEV_INSTALLER: &str = "canvas-rgb-setup-0.1.2.exe";
 
 #[test]
-fn the_experimental_feed_is_the_one_the_spine_names() {
-    assert_eq!(rules::EXPERIMENTAL_ENDPOINT, canvas_proto::consts::EXPERIMENTAL_FEED_URL);
-    assert_ne!(rules::EXPERIMENTAL_ENDPOINT, rules::ENDPOINT, "two feeds, not one");
-}
-
-#[test]
-fn the_version_rules_order_a_dev_build_against_the_release_it_follows() {
-    let cur = v("0.8.3");
-    assert!(rules::is_update_experimental(&cur, &v("0.8.4-dev.12")), "a dev build is newer than the release before it");
-    assert!(rules::is_newer(&v("0.8.4"), &v("0.8.4-dev.12")), "the release is newer than its own dev build");
-    assert!(!rules::is_update(&cur, &v("0.8.4-dev.12")), "the stable rule still refuses a pre-release");
-    assert!(rules::is_update(&v("0.8.4-dev.12"), &v("0.8.4")), "the stable release is newer than the dev build running");
-    assert!(!rules::is_update(&v("0.8.4"), &v("0.8.4-dev.12")), "a dev build of the running release is not newer");
-    assert!(!rules::is_update_experimental(&v("0.8.4"), &v("0.8.4-dev.12")), "not strictly newer either");
-}
-
-#[test]
-fn the_stable_channel_never_reads_the_experimental_feed() {
-    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Stable);
-    good_release(&h);
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+fn the_feed_never_offers_a_pre_release() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    h.server.release("0.2.0-beta.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
     let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::Available);
-    assert_eq!(s.available.unwrap().version, "0.1.1", "the stable feed's release");
-    assert_eq!(h.server.hits("/experimental.json"), 0, "the experimental feed was never read");
+    assert_eq!(s.phase, UpdatePhase::UpToDate);
+    assert!(s.available.is_none());
 }
 
 #[test]
-fn no_channel_offers_a_pre_release_from_the_stable_feed() {
-    for channel in [UpdateChannel::Stable, UpdateChannel::Experimental] {
-        let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, channel);
-        h.server.release("0.2.0-beta.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-        let s = h.check(true);
-        assert_eq!(s.phase, UpdatePhase::UpToDate, "{channel:?}: the stable feed never offers a pre-release");
-        assert!(s.available.is_none(), "{channel:?}");
-    }
-}
-
-#[test]
-fn the_experimental_channel_offers_a_newer_dev_build() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    // The stable feed is read too, and has nothing newer than the running build.
-    h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::Available);
-    assert_eq!(s.available.unwrap().version, DEV);
-    assert_eq!(h.server.hits("/experimental.json"), 1, "the experimental feed was read");
-    assert_eq!(h.server.hits("/latest.json"), 1, "the stable feed was read too");
-}
-
-#[test]
-fn the_experimental_channel_prefers_a_stable_release_newer_than_the_dev_build() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+fn a_stable_release_newer_than_the_dev_build_running_is_offered() {
+    let h = harness(DEV, "test.key.pub", Launch::Starts);
     h.server.release("0.1.2", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
     let s = h.check(true);
     assert_eq!(s.phase, UpdatePhase::Available);
     assert_eq!(s.available.unwrap().version, "0.1.2", "0.1.2 is newer than 0.1.2-dev.3");
 }
 
+/// An offer of a dev build remembered from before the switch went (#1101) is not due again.
 #[test]
-fn the_experimental_channel_refuses_a_dev_build_that_is_not_newer() {
-    for announced in [DEV, "0.1.2-dev.2", "0.1.1-dev.9", "0.1.1"] {
-        let h = harness_on(DEV, "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-        // The stable feed answers with nothing newer, so the check's answer is the experimental
-        // feed's alone (a stable 404 would be a failed check, A-163).
-        h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
-        h.server.experimental_release(announced, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-        let s = h.check(true);
-        assert_eq!(s.phase, UpdatePhase::UpToDate, "{announced} is not newer than {DEV}");
-        assert!(s.available.is_none(), "{announced}");
-    }
+fn a_remembered_dev_offer_is_not_due() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    state::save(
+        &h.dir.path().join("update.json"),
+        &state::Loaded::new(Stored {
+            last_check: Some(state::rfc3339(OffsetDateTime::now_utc())),
+            last_result: Some(LastResult::Available { version: "0.1.3-dev.1".into() }),
+            ..Stored::default()
+        }),
+    )
+    .unwrap();
+    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    assert!(!ctl.auto_due(OffsetDateTime::now_utc()));
 }
 
+/// Cancel after the last byte has arrived, before the download moved on to Verifying: the
+/// plugin's finished callback, arriving after it, changes nothing (A-164).
 #[test]
-fn the_experimental_channel_refuses_a_signature_made_for_another_version() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    // The manifest announces the dev build, but the signature was made for 0.1.1.
-    h.server.experimental_release(DEV, &fixture_text("payload.bin.sig"), fixture("payload.bin"));
-    assert_eq!(h.check(true).phase, UpdatePhase::Available, "the offer is made on the version alone");
-    let s = h.install();
-    assert_eq!(s.phase, UpdatePhase::VerifyFailed, "the signature is checked after the download");
-    assert!(!h.installer_named(DEV_INSTALLER).exists(), "the download was deleted");
-    assert!(h.seen.calls.lock().unwrap().is_empty(), "nothing was started");
-    assert_eq!(h.stored().pending, None);
-}
-
-#[test]
-fn the_experimental_channel_refuses_a_tampered_download() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    let mut bytes = fixture("payload.bin");
-    bytes[3] ^= 0x01;
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), bytes);
-    h.check(true);
-    assert_eq!(h.install().phase, UpdatePhase::VerifyFailed);
-    assert!(!h.installer_named(DEV_INSTALLER).exists());
-    assert!(h.seen.calls.lock().unwrap().is_empty(), "nothing was started");
-}
-
-#[test]
-fn the_experimental_channel_refuses_a_download_on_a_foreign_host() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    let manifest = serde_json::json!({
-        "version": DEV, "notes": "", "pub_date": "2026-10-29T12:00:00Z",
-        "platforms": { rules::TARGET: { "signature": fixture_text("payload.dev.sig"), "url": "http://evil.example/setup.exe" } },
-    });
-    h.server.set("/experimental.json", Resp::ok(manifest.to_string()));
-    let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other });
-    assert!(s.available.is_none());
-}
-
-#[test]
-fn the_experimental_channel_refuses_a_redirect_to_another_host() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    h.server.set("/experimental-setup.exe", Resp::status(302).header("Location", "http://evil.example/setup.exe"));
+fn a_cancel_after_the_last_byte_still_stops_the_download_before_verifying() {
+    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
+    good_release(&h);
     assert_eq!(h.check(true).phase, UpdatePhase::Available);
-    let s = h.install();
-    assert!(matches!(s.phase, UpdatePhase::InstallFailed { .. }), "{:?}", s.phase);
-    assert!(h.seen.calls.lock().unwrap().is_empty(), "nothing was started");
-    assert!(!h.installer_named(DEV_INSTALLER).exists());
-}
-
-#[test]
-fn a_dev_build_from_the_experimental_feed_installs_through_the_service() {
-    // The whole path, the same one the stable feed uses: download, signature check, the service
-    // ask, and no second setup beside it.
-    let (asker, asked) = fake_service(ServiceAnswer::Started);
-    let h = harness_full("0.1.1", "test.key.pub", Launch::Fails, Some(asker), UpdateChannel::Experimental);
-    h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    h.check(true);
-    let s = h.install();
-    assert_eq!(s.phase, UpdatePhase::Installing);
-    let asked = asked.lock().unwrap();
-    assert_eq!(asked.len(), 1, "the service was asked once");
-    assert_eq!(asked[0].signature, fixture_text("payload.dev.sig"), "the release's own signature text");
-    assert!(asked[0].file_held, "the file stays held while the service reads it");
-    assert_eq!(asked[0].pending_in_state_file.as_deref(), Some(DEV), "pending is saved before the ask");
-    assert!(h.seen.calls.lock().unwrap().is_empty(), "the tray did not start the installer itself");
-    assert_eq!(
-        std::fs::read(h.installer_named(DEV_INSTALLER)).unwrap(),
-        fixture("payload.bin"),
-        "the dev build was written out and held"
-    );
-}
-
-#[test]
-fn turning_the_experimental_channel_off_offers_nothing_older() {
-    let h = harness_on(DEV, "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    // The stable feed has an older release; the experimental feed a newer dev build.
-    h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
-    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    assert_eq!(
-        h.check(true).available.map(|a| a.version).as_deref(),
-        Some("0.1.3-dev.1"),
-        "the dev build is on offer"
-    );
-    // The person turns the experimental channel off.
-    h.ctl.set_channel(UpdateChannel::Stable);
-    let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::UpToDate, "the older stable release is not offered: no downgrade");
-    assert!(s.available.is_none());
-    assert_eq!(h.server.hits("/experimental.json"), 1, "the experimental feed is not read again");
-}
-
-/// Every pairing of the two feeds' answers decides the check (A-163): any offer wins; with no
-/// offer, any failure is the check's failure (the stable feed's reason first); only two feeds
-/// that answered with nothing newer are "up to date". A 404 from the experimental feed is an
-/// empty feed (no experimental release exists yet); a 404 from the stable feed is a failure
-/// (its release may still be attaching).
-#[test]
-fn every_pair_of_feed_answers_decides_the_check() {
-    #[derive(Clone, Copy, Debug)]
-    enum Side {
-        Offer,
-        Nothing,
-        NotFound,
-        ServerError,
-    }
-    use Side::*;
-
-    #[derive(Debug)]
-    enum Expected {
-        Available(&'static str),
-        UpToDate,
-        Failed,
-    }
-    use Expected as E;
-
-    fn serve(h: &Harness, stable: Side, experimental: Side) {
-        match stable {
-            Offer => h.server.release("0.1.2", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
-            Nothing => h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
-            NotFound => h.server.set("/latest.json", Resp::status(404)),
-            ServerError => h.server.set("/latest.json", Resp::status(500)),
-        }
-        match experimental {
-            Offer => h.server.experimental_release(DEV, &fixture_text("payload.dev.sig"), fixture("payload.bin")),
-            Nothing => h.server.experimental_release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin")),
-            NotFound => h.server.set("/experimental.json", Resp::status(404)),
-            ServerError => h.server.set("/experimental.json", Resp::status(500)),
-        }
-    }
-
-    let rows: [(Side, Side, E); 16] = [
-        (Offer, Offer, E::Available("0.1.2")),
-        (Offer, Nothing, E::Available("0.1.2")),
-        (Offer, NotFound, E::Available("0.1.2")),
-        (Offer, ServerError, E::Available("0.1.2")),
-        (Nothing, Offer, E::Available(DEV)),
-        (Nothing, Nothing, E::UpToDate),
-        (Nothing, NotFound, E::UpToDate),
-        (Nothing, ServerError, E::Failed),
-        (NotFound, Offer, E::Available(DEV)),
-        (NotFound, Nothing, E::Failed),
-        (NotFound, NotFound, E::Failed),
-        (NotFound, ServerError, E::Failed),
-        (ServerError, Offer, E::Available(DEV)),
-        (ServerError, Nothing, E::Failed),
-        (ServerError, NotFound, E::Failed),
-        (ServerError, ServerError, E::Failed),
-    ];
-    for (stable, experimental, expected) in rows {
-        let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-        serve(&h, stable, experimental);
-        let s = h.check(true);
-        match expected {
-            E::Available(version) => {
-                assert_eq!(s.phase, UpdatePhase::Available, "stable {stable:?}, experimental {experimental:?}");
-                assert_eq!(s.available.as_ref().map(|a| a.version.as_str()), Some(version), "stable {stable:?}, experimental {experimental:?}");
-            }
-            E::UpToDate => {
-                assert_eq!(s.phase, UpdatePhase::UpToDate, "stable {stable:?}, experimental {experimental:?}");
-                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
-            }
-            E::Failed => {
-                assert!(matches!(s.phase, UpdatePhase::CheckFailed { .. }), "stable {stable:?}, experimental {experimental:?}: {s:?}");
-                assert!(s.available.is_none(), "stable {stable:?}, experimental {experimental:?}");
-                assert_eq!(h.stored().last_check, None, "a failed check is not a check: stable {stable:?}, experimental {experimental:?}");
-                assert!(matches!(h.stored().last_result, Some(LastResult::Failed { .. })), "stable {stable:?}, experimental {experimental:?}");
-            }
-        }
-    }
-
-    // Both feeds failing: the stable feed's reason is the check's reason.
-    let limited = Resp::status(403).header("x-ratelimit-remaining", "0");
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    h.server.set("/latest.json", limited.clone());
-    h.server.set("/experimental.json", Resp::status(500));
-    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::RateLimited }, "the stable feed's reason wins");
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    h.server.set("/latest.json", Resp::status(500));
-    h.server.set("/experimental.json", limited);
-    assert_eq!(h.check(true).phase, UpdatePhase::CheckFailed { reason: CheckFailReason::Other }, "the stable feed's reason wins again");
+    h.ctl.begin_install().expect("the install begins");
+    let gen = h.ctl.lock().install_gen;
+    h.ctl.cancel_download();
+    h.ctl.note_download_finished(gen);
+    assert!(h.ctl.download_stale(gen));
+    assert_eq!(h.ctl.state().phase, UpdatePhase::Available, "never reaches Verifying");
 }
 
 /// After a restart, an offer the last check found is found again at once (A-004), without
@@ -2910,8 +2659,8 @@ fn a_restart_that_settled_a_failed_install_keeps_its_message() {
 /// Later holds across a restart; a version the person has not seen ends it.
 #[test]
 fn later_holds_across_a_restart_until_a_newer_version_is_found() {
-    for (remembered, snoozed) in [("0.1.1", true), ("0.1.0-dev.9", false)] {
-        let h = harness_on("0.1.0-dev.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
+    for (remembered, snoozed) in [("0.1.1", true), ("0.1.0", false)] {
+        let h = harness("0.1.0-dev.1", "test.key.pub", Launch::Starts);
         good_release(&h);
         assert_eq!(h.check(true).phase, UpdatePhase::Available);
         h.ctl.later();
@@ -2926,176 +2675,10 @@ fn later_holds_across_a_restart_until_a_newer_version_is_found() {
     }
 }
 
-/// The remembered offer is read on the channel chosen now (A-004 with A-164): a dev build on
-/// offer does not make the check due on the stable channel, and does on the experimental one.
 #[test]
-fn the_offer_remembered_across_a_restart_is_read_on_the_current_channel() {
-    for (channel, due) in [(UpdateChannel::Stable, false), (UpdateChannel::Experimental, true)] {
-        let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, channel);
-        state::save(
-            &h.dir.path().join("update.json"),
-            &state::Loaded::new(Stored {
-                last_check: Some(state::rfc3339(OffsetDateTime::now_utc())),
-                last_result: Some(LastResult::Available { version: "0.1.3-dev.1".into() }),
-                ..Stored::default()
-            }),
-        )
-        .unwrap();
-        let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
-        assert_eq!(ctl.auto_due(OffsetDateTime::now_utc()), due, "channel {channel:?}");
-    }
-}
-
-/// The slow stable manifest and the dev release it must not stop the check from finding (A-164).
-fn slow_stable_manifest(h: &Harness) {
-    let manifest = serde_json::json!({
-        "version": "0.1.1",
-        "notes": "### Added\n\n- Something new.",
-        "pub_date": "2026-10-29T12:00:00Z",
-        "platforms": { rules::TARGET: { "signature": fixture_text("payload.bin.sig"), "url": h.server.url("/setup.exe") } },
-    });
-    h.server.set("/latest.json", Resp::ok(manifest.to_string()).chunked(16));
-    h.server.set("/setup.exe", Resp::ok(fixture("payload.bin")));
-}
-
-/// Turning the channel to experimental while the stable feed is still being read: the check
-/// ends on the new channel, so the dev build is found (A-164).
-#[test]
-fn turning_the_channel_on_during_a_check_ends_on_the_new_channel() {
-    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
-    slow_stable_manifest(&h);
-    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    let (ctl, handle) = (h.ctl.clone(), h.handle.clone());
-    let join = std::thread::spawn(move || tauri::async_runtime::block_on(ctl.check(&handle, true)));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while h.server.hits("/latest.json") == 0 {
-        assert!(std::time::Instant::now() < deadline, "the check never read the stable feed");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    h.ctl.set_channel(UpdateChannel::Experimental);
-    let s = join.join().unwrap();
-    assert_eq!(s.available.map(|a| a.version).as_deref(), Some("0.1.3-dev.1"), "the dev build on the new channel");
-    assert!(h.server.hits("/experimental.json") >= 1, "the experimental feed was read");
-}
-
-/// Turning the channel back to stable while the feeds are read: no dev build is offered (A-164).
-#[test]
-fn turning_the_channel_off_during_a_check_never_offers_the_dev_build() {
-    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    slow_stable_manifest(&h);
-    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    let (ctl, handle) = (h.ctl.clone(), h.handle.clone());
-    let join = std::thread::spawn(move || tauri::async_runtime::block_on(ctl.check(&handle, true)));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while h.server.hits("/latest.json") == 0 {
-        assert!(std::time::Instant::now() < deadline, "the check never read the stable feed");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    h.ctl.set_channel(UpdateChannel::Stable);
-    let s = join.join().unwrap();
-    assert_ne!(s.available.map(|a| a.version).as_deref(), Some("0.1.3-dev.1"), "no dev build on the stable channel");
-}
-
-/// The dev installer, sent one byte at a time so a channel flip lands mid-download (A-164).
-/// The stable feed answers with nothing newer for a 0.1.1 tray, so the follow-up check on the
-/// stable channel reads as up to date.
-fn slow_dev_download(h: &Harness) {
-    h.server.release("0.1.1", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
-    // 0.1.2-dev.3 is the version payload.dev.sig was signed for, so the download verifies.
-    h.server.experimental_release("0.1.2-dev.3", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    h.server.set("/experimental-setup.exe", Resp::ok(fixture("payload.bin")).chunked(1));
-}
-
-/// Turning the channel off during a download does what Cancel does and more: the download is
-/// stopped, the dev offer is dropped, and the check the switch asks for then runs on the new
-/// channel (A-164). The dev installer is never started.
-#[test]
-fn turning_the_channel_off_during_a_download_cancels_it_and_checks_the_new_channel() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    slow_dev_download(&h);
-    h.ctl.spawn_check_and_install(&h.handle);
-    wait_for_bytes(&h, 4);
-    h.ctl.set_channel(UpdateChannel::Stable);
-    let s = h.ctl.state();
-    assert_eq!(s.phase, UpdatePhase::Idle, "the switch cancels the download");
-    assert!(s.available.is_none(), "no dev offer left on the stable channel");
-    // The switch's own follow-up check (the command spawns it; here it is run directly) reads
-    // the stable feed only, and the experimental feed is not read again.
-    let (stable_hits, experimental_hits) = (h.server.hits("/latest.json"), h.server.hits("/experimental.json"));
-    let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::UpToDate, "the stable channel checked: nothing newer there");
-    assert!(s.available.is_none());
-    assert_eq!(h.server.hits("/latest.json"), stable_hits + 1, "the follow-up check read the stable feed");
-    assert_eq!(h.server.hits("/experimental.json"), experimental_hits, "the experimental feed was not read again");
-    assert!(h.seen.calls.lock().unwrap().is_empty(), "the dev installer never started: {:?}", h.seen.calls.lock().unwrap());
-}
-
-/// The race at the end of a download (A-164): the last byte has arrived but the download has
-/// not moved on to Verifying yet, and the channel switch lands in that window. The switch
-/// cancels the download, so the plugin's finished callback, arriving after it, changes
-/// nothing and the download reads as stale.
-#[test]
-fn a_channel_switch_after_the_last_byte_still_stops_the_download_before_verifying() {
-    let h = harness_on("0.1.1", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    slow_dev_download(&h);
-    assert_eq!(h.check(true).phase, UpdatePhase::Available);
-    let update = h.ctl.begin_install().expect("the install begins");
-    assert_eq!(update.version, "0.1.2-dev.3");
-    let gen = h.ctl.lock().install_gen;
-    h.ctl.set_channel(UpdateChannel::Stable);
-    // The finished callback for that download, arriving after the switch.
-    h.ctl.note_download_finished(gen);
-    assert!(h.ctl.download_stale(gen), "the download is stale after the switch");
-    let s = h.ctl.state();
-    assert_eq!(s.phase, UpdatePhase::Idle, "never reaches Verifying");
-    assert!(s.available.is_none(), "no dev offer left on the stable channel");
-}
-
-/// A running install is never disturbed by the channel switch (A-164): the installer that
-/// started keeps running, and no check is squeezed in beside it.
-#[test]
-fn turning_the_channel_during_an_install_leaves_the_install_alone() {
-    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    h.server.experimental_release("0.1.2-dev.3", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    assert_eq!(h.check(true).phase, UpdatePhase::Available);
-    assert_eq!(h.install().phase, UpdatePhase::Installing);
-    h.ctl.set_channel(UpdateChannel::Stable);
-    let s = h.ctl.state();
-    assert_eq!(s.phase, UpdatePhase::Installing, "the running install is not disturbed");
-    assert_eq!(h.seen.calls.lock().unwrap().len(), 1, "the installer started once");
-    h.ctl.tick(&h.handle);
-    assert_eq!(h.ctl.state().phase, UpdatePhase::Installing, "no check runs beside the install");
-}
-
-/// The dev offer on screen is withdrawn the moment the channel goes back to stable, before any
-/// new check: an Install click after the switch can never install it (review of #221).
-#[test]
-fn turning_the_experimental_channel_off_withdraws_the_dev_offer_at_once() {
-    let h = harness_on("0.1.0", "test.key.pub", Launch::Starts, UpdateChannel::Experimental);
-    h.server.experimental_release("0.1.3-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    let offered = h.check(true);
-    assert_eq!(offered.phase, UpdatePhase::Available);
-    assert_eq!(offered.available.map(|a| a.version).as_deref(), Some("0.1.3-dev.1"));
-    h.ctl.set_channel(UpdateChannel::Stable);
-    let s = h.ctl.state();
-    assert!(s.available.is_none(), "no dev offer is left on the stable channel");
-    assert_ne!(s.phase, UpdatePhase::Available);
-}
-
-#[test]
-fn a_stable_release_newer_than_the_dev_build_running_is_offered() {
-    let h = harness_on(DEV, "test.key.pub", Launch::Starts, UpdateChannel::Stable);
-    h.server.release("0.1.2", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
-    let s = h.check(true);
-    assert_eq!(s.phase, UpdatePhase::Available);
-    assert_eq!(s.available.unwrap().version, "0.1.2", "0.1.2 is newer than 0.1.2-dev.3");
-}
-
-#[test]
-fn a_missing_prefs_file_reads_as_the_stable_channel() {
+fn a_missing_prefs_file_reads_as_the_defaults() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
     assert!(!h.prefs_path().exists(), "no prefs file at all");
-    assert_eq!(h.ctl.channel(), UpdateChannel::Stable);
     assert_eq!(h.ctl.prefs().editor, EditorChoice::React);
 }
 
@@ -3104,26 +2687,25 @@ fn a_damaged_prefs_file_reads_as_the_defaults_and_never_crashes() {
     let h = harness("0.1.0", "test.key.pub", Launch::Starts);
     std::fs::write(h.prefs_path(), "{ not json").unwrap();
     let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
-    assert_eq!(ctl.channel(), UpdateChannel::Stable, "the defaults");
     assert_eq!(ctl.prefs().editor, EditorChoice::React);
     assert!(h.prefs_path().exists(), "the damaged file is left in place");
     assert_eq!(std::fs::read_to_string(h.prefs_path().with_extension("json.corrupt")).unwrap(), "{ not json", "its bytes are kept beside it");
 }
 
+/// #1101: a PC that had Experimental builds on, running a dev build, is offered the newest normal
+/// release, and no other feed is read.
 #[test]
-fn setting_the_channel_keeps_it_for_the_next_start() {
-    let h = harness("0.1.0", "test.key.pub", Launch::Starts);
-    let prefs = h.ctl.set_channel(UpdateChannel::Experimental);
-    assert_eq!(prefs.channel, UpdateChannel::Experimental);
-    assert_eq!(prefs.editor, EditorChoice::React, "the editor choice is kept");
-    assert_eq!(h.ctl.channel(), UpdateChannel::Experimental);
-    let text = std::fs::read_to_string(h.prefs_path()).unwrap();
-    assert!(text.contains("experimental"), "{text}");
-    assert!(!h.prefs_path().with_extension("json.tmp").exists(), "no temp file left behind");
-    // The next start reads it.
-    let ctl = Controller::new(h.ctl.settings.clone(), v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
-    assert_eq!(ctl.channel(), UpdateChannel::Experimental);
-    assert_eq!(ctl.prefs().editor, EditorChoice::React);
+fn a_pc_that_had_experimental_builds_on_is_offered_the_newest_normal_release_1101() {
+    let dev = "0.9.1-dev.20261106101007";
+    let h = harness(dev, "test.key.pub", Launch::Starts);
+    std::fs::write(h.prefs_path(), r#"{"editor":"react","channel":"experimental"}"#).unwrap();
+    h.server.release("0.25.2", &fixture_text("payload.bin.sig"), fixture("payload.bin"));
+    h.server.release_at("/experimental.json", "/experimental-setup.exe", "0.26.0-dev.1", &fixture_text("payload.dev.sig"), fixture("payload.bin"));
+    let ctl = Controller::new(h.ctl.settings.clone(), v(dev), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
+    let s = tauri::async_runtime::block_on(ctl.check(&h.handle, true));
+    assert_eq!(s.available.map(|a| a.version).as_deref(), Some("0.25.2"));
+    assert_eq!(h.server.hits("/experimental.json"), 0, "no second feed");
+    assert!(!h.prefs_path().with_extension("json.corrupt").exists(), "the old file is not damaged");
 }
 
 // ---- the manifest parse and the version rule, fuzzed (#669) ----
@@ -3218,16 +2800,11 @@ fn the_version_rule_offers_only_a_strictly_newer_release() {
         assert!(parsed.is_none(), "a lower version is never offered");
         assert!(!rules::is_update(&current, &lower));
     }
-    // A pre-release on the stable feed is never offered; the experimental feed accepts it
-    // (`rules.rs:37-42`), and 0.8.4 outranks 0.8.4-dev.12 there.
+    // A pre-release is never offered; the release outranks a dev build of itself.
     let pre = format!("{}.{}.{}-dev.1", current.major, current.minor, current.patch + 1);
     assert!(!rules::is_update(&current, &pre.parse().unwrap()));
     assert!(updater.restore_update(manifest(&pre, allowed, &signature)).unwrap().is_none());
-    assert!(rules::is_update_experimental(&current, &pre.parse().unwrap()));
-    let base: Version = "0.8.3".parse().unwrap();
-    assert!(rules::is_update_experimental(&base, &"0.8.4-dev.12".parse().unwrap()));
-    assert!(!rules::is_update_experimental(&"0.8.4".parse().unwrap(), &"0.8.4-dev.12".parse().unwrap()));
-    assert!(rules::is_update(&base, &"0.8.4".parse().unwrap()));
+    assert!(rules::is_update(&"0.8.3".parse().unwrap(), &"0.8.4".parse().unwrap()));
 
     // Newer: offered. `999999999999.0.0` parses (semver's major is a u64) and is newer.
     let parsed = updater
@@ -3252,22 +2829,20 @@ fn the_version_rule_offers_only_a_strictly_newer_release() {
     ] {
         assert!(updater.restore_update(broken.clone()).is_err(), "{broken} must be refused");
     }
-    // Seeded version pairs: the stable rule is the experimental rule plus "no pre-release"; an
-    // equal version is never offered; a lower core is never offered.
+    // Seeded version pairs: a pre-release, an equal version and a lower core are never offered.
     let mut rng = FuzzRng(0x0669_9001);
     for _ in 0..2000 {
         let (a, b) = (version_of(&mut rng), version_of(&mut rng));
         let stable = rules::is_update(&a, &b);
-        let experimental = rules::is_update_experimental(&a, &b);
-        assert_eq!(stable, b.pre.is_empty() && experimental, "{a} -> {b}");
+        assert!(!stable || b.pre.is_empty(), "{a} -> {b}");
         if (a.major, a.minor, a.patch) == (b.major, b.minor, b.patch) && a.pre == b.pre {
-            assert!(!stable && !experimental, "an equal version is never offered: {a} -> {b}");
+            assert!(!stable, "an equal version is never offered: {a} -> {b}");
         }
         if (b.major, b.minor, b.patch) < (a.major, a.minor, a.patch) {
-            assert!(!experimental, "a lower core is never offered: {a} -> {b}");
+            assert!(!stable, "a lower core is never offered: {a} -> {b}");
         }
         if stable {
-            assert!(rules::is_newer(&b, &a), "{a} -> {b} is newer");
+            assert!(b > a, "{a} -> {b} is newer");
         }
     }
 }

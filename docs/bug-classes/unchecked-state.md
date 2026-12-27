@@ -758,10 +758,11 @@ or acts as if a step worked without checking that it did.
 - [#926](https://github.com/iAmChumby/canvas-rgb/issues/926): with experimental builds on, a feed
   that could not be read (a 500, or a 404 from the stable feed while its release was still
   attaching) beside a feed answering "nothing newer" was read as "Up to date" and stamped as a
-  finished check. Fixed: in `fetch_manifest` any offer wins, and with no offer any failure is the
-  check's failure (the stable feed's reason first); the one empty feed is the experimental feed's
-  404, read in `fetch_feed`. Test: `every_pair_of_feed_answers_decides_the_check` over the fake
-  server, all sixteen pairings. **The rule:** "could not look" is never "nothing there".
+  finished check. Fixed then: any offer won, and with no offer any failure was the check's failure.
+  [#1101](https://github.com/iAmChumby/canvas-rgb/issues/1101) removed the second feed: there is one
+  feed, and every answer from it that is not a manifest, a 404 too, is a failed check (`fetch_feed`
+  in `app/src-tauri/src/update/mod.rs`; test `check_failures_are_told_apart`). **The rule:** "could
+  not look" is never "nothing there".
 - [#921](https://github.com/iAmChumby/canvas-rgb/issues/921): the OpenRGB server the daemon started
   was started once and trusted from then on. If it exited, the supervisor retried connecting to a
   dead port for ever, and the restart budget that was meant to bound a relaunch had no caller.

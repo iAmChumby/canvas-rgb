@@ -9,8 +9,6 @@
 
 import type { UpdateState } from "@/proto/UpdateState";
 import type { UpdatePhase } from "@/proto/UpdatePhase";
-import type { TrayPrefs } from "@/proto/TrayPrefs";
-import type { UpdateChannel } from "@/proto/UpdateChannel";
 import {
   CMD_UPDATE_CHECK_NOW,
   CMD_UPDATE_CANCEL,
@@ -25,7 +23,7 @@ import {
 
 const CURRENT = "0.1.0";
 const NEXT = "0.1.1";
-/** An experimental build's version: it carries a pre-release part, so the editor choice shows. */
+/** A hand-run test build's version: it carries a pre-release part. */
 const DEV = "0.8.5-dev.12";
 const MB = 1024 * 1024;
 
@@ -104,8 +102,7 @@ export function fixtureState(name: string): UpdateState | null {
     case "updated":
       return { ...s, current_version: NEXT, updated_to: info(), phase: { kind: "up_to_date" } };
     case "dev":
-      // An experimental build: the version carries a pre-release part, so the editor choice
-      // (#202) shows and can be pressed.
+      // A hand-run test build: the version carries a pre-release part.
       return { ...s, current_version: DEV };
     default:
       return null;
@@ -127,22 +124,6 @@ export function demoUpdateActive(): boolean {
 let state: UpdateState | null = null;
 let listener: ((s: UpdateState) => void) | null = null;
 let timers: ReturnType<typeof setTimeout>[] = [];
-
-// The tray's preferences in a plain browser: the demo stub (#203). The real ones live in the
-// tray's own file; here they are only in memory, so the Experimental builds switch can be seen
-// and pressed without a tray behind it.
-let prefs: TrayPrefs = { editor: "react", channel: "stable" };
-
-/** The preferences the demo stub holds. */
-export function demoTrayPrefs(): TrayPrefs {
-  return prefs;
-}
-
-/** The demo stub's answer to a channel change. */
-export function demoSetChannel(channel: UpdateChannel): TrayPrefs {
-  prefs = { ...prefs, channel };
-  return prefs;
-}
 
 export function setDemoUpdateListener(fn: ((s: UpdateState) => void) | null): void {
   listener = fn;

@@ -1103,7 +1103,7 @@ mod tests {
     /// file is never written over.
     #[test]
     fn every_tray_state_file_recovers_from_damage_and_never_overwrites_a_locked_file_210() {
-        use canvas_proto::tauri::{EditorChoice, TrayPrefs, UpdateChannel};
+        use canvas_proto::tauri::{EditorChoice, TrayPrefs};
 
         let base = temp_window_dir("a210");
         let _ = std::fs::remove_dir_all(&base);
@@ -1123,11 +1123,11 @@ mod tests {
             assert!(!loaded.blocked, "prefs {tag}: a damaged file must not block saves forever");
             assert_eq!(loaded.value, TrayPrefs::default(), "prefs {tag}: the defaults");
             assert_eq!(corrupt_bytes(&dir, "prefs.json"), bytes, "prefs {tag}: kept aside");
-            loaded.channel = UpdateChannel::Experimental;
+            loaded.editor = EditorChoice::Gpui;
             crate::prefs::save(&path, &loaded).unwrap();
             assert_eq!(
-                crate::prefs::load(&path).channel,
-                UpdateChannel::Experimental,
+                crate::prefs::load(&path).editor,
+                EditorChoice::Gpui,
                 "prefs {tag}: the choice sticks after a save"
             );
 
@@ -1171,13 +1171,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let path = dir.join("prefs.json");
-        std::fs::write(&path, bom(r#"{"channel":"experimental"}"#)).unwrap();
+        std::fs::write(&path, bom(r#"{"editor":"gpui"}"#)).unwrap();
         let loaded = crate::prefs::load(&path);
         assert!(!loaded.blocked, "prefs bom: not blocked");
-        assert_eq!(loaded.channel, UpdateChannel::Experimental, "prefs bom: read");
-        assert_eq!(loaded.editor, EditorChoice::React, "prefs bom: the other field defaults");
+        assert_eq!(loaded.editor, EditorChoice::Gpui, "prefs bom: read");
         crate::prefs::save(&path, &loaded).unwrap();
-        assert_eq!(crate::prefs::load(&path).channel, UpdateChannel::Experimental, "prefs bom: still reads");
+        assert_eq!(crate::prefs::load(&path).editor, EditorChoice::Gpui, "prefs bom: still reads");
 
         let path = dir.join("update.json");
         std::fs::write(&path, bom(r#"{"auto_check":false}"#)).unwrap();
@@ -1205,7 +1204,7 @@ mod tests {
             let dir = base.join("locked");
             std::fs::create_dir_all(&dir).unwrap();
             let cases: [(&str, &str); 3] = [
-                ("prefs.json", r#"{"channel":"experimental"}"#),
+                ("prefs.json", r#"{"editor":"gpui"}"#),
                 ("update.json", r#"{"auto_check":false}"#),
                 ("window.json", r#"{"x":1,"y":2,"width":800,"height":600,"maximized":false}"#),
             ];

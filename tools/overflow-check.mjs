@@ -335,7 +335,7 @@ const VIEWS = [
   { name: "fans-source", url: "/fans/", prep: sourceList, overlay: true },
   { name: "settings", url: "/settings/" },
   // The states that make a Settings panel taller: a microphone picked (the Listen toggle, the
-  // effect note), Listen on, a release waiting, an experimental build (the Editor choice), and
+  // effect note), Listen on, a release waiting, a test build's longer version, and
   // an install that failed with a long message (the update status line wraps).
   { name: "settings-mic", url: "/settings/", prep: settingsMic },
   { name: "settings-listen", url: "/settings/", prep: settingsListen },

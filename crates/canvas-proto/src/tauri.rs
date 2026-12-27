@@ -37,46 +37,26 @@ pub struct NavigatePayload {
 /// (`app/web/src/shell/Shell.tsx` `PAGE_PATHS`). The GPUI editor accepts the same set.
 pub const EDITOR_PAGES: &[&str] = &["scenes", "effects", "devices", "fans", "settings", "updates"];
 
-// Editor choice and update channel (#202, #203). The tray keeps them in [`TRAY_PREFS_FILE`].
+// Editor choice (#202). The tray keeps them in [`TRAY_PREFS_FILE`].
 
 /// Which editor the tray opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[ts(export)]
 pub enum EditorChoice {
     #[default]
     React,
     Gpui,
 }
 
-/// Which update feed the tray checks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum UpdateChannel {
-    #[default]
-    Stable,
-    Experimental,
-}
-
 /// The tray's preferences. A file without a field reads it as its default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrayPrefs {
     #[serde(default)]
     pub editor: EditorChoice,
-    #[serde(default)]
-    pub channel: UpdateChannel,
 }
 
 /// In `%LOCALAPPDATA%\canvas-rgb\tray\`, beside `update.json`.
 pub const TRAY_PREFS_FILE: &str = "prefs.json";
-/// Command: returns [`TrayPrefs`].
-pub const CMD_TRAY_PREFS: &str = "tray_prefs";
-/// Command: `{ editor: EditorChoice }`.
-pub const CMD_SET_EDITOR: &str = "set_editor";
-/// Command: `{ channel: UpdateChannel }`.
-pub const CMD_SET_CHANNEL: &str = "set_channel";
 
 // Tray <-> GPUI editor, one JSON object per line on the editor's stdio (#202).
 
@@ -109,9 +89,10 @@ mod gpui_ipc_tests {
     #[test]
     fn prefs_default_and_old_files() {
         let p: TrayPrefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(p, TrayPrefs { editor: EditorChoice::React, channel: UpdateChannel::Stable });
-        let s = serde_json::to_string(&TrayPrefs { editor: EditorChoice::Gpui, channel: UpdateChannel::Experimental }).unwrap();
-        assert_eq!(s, r#"{"editor":"gpui","channel":"experimental"}"#);
+        assert_eq!(p, TrayPrefs { editor: EditorChoice::React });
+        // A file written before #1101 still reads; its channel is ignored.
+        let old: TrayPrefs = serde_json::from_str(r#"{"editor":"gpui","channel":"experimental"}"#).unwrap();
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"editor":"gpui"}"#);
     }
 
     #[test]

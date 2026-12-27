@@ -3,7 +3,7 @@
 // at build time from CHANGELOG.md (app/web/scripts/generate-release-history.mjs); this module
 // only reads that data and orders it.
 //
-// Versions are semver, including the experimental feed's `X.Y.Z-dev.N`: a pre-release sorts
+// Versions are semver, including a test build's `X.Y.Z-dev.N`: a pre-release sorts
 // before its release (`0.21.0-dev.2 < 0.21.0`) and numeric parts compare as numbers
 // (`0.21.0-dev.2 < 0.21.0-dev.10`).
 

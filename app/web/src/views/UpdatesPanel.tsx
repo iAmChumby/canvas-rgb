@@ -1,16 +1,14 @@
 "use client";
 import { ErrorState } from "@/components/ErrorState";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, ButtonLink } from "@/components/Button";
 import { Field, StateDot } from "@/components/Panel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { Toggle } from "@/components/Toggle";
-import { caught, type Failure } from "@/lib/errors";
+import type { Failure } from "@/lib/errors";
 import {
   canUpdate,
-  getTrayPrefs,
-  setUpdateChannel,
   updateCheckNow,
   updateSetAuto,
   updateUnskip,
@@ -18,7 +16,6 @@ import {
 import { useSnap } from "@/lib/store";
 import { sendUpdate } from "@/lib/updateActions";
 import { fmtChecked, isInstalling, isSkipped, settingsStatus } from "@/lib/updateWords";
-import type { TrayPrefs } from "@/proto/TrayPrefs";
 
 /**
  * Settings > Updates: the automatic check, when it last ran, Check now, and the status. It is the
@@ -28,27 +25,11 @@ import type { TrayPrefs } from "@/proto/TrayPrefs";
 export function UpdatesPanel() {
   const u = useSnap((s) => s.update);
   const [err, setErr] = useState<Failure | null>(null);
-  // The tray's own preferences: which feed it reads (#203).
-  const [prefs, setPrefs] = useState<TrayPrefs | null>(null);
   const acts = canUpdate();
-
-  useEffect(() => {
-    // A tray without the command (an older tray, a newer editor) leaves the switch off and
-    // disabled: there is nothing to ask.
-    void getTrayPrefs().then(setPrefs).catch(() => undefined);
-  }, []);
 
   const run = (call: () => Promise<import("@/proto/UpdateState").UpdateState | null>) => {
     setErr(null);
     void sendUpdate(call).then(setErr);
-  };
-
-  // The channel decides which feed the tray reads; the tray checks again by itself.
-  const setChannel = (experimental: boolean) => {
-    setErr(null);
-    void setUpdateChannel(experimental ? "experimental" : "stable")
-      .then(setPrefs)
-      .catch((e: unknown) => setErr(caught(e)));
   };
 
   const status = u ? settingsStatus(u) : null;
@@ -78,14 +59,6 @@ export function UpdatesPanel() {
       </Field>
       {/* The reason sits with the controls it governs (#738), not three rows below them. */}
       {!acts && <p className="mute upd-note">Update checks run in the tray app only.</p>}
-      <Field label="Experimental builds" hint="Unstable test builds, offered early">
-        <Toggle
-          label="Experimental builds"
-          checked={prefs?.channel === "experimental"}
-          disabled={!prefs || !acts}
-          onChange={setChannel}
-        />
-      </Field>
       <div className="upd-status">
         {status && u ? (
           <>

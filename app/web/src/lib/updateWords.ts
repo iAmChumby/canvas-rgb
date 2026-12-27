@@ -7,18 +7,6 @@ import type { UpdateState } from "@/proto/UpdateState";
 const MB = 1024 * 1024;
 
 /**
- * True when a version names an experimental build: it carries a pre-release part
- * (`0.8.5-dev.12`). Build metadata (`0.8.5+abc`) is not a pre-release, and a stable version
- * (`0.8.5`) is not one either.
- */
-export function isExperimentalVersion(version: string): boolean {
-  const dash = version.indexOf("-");
-  if (dash < 0) return false;
-  const plus = version.indexOf("+");
-  return plus < 0 || dash < plus;
-}
-
-/**
  * What happens while Windows installs: the consequence first (the lights pause, the fans hand
  * back to the board), then the permission itself, then the choice. The state line names the wait
  * and does not repeat the permission sentence (settings-help-B/F2: each fact once on the card).
