@@ -6,6 +6,19 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-12-27
+
+### Fixed
+
+- The app window opens at the size and place you left it, instead of the default every time. (#1077)
+- After a crash, the log says why on a busy PC and on a day when the log is full. (#1083)
+- On a motherboard whose fan layout has not been confirmed, canvas-rgb no longer writes to the fan chip, except to hand back a fan it took over, or may have. (#1085)
+- Restarting over and over no longer pushes out older backups of your settings. (#1086)
+- You can now check for and install updates while canvas-rgb's background service is not answering. (#1087)
+- The 8BitDo Ultimate 2 comes back by itself after it sleeps on Bluetooth, when it is turned on after canvas-rgb started, and when it moves between Bluetooth and a cable. (#1088)
+- An 8BitDo Ultimate 2 with no saved profile for its mode now says so, on the Peripherals page and on its stick rings on the Devices page, instead of showing made-up settings. (#1089)
+- A click on an effect no longer gets lost when its picture arrives at that moment. (#1095)
+
 ## [0.25.1] - 2026-12-26
 
 ### Changed
@@ -1179,7 +1192,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...HEAD
+[0.25.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...v0.25.2
 [0.25.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.23.0...v0.24.0
