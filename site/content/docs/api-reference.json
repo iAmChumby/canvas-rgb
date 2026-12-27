@@ -5907,7 +5907,7 @@
             {
               "name": "format",
               "type": "string",
-              "meaning": "Always `canvas-rgb-stack`."
+              "meaning": "File format identifier; always `canvas-rgb-stack`."
             },
             {
               "name": "format_version",
@@ -8583,7 +8583,7 @@
           "name": "format",
           "type": "string",
           "optional": false,
-          "meaning": "Always `canvas-rgb-stack`."
+          "meaning": "File format identifier; always `canvas-rgb-stack`."
         },
         {
           "name": "format_version",
@@ -12565,7 +12565,7 @@
           "name": "kind",
           "type": "\"canvas\" or \"device\" or \"zone\" or \"rect\"",
           "optional": false,
-          "meaning": "Which kind of area the layer draws in."
+          "meaning": "Which kind of area receives the layer."
         },
         {
           "name": "device_kind",

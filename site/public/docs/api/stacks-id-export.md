@@ -37,7 +37,7 @@ No field list is published for this body.
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `format` | `string` | Always `canvas-rgb-stack`. |
+| `format` | `string` | File format identifier; always `canvas-rgb-stack`. |
 | `format_version` | `number` | Format version number; this build reads and writes version 1. |
 | `exported_at` | `string` | UTC timestamp when the stack file was exported. Optional. |
 | `app_version` | `string` | Version of canvas-rgb that exported the stack file. Optional. |
