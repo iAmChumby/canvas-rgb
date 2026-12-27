@@ -487,6 +487,11 @@ variant when the plain one is already in the library). A file of
 the same name is replaced only after the editor asks. **Edit code**, beside Delete on any
 `html:` effect, opens that file in the same editor.
 
+**Export**, beside Edit code, saves the effect's file as it was last saved. Code an editor kept
+and you never saved is left out, and the message says so. Starting values and presets set in the
+library stay in canvas-rgb; only **Save** in the editor writes values into the file. `effects source <id> --out <file>`
+does the same from the command line.
+
 ## A complete example
 
 This effect is a bright head that crosses the canvas and leaves a fading trail behind

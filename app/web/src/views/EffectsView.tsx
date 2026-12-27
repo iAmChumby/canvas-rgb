@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CaretDown,
   CaretLeft,
+  DownloadSimple,
   FileHtml,
   MagnifyingGlass,
   MonitorPlay,
@@ -38,7 +39,7 @@ import { EffectDetailShape, EffectGalleryShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
 import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { PresetStrip } from "@/views/PresetStrip";
-import { EffectEditor, type EffectEditorHandle, type EditorTarget, type SavedEffect } from "@/views/effects/EffectEditor";
+import { EffectEditor, unsavedCodeAt, type EffectEditorHandle, type EditorTarget, type SavedEffect } from "@/views/effects/EffectEditor";
 import { NewEffectChooser } from "@/views/effects/NewEffectChooser";
 import { NewEffectMenu } from "@/views/effects/NewEffectMenu";
 import { BuildOnStep } from "@/views/effects/BuildOnStep";
@@ -48,6 +49,7 @@ import { StackBuilder } from "@/views/effects/StackBuilder";
 import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
 import { BLANK_EFFECT, blankFileName, copyFileName, fileStem, freeName, titleOf, withTitle } from "@/views/effects/blankEffect";
+import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
@@ -246,6 +248,9 @@ export function EffectsView() {
   const setSelectedId = setPicked;
   const [loaded, setLoaded] = useState<{ id: string; detail: EffectDetail } | null>(null);
   const [values, setValues] = useState<Values>({});
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<{ id: string; error: Failure } | null>(null);
+  const [leftOut, setLeftOut] = useState<{ id: string; text: string } | null>(null);
   // A stack that holds an HTML layer or an HTML mask starts the scene's HTML runtime (the daemon
   // counts a layer's effect and its mask): Play on then offers one group at a time. A mask whose
   // effect is gone is counted here and not by the daemon: the careful side, one group at a time.
@@ -538,6 +543,32 @@ export function EffectsView() {
     setSaveState("saving");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), PATCH_DEBOUNCE_MS);
+  };
+
+  // The saved file, byte for byte. Code an editor kept and never saved is not in it, so the
+  // message names it (#1138).
+  const exportEffect = async (id: string) => {
+    setExporting(true);
+    setExportError(null);
+    setLeftOut(null);
+    try {
+      const { source, file_name } = await api.effectSource(id);
+      downloadTextFile(file_name, source, "text/html;charset=utf-8");
+      const unsaved = unsavedCodeAt(id, source);
+      if (unsaved) {
+        // A warning stands beside its control, not in the corner (#798).
+        setLeftOut({
+          id,
+          text: `Exported ${file_name} without your unsaved code from ${unsaved}. To include it, open Edit code, recover it and save.`,
+        });
+      } else {
+        notify(`Exported ${file_name}`);
+      }
+    } catch (e) {
+      setExportError({ id, error: caught(e) });
+    } finally {
+      setExporting(false);
+    }
   };
 
   // One pulse on each Activate button (desktop and sheet) once the effect is
@@ -953,6 +984,8 @@ export function EffectsView() {
     timer.current = null;
     pending.current = {};
     pendingFor.current = null;
+    // What Export said about unsaved code is about the code as it was (#1138).
+    setLeftOut(null);
     setNewOpen(false);
     setEditError(null);
     setEditFailed({ id, name: detail?.schema.name ?? id });
@@ -1805,7 +1838,29 @@ export function EffectsView() {
                         >
                           Edit code
                         </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={<DownloadSimple size={16} />}
+                          busy={exporting}
+                          onClick={() => void exportEffect(selectedId)}
+                        >
+                          Export
+                        </Button>
                       </div>
+                      {exportError?.id === selectedId && (
+                        <ErrorState
+                          compact
+                          className="effect-export-note"
+                          context="Could not export this effect."
+                          error={exportError.error}
+                        />
+                      )}
+                      {leftOut?.id === selectedId && (
+                        <p className="effect-export-note" role="status">
+                          {leftOut.text}
+                        </p>
+                      )}
                       {/* The destructive key is its own group at the foot of the panel, in the
                           danger look: never a neighbour of the key it is mistaken for (#757). */}
                       <div className={`row-wrap ${styles.effectDeleteRow}`}>
