@@ -1254,11 +1254,16 @@ impl App {
         // stays in the list so the strip still counts it; only the page notes hide it.
         let fans = self.fans.read().await;
         let set_aside = crate::storage::set_aside_in(&store.home);
-        let faults = crate::faults::build_with_files(
+        let mut faults = crate::faults::build_with_files(
             openrgb,
             fans.as_ref(),
             &set_aside,
             &store.config.dismissed_faults,
+        );
+        faults.extend(
+            crate::version_backup::notes(&store.home)
+                .iter()
+                .map(|entry| crate::faults::version_note(entry, &store.config.dismissed_faults)),
         );
         drop(fans);
         let conflicts = self.conflicts.read().await.clone();

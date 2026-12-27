@@ -17,6 +17,7 @@ name = "canvas-rgb-cli"
 path = "src/bin/cli.rs"
 
 [dependencies]
+semver = "1"
 canvas-proto.workspace = true
 canvas-client.workspace = true
 canvas-diag.workspace = true

@@ -590,6 +590,7 @@ dependencies = [
  "png",
  "rand 0.10.5",
  "rustfft",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

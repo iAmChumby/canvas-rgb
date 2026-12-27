@@ -1227,7 +1227,7 @@ pub fn timestamp() -> String {
 pub const SNAPSHOT_SKIPS_FILE: &str = "snapshot-skips.json";
 
 /// Every file a snapshot of the user directory copies.
-const SNAPSHOT_KEEP: [&str; 11] = [
+pub(crate) const SNAPSHOT_KEEP: [&str; 11] = [
     "config.toml",
     "layouts.json",
     "zones.json",

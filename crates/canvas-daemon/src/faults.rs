@@ -184,6 +184,22 @@ fn saved_file_note(entry: &crate::storage::SetAsideFile, dismissed: &[String]) -
     )
 }
 
+/// A note about the settings copy a version change makes, or the restore from one (#1104).
+pub fn version_note(entry: &crate::version_backup::Note, dismissed: &[String]) -> Fault {
+    note(
+        FaultKind::SavedFileSetAside,
+        None,
+        &format!("version-copy\0{}\0{}", entry.affected, entry.id),
+        NoteWords {
+            affected: &entry.affected,
+            cause: Some(&entry.cause),
+            fix: &entry.fix,
+            ignore_if: None,
+        },
+        dismissed,
+    )
+}
+
 /// Every note the current state proves. Order is stable: fans first, then OpenRGB.
 pub fn build(openrgb: LinkState, fans: Option<&FansStatus>, dismissed: &[String]) -> Vec<Fault> {
     build_with_files(openrgb, fans, &[], dismissed)
