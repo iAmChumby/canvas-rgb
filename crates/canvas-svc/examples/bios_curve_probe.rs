@@ -19,6 +19,7 @@
 use canvas_proto::consts::SERVICE_NAME;
 use canvas_proto::fans::{validate_mode, CurvePoint, FanMode, FanProfile, TempSource, DEFAULT_FLOOR_PERCENT};
 use canvas_svc::chip::{Nct6687, MSI_ALT1_MAP, SIO_PORTS};
+use canvas_svc::isa_lock::{NamedMutex, ISA_BUS_MUTEX};
 use canvas_svc::pawnio::{pawnio_home, PawnIoPortIo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -568,7 +569,8 @@ fn open_nct() -> Result<Nct6687<PawnIoPortIo>, String> {
                 continue;
             }
         };
-        match Nct6687::detect_at(io, MSI_ALT1_MAP, *sio) {
+        let lock = Box::new(NamedMutex::open(ISA_BUS_MUTEX));
+        match Nct6687::detect_at_with(io, MSI_ALT1_MAP, *sio, lock) {
             Ok(chip) => return Ok(chip),
             Err(e) => errors.push(format!("{sio:#x}: {e}")),
         }

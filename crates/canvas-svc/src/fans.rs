@@ -14,6 +14,7 @@
 //!   to give the fan controller back, then re-applies the profile (see `SleepState`).
 
 use crate::chip::{FanChip, DEFAULT_MAP};
+use crate::isa_lock::{is_busy, IsaGuard};
 use crate::paths;
 use crate::store::{self, BiosState, SavedHeader, StoreError};
 use crate::temps::TempReader;
@@ -418,6 +419,10 @@ struct Slot {
     /// True only while a header is held back because its startup BIOS restore failed (#922, F2).
     /// Once the retry confirms BIOS control, the active profile is applied to it.
     startup_deferred: bool,
+    /// #924: the header is to be taken over, and another program had the chip.
+    apply_pending: bool,
+    /// #924: since when every try at this header has found another program at the chip.
+    busy_since: Option<Instant>,
 }
 
 /// Sleep and resume bookkeeping. Rust's `Instant` on Windows reads QueryPerformanceCounter, and the
@@ -471,6 +476,27 @@ pub fn curve_percent(points: &[CurvePoint], temp: f32) -> u8 {
     last.percent
 }
 
+/// Why the chip did not take a header over or take a duty.
+enum ChipFault {
+    /// Another program has the chip (#924). Tried again next tick.
+    Busy,
+    /// The chip did not do as asked: the header goes back to BIOS.
+    Failed(String),
+}
+
+impl ChipFault {
+    fn of(what: impl std::fmt::Display, error: io::Error) -> Self {
+        if is_busy(&error) {
+            Self::Busy
+        } else {
+            Self::Failed(format!("{what}: {error}"))
+        }
+    }
+}
+
+/// What a header that waits for the chip says once it has waited as long as a lost sensor.
+const BUSY_REASON: &str = "another program is using the fan chip";
+
 /// The reason every header reports while the channel map is unconfirmed.
 pub fn unconfirmed_reason(map: &str) -> String {
     format!("the fan layout of this motherboard ({map}) is not confirmed yet")
@@ -511,6 +537,8 @@ pub struct FanController {
     failed: BTreeSet<TempSource>,
     last_good: BTreeMap<TempSource, Instant>,
     temp_cache: BTreeMap<TempSource, f32>,
+    /// Board sensors the last refresh could not read because another program had the chip.
+    busy_sources: BTreeSet<TempSource>,
     bios_state: BiosState,
     /// True only when `chip.toml` confirms the map that is detected now, or, with no
     /// motherboard chip, when the advanced setting is on. Until then no register is written
@@ -588,6 +616,7 @@ impl FanController {
             failed: BTreeSet::new(),
             last_good: BTreeMap::new(),
             temp_cache: BTreeMap::new(),
+            busy_sources: BTreeSet::new(),
             bios_state: BiosState::default(),
             writes_allowed,
             gpu_fans_without_board: false,
@@ -1315,6 +1344,7 @@ impl FanController {
         if ch >= self.slots.len() || !self.writes_allowed {
             return;
         }
+        self.slots[ch].apply_pending = false;
         let header = self.chip.as_ref().and_then(|c| c.channels().get(ch)).map(|s| s.id.to_string());
         if let Some(id) = header.as_deref() {
             if !self.header_available(id) {
@@ -1360,32 +1390,71 @@ impl FanController {
         match self.desired(ch) {
             FanMode::Bios => self.release(ch, "mode set to BIOS", now),
             _ => {
+                // #924: one turn covers the takeover and the first duty, so another program can
+                // never leave a header manual with no duty written.
+                let mut turn = None;
                 if self.slots[ch].manual_since.is_none() {
-                    if let Err(reason) = self.engage(ch, now) {
-                        self.hand_back(ch, reason, now);
-                        return;
+                    match self.take_over(ch, now) {
+                        Ok(taken) => turn = taken,
+                        Err(ChipFault::Busy) => {
+                            // Nothing was written. A header still owed to BIOS keeps its
+                            // handback retries, which need no turn, and is applied after them;
+                            // any other stays with BIOS and is tried again next tick.
+                            let since = *self.slots[ch].busy_since.get_or_insert(now);
+                            if self.stuck.contains(&ch) {
+                                self.slots[ch].stuck_retry_at = Some(now + Duration::from_secs(1));
+                                self.slots[ch].startup_deferred = true;
+                                self.slots[ch].override_reason = Some("could not return to BIOS yet; trying again".into());
+                                return;
+                            }
+                            self.slots[ch].apply_pending = true;
+                            if now.saturating_duration_since(since) >= Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS) {
+                                self.slots[ch].override_reason = Some(BUSY_REASON.into());
+                            }
+                            return;
+                        }
+                        Err(ChipFault::Failed(reason)) => {
+                            self.hand_back(ch, reason, now);
+                            return;
+                        }
                     }
                 }
                 self.drive(ch, now);
+                drop(turn);
             }
         }
     }
 
+    /// Takes a header from BIOS inside one turn at the chip, which the caller keeps for the first
+    /// duty. A curve whose board sensor could not be read for a busy chip has no duty to write
+    /// yet, so it waits too.
+    fn take_over(&mut self, ch: usize, now: Instant) -> Result<Option<Box<dyn IsaGuard>>, ChipFault> {
+        if matches!(self.desired(ch), FanMode::Curve { source, .. } if self.busy_sources.contains(&source)) {
+            return Err(ChipFault::Busy);
+        }
+        let chip = self.chip.as_mut().ok_or_else(|| ChipFault::Failed("no fan chip".into()))?;
+        let turn = chip.take_turn(ch).map_err(|e| ChipFault::of("take the fan chip", e))?;
+        self.engage(ch, now)?;
+        Ok(turn)
+    }
+
     /// Saves the header's BIOS state, then takes it to manual. Refuses when the save fails.
-    fn engage(&mut self, ch: usize, now: Instant) -> Result<(), String> {
-        let chip = self.chip.as_mut().ok_or("no fan chip")?;
-        let spec = *chip.channels().get(ch).ok_or("no such header")?;
-        let manual = chip.read_manual(ch).map_err(|e| format!("read manual bit: {e}"))?;
+    fn engage(&mut self, ch: usize, now: Instant) -> Result<(), ChipFault> {
+        let no_chip = || ChipFault::Failed("no fan chip".into());
+        let chip = self.chip.as_mut().ok_or_else(no_chip)?;
+        let spec = *chip.channels().get(ch).ok_or_else(|| ChipFault::Failed("no such header".into()))?;
+        let manual = chip.read_manual(ch).map_err(|e| ChipFault::of("read manual bit", e))?;
         let duty = chip.read_duty_percent(ch).ok().flatten();
         self.bios_state.board = self.board_product.clone();
         self.bios_state.headers.insert(spec.id.to_string(), SavedHeader { manual, duty_percent: duty });
         store::save_bios_state(&paths::bios_state_path(&self.home), &self.bios_state)
-            .map_err(|e| format!("cannot save bios-state.json: {e}"))?;
-        chip.set_manual(ch, true).map_err(|e| format!("set manual: {e}"))?;
+            .map_err(|e| ChipFault::Failed(format!("cannot save bios-state.json: {e}")))?;
+        chip.set_manual(ch, true).map_err(|e| ChipFault::of("set manual", e))?;
         // The header is this service's again: an earlier failed hand-back no longer describes it.
         self.stuck.remove(&ch);
         tracing::info!(header = spec.id, "header taken to manual control");
         self.slots[ch].manual_since = Some(now);
+        self.slots[ch].busy_since = None;
         Ok(())
     }
 
@@ -1575,6 +1644,7 @@ impl FanController {
         for slot in &mut self.slots {
             slot.curve.hot_boost = 0.0;
             slot.curve.boost_last_at = None;
+            slot.busy_since = None;
         }
         let held = self.controlled();
         tracing::info!(source, headers = ?held, grace_ms = RESUME_GRACE.as_millis() as u64, "resume: fan writes held, profile re-applies after the grace");
@@ -1651,7 +1721,15 @@ impl FanController {
             return None;
         }
         let value = match source {
-            TempSource::Board(name) => self.chip.as_mut()?.read_board_temp(name).ok().flatten(),
+            TempSource::Board(name) => match self.chip.as_mut()?.read_board_temp(name) {
+                Ok(value) => value,
+                Err(e) => {
+                    if is_busy(&e) {
+                        self.busy_sources.insert(source.clone());
+                    }
+                    None
+                }
+            },
             other => self.temps.get_mut(other)?.read_celsius().ok(),
         }?;
         value.is_finite().then_some(value)
@@ -1663,6 +1741,7 @@ impl FanController {
             sources.extend(chip.board_sensor_names().iter().map(|n| TempSource::Board((*n).to_string())));
         }
         self.temp_cache.clear();
+        self.busy_sources.clear();
         for source in sources {
             if let Some(value) = self.read_temp(&source) {
                 self.last_good.insert(source.clone(), now);
@@ -1742,6 +1821,12 @@ impl FanController {
                 if !self.writes_allowed && slot.override_reason.is_none() {
                     slot.override_reason = Some("could not return to BIOS yet; trying again".into());
                 }
+            }
+        }
+        // #924: headers that found another program at the chip when they were to be taken over.
+        for ch in 0..self.slots.len() {
+            if self.slots[ch].apply_pending {
+                self.apply_header(ch, now);
             }
         }
     }
@@ -1826,7 +1911,13 @@ impl FanController {
                     // keeps heating still gets the curve's higher duty at once.
                     let target = curve.step(points, temp, now);
                     (target, Some(temp), source.hot_kind())
+                } else if self.busy_sources.contains(source) {
+                    // #924: busy is not failed: the same wait, and the same way back, as a duty
+                    // that found the chip busy.
+                    self.wait_for_the_chip(ch, now);
+                    return;
                 } else {
+                    self.slots[ch].busy_since = None;
                     // Issue #255 review: a reading missing for less than the sensor-loss
                     // timeout keeps the boost (nothing is written this tick). The hand_back
                     // below clears it when the loss is real.
@@ -1972,21 +2063,53 @@ impl FanController {
                 if let Some(slot) = self.slots.get_mut(ch) {
                     slot.override_reason = reason;
                     slot.last_written = Some(percent);
+                    slot.busy_since = None;
                 }
             }
-            Err(e) => self.hand_back(ch, format!("write failed: {e}"), now),
+            // #924: the header keeps its last duty while another program has the chip, and goes
+            // back to BIOS, which needs no turn, when that lasts as long as a lost sensor may.
+            Err(ChipFault::Busy) => self.wait_for_the_chip(ch, now),
+            Err(ChipFault::Failed(e)) => self.hand_back(ch, format!("write failed: {e}"), now),
         }
     }
 
-    fn write_and_verify(&mut self, ch: usize, percent: u8) -> Result<(), String> {
-        let chip = self.chip.as_mut().ok_or("no fan chip")?;
-        chip.write_duty_percent(ch, percent).map_err(|e| format!("write {percent}%: {e}"))?;
+    /// A tick that another program kept off the chip. The header keeps its last duty, and goes
+    /// back to BIOS, which needs no turn, when this lasts as long as a lost sensor may.
+    fn wait_for_the_chip(&mut self, ch: usize, now: Instant) {
+        let since = *self.slots[ch].busy_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS) {
+            return;
+        }
+        self.hand_back(ch, format!("{BUSY_REASON} for over {SENSOR_LOSS_TIMEOUT_MS} ms"), now);
+        // Unlike a fault, this ends by itself: the header is taken again once the chip is free.
+        // One that did not get back to BIOS waits for that first.
+        if let Some(slot) = self.slots.get_mut(ch) {
+            if self.stuck.contains(&ch) {
+                slot.startup_deferred = true;
+            } else {
+                slot.apply_pending = true;
+            }
+        }
+    }
+
+    fn write_and_verify(&mut self, ch: usize, percent: u8) -> Result<(), ChipFault> {
+        let chip = self.chip.as_mut().ok_or_else(|| ChipFault::Failed("no fan chip".into()))?;
+        chip.write_duty_percent(ch, percent).map_err(|e| ChipFault::of(format_args!("write {percent}%"), e))?;
         // The EC applies a new duty a moment after it accepts it (nct6687d: writes "don't take
         // effect immediately" on some MSI boards), so the readback gets READBACK_SETTLE.
         let started = Instant::now();
         let mut seen = Vec::new();
+        let mut waited_for_a_turn = false;
         loop {
-            match chip.read_duty_percent(ch).map_err(|e| format!("readback: {e}"))? {
+            let read = match chip.read_duty_percent(ch) {
+                Err(e) if is_busy(&e) && started.elapsed() < READBACK_SETTLE => {
+                    waited_for_a_turn = true;
+                    std::thread::sleep(READBACK_POLL);
+                    continue;
+                }
+                read => read.map_err(|e| ChipFault::of("readback", e))?,
+            };
+            match read {
                 Some(read) if read.abs_diff(percent) <= READBACK_TOLERANCE => {
                     if !seen.is_empty() {
                         tracing::info!(channel = ch, percent, settle_ms = started.elapsed().as_millis() as u64, ?seen, "the duty settled");
@@ -1994,20 +2117,24 @@ impl FanController {
                     break;
                 }
                 Some(read) => seen.push(read),
-                None => return Err("no duty readback".into()),
+                None => return Err(ChipFault::Failed("no duty readback".into())),
             }
             if started.elapsed() >= READBACK_SETTLE {
+                // Part of the time to settle went to another program: the next tick writes again.
+                if waited_for_a_turn {
+                    return Err(ChipFault::Busy);
+                }
                 // Issue #29: the error keeps only the last reading. Log every reading and the mode
                 // bit, so a reset chip (manual = false) tells apart from one firmware still owns.
                 let manual = chip.read_manual(ch);
                 tracing::warn!(channel = ch, percent, ?seen, manual = ?manual, "the duty never settled");
                 let last = seen.last().copied().unwrap_or_default();
-                return Err(format!("readback {last}% for {percent}% after {} ms", READBACK_SETTLE.as_millis()));
+                return Err(ChipFault::Failed(format!("readback {last}% for {percent}% after {} ms", READBACK_SETTLE.as_millis())));
             }
             std::thread::sleep(READBACK_POLL);
         }
-        if !chip.read_manual(ch).map_err(|e| format!("manual readback: {e}"))? {
-            return Err("chip reports BIOS control after a manual write".into());
+        if !chip.read_manual(ch).map_err(|e| ChipFault::of("manual readback", e))? {
+            return Err(ChipFault::Failed("chip reports BIOS control after a manual write".into()));
         }
         Ok(())
     }
@@ -2332,7 +2459,8 @@ const HANDBACK_READ_WAIT: Duration = Duration::from_millis(20);
 
 /// Returns a header to BIOS control and confirms with a read that manual mode is clear (#923).
 /// A chip that took the call but cannot be read is believed: a card that never answers the read
-/// must not keep its fan "stuck" and block an uninstall.
+/// must not keep its fan "stuck" and block an uninstall. The motherboard chip's `set_manual` has
+/// read the bit back itself before it returns, so a busy chip here (#924) hides nothing.
 fn return_to_bios(chip: &mut dyn FanChip, ch: usize) -> Result<(), String> {
     chip.set_manual(ch, false).map_err(|e| e.to_string())?;
     for read in 1..=HANDBACK_READS {

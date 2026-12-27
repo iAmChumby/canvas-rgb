@@ -3,6 +3,7 @@
 
 use crate::chip::{ChipError, FanChip, Nct6687, PortIo, RegisterMap};
 use crate::gpu_fans::{CompositeChip, GpuFanApi, NvmlFans};
+use crate::isa_lock::{IsaLock, NamedMutex, ISA_BUS_MUTEX};
 use crate::pawnio::{pawnio_home, PawnIoError, PawnIoPortIo, TctlSource};
 use crate::temps::{NvmlSource, TempReader};
 use canvas_proto::fans::{ChipProblem, TempSource};
@@ -74,6 +75,8 @@ fn chip_problem_from_ports(outcomes: &[ChipOpenError]) -> Option<ChipProblem> {
 /// Opens one Super I/O port. The real opener uses PawnIO; tests inject a fake (C8).
 pub trait SioOpener: Send {
     fn open(&self, slot: u64, sio: u16) -> Result<Box<dyn PortIo>, ChipOpenError>;
+    /// The turns monitoring programs take at these ports (#924).
+    fn isa_lock(&self) -> Box<dyn IsaLock>;
 }
 
 /// The PawnIO implementation of [`SioOpener`], with the install directory from the environment.
@@ -84,6 +87,10 @@ struct PawnIoOpener {
 impl SioOpener for PawnIoOpener {
     fn open(&self, slot: u64, _sio: u16) -> Result<Box<dyn PortIo>, ChipOpenError> {
         PawnIoPortIo::open(&self.home, slot).map(|io| Box::new(io) as Box<dyn PortIo>).map_err(ChipOpenError::from)
+    }
+
+    fn isa_lock(&self) -> Box<dyn IsaLock> {
+        Box::new(NamedMutex::open(ISA_BUS_MUTEX))
     }
 }
 
@@ -168,7 +175,7 @@ fn open_nct_with(opener: &dyn SioOpener, map: RegisterMap) -> Result<Box<dyn Fan
                 continue;
             }
         };
-        match Nct6687::detect_at(io, map, *sio) {
+        match Nct6687::detect_at_with(io, map, *sio, opener.isa_lock()) {
             Ok(chip) => return Ok(Box::new(chip)),
             Err(e) => {
                 errors.push(format!("{sio:#x}: {e}"));
@@ -315,6 +322,9 @@ mod tests {
             }
             Ok(Box::new(ZeroPort))
         }
+        fn isa_lock(&self) -> Box<dyn IsaLock> {
+            Box::new(crate::isa_lock::NoLock)
+        }
     }
 
     fn open_owner(opener: &dyn SioOpener) -> Box<dyn FanChip> {
@@ -360,6 +370,9 @@ mod tests {
     impl SioOpener for RecordingOpener {
         fn open(&self, _slot: u64, _sio: u16) -> Result<Box<dyn crate::chip::PortIo>, ChipOpenError> {
             Ok(Box::new(Recorder(self.0.clone(), std::sync::Arc::clone(&self.1))))
+        }
+        fn isa_lock(&self) -> Box<dyn IsaLock> {
+            Box::new(crate::fakes::FakeIsaLock::default())
         }
     }
 

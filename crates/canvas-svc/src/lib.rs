@@ -13,6 +13,7 @@ pub mod fakes;
 pub mod fans;
 pub mod gpu_fans;
 pub mod hardware;
+pub mod isa_lock;
 pub mod logging;
 mod nvml_load;
 pub mod openrgb;
