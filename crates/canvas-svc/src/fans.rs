@@ -13,7 +13,7 @@
 //! - A sleep pauses the loop; after a resume the controller waits `RESUME_GRACE` for firmware
 //!   to give the fan controller back, then re-applies the profile (see `SleepState`).
 
-use crate::chip::FanChip;
+use crate::chip::{FanChip, DEFAULT_MAP};
 use crate::paths;
 use crate::store::{self, BiosState, SavedHeader, StoreError};
 use crate::temps::TempReader;
@@ -488,11 +488,12 @@ pub fn no_board_chip_reason(problem: Option<ChipProblem>) -> String {
 }
 
 /// Whether register writes are allowed: a motherboard chip needs its map confirmed, and with
-/// no motherboard chip only the advanced setting counts (#925).
+/// no motherboard chip only the advanced setting counts (#925). The standard table is only ever
+/// read with (#1130): nothing has been checked against it, so no confirmation opens writes.
 pub(crate) fn writes_for(chip: Option<&dyn FanChip>, confirmed_map: Option<&str>, gpu_fans_without_board: bool) -> bool {
     chip.is_some_and(|chip| match chip.map_name() {
         crate::gpu_fans::NVML_ONLY_MAP => gpu_fans_without_board,
-        map => confirmed_map == Some(map),
+        map => map != DEFAULT_MAP.name && confirmed_map == Some(map),
     })
 }
 
@@ -1175,6 +1176,9 @@ impl FanController {
             if let Ok(disk) = self.read_state(&path) {
                 // Issue #922 (F1): keep unconfirmed entries from disk in `self.bios_state` so a
                 // later `engage` or `remove_saved_header` never overwrites and erases them.
+                if self.bios_state.board.is_none() {
+                    self.bios_state.board = disk.board.clone();
+                }
                 for (id, entry) in &disk.headers {
                     self.bios_state.headers.entry(id.clone()).or_insert_with(|| entry.clone());
                 }
@@ -1373,6 +1377,7 @@ impl FanController {
         let spec = *chip.channels().get(ch).ok_or("no such header")?;
         let manual = chip.read_manual(ch).map_err(|e| format!("read manual bit: {e}"))?;
         let duty = chip.read_duty_percent(ch).ok().flatten();
+        self.bios_state.board = self.board_product.clone();
         self.bios_state.headers.insert(spec.id.to_string(), SavedHeader { manual, duty_percent: duty });
         store::save_bios_state(&paths::bios_state_path(&self.home), &self.bios_state)
             .map_err(|e| format!("cannot save bios-state.json: {e}"))?;

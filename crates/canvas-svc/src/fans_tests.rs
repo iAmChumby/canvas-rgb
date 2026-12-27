@@ -112,6 +112,24 @@ fn a_confirmation_for_a_different_map_is_treated_as_unconfirmed() {
     assert!(!chip.manual(SYS_FAN1));
 }
 
+/// #1130: the standard table is what an unlisted board is read with. A `chip.toml` naming it
+/// must not open writes: before, no board was ever read with it, so no board was writable with it.
+#[test]
+fn a_confirmation_of_the_standard_table_writes_nothing() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let chip = FakeChip::new(crate::chip::DEFAULT_MAP);
+    let chip_box: Box<dyn FanChip> = Box::new(Nct6687::detect(chip.clone(), crate::chip::DEFAULT_MAP).unwrap());
+    let cpu = FakeTemp::new(40.0);
+    let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu) as Box<dyn TempReader>)]);
+    let mut fans =
+        FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, FansFile::default(), Some("default".into()));
+    fans.startup(t0);
+    fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+    assert!(!fans.writes_allowed());
+    assert!(chip.writes_log().is_empty(), "no register was written: {:?}", chip.writes_log());
+}
+
 #[test]
 fn a_header_left_manual_by_an_earlier_run_is_restored_to_auto_at_startup_while_unconfirmed() {
     let t0 = Instant::now();

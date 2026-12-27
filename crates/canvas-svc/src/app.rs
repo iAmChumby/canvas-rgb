@@ -9,8 +9,9 @@
 //! `Boot` can only be made by `secure_boot`, so a caller cannot reach `build_core` without the
 //! secure step having run.
 
-use crate::board::BoardProbe;
-use crate::chip::FanChip;
+use crate::board::{map_for, BoardProbe, RealBoardProbe};
+use crate::chip::{FanChip, RegisterMap, MSI_ALT1_MAP};
+use canvas_proto::fan_boards::{board_class, normalize_board};
 use crate::daemon::{DaemonSupervisor, SessionLauncher};
 use crate::fans::FanController;
 use crate::hardware;
@@ -126,14 +127,20 @@ fn newer_file(what: &str) -> String {
     format!("{what} was saved by a newer canvas-rgb. Update canvas-rgb to change it")
 }
 
+/// Opens the hardware, reading the fan chip with the register table it is given.
+pub type OpenHardware = Box<dyn FnOnce(RegisterMap) -> hardware::Hardware + Send>;
+
 /// Injected process and session seams, plus where the install directory is.
 pub struct Deps {
     pub spawner: Box<dyn ProcessSpawner>,
     pub launcher: Box<dyn SessionLauncher>,
     pub adapter: AdapterFactory,
     pub install_dir: PathBuf,
-    /// Opens the fan chip and the temperature sensors. Tests give fakes.
-    pub hardware: Box<dyn FnOnce() -> hardware::Hardware + Send>,
+    /// The motherboard's name, read once before the chip is opened (#1130). Tests give a fake.
+    pub board: Box<dyn BoardProbe>,
+    /// Opens the fan chip, with the table [`table_to_open`] picked, and the temperature sensors.
+    /// Tests give fakes.
+    pub hardware: OpenHardware,
     /// The update installer. `None` builds the production one (when the home is secured).
     pub updates: Option<Arc<UpdateInstaller>>,
 }
@@ -146,6 +153,7 @@ pub fn production_deps() -> Deps {
         launcher: Box::new(crate::daemon::WtsLauncher),
         adapter: Box::new(|| Box::new(OpenRgbAdapter::new(OPENRGB_HOST, OPENRGB_PORT))),
         install_dir: install_dir(),
+        board: Box::new(RealBoardProbe),
         hardware: Box::new(hardware::open),
         updates: None,
     }
@@ -159,6 +167,42 @@ pub fn install_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The register table to open the chip with: the board's ([`map_for`]), unless `bios-state.json`
+/// says motherboard headers may still be taken over. The standard table is never written, so
+/// every header in that file was taken with `msi_alt1`, and goes back through it: this holds
+/// when the board's name cannot be read, and across the update that gave each board its table.
+/// A table that is not the board's own is for the handback only: [`build_core`] allows no writes.
+pub fn table_to_open(home: &Path, product: Option<&str>) -> RegisterMap {
+    let taken = match store::load_bios_state(&paths::bios_state_path(home)) {
+        Ok(record) => record.headers.keys().any(|id| MSI_ALT1_MAP.channels.iter().any(|c| c.id == id)),
+        Err(_) => true,
+    };
+    if taken {
+        MSI_ALT1_MAP
+    } else {
+        map_for(product)
+    }
+}
+
+/// Removes a `bios-state.json` that names another board (a disk moved to another PC): its
+/// headers are not this board's, so nothing is written for them. A record without a name, from
+/// an older version, or a board whose own name cannot be read, is handed back as before.
+fn drop_foreign_record(boot: &Boot, product: Option<&str>) {
+    let path = paths::bios_state_path(boot.home());
+    let Some(product) = product else { return };
+    if !trusted_file(boot, &path) {
+        return;
+    }
+    let Some(taken_on) = store::load_bios_state(&path).ok().and_then(|record| record.board) else { return };
+    if normalize_board(&taken_on) == normalize_board(product) {
+        return;
+    }
+    tracing::warn!(record = %taken_on, board = %product, "bios-state.json is from another board: dropped, nothing written for it");
+    if let Err(e) = store::remove_bios_state(&path) {
+        tracing::error!(error = %e, "could not remove bios-state.json");
+    }
+}
+
 /// Step 2: builds the core. Reads and spawns happen only when the boot is secured.
 pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let home = boot.home();
@@ -166,8 +210,15 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let mut chip_write_refused = None;
     let mut fans_write_refused = None;
     let mut newer_files = std::collections::BTreeMap::new();
+    // #128, #1130: read the board name once, before the chip is opened: it picks the table.
+    let product = deps.board.base_board_product();
+    tracing::info!(class = ?board_class(product.as_deref()), "motherboard checked against the fan board list");
     let (chip, chip_error, temps, file, confirmed, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
-        let hardware = (deps.hardware)();
+        drop_foreign_record(boot, product.as_deref());
+        let table = table_to_open(home, product.as_deref());
+        // A table forced for a handback is not this board's: it hands back and takes nothing over.
+        let forced = table.name != map_for(product.as_deref()).name;
+        let hardware = (deps.hardware)(table);
         // #580 R13: taken before the move below, so the controller knows an open was tried.
         let (chip_problem, chip_checked) = (hardware.chip_problem, hardware.chip_checked);
         let chip_path = paths::chip_path(home);
@@ -209,7 +260,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
         } else {
             FansFile::default()
         };
-        (hardware.chip, hardware.chip_error, hardware.temps, file, chip_state.confirmed_map, hardware.gpu_rated_max_c, chip_problem, chip_checked)
+        (hardware.chip, hardware.chip_error, hardware.temps, file, chip_state.confirmed_map.filter(|_| !forced), hardware.gpu_rated_max_c, chip_problem, chip_checked)
     } else {
         let reason = boot.secure_error().unwrap_or("unknown").to_string();
         tracing::error!(
@@ -242,8 +293,8 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     // repaired the same way, in memory and towards the faster fan, before any save can happen;
     // the file as written is copied aside first (see `correct_curve_temps`).
     fans.correct_curve_temps();
-    // Issue #128: read the board name once, and load the per-header overrides from chip.toml.
-    fans.set_board_product(crate::board::RealBoardProbe.base_board_product());
+    // Issue #128: the board's absent headers, and the per-header overrides from chip.toml.
+    fans.set_board_product(product);
     if boot.secured() {
         let chip_path = paths::chip_path(home);
         if trusted_file(boot, &chip_path) {
@@ -403,7 +454,8 @@ pub fn confirm_channel_map(boot: &Boot, name: &str) -> Result<(), String> {
     if !boot.secured() {
         return Err(format!("refusing to write chip.toml: {}", boot.secure_error().unwrap_or("unsecured")));
     }
-    let (chip, nct_error) = hardware::open_chip_with_nct_error();
+    let (chip, nct_error) =
+        hardware::open_chip_with_nct_error(map_for(RealBoardProbe.base_board_product().as_deref()));
     let chip = chip?;
     check_confirmation_with_nct_error(chip.map_name(), name, nct_error.as_deref())?;
     let path = paths::chip_path(boot.home());
@@ -464,6 +516,12 @@ pub fn check_confirmation_with_nct_error(
         ));
     }
     if detected == requested {
+        // #1130: the standard table only reads.
+        if detected == crate::chip::DEFAULT_MAP.name {
+            return Err(format!(
+                "{requested} cannot be confirmed: canvas-rgb has not been checked on this motherboard, so it only reads the fans; nothing saved"
+            ));
+        }
         Ok(())
     } else if detected == crate::gpu_fans::NVML_ONLY_MAP {
         if let Some(err) = nct_error {
@@ -483,8 +541,21 @@ pub fn restore_bios_now(home: &Path, secure: Box<dyn SecureDir>) -> io::Result<u
     if !boot.secured() {
         tracing::error!(error = ?boot.secure_error(), "restoring BIOS without a secured home (auto-only writes)");
     }
-    let mut chip = hardware::open_chip().map_err(io::Error::other)?;
+    let map = table_to_restore(&boot, RealBoardProbe.base_board_product().as_deref());
+    let mut chip = hardware::open_chip(map).map_err(io::Error::other)?;
     restore_bios_with(&boot, chip.as_mut())
+}
+
+/// The table `--restore-bios` and the panic hook open the chip with. An unsecured home may be a
+/// junction, so no file there is looked at: every header is handed back through `msi_alt1`, the
+/// only table ever written.
+pub(crate) fn table_to_restore(boot: &Boot, product: Option<&str>) -> RegisterMap {
+    if boot.secured() {
+        drop_foreign_record(boot, product);
+        table_to_open(boot.home(), product)
+    } else {
+        MSI_ALT1_MAP
+    }
 }
 
 /// [`restore_bios_now`] on an open chip. Every header goes back when a trusted, readable

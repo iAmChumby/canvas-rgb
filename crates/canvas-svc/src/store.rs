@@ -180,6 +180,9 @@ pub struct SavedHeader {
 /// headers it had taken over. Removed once every header is back on BIOS.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BiosState {
+    /// The board's name when the headers were taken. Absent in a record from an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<String>,
     pub headers: BTreeMap<String, SavedHeader>,
 }
 

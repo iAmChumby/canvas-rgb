@@ -2,7 +2,7 @@
 //! unsecured home means no config read, no chip, and no OpenRGB spawn.
 
 use crate::app::{build_core, check_confirmation, secure_boot, Deps};
-use crate::chip::{FanChip, Nct6687, MSI_ALT1_MAP};
+use crate::chip::{FanChip, Nct6687, RegisterMap, MSI_ALT1_MAP};
 use crate::fakes::FakeChip;
 use crate::hardware::Hardware;
 use crate::safe_start::{self, Persisted};
@@ -39,8 +39,17 @@ impl SecureDir for RecordingSecure {
     }
 }
 
+/// A board name the test chose, never this PC's.
+struct FakeBoard(Option<&'static str>);
+
+impl crate::board::BoardProbe for FakeBoard {
+    fn base_board_product(&self) -> Option<String> {
+        self.0.map(str::to_string)
+    }
+}
+
 /// A fake NCT6687D-R and no sensor: nothing on this PC is opened.
-fn fake_hardware() -> Hardware {
+fn fake_hardware(_map: RegisterMap) -> Hardware {
     let chip = FakeChip::new(MSI_ALT1_MAP);
     let chip: Box<dyn FanChip> = Box::new(Nct6687::detect(chip, MSI_ALT1_MAP).unwrap());
     Hardware { chip: Some(chip), chip_error: None, chip_problem: None, chip_checked: true, temps: Default::default(), gpu_rated_max_c: None }
@@ -52,6 +61,7 @@ fn deps(openrgb: &FakeProcesses, daemon: &FakeProcesses, install: &Path) -> Deps
         launcher: Box::new(FakeLauncher(daemon.clone())),
         adapter: Box::new(|| Box::new(canvas_adapters::openrgb::OpenRgbAdapter::new("127.0.0.1", 1))),
         install_dir: install.to_path_buf(),
+        board: Box::new(FakeBoard(None)),
         hardware: Box::new(fake_hardware),
         updates: None,
     }
@@ -359,4 +369,157 @@ fn a_newer_chip_toml_is_in_the_status_at_once() {
     let status = serde_json::to_value(core.fans.status()).unwrap();
 
     assert!(status["newer_files"]["chip.toml"].is_string(), "{status}");
+}
+
+/// Builds the core on a board named `board` and returns the table the chip was opened with.
+fn opened_with(home: &Path, board: Option<&'static str>) -> &'static str {
+    let install = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Mutex::new(""));
+    let given = Arc::clone(&seen);
+    let mut deps = deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path());
+    deps.board = Box::new(FakeBoard(board));
+    deps.hardware = Box::new(move |map: RegisterMap| {
+        *given.lock().unwrap() = map.name;
+        fake_hardware(map)
+    });
+    let boot = secure_boot(home, Box::new(RecordingSecure { calls: Default::default(), fail: false }));
+    build_core(&boot, deps);
+    let name = *seen.lock().unwrap();
+    name
+}
+
+/// #1130: the board's name is read before the chip is opened, and picks the register table.
+#[test]
+fn the_chip_is_opened_with_the_table_of_the_boards_own_name() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(opened_with(home.path(), Some("MAG B650 TOMAHAWK WIFI (MS-7D75)")), "default");
+    assert_eq!(opened_with(home.path(), Some("PRO B850-P WIFI (MS-7E56)")), "msi_alt1");
+}
+
+/// A header taken over before a crash goes back through the table that took it, even when the
+/// board's name cannot be read this time.
+#[test]
+fn a_header_still_taken_over_is_handed_back_through_the_table_that_took_it() {
+    for board in [None, Some("MAG B650 TOMAHAWK WIFI (MS-7D75)")] {
+        let home = tempfile::tempdir().unwrap();
+        let record = paths::bios_state_path(home.path());
+        fs::write(&record, r#"{"headers":{"sys_fan1":{"manual":false,"duty_percent":40}}}"#).unwrap();
+        assert_eq!(opened_with(home.path(), board), "msi_alt1", "{board:?}");
+        fs::write(&record, "not json").unwrap();
+        assert_eq!(opened_with(home.path(), board), "msi_alt1", "a damaged record may name a header");
+    }
+}
+
+#[test]
+fn the_standard_table_cannot_be_confirmed() {
+    let err = check_confirmation("default", "default").unwrap_err();
+    assert!(err.contains("only reads the fans") && err.contains("nothing saved"), "{err}");
+}
+
+/// The table forced for a handback opens no writes: with the name unreadable the board is read
+/// only, whatever `chip.toml` confirms. The fan taken over before goes back; none is taken.
+#[test]
+fn a_table_forced_for_a_handback_takes_no_fan_over() {
+    let home = tempfile::tempdir().unwrap();
+    store::save_chip_state(&paths::chip_path(home.path()), &store::ChipState::confirmed("msi_alt1")).unwrap();
+    let mut file = FansFile::default();
+    file.profiles[0].headers.insert("sys_fan1".into(), FanMode::Fixed { percent: 50 });
+    store::save_fans(&paths::fans_path(home.path()), &file).unwrap();
+    fs::write(paths::bios_state_path(home.path()), r#"{"headers":{"sys_fan1":{"manual":false,"duty_percent":40}}}"#).unwrap();
+    let fake = FakeChip::new(MSI_ALT1_MAP);
+    let chip = fake.clone();
+    let install = tempfile::tempdir().unwrap();
+    let mut deps = deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path());
+    deps.hardware = Box::new(move |map: RegisterMap| {
+        let mut hardware = fake_hardware(map);
+        hardware.chip = Some(Box::new(Nct6687::detect(chip, map).unwrap()));
+        hardware
+    });
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Default::default(), fail: false }));
+    let core = build_core(&boot, deps);
+    assert!(!core.fans.writes_allowed());
+    assert!(!fake.manual(2), "sys_fan1 is with BIOS");
+    assert!(!fake.writes_log().is_empty(), "it was handed back");
+    assert!(!paths::bios_state_path(home.path()).exists());
+}
+
+/// With the home unsecured no record can be read, so the handback goes through the only table
+/// ever written, whatever the board's name says or fails to say.
+#[test]
+fn an_unsecured_restore_hands_back_through_msi_alt1() {
+    let home = tempfile::tempdir().unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Default::default(), fail: true }));
+    for board in [None, Some("MAG B650 TOMAHAWK WIFI (MS-7D75)")] {
+        assert_eq!(crate::app::table_to_restore(&boot, board).name, "msi_alt1", "{board:?}");
+    }
+}
+
+/// The owner board, with sys_fan1 on a fixed duty, and `record` as bios-state.json. The
+/// core is built on a fake chip, which is returned with the core.
+fn built_on_the_owner_board(home: &Path, confirmed: bool, record: Option<&str>, fan: Option<FanMode>) -> (crate::service::Core, FakeChip) {
+    if confirmed {
+        store::save_chip_state(&paths::chip_path(home), &store::ChipState::confirmed("msi_alt1")).unwrap();
+    }
+    let mut file = FansFile::default();
+    if let Some(mode) = fan {
+        file.profiles[0].headers.insert("sys_fan1".into(), mode);
+    }
+    store::save_fans(&paths::fans_path(home), &file).unwrap();
+    if let Some(record) = record {
+        fs::write(paths::bios_state_path(home), record).unwrap();
+    }
+    let fake = FakeChip::new(MSI_ALT1_MAP);
+    let chip = fake.clone();
+    let install = tempfile::tempdir().unwrap();
+    let mut deps = deps(&FakeProcesses::new(), &FakeProcesses::new(), install.path());
+    deps.board = Box::new(FakeBoard(Some("PRO B850-P WIFI (MS-7E56)")));
+    deps.hardware = Box::new(move |map: RegisterMap| {
+        let mut hardware = fake_hardware(map);
+        hardware.chip = Some(Box::new(Nct6687::detect(chip, map).unwrap()));
+        hardware
+    });
+    let boot = secure_boot(home, Box::new(RecordingSecure { calls: Default::default(), fail: false }));
+    (build_core(&boot, deps), fake)
+}
+
+const OTHER_BOARD_RECORD: &str = r#"{"board":"MAG X870 TOMAHAWK WIFI (MS-7E51)","headers":{"sys_fan1":{"manual":false,"duty_percent":40}}}"#;
+
+/// The record of the fans taken names the board they were taken on.
+#[test]
+fn the_record_of_taken_fans_names_the_board() {
+    let home = tempfile::tempdir().unwrap();
+    let (_core, _fake) = built_on_the_owner_board(home.path(), true, None, Some(FanMode::Fixed { percent: 50 }));
+    let record = fs::read_to_string(paths::bios_state_path(home.path())).unwrap();
+    assert!(record.contains("PRO B850-P WIFI (MS-7E56)"), "{record}");
+}
+
+/// A disk moved to another board: the other board's record is dropped and nothing is written
+/// for it, at startup and on `--restore-bios`.
+#[test]
+fn a_record_from_another_board_is_dropped_and_not_written() {
+    let home = tempfile::tempdir().unwrap();
+    let (_core, fake) = built_on_the_owner_board(home.path(), false, Some(OTHER_BOARD_RECORD), None);
+    assert!(fake.writes_log().is_empty(), "{:?}", fake.writes_log());
+    assert!(!paths::bios_state_path(home.path()).exists(), "the record is dropped");
+
+    let home = tempfile::tempdir().unwrap();
+    fs::write(paths::bios_state_path(home.path()), OTHER_BOARD_RECORD).unwrap();
+    let boot = secure_boot(home.path(), Box::new(RecordingSecure { calls: Default::default(), fail: false }));
+    crate::app::table_to_restore(&boot, Some("PRO B850-P WIFI (MS-7E56)"));
+    assert!(!paths::bios_state_path(home.path()).exists(), "the record is dropped");
+}
+
+/// The same board's record, however its name is spelled, or any record when this board's name
+/// cannot be read, is handed back as before.
+#[test]
+fn a_record_is_kept_unless_it_is_provably_another_boards() {
+    let record = r#"{"board":"Pro B850-P WiFi (MS-7E56) ","headers":{"sys_fan1":{"manual":false,"duty_percent":40}}}"#;
+    for (saved, board) in [(record, Some("PRO B850-P WIFI (MS-7E56)")), (OTHER_BOARD_RECORD, None)] {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(paths::bios_state_path(home.path()), saved).unwrap();
+        assert_eq!(opened_with(home.path(), board), "msi_alt1", "{board:?}");
+    }
+    let home = tempfile::tempdir().unwrap();
+    let (_core, fake) = built_on_the_owner_board(home.path(), false, Some(record), None);
+    assert!(!fake.writes_log().is_empty(), "it was handed back");
 }

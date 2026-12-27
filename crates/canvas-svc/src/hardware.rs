@@ -1,7 +1,7 @@
 //! Opens the real fan chip and temperature sources. Every failure becomes "unavailable" and
 //! is logged; the service still runs, with the fan headers absent from status.
 
-use crate::chip::{ChipError, FanChip, Nct6687, PortIo, MSI_ALT1_MAP};
+use crate::chip::{ChipError, FanChip, Nct6687, PortIo, RegisterMap};
 use crate::gpu_fans::{CompositeChip, GpuFanApi, NvmlFans};
 use crate::pawnio::{pawnio_home, PawnIoError, PawnIoPortIo, TctlSource};
 use crate::temps::{NvmlSource, TempReader};
@@ -99,20 +99,20 @@ struct ChipOpen {
 /// Opens the fan headers: the NCT6687D-R's, then the GPU's through NVML, as one chip. Either
 /// half may be missing; both missing is the NCT error. Used by service startup and by
 /// `--restore-bios`, so the GPU handback runs in both.
-pub fn open_chip() -> Result<Box<dyn FanChip>, String> {
-    open_chip_and_threshold().chip
+pub fn open_chip(map: RegisterMap) -> Result<Box<dyn FanChip>, String> {
+    open_chip_and_threshold(map).chip
 }
 
 /// Like [`open_chip`], also returning the motherboard chip error when only the GPU half opened.
-pub(crate) fn open_chip_with_nct_error() -> (Result<Box<dyn FanChip>, String>, Option<String>) {
-    let opened = open_chip_and_threshold();
+pub(crate) fn open_chip_with_nct_error(map: RegisterMap) -> (Result<Box<dyn FanChip>, String>, Option<String>) {
+    let opened = open_chip_and_threshold(map);
     (opened.chip, opened.nct_error)
 }
 
 /// Like [`open_chip`], with the GPU's slowdown threshold (issue #130) read from the
 /// NVML instance before it is boxed into the composite chip, and the NCT's problem.
-fn open_chip_and_threshold() -> ChipOpen {
-    let nct = open_nct();
+fn open_chip_and_threshold(map: RegisterMap) -> ChipOpen {
+    let nct = open_nct(map);
     let problem = nct.as_ref().err().map(chip_problem_from);
     let nct_error = nct.as_ref().err().map(ToString::to_string);
     let (gpu, threshold): (Option<Box<dyn GpuFanApi>>, Option<f32>) = match NvmlFans::open() {
@@ -147,15 +147,16 @@ fn open_chip_and_threshold() -> ChipOpen {
     ChipOpen { chip, threshold, problem, nct_error }
 }
 
-/// Opens the NCT6687D-R through PawnIO's LpcIO module and checks it with the detect path. Both
+/// Opens the NCT6687D-R through PawnIO's LpcIO module, to be read with the table `map`
+/// ([`crate::board::map_for`]), and checks it with the detect path. Both
 /// Super I/O ports are tried, 0x2E first; the errors of both are reported.
-fn open_nct() -> Result<Box<dyn FanChip>, ChipOpenError> {
-    open_nct_with(&PawnIoOpener { home: pawnio_home() })
+fn open_nct(map: RegisterMap) -> Result<Box<dyn FanChip>, ChipOpenError> {
+    open_nct_with(&PawnIoOpener { home: pawnio_home() }, map)
 }
 
 /// The port loop, driven through an opener. A found chip returns early; otherwise the typed
 /// answer is folded from every failure actually seen, with no fixed port count (C7, C8).
-fn open_nct_with(opener: &dyn SioOpener) -> Result<Box<dyn FanChip>, ChipOpenError> {
+fn open_nct_with(opener: &dyn SioOpener, map: RegisterMap) -> Result<Box<dyn FanChip>, ChipOpenError> {
     let mut errors = Vec::new();
     let mut outcomes = Vec::new();
     for (slot, sio) in crate::chip::SIO_PORTS.iter().enumerate() {
@@ -167,7 +168,7 @@ fn open_nct_with(opener: &dyn SioOpener) -> Result<Box<dyn FanChip>, ChipOpenErr
                 continue;
             }
         };
-        match Nct6687::detect_at(io, MSI_ALT1_MAP, *sio) {
+        match Nct6687::detect_at(io, map, *sio) {
             Ok(chip) => return Ok(Box::new(chip)),
             Err(e) => {
                 errors.push(format!("{sio:#x}: {e}"));
@@ -200,11 +201,11 @@ pub fn chip_error_problem(error: &ChipError) -> ChipProblem {
 }
 
 /// Opens every source the service can read. Nothing here panics on a missing driver.
-pub fn open() -> Hardware {
-    let opened = open_chip_and_threshold();
+pub fn open(map: RegisterMap) -> Hardware {
+    let opened = open_chip_and_threshold(map);
     let (chip, chip_error) = match opened.chip {
         Ok(chip) => {
-            tracing::info!(chip = %chip.chip_name(), map = MSI_ALT1_MAP.name, confirmed = MSI_ALT1_MAP.confirmed, "fan chip detected");
+            tracing::info!(chip = %chip.chip_name(), map = chip.map_name(), "fan chip detected");
             (Some(chip), None)
         }
         Err(e) => {
@@ -238,6 +239,7 @@ pub fn open() -> Hardware {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chip::MSI_ALT1_MAP;
 
     #[test]
     fn chip_errors_map_to_the_two_problems_r17() {
@@ -315,13 +317,103 @@ mod tests {
         }
     }
 
+    fn open_owner(opener: &dyn SioOpener) -> Box<dyn FanChip> {
+        open_nct_with(opener, crate::board::map_for(Some("PRO B850-P WIFI (MS-7E56)"))).unwrap()
+    }
+
+    /// The chip is read with the table the board picked: System fan 1's speed is at 0x144 in the
+    /// standard table and at 0x15E in msi_alt1.
+    #[test]
+    fn the_port_loop_reads_with_the_table_it_is_given() {
+        let fake = crate::fakes::FakeChip::new(crate::chip::DEFAULT_MAP);
+        let opener = RecordingOpener(fake, Default::default());
+        let mut chip = open_nct_with(&opener, crate::chip::DEFAULT_MAP).unwrap();
+        assert_eq!(chip.map_name(), "default");
+        assert_eq!(chip.read_rpm(2).unwrap(), Some(900));
+    }
+
     #[test]
     fn the_port_loop_itself_reports_the_problem_c8() {
         let unavailable = FakeOpener { first_port_unavailable: true };
-        let error = open_nct_with(&unavailable).err().expect("no chip on a fake port");
+        let error = open_nct_with(&unavailable, MSI_ALT1_MAP).err().expect("no chip on a fake port");
         assert_eq!(chip_problem_from(&error), ChipProblem::PawnIoUnavailable);
         let not_found = FakeOpener { first_port_unavailable: false };
-        let error = open_nct_with(&not_found).err().expect("every fake port reports no chip");
+        let error = open_nct_with(&not_found, MSI_ALT1_MAP).err().expect("every fake port reports no chip");
         assert_eq!(chip_problem_from(&error), ChipProblem::ChipNotFound);
+    }
+
+    /// Records every port write on the way to the fake chip, detect sequence included.
+    struct Recorder(crate::fakes::FakeChip, std::sync::Arc<std::sync::Mutex<Vec<(u16, u8)>>>);
+
+    impl crate::chip::PortIo for Recorder {
+        fn read_port(&mut self, port: u16) -> io::Result<u8> {
+            self.0.read_port(port)
+        }
+        fn write_port(&mut self, port: u16, value: u8) -> io::Result<()> {
+            self.1.lock().unwrap().push((port, value));
+            self.0.write_port(port, value)
+        }
+    }
+
+    struct RecordingOpener(crate::fakes::FakeChip, std::sync::Arc<std::sync::Mutex<Vec<(u16, u8)>>>);
+
+    impl SioOpener for RecordingOpener {
+        fn open(&self, _slot: u64, _sio: u16) -> Result<Box<dyn crate::chip::PortIo>, ChipOpenError> {
+            Ok(Box::new(Recorder(self.0.clone(), std::sync::Arc::clone(&self.1))))
+        }
+    }
+
+    /// FNV-1a over the writes, so the whole order is compared without a file of thousands of lines.
+    fn digest(writes: &[(u16, u8)]) -> u64 {
+        writes.iter().flat_map(|(p, v)| [p.to_le_bytes()[0], p.to_le_bytes()[1], *v]).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
+    /// Issue #1130: the confirmed board's port writes, from the open through fixed and curve
+    /// duties, a handback at stop and a restore after a crash. The numbers were recorded on the
+    /// code before each board got its own table; a change to them is a change to the owner's fans.
+    #[test]
+    fn the_owner_board_writes_exactly_what_it_wrote_before() {
+        use crate::fakes::{FakeChip, FakeTemp};
+        use crate::fans::FanController;
+        use canvas_proto::fans::{FanMode, TempSource};
+        use std::time::{Duration, Instant};
+
+        let fake = FakeChip::new(crate::chip::MSI_ALT1_MAP);
+        let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dir = tempfile::tempdir().unwrap();
+        let cpu = FakeTemp::new(40.0);
+        let t0 = Instant::now();
+        let open = || {
+            let opener = RecordingOpener(fake.clone(), std::sync::Arc::clone(&writes));
+            open_owner(&opener)
+        };
+        let controller = |chip| {
+            let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
+            let mut fans = FanController::new(
+                dir.path().to_path_buf(),
+                Some(chip),
+                None,
+                temps,
+                Default::default(),
+                Some("msi_alt1".into()),
+            );
+            fans.startup(t0);
+            fans
+        };
+        let mut fans = controller(open());
+        fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0).unwrap();
+        fans.set_header_mode("cpu_fan", FanMode::Fixed { percent: 60 }, t0).unwrap();
+        for i in 1..=3 {
+            fans.tick(t0 + Duration::from_secs(i));
+        }
+        fans.restore_all("service stop");
+        fans.set_header_mode("sys_fan2", FanMode::Fixed { percent: 45 }, t0).unwrap();
+        // A crash: the controller goes away with a header manual, and the next start hands it back.
+        drop(fans);
+        controller(open());
+        let log = writes.lock().unwrap().clone();
+        assert_eq!((log.len(), digest(&log)), (1566, 3_620_804_751_046_290_278), "port writes changed");
     }
 }
