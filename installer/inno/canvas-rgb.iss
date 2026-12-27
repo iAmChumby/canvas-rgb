@@ -417,6 +417,21 @@ begin
   ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '{#PawnIoUrl}', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+// Windows 11 starts at build 22000 (#1097). A run by hand is refused here, before the wizard. An update
+// shows no box: preflight.ps1 refuses it and its words reach the tray through update-result.json.
+function InitializeSetup: Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  Result := True;
+  GetWindowsVersionEx(Version);
+  if (Version.Build < 22000) and (not IsUpdateRun) and (not IsServiceUpdateRun) then
+  begin
+    SuppressibleMsgBox('canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.', mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
 procedure InitializeWizard;
 var
   Intro, SgLabel: String;

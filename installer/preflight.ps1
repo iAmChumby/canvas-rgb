@@ -10,6 +10,9 @@ $ErrorActionPreference = 'Stop'
 $c = Get-CanvasConst
 try {
     if (-not (Test-IsAdmin)) { throw 'preflight.ps1 must run elevated.' }
+    # The wizard refuses Windows 10 itself; this is what stops a silent update, so its words reach the person.
+    $old = Get-WindowsVersionRefusal -Build (Get-WindowsBuild)
+    if ($old) { throw $old }
     $lock = Test-OpenRgbLock -Path (Join-Path $PSScriptRoot 'openrgb.lock.json')
     if (-not $lock.Ok) { throw $lock.Message }
     Assert-MachineHomeSafe -Path (Join-Path $env:ProgramData $c.AppName)

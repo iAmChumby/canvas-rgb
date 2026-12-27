@@ -64,6 +64,18 @@ function Test-IsAdmin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# ---------------------------------------------------------------- Windows version (#1097)
+
+# Windows 11 starts at build 22000. Split out so a test can say what build the PC has.
+function Get-WindowsBuild { return [Environment]::OSVersion.Version.Build }
+
+# $null on Windows 11; else the sentence setup shows. The .iss says the same words.
+function Get-WindowsVersionRefusal {
+    param([int]$Build)
+    if ($Build -ge 22000) { return $null }
+    return 'canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.'
+}
+
 # ---------------------------------------------------------------- ProgramData security
 
 function Get-MachineHomeSddl { return $script:CanvasConst.MachineHomeSddl }

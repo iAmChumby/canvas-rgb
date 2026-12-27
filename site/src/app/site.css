@@ -599,10 +599,10 @@
   overflow-wrap: anywhere;
 }
 
+/* 64 characters are wider than a phone: the hash wraps, so every character can be read. */
 .site-code pre.site-code-hash {
-  white-space: pre;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .site-code-actions {

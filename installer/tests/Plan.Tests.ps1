@@ -191,4 +191,42 @@ try {
     }
 } finally { Remove-Item -LiteralPath $fake -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- #1097: Windows 10 is refused, with words, and nothing is changed ----
+$win11 = 'canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.'
+
+Test-Case 'a Windows build below 22000 is refused with the Windows 11 sentence' {
+    foreach ($b in 19045, 21999) { Assert-Equal (Get-WindowsVersionRefusal -Build $b) $win11 "build $b" }
+}
+
+Test-Case 'Windows 11 builds are not refused' {
+    foreach ($b in 22000, 26300) { Assert-True ($null -eq (Get-WindowsVersionRefusal -Build $b)) "build $b" }
+}
+
+Test-Case 'preflight on Windows 10 stops with the sentence in its log (the text a silent update reports)' {
+    $d = New-TestDir
+    try {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\preflight.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $d
+        Add-Content -LiteralPath (Join-Path $d 'lib.ps1') -Value @'
+function Test-IsAdmin { return $true }
+function Get-WindowsBuild { return 19045 }
+function Assert-MachineHomeSafe { param($Path) }
+function Test-OpenRgbLock { param($Path) @{ Ok = $true } }
+'@
+        $log = Join-Path $d 'pre.log'
+        $cmd = '$env:ProgramData=''{0}''; & ''{1}'' -ServiceUpdate -LogFile ''{2}''; exit $LASTEXITCODE' -f $d, (Join-Path $d 'preflight.ps1'), $log
+        $out = & powershell.exe -NoProfile -Command $cmd 2>&1 | Out-String
+        Assert-Equal $LASTEXITCODE 1 $out
+        Assert-True ([System.IO.File]::ReadAllText($log).Contains($win11)) $out
+    } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Test-Case 'iss: a hand-run setup on Windows 10 stops before the wizard; an update run never shows a box here' {
+    $f = Get-IssFunction 'function InitializeSetup'
+    Assert-True ($f -match 'GetWindowsVersionEx\(') 'reads the Windows version'
+    Assert-True ($f -match '\(Version\.Build < 22000\) and \(not IsUpdateRun\) and \(not IsServiceUpdateRun\)') "guard: $f"
+    $g = Get-GuardedStatement $f 'if (Version.Build < 22000)'
+    Assert-True ($g -match 'SuppressibleMsgBox' -and $g -match 'Result := False') "refuses: $g"
+    Assert-True ($f.Contains("'$win11'")) 'the same sentence as preflight.ps1'
+}
+
 Complete-Tests 'Plan'

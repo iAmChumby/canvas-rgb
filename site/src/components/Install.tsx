@@ -59,10 +59,10 @@ export function Install() {
         </div>
         <div className="site-install-notes">
           <p className="site-note">
-            The setup file is not signed yet, so Windows warns about it. In &quot;Windows
+            Windows 11 only. The setup file is not signed yet, so Windows warns about it. In &quot;Windows
             protected your PC&quot;, choose More info, then Run anyway. If Windows Smart App
             Control is on, it blocks unsigned apps and offers no way past. Check the SHA-256
-            below before you run the file.
+            on this page before you run the file.
           </p>
           <p className="site-note">
             All 64 characters have to match, whatever the case: Get-FileHash prints the hash

@@ -27,7 +27,7 @@ test("Install section and README explain SmartScreen, Smart App Control and SHA-
   assert.match(install, /The setup file is not signed yet, so Windows warns about it\./);
   assert.match(install, /More info, then Run anyway\./);
   assert.match(install, /Smart App Control is on, it blocks unsigned apps and offers no way past\./);
-  assert.match(install, /Check the SHA-256 below before you run the file\./);
+  assert.match(install, /Check the SHA-256 on this page before you run the file\./);
 
   assert.match(readme, /The setup file is not signed yet, so Windows warns about it\./);
   assert.match(readme, /More info, then Run anyway\./);
