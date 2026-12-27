@@ -118,3 +118,9 @@ APIs, so the tests pass.
   (`a_log_with_one_bad_byte_still_gives_its_counts`). Rule: enumerate a key's values by
   position unless the owner documents names, and check a value's type before decoding it as
   text.
+- [#924](https://github.com/iAmChumby/canvas-rgb/issues/924): the service reached the fan chip with
+  several port accesses and no lock, so another monitoring program could select its own register
+  between them. Fixed: `canvas-svc/src/isa_lock.rs` takes `Global\Access_ISABUS.HTP.Method` around
+  each sequence (`another_program_cannot_get_between_a_select_and_its_data`). Rule: a bus other
+  programs use is reached only inside the mutex they share. The CPU temperature reads go to PCI
+  space, which those programs guard with `Global\Access_PCI`; that one is not taken yet.

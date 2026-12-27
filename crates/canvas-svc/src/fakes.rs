@@ -71,6 +71,8 @@ struct Sim {
     cfg_checked: bool,
     writes: u32,
     write_log: Vec<(u16, u8)>,
+    /// Every port write, the Super I/O sequence and the page selects included.
+    port_writes: u32,
 }
 
 /// Shared handle to one simulated chip. Clones see the same registers.
@@ -134,6 +136,7 @@ impl FakeChip {
             cfg_checked: false,
             writes: 0,
             write_log: Vec::new(),
+            port_writes: 0,
         };
         Self { sim: Arc::new(Mutex::new(sim)) }
     }
@@ -258,6 +261,11 @@ impl FakeChip {
     /// Every EC write so far as (register, value), in order.
     pub fn writes_log(&self) -> Vec<(u16, u8)> {
         lock(&self.sim).write_log.clone()
+    }
+
+    /// How many port writes the chip has seen.
+    pub fn port_writes(&self) -> u32 {
+        lock(&self.sim).port_writes
     }
 
     /// Current stored value of an EC register (writes only; no read side effects).
@@ -415,6 +423,7 @@ impl PortIo for FakeChip {
 
     fn write_port(&mut self, port: u16, value: u8) -> io::Result<()> {
         let mut sim = lock(&self.sim);
+        sim.port_writes += 1;
         if port == sim.sio_port {
             match value {
                 0x87 => sim.sio_config = true,
@@ -445,6 +454,79 @@ impl PortIo for FakeChip {
             sim.ec_write(reg, value);
         }
         Ok(())
+    }
+}
+
+#[derive(Default)]
+struct IsaState {
+    other_holds: bool,
+    held: u32,
+    takes_when: Option<Box<dyn Fn() -> bool + Send>>,
+    waits: Vec<Duration>,
+}
+
+/// The lock monitoring programs share, with the other program under the test's control. It never
+/// sleeps: a wait is only recorded.
+#[derive(Clone, Default)]
+pub struct FakeIsaLock {
+    state: Arc<Mutex<IsaState>>,
+}
+
+struct FakeTurn(Arc<Mutex<IsaState>>);
+
+impl crate::isa_lock::IsaGuard for FakeTurn {}
+
+impl Drop for FakeTurn {
+    fn drop(&mut self) {
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        state.held -= 1;
+        if state.held == 0 && state.takes_when.as_ref().is_some_and(|due| due()) {
+            state.takes_when = None;
+            state.other_holds = true;
+        }
+    }
+}
+
+impl FakeIsaLock {
+    fn state(&self) -> MutexGuard<'_, IsaState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Another program takes the lock and keeps it, or lets go.
+    pub fn set_other_holds(&self, holds: bool) {
+        self.state().other_holds = holds;
+    }
+
+    /// Whether the service holds it right now.
+    pub fn held(&self) -> bool {
+        self.state().held > 0
+    }
+
+    /// Another program takes the lock the first time the service lets go with `due` true.
+    pub fn other_takes_it_when(&self, due: impl Fn() -> bool + Send + 'static) {
+        self.state().takes_when = Some(Box::new(due));
+    }
+
+    /// Every wait asked for, in order.
+    pub fn waits(&self) -> Vec<Duration> {
+        self.state().waits.clone()
+    }
+
+    pub fn clear_waits(&self) {
+        self.state().waits.clear();
+    }
+}
+
+impl crate::isa_lock::IsaLock for FakeIsaLock {
+    fn lock(&self, wait: Duration) -> Option<Box<dyn crate::isa_lock::IsaGuard>> {
+        let mut state = self.state();
+        state.waits.push(wait);
+        if state.other_holds {
+            return None;
+        }
+        // Like the Windows mutex, the thread that holds it may take it again.
+        state.held += 1;
+        Some(Box::new(FakeTurn(Arc::clone(&self.state))))
     }
 }
 

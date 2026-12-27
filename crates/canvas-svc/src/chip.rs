@@ -17,6 +17,7 @@
 //! as UNCONFIRMED. The msi_alt1 table is the one this board needs, and it is UNCONFIRMED
 //! until it is checked against LibreHardwareMonitor on the board.
 
+use crate::isa_lock::{busy, IsaGuard, IsaLock, NoLock, ACCESS_WAIT, HANDBACK_WAIT};
 use std::io;
 
 /// Byte-level access to the chip: Super I/O config ports and the EC/hardware-monitor
@@ -201,6 +202,11 @@ pub trait FanChip: Send {
     fn map_name(&self) -> &'static str;
     fn channels(&self) -> &'static [Channel];
     fn board_sensor_names(&self) -> &'static [&'static str];
+    /// Keeps other programs off the chip until the guard is dropped, for steps on `channel` that
+    /// must not be parted. `None` where the header has no turns to take.
+    fn take_turn(&mut self, _channel: usize) -> io::Result<Option<Box<dyn IsaGuard>>> {
+        Ok(None)
+    }
     /// Current RPM, `None` when the chip reports nothing usable.
     fn read_rpm(&mut self, channel: usize) -> io::Result<Option<u32>>;
     /// Duty the chip reports, 0..=100, `None` for tach-only headers.
@@ -238,6 +244,10 @@ pub struct Nct6687<P: PortIo> {
     io: P,
     base: u16,
     map: RegisterMap,
+    /// The turns monitoring programs take at these ports (#924).
+    lock: Box<dyn IsaLock>,
+    /// The last handback did not get its turn: the next ones do not wait the long time again.
+    holder_stuck: bool,
 }
 
 impl<P: PortIo> Nct6687<P> {
@@ -248,7 +258,17 @@ impl<P: PortIo> Nct6687<P> {
     }
 
     /// [`detect`](Self::detect) at the Super I/O config port `sio` (0x2E or 0x4E).
-    pub fn detect_at(mut io: P, map: RegisterMap, sio: u16) -> Result<Self, ChipError> {
+    pub fn detect_at(io: P, map: RegisterMap, sio: u16) -> Result<Self, ChipError> {
+        Self::detect_at_with(io, map, sio, Box::new(NoLock))
+    }
+
+    /// [`detect_at`](Self::detect_at), taking turns through `lock` from here on. The chip is
+    /// needed for a handback, so detect goes on after [`HANDBACK_WAIT`] without its turn.
+    pub fn detect_at_with(mut io: P, map: RegisterMap, sio: u16, lock: Box<dyn IsaLock>) -> Result<Self, ChipError> {
+        let turn = lock.lock(HANDBACK_WAIT);
+        if turn.is_none() {
+            tracing::warn!("another program kept the fan chip; looking for the chip anyway");
+        }
         io.write_port(sio, SIO_ENTER_KEY)?;
         io.write_port(sio, SIO_ENTER_KEY)?;
         let probed = io
@@ -257,9 +277,10 @@ impl<P: PortIo> Nct6687<P> {
             .and_then(|()| probe(&mut io, sio));
         // Always leave config mode, even when entering it or the probe failed.
         let exit = io.write_port(sio, SIO_EXIT_KEY);
+        drop(turn);
         let base = probed?;
         exit?;
-        Ok(Self { io, base, map })
+        Ok(Self { io, base, map, lock, holder_stuck: false })
     }
 
     /// The hardware-monitor base the chip reported.
@@ -286,7 +307,28 @@ impl<P: PortIo> Nct6687<P> {
     /// every read in this driver uses, exposed for read-only tools such as the
     /// `bios_curve_probe` example. It never writes anything but the page and index latch.
     pub fn read_register(&mut self, reg: u16) -> io::Result<u8> {
+        let _turn = self.turn()?;
         self.ec_read(reg)
+    }
+
+    /// The turn for a read or a duty write. Without it no port is touched.
+    fn turn(&mut self) -> io::Result<Box<dyn IsaGuard>> {
+        let turn = self.lock.lock(ACCESS_WAIT).ok_or_else(busy)?;
+        self.holder_stuck = false;
+        Ok(turn)
+    }
+
+    /// The turn for a handback to BIOS, which never depends on another program: after
+    /// [`HANDBACK_WAIT`] it writes without one. While the holder keeps it, later handbacks wait
+    /// only [`ACCESS_WAIT`], so handing back every header does not take 2 s each.
+    fn handback_turn(&mut self) -> Option<Box<dyn IsaGuard>> {
+        let wait = if self.holder_stuck { ACCESS_WAIT } else { HANDBACK_WAIT };
+        let turn = self.lock.lock(wait);
+        if turn.is_none() && !self.holder_stuck {
+            tracing::warn!("another program kept the fan chip; handing the fan back to BIOS anyway");
+        }
+        self.holder_stuck = turn.is_none();
+        turn
     }
 
     fn ec_write(&mut self, reg: u16, value: u8) -> io::Result<()> {
@@ -395,8 +437,13 @@ impl<P: PortIo> FanChip for Nct6687<P> {
         &BOARD_SENSORS
     }
 
+    fn take_turn(&mut self, _channel: usize) -> io::Result<Option<Box<dyn IsaGuard>>> {
+        self.turn().map(Some)
+    }
+
     fn read_rpm(&mut self, channel: usize) -> io::Result<Option<u32>> {
         let c = self.channel(channel)?;
+        let _turn = self.turn()?;
         let hi = self.ec_read(c.rpm_reg)?;
         let lo = self.ec_read(c.rpm_reg + 1)?;
         Ok(Some(u32::from(hi) << 8 | u32::from(lo)))
@@ -405,6 +452,7 @@ impl<P: PortIo> FanChip for Nct6687<P> {
     fn read_duty_percent(&mut self, channel: usize) -> io::Result<Option<u8>> {
         let c = self.channel(channel)?;
         let Some(reg) = c.pwm_read_reg else { return Ok(None) };
+        let _turn = self.turn()?;
         let raw = self.ec_read(reg)?;
         // 0..=255 raw duty to 0..=100 percent, rounded.
         Ok(Some(((u32::from(raw) * 100 + 127) / 255) as u8))
@@ -413,6 +461,7 @@ impl<P: PortIo> FanChip for Nct6687<P> {
     fn read_manual(&mut self, channel: usize) -> io::Result<bool> {
         let c = self.channel(channel)?;
         let Some(bit) = c.mode_bit else { return Ok(false) };
+        let _turn = self.turn()?;
         Ok(self.ec_read(c.mode_reg)? & (1 << bit) != 0)
     }
 
@@ -422,6 +471,7 @@ impl<P: PortIo> FanChip for Nct6687<P> {
     fn set_manual(&mut self, channel: usize, manual: bool) -> io::Result<()> {
         let c = self.channel(channel)?;
         let bit = c.mode_bit.ok_or_else(|| bad_channel(channel))?;
+        let _turn = if manual { Some(self.turn()?) } else { self.handback_turn() };
         let window = self.cfg_start().is_ok();
         let current = self.ec_read(c.mode_reg)?;
         let wanted = if manual { current | (1 << bit) } else { current & !(1 << bit) };
@@ -448,6 +498,7 @@ impl<P: PortIo> FanChip for Nct6687<P> {
         let reg = c.pwm_write_reg.ok_or_else(|| bad_channel(channel))?;
         let bit = c.mode_bit.ok_or_else(|| bad_channel(channel))?;
         let raw = ((u32::from(percent.min(100)) * 255 + 50) / 100) as u8;
+        let _turn = self.turn()?;
         self.cfg_start()?;
         let written = self.write_inside_cfg(c.mode_reg, reg, bit, raw);
         // The window is always closed, even when the write inside it failed.
@@ -459,6 +510,7 @@ impl<P: PortIo> FanChip for Nct6687<P> {
     fn read_board_temp(&mut self, name: &str) -> io::Result<Option<f32>> {
         let Some(index) = BOARD_SENSORS.iter().position(|s| *s == name) else { return Ok(None) };
         let reg = TEMP_BASE_REG + 2 * index as u16;
+        let _turn = self.turn()?;
         let whole = self.ec_read(reg)?;
         let half = self.ec_read(reg + 1)?;
         Ok(Some(f32::from(whole) + if half & 0x80 != 0 { 0.5 } else { 0.0 }))
@@ -490,7 +542,9 @@ mod tests {
     }
 
     use super::*;
-    use crate::fakes::FakeChip;
+    use crate::fakes::{FakeChip, FakeIsaLock};
+    use crate::isa_lock::is_busy;
+    use std::time::Duration;
 
     #[test]
     fn detects_the_chip_at_the_expected_base() {
@@ -530,6 +584,101 @@ mod tests {
         assert_eq!(chip.read_register(0xC40).unwrap(), 0x66);
         assert_eq!(chip.read_register(0xC40).unwrap(), chip.ec_read(0xC40).unwrap());
         assert_eq!(fake.writes(), writes_before, "a read must not log a register write");
+    }
+
+    /// Another monitoring program on the same ports: whenever the lock is free just before this
+    /// driver moves data, it selects its own register (0x1F0) first, as it may between any two
+    /// port accesses.
+    struct Rival {
+        chip: FakeChip,
+        lock: FakeIsaLock,
+    }
+
+    impl Rival {
+        fn cut_in(&mut self, port: u16) -> io::Result<()> {
+            if port == EXPECTED_HWM_BASE + 6 && !self.lock.held() {
+                self.chip.write_port(EXPECTED_HWM_BASE + 4, EC_PAGE_SELECT)?;
+                self.chip.write_port(EXPECTED_HWM_BASE + 4, 0x01)?;
+                self.chip.write_port(EXPECTED_HWM_BASE + 5, 0xF0)?;
+            }
+            Ok(())
+        }
+    }
+
+    impl PortIo for Rival {
+        fn read_port(&mut self, port: u16) -> io::Result<u8> {
+            self.cut_in(port)?;
+            self.chip.read_port(port)
+        }
+        fn write_port(&mut self, port: u16, value: u8) -> io::Result<()> {
+            self.cut_in(port)?;
+            self.chip.write_port(port, value)
+        }
+    }
+
+    fn beside_a_rival() -> (FakeChip, FakeIsaLock, Nct6687<Rival>) {
+        let fake = FakeChip::new(MSI_ALT1_MAP);
+        let lock = FakeIsaLock::default();
+        let io = Rival { chip: fake.clone(), lock: lock.clone() };
+        let chip = Nct6687::detect_at_with(io, MSI_ALT1_MAP, SIO_PORT, Box::new(lock.clone())).unwrap();
+        fake.set_board_temp(0, 40.0);
+        (fake, lock, chip)
+    }
+
+    #[test]
+    fn another_program_cannot_get_between_a_select_and_its_data() {
+        let (fake, lock, mut chip) = beside_a_rival();
+        assert_eq!(chip.read_board_temp("board_temp0").unwrap(), Some(40.0), "read its own register");
+        assert_eq!(chip.read_rpm(0).unwrap(), Some(900));
+        chip.write_duty_percent(0, 50).unwrap();
+        assert_eq!(fake.duty_raw(0), 128);
+        assert!(fake.manual(0));
+        chip.set_manual(0, false).unwrap();
+        assert!(!fake.manual(0));
+        assert_eq!(fake.register(0x1F0), 0, "nothing landed in the other program's register");
+        assert!(!lock.held(), "every turn was given back");
+    }
+
+    #[test]
+    fn a_busy_chip_is_an_error_with_no_port_write() {
+        let fake = FakeChip::new(MSI_ALT1_MAP);
+        let lock = FakeIsaLock::default();
+        let mut chip = Nct6687::detect_at_with(fake.clone(), MSI_ALT1_MAP, SIO_PORT, Box::new(lock.clone())).unwrap();
+        lock.set_other_holds(true);
+        lock.clear_waits();
+        let before = fake.port_writes();
+        assert!(is_busy(&chip.read_rpm(0).unwrap_err()));
+        assert!(is_busy(&chip.read_duty_percent(0).unwrap_err()));
+        assert!(is_busy(&chip.read_manual(0).unwrap_err()));
+        assert!(is_busy(&chip.read_board_temp("board_temp0").unwrap_err()));
+        assert!(is_busy(&chip.write_duty_percent(0, 50).unwrap_err()));
+        assert!(is_busy(&chip.set_manual(0, true).unwrap_err()));
+        assert_eq!(fake.port_writes(), before, "not one port was written");
+        assert_eq!(lock.waits(), vec![Duration::from_millis(100); 6]);
+    }
+
+    #[test]
+    fn a_handback_waits_two_seconds_once_and_then_writes_anyway() {
+        let fake = FakeChip::new(MSI_ALT1_MAP);
+        let lock = FakeIsaLock::default();
+        let mut chip = Nct6687::detect_at_with(fake.clone(), MSI_ALT1_MAP, SIO_PORT, Box::new(lock.clone())).unwrap();
+        chip.write_duty_percent(0, 50).unwrap();
+        chip.write_duty_percent(1, 50).unwrap();
+        lock.set_other_holds(true);
+        lock.clear_waits();
+        chip.set_manual(0, false).unwrap();
+        chip.set_manual(1, false).unwrap();
+        assert!(!fake.manual(0) && !fake.manual(1), "both fans are back with BIOS");
+        assert_eq!(lock.waits(), [Duration::from_secs(2), Duration::from_millis(100)], "8 fans do not wait 16 s");
+    }
+
+    #[test]
+    fn detect_takes_its_turn_and_still_opens_a_chip_another_program_keeps() {
+        let fake = FakeChip::new(MSI_ALT1_MAP);
+        let lock = FakeIsaLock::default();
+        lock.set_other_holds(true);
+        Nct6687::detect_at_with(fake, MSI_ALT1_MAP, SIO_PORT, Box::new(lock.clone())).unwrap();
+        assert_eq!(lock.waits(), [Duration::from_secs(2)], "a handback needs the chip opened");
     }
 
     #[test]

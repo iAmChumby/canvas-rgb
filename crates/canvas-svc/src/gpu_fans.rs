@@ -9,6 +9,7 @@
 //! the manual policy at once and the target at once, while the actual speed takes about 6 s to
 //! arrive; `SetDefaultFanSpeed_v2` returns the fan to the auto policy. NVML's minimum is 30%.
 
+use crate::isa_lock::IsaGuard;
 use crate::chip::{Channel, FanChip};
 use std::ffi::{c_int, c_void};
 use std::io;
@@ -391,6 +392,14 @@ impl FanChip for CompositeChip {
 
     fn board_sensor_names(&self) -> &'static [&'static str] {
         self.nct.as_ref().map_or(&[], |c| c.board_sensor_names())
+    }
+
+    /// Only the motherboard chip's ports are shared with other programs.
+    fn take_turn(&mut self, channel: usize) -> io::Result<Option<Box<dyn IsaGuard>>> {
+        match self.route(channel)? {
+            Route::Nct => self.nct()?.take_turn(channel),
+            Route::Gpu(_) => Ok(None),
+        }
     }
 
     /// GPU fans report no RPM: NVML gives percent here, and RPM is not invented.

@@ -51,7 +51,8 @@ Knife lays color on in slabs.
 
 Curves, fixed speeds or BIOS control on each header, saved as named profiles. If the service shuts
 down, panics or loses a temperature sensor for too long, BIOS gets back every fan canvas-rgb had
-taken over. On a motherboard whose fan layout nobody has confirmed, canvas-rgb only reads the fan
+taken over. It takes turns at the fan chip with monitoring programs such as HWiNFO and FanControl;
+one that keeps the chip for over 3 seconds sends the fans back to BIOS until it lets go. On a motherboard whose fan layout nobody has confirmed, canvas-rgb only reads the fan
 chip, and writes to it only to hand back fans it took over, or may have when its record of them
 cannot be trusted. No fan is ever driven below its floor. Fan control runs on the NCT6687D chip through the
 [PawnIO](https://github.com/namazso/PawnIO) driver. Without that driver or chip, an advanced setting
