@@ -58,7 +58,25 @@ Invoke-RestMethod -Uri "http://127.0.0.1:9430/api/v1/devices" -Headers $headers
 
 `Get-NetTCPConnection -State Listen` returns the IPv4 and the IPv6 listeners. The loop checks every PID it finds, so one listener that fails stops the script.
 
-The same check, in shell form, comes before any token is read or sent. A body request needs `-H "Content-Type: application/json"` as well; without it a route that parses a JSON body answers 415 before reading the body.
+## Turn your lights blue
+
+This changes every group in the active scene right away. Verify port 9430 first (above) before sending the token.
+
+The request plays the built-in `solid` effect with its `color` set to blue. A color goes in the body with its type, as `{"type":"color","value":"#0000ff"}`. A bare `"#0000ff"` is refused with 422. The scene is saved with the new effect, so the lights stay blue.
+
+In the same PowerShell window, after the check above passed:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:9430/api/v1/effects/solid/activate" -Headers $headers -ContentType "application/json" -Body '{"props":{"color":{"type":"color","value":"#0000ff"}}}'
+```
+
+The `canvas-rgb` command does the same and makes the port check itself. Keep the quotes around the color, or PowerShell reads `#` as the start of a comment.
+
+```powershell
+canvas-rgb effects activate solid --color "#0000ff"
+```
+
+In a shell, run the same check before any token is read or sent. A body request needs `-H "Content-Type: application/json"` as well; without it a route that parses a JSON body answers 415 before reading the body.
 
 ```sh
 powershell.exe -NoProfile -Command '
@@ -75,12 +93,19 @@ powershell.exe -NoProfile -Command '
 ' || exit 1
 if [ -n "$CANVAS_RGB_HOME" ]; then TOKEN_HOME="$CANVAS_RGB_HOME"; else TOKEN_HOME="$APPDATA/canvas-rgb"; fi
 TOKEN=$(cat "$TOKEN_HOME/api-token")
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9430/api/v1/devices
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"props":{"color":{"type":"color","value":"#0000ff"}}}' \
+  http://127.0.0.1:9430/api/v1/effects/solid/activate
+```
+
+These requests send the default `Host` of `127.0.0.1:9430` and no `Origin`, so the guards pass.
+
+## And dim them to 80%
+
+```sh
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"brightness":80}' http://127.0.0.1:9430/api/v1/output
 ```
-
-The first request lists the devices. The second sets brightness to 80 on the lights. These requests send the default `Host` of `127.0.0.1:9430` and no `Origin`, so the guards pass.
 
 ## The guards on every request
 
