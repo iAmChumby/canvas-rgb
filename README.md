@@ -131,6 +131,9 @@ Something wrong on your rig?
 expected and what you saw. Got an idea or a question?
 [Start a discussion](https://github.com/iAmChumby/canvas-rgb/discussions).
 
+Own a device or board Canvas lacks? Pull requests are open for hardware support
+([CONTRIBUTING.md](CONTRIBUTING.md)).
+
 ## Why Canvas exists
 
 Signal and ZEUS CAST ran every day on the PC this was built for, one for the lights and one for the

@@ -2,6 +2,18 @@
 
 <!-- What this changes, and the reason for it. -->
 
+## Your device
+
+Pull requests are open for hardware support only (see CONTRIBUTING.md).
+
+- [ ] I own this device / board: <!-- which one -->
+- What I saw on it: <!-- what worked and what did not -->
+
+## Sources and their licenses
+
+<!-- Where the protocol or board information comes from, and the license of each source.
+     "My own captures" is an answer. -->
+
 ## Linked issue
 
 <!-- Closes #  (or "none") -->

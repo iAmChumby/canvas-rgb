@@ -1,11 +1,36 @@
 # Contributing to canvas-rgb
 
-Bug reports and ideas are welcome. I'm not taking pull requests right now, but that could change in
-the future.
+Bug reports and ideas are welcome. Pull requests are open for hardware support only: drivers and
+board entries. For anything else, open an issue or a discussion. Say which device you own and what
+you saw on it.
 
 - Something broken? [Open an issue](https://github.com/iAmChumby/canvas-rgb/issues/new/choose).
 - Got an idea or a question?
   [Start a discussion](https://github.com/iAmChumby/canvas-rgb/discussions).
+
+## What a pull request may change
+
+- `crates/canvas-adapters/`, except `Cargo.toml`, `build.rs` and files whose names start with a dot.
+  A new probe in `examples/` is read by a reviewer before anyone runs it.
+- The board and device lists: `fan_boards.rs` in `crates/canvas-proto/src/`, and
+  `supportedDevices.ts` and `fanBoards.ts` in `app/web/src/lib/`.
+- `docs/adapters.md`, `docs/thanks.md`, `NOTICE`, `changelog.d/` and protocol notes in a
+  `protocols` folder under `docs/`.
+
+The `outside-scope` check on a pull request from a fork fails on anything else and names the files.
+A new dependency is outside too: ask for it in an issue.
+
+For maintainers: a pull request can edit the workflow that runs this check, so the run on GitHub is a
+first filter. Before a merge, run the same check from your own up-to-date `main`, where a pull
+request has no say:
+
+```powershell
+$pr = gh pr view <number> --json baseRefOid,headRefOid,number | ConvertFrom-Json
+$env:BASE_SHA = $pr.baseRefOid; $env:HEAD_SHA = $pr.headRefOid; $env:PR_NUMBER = $pr.number
+node tools/check-outside-scope.mjs
+```
+
+Merge only the commit it checked.
 
 The rest of this file is for working on the code.
 
