@@ -55,7 +55,7 @@ export function checkInstallDownloadLink(html, setup) {
   const section = start >= 0 ? html.slice(start) : html;
   const end = section.indexOf("</section>");
   const scope = end >= 0 ? section.slice(0, end) : section;
-  const m = /href="([^"]+)"[^>]*>Download<\/a>/.exec(scope);
+  const m = /href="([^"]+)"[^>]*>Download(?: [^<]+)?<\/a>/.exec(scope);
   const actual = m?.[1] ?? null;
   return {
     passed: actual === expected,

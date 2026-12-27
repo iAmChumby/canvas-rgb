@@ -8,7 +8,8 @@
     "check-install": "node scripts/check-install.mjs",
     "typecheck": "tsc --noEmit",
     "gen:docs": "node scripts/gen-agent-docs.mjs",
-    "build": "npm run gen:docs && npm run setup-sha && npm run typecheck && next build --webpack",
+    "gen:effects": "node scripts/copy-stock-effects.mjs",
+    "build": "npm run gen:docs && npm run gen:effects && npm run setup-sha && npm run typecheck && next build --webpack",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {

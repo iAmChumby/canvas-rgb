@@ -38,6 +38,7 @@ const SKIP = [
   /^site\/public\//, // generated from sources read here
   /^tools\/tests\//,
   /(^|\/)(tests|fixtures|__tests__)\//,
+  /^site\/src\/lib\/stock-effects\.generated\.ts$/, // generated from the stock effects
   /\/examples\/.*_vectors\.rs$/, // their output must match fixtures in app/web/src
   /(^|\/)([a-z_]*_)?tests\.rs$/,
   /\.test\.[cm]?[jt]sx?$/,

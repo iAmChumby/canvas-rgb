@@ -99,8 +99,12 @@ test("the install Download link must point at the pinned release asset, not rele
   assert.equal(checkInstallDownloadLink(wrongVer, setup).passed, false);
 
   // Hero's Download button outside #install must not satisfy or break the install check.
-  const withHero = `<section id="top"><a href="https://github.com/iAmChumby/canvas-rgb/releases/latest">Download</a></section>${pinned}`;
+  const withHero = `<section id="top"><a href="https://github.com/iAmChumby/canvas-rgb/releases/latest">Download ${setup.version}</a></section>${pinned}`;
   assert.equal(checkInstallDownloadLink(withHero, setup).passed, true);
+
+  // Versioned Download button label inside #install passes too.
+  const versioned = `<section id="get"><div id="install"><a class="fp-btn go" href="${expected}">Download ${setup.version}</a></div></section>`;
+  assert.equal(checkInstallDownloadLink(versioned, setup).passed, true);
 });
 
 test("Install.tsx pins its Download link to the single version that set-version.ps1 rewrites", () => {

@@ -46,7 +46,6 @@ $spots = @(
     @{ File = 'site/package-lock.json'; Pattern = '(?s)("packages":\s*\{\s*"":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")([^"]+)(")'; Count = 1 }
     @{ File = 'app/src-tauri/tauri.conf.json'; Pattern = '(?m)(^\s*"version":\s*")([^"]+)(")'; Count = 1 }
     @{ File = 'installer/inno/canvas-rgb.iss'; Pattern = '(#define AppVersion ")([^"]+)(")'; Count = 1 }
-    @{ File = 'site/src/components/Hero.tsx'; Pattern = '(\u00B7 v)(\d[^\s<]*)( \u00B7)'; Count = 1 }
     @{ File = 'site/src/components/Install.tsx'; Pattern = '(canvas-rgb-setup-)(\d[^"]*?)(\.exe)'; Count = 1 }
     @{ File = 'app/web/src/lib/demo.ts'; Pattern = '(const APP_VERSION = ")([^"]+)(")'; Count = 1 }
 )

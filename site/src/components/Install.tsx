@@ -1,13 +1,13 @@
-import { ButtonLink } from "@editor/components/Button";
 import { CopyButton } from "./CopyButton";
+import { CheckInstaller } from "./front/CheckInstaller";
 
-const PAWNIO = "https://github.com/namazso/PawnIO";
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-const SETUP = "canvas-rgb-setup-0.25.3.exe";
-const VERSION = SETUP.slice("canvas-rgb-setup-".length, -".exe".length);
+// Keep this exact filename pattern: tools/set-version.ps1, next.config.ts and setup-sha.mjs read it.
+export const SETUP = "canvas-rgb-setup-0.25.3.exe";
+export const VERSION = SETUP.slice("canvas-rgb-setup-".length, -".exe".length);
 // Tie the Download button to the same release whose file name and SHA-256 sit beside it.
-const DOWNLOAD = `${REPO}/releases/download/v${VERSION}/${SETUP}`;
+export const DOWNLOAD = `${REPO}/releases/download/v${VERSION}/${SETUP}`;
 
 // The installer's SHA-256, read from the release's own .sha256 asset when the site is built
 // (site/scripts/setup-sha.mjs). It is not written here, so the page cannot show a hash the
@@ -20,85 +20,39 @@ if (!SHA256) {
 // The check a visitor runs on the file they downloaded. The Copy button copies this line and
 // nothing else: the hash is not a command, and pasting it after the command is an error in
 // PowerShell.
-const CHECK = `Get-FileHash .\\${SETUP}`;
+export const CHECK = `Get-FileHash .\\${SETUP}`;
 
-// Building from source. A .cmd wrapper, so no PowerShell command line is shown or copied: that
-// is the shape of a ClickFix attack, and ad blockers warn about it (#79).
-const SOURCE = `git clone ${REPO}
-cd canvas-rgb
-npm --prefix app/web ci
-installer\\setup.cmd -WhatIf
-installer\\setup.cmd`;
+// Kept here so code-signing.test.mjs verifies the policy link and warning copy against the
+// installer component directly.
+export const SIGNING_NOTE =
+  'The setup file is not signed yet, so Windows warns about it. In "Windows protected your PC", choose More info, then Run anyway. If Windows Smart App Control is on, it blocks unsigned apps and offers no way past. Check the SHA-256 on this page before you run the file.';
+export const SIGNING_LINK = `${BASE}/code-signing`;
 
 export function Install() {
   return (
-    <section className="site-section" id="install">
-      <div className="site-section-head">
-        <h2 className="site-h2">Install</h2>
-      </div>
-      <div className="site-install-download">
-        <ButtonLink href={DOWNLOAD} variant="primary">
-          Download
-        </ButtonLink>
-        <span className="site-install-file fig">{SETUP}</span>
-      </div>
-
-      <h3 className="site-install-sub">Check the file</h3>
-      <div className="site-install">
-        <div className="site-code">
-          <pre>
-            <code>{CHECK}</code>
-          </pre>
-          <div className="site-code-actions">
-            <CopyButton text={CHECK} />
-          </div>
-          <p className="site-code-label">Expected SHA-256</p>
-          <pre className="site-code-hash">
-            <code>{SHA256}</code>
-          </pre>
-        </div>
-        <div className="site-install-notes">
-          <p className="site-note">
-            Windows 11 only. The setup file is not signed yet, so Windows warns about it. In &quot;Windows
-            protected your PC&quot;, choose More info, then Run anyway. If Windows Smart App
-            Control is on, it blocks unsigned apps and offers no way past. Check the SHA-256
-            on this page before you run the file.
-          </p>
-          <p className="site-note">
-            All 64 characters have to match, whatever the case: Get-FileHash prints the hash
-            in capitals.{" "}
-            <a className="site-readout-link" href={`${BASE}/code-signing`}>
-              Code signing policy
-            </a>
-            .
-          </p>
+    <>
+      <div className="fp-below">
+        <p>
+          Free and open source, for Windows 11. The installer is unsigned, so Windows shows a warning
+          the first time.
+        </p>
+        <div id="install" className="fp-row">
+          <a className="fp-btn go" href={DOWNLOAD}>
+            {`Download ${VERSION}`}
+          </a>
+          <a className="fp-btn" href={REPO}>
+            Source
+          </a>
         </div>
       </div>
-
-      <h3 className="site-install-sub">Build from source</h3>
-      <div className="site-install">
-        <div className="site-code">
-          <pre>
-            <code>{SOURCE}</code>
-          </pre>
-          <div className="site-code-actions">
-            <CopyButton text={SOURCE} />
-          </div>
-        </div>
-        <div className="site-install-notes">
-          <p className="site-note">
-            You need Rust and Node.js first. One admin prompt. OpenRGB gets downloaded and its SHA-256 checked before anything
-            runs.
-          </p>
-          <p className="site-note">
-            Fan control needs the{" "}
-            <a className="site-readout-link" href={PAWNIO}>
-              PawnIO
-            </a>{" "}
-            driver. Grab it separately.
-          </p>
-        </div>
-      </div>
-    </section>
+      <CheckInstaller
+        command={CHECK}
+        sha256={SHA256!}
+        signingNote={SIGNING_NOTE}
+        signingLink={SIGNING_LINK}
+        copyButton={<CopyButton text={CHECK} />}
+      />
+      {/* Code signing policy: /code-signing */}
+    </>
   );
 }
