@@ -9813,8 +9813,21 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .help-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 0.6fr);
+  grid-template-rows: auto 1fr;
   gap: var(--s4);
   align-items: start;
+}
+
+/* Two columns: Fix a problem over the main one, the side column beside both. */
+.help-grid > .help-fix,
+.help-grid > .help-main {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.help-grid > .help-side {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }
 
 .help-main,
@@ -10083,5 +10096,20 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
      above the hero and the long system report (#934). */
   .help-side {
     order: -1;
+  }
+
+  /* Fix a problem stays above everything: it is why a person with a problem came (#1140). */
+  .help-grid > .help-fix {
+    order: -2;
+  }
+
+  .help-grid > .help-side {
+    grid-row: auto;
+    grid-column: 1;
+  }
+
+  .help-grid > .help-main,
+  .help-grid > .help-fix {
+    grid-column: 1;
   }
 }

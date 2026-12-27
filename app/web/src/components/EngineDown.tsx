@@ -32,6 +32,7 @@ export function EngineDown({
       nextTryInMs={nextTryInMs}
       keys={
         <RecoveryKeys
+          problem="lights_not_working"
           title="canvas-rgb is up, but its render engine is not answering"
           detail={message ?? null}
         />

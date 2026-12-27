@@ -1,4 +1,5 @@
 "use client";
+import { FixLink } from "@/components/FixLink";
 import { SaveDiagnosticsLink } from "@/components/SaveDiagnosticsLink";
 import { ErrorLine } from "@/components/ErrorState";
 
@@ -333,6 +334,7 @@ function ServiceBannerKeys() {
         Report issue
       </Button>
       <SaveDiagnosticsLink />
+      <FixLink problem="fans_not_working" />
       {refusal ? <span className="mute upd-note">{refusal}</span> : null}
       {showReport ? <ReportIssue report={report} compact /> : null}
     </div>

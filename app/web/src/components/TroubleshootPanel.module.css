@@ -1,0 +1,35 @@
+/* "Fix a problem": five hardware keys, a readout for the answer, one row per finding. */
+.body { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; font-size: var(--t14); color: var(--dim); overflow-wrap: anywhere; }
+.body p { margin: 0; }
+.lead { color: var(--ink); }
+
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: var(--s2); }
+.body .pick {
+  position: relative; height: auto; min-height: 88px; flex-direction: column; justify-content: space-between;
+  align-items: flex-start; gap: var(--s2); padding: var(--s3); text-align: left; white-space: normal; line-height: 1.3;
+}
+.pickWords { overflow-wrap: normal; }
+.chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.body .chip { height: auto; min-height: var(--control-h); text-align: left; white-space: normal; line-height: 1.3; }
+.body .chip[aria-pressed="true"] { background: var(--raised-press); border-color: var(--a1); box-shadow: inset 0 -2px 0 var(--a1); }
+.led {
+  position: absolute; top: var(--s3); right: var(--s3); width: var(--s2); height: var(--s2);
+  border-radius: 50%; background: var(--led-off);
+}
+.body .pick[aria-pressed="true"] { background: var(--raised-press); border-color: var(--a1); }
+.pick[aria-pressed="true"] .led { background: var(--a1); }
+
+/* Empty before a pick: the status line stays in the page for a screen reader and takes no room. */
+.answer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.answer:not([data-on]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.headline { flex: 1 1 12ch; font-size: var(--t20); font-weight: 600; color: var(--ink); line-height: 1.3; }
+
+.findings { list-style: none; margin: 0; padding: 0; }
+.findings li { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) 0; border-top: 1px solid var(--line-2); line-height: 1.45; }
+.name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.name h3 { margin: 0; font-size: var(--t15); color: var(--ink); }
+.next { color: var(--ink); }
+.fine { color: var(--mute); }
+.keys { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.findings .keys { margin-top: var(--s1); }
+.hand { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line-2); color: var(--ink); }

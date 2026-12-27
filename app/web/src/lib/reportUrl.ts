@@ -18,6 +18,8 @@ export interface ReportPrefill {
   whatHappened: string;
   /** True when the hardware field was dropped to fit the budget. */
   droppedHardware: boolean;
+  /** True when the check results were cut or left out to fit the budget. */
+  shortenedChecks: boolean;
   /** True when `what-happened` was cut to fit the budget. */
   truncated: boolean;
   /** The full text to copy when the URL could not carry all of it. */
@@ -61,7 +63,12 @@ function cutToEncoded(value: string, budget: number): string {
  * before it reached the editor; a local `Error` detail is never passed here (R6). The builder
  * never throws and the returned address is never over `REPORT_URL_MAX` (P1).
  */
-export function buildReportUrl(report: AboutReport, errorTitle?: string | null): ReportPrefill {
+export function buildReportUrl(
+  report: AboutReport,
+  errorTitle?: string | null,
+  checksText?: string | null,
+): ReportPrefill {
+  const checks = checksText ? safeText(scrubDeviceIds(checksText)) : "";
   const what = errorTitle ? `Error shown: ${safeText(scrubDeviceIds(errorTitle))}\n\n` : "";
   const fields: Record<string, string> = {
     template: TEMPLATE,
@@ -70,8 +77,9 @@ export function buildReportUrl(report: AboutReport, errorTitle?: string | null):
     hardware: safeText(report.hardware ?? ""),
     "other-rgb-apps": safeText(report.other_rgb_apps ?? ""),
     "what-happened": what,
+    ...(checks ? { checks } : {}),
   };
-  const fullClipboard = `${what}\n\nVersion: ${fields.version}\nWindows: ${fields.windows}\nHardware: ${fields.hardware}\nOther RGB apps: ${fields["other-rgb-apps"]}`;
+  const fullClipboard = `${what}\n\nVersion: ${fields.version}\nWindows: ${fields.windows}\nHardware: ${fields.hardware}\nOther RGB apps: ${fields["other-rgb-apps"]}${checks ? `\n\nChecks run by canvas-rgb:\n${checks}` : ""}`;
 
   const assemble = (): string => {
     const query = Object.entries(fields)
@@ -85,6 +93,14 @@ export function buildReportUrl(report: AboutReport, errorTitle?: string | null):
   if (assemble().length > REPORT_URL_MAX) {
     delete fields.hardware;
     droppedHardware = true;
+  }
+  let shortenedChecks = false;
+  if (checks && assemble().length > REPORT_URL_MAX) {
+    const marker = " (shortened)";
+    const room = REPORT_URL_MAX - (assemble().length - encodedLength(checks)) - encodedLength(marker);
+    if (room > 0) fields.checks = cutToEncoded(checks, room) + marker;
+    else delete fields.checks;
+    shortenedChecks = true;
   }
   // Cut the optional detail first, then the error text, then the two short facts if an unusual
   // daemon report still does not fit. Each cut is measured on the encoded address.
@@ -102,6 +118,7 @@ export function buildReportUrl(report: AboutReport, errorTitle?: string | null):
     url: assemble(),
     whatHappened: fields["what-happened"] ?? "",
     droppedHardware,
+    shortenedChecks,
     truncated,
     clipboardText: fullClipboard,
   };
