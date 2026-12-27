@@ -552,7 +552,14 @@ dependencies = [
 name = "canvas-client"
 version = "0.25.3"
 dependencies = [
+ "base64 0.23.1",
  "canvas-proto",
+ "minisign-verify",
+ "semver",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
  "windows",
 ]
 
@@ -677,10 +684,10 @@ version = "0.25.3"
 dependencies = [
  "base64 0.23.1",
  "canvas-adapters",
+ "canvas-client",
  "canvas-diag",
  "canvas-proto",
  "libloading 0.9.1",
- "minisign-verify",
  "semver",
  "serde",
  "serde_json",

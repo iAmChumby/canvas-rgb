@@ -260,9 +260,13 @@ try {
         Assert-True (-not ($prep -match "Result := '[^']")) 'no failure bypasses PrepFail'
     }
     Test-Case 'iss and tray agree on the installer switches (no /SUPPRESSMSGBOXES: the failure page must show)' {
-        $rs = Get-Content -LiteralPath (Join-Path $instDir '..\app\src-tauri\src\update\launch.rs') -Raw
+        $rs = Get-Content -LiteralPath (Join-Path $instDir '..\crates\canvas-client\src\launch.rs') -Raw
         Assert-True ($rs.Contains('INSTALLER_ARGS: &str = "/SILENT /NORESTART /UPDATE"')) 'tray passes /SILENT /NORESTART /UPDATE'
         Assert-True ($rs -notmatch 'SUPPRESSMSGBOXES"') 'no /SUPPRESSMSGBOXES in the args'
+        # The tray and `canvas-rgb rollback` both start Setup with that line (#1108).
+        foreach ($f in 'app\src-tauri\src\update\mod.rs', 'crates\canvas-client\src\rollback.rs') {
+            Assert-True ((Get-Content -LiteralPath (Join-Path $instDir "..\$f") -Raw).Contains('start_non_elevated(path, launch::INSTALLER_ARGS)')) "$f uses it"
+        }
     }
     Test-Case 'iss: InitializeUninstall treats elevated exit 2 as "carry on" (the service is already gone) and every other non-zero as an abort' {
         $m = [regex]::Match($iss, 'function InitializeUninstall[\s\S]*?\nend;')

@@ -56,6 +56,12 @@ pub enum CliError {
     SavedWithoutRecord(String),
     #[error("{0}")]
     Other(String),
+    /// The command needs a choice it was not given: it says what it would do and starts nothing.
+    #[error("{message}")]
+    Choose {
+        message: String,
+        body: serde_json::Value,
+    },
 }
 
 /// What an API error says: the status and the message, and for a `409` the current `rev` of
@@ -113,7 +119,7 @@ impl CliError {
     pub fn json_body(&self) -> Option<&serde_json::Value> {
         match self {
             CliError::Api { body, .. } => body.as_ref(),
-            CliError::Refused { body, .. } => Some(body),
+            CliError::Refused { body, .. } | CliError::Choose { body, .. } => Some(body),
             _ => None,
         }
     }
@@ -141,6 +147,7 @@ impl CliError {
     pub fn exit_code(&self) -> i32 {
         match self {
             CliError::NotRunning(_) | CliError::NotTrusted(_) | CliError::NoAnswer(_) => 2,
+            CliError::Choose { .. } => 2,
             CliError::Api { .. } | CliError::Refused { .. } | CliError::SavedWithoutRecord(_) => 1,
             CliError::Other(_) => 1,
         }

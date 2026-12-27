@@ -2539,6 +2539,40 @@
         }
       ]
     },
+    "rollback": {
+      "title": "Go back a version",
+      "flags": [
+        {
+          "flag": "--settings",
+          "meaning": "Which settings the earlier version starts with. Without it nothing is started.",
+          "value": "before|keep"
+        },
+        {
+          "flag": "--dry-run",
+          "meaning": "Say what would happen and download nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": false,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded: it answered, or Setup ran to its end and left it open."
+        },
+        {
+          "code": "1",
+          "meaning": "Going back did not start or did not finish. The message says why."
+        },
+        {
+          "code": "-1",
+          "meaning": "Setup closed the command while going back, whether that works or not: read the version with canvas-rgb --version."
+        },
+        {
+          "code": "2",
+          "meaning": "Run without --settings: it says what it can do and starts nothing."
+        }
+      ]
+    },
     "safe-start": {
       "title": "Set safe start mode",
       "flags": [],

@@ -33,6 +33,7 @@ mod patterns;
 mod peripherals;
 mod preview;
 mod props;
+mod rollback;
 mod runs;
 mod scenes;
 mod shared;
@@ -84,6 +85,7 @@ pub use patterns::*;
 pub use peripherals::*;
 pub use preview::*;
 pub use props::*;
+pub use rollback::*;
 use runs::*;
 pub use scenes::*;
 pub use shared::*;
@@ -158,6 +160,9 @@ pub enum Command {
     Config(ConfigCommand),
     /// Install a signed build through the service, with no permission prompt.
     Update(UpdateArgs),
+    /// Go back to the version before the last update. Works with the background service stopped.
+    #[command(after_help = ROLLBACK_FOR_SCRIPTS)]
+    Rollback(RollbackArgs),
     /// The settings.
     #[command(subcommand)]
     Settings(SettingsCommand),

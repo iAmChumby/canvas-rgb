@@ -165,6 +165,10 @@ jobs:
               - 'docs/releasing.md'
               - 'docs/thanks.md'
               - 'tools/signer/**'
+              # Payload.Tests.ps1 reads the switches Setup is started with, and who starts it (#1108).
+              - 'crates/canvas-client/src/launch.rs'
+              - 'crates/canvas-client/src/rollback.rs'
+              - 'app/src-tauri/src/update/mod.rs'
             versions:
               # Every file that carries a copy of the version (tools/set-version.ps1 lists them):
               # the manifests, the lock file, the editor's and the site's packages, the Tauri
