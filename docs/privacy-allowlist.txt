@@ -37,6 +37,10 @@ schema.tauri.app
 ureq::Agent::config_builder = app/src-tauri/src/api.rs
 ureq::Agent::config_builder = app/src-tauri/src/update/mod.rs
 ureq::Agent::config_builder = crates/canvas-daemon/src/cli/client.rs
+# Going back a version: the earlier release's installer and signature (outbound row 8). Its own
+# `fetch(` is the function's name.
+ureq::Agent::config_builder = crates/canvas-client/src/rollback.rs
+fetch( = crates/canvas-client/src/rollback.rs
 # Tauri updater: feed and signed installer. reqwest only sets its redirect policy.
 tauri_plugin_updater = app/src-tauri/src/main.rs
 tauri_plugin_updater = app/src-tauri/src/update/mod.rs

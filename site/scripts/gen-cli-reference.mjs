@@ -30,7 +30,16 @@ function readCliSource() {
 
 /** The commands that never build a daemon client, read from bin/cli.rs's dispatch. Their errors
  * are CliError::Other, SavedWithoutRecord or Refused, which exit 1; they cannot reach the exit-2 transport errors. */
-const NO_DAEMON = new Set(["effects-check", "diag-dump-frames"]);
+const NO_DAEMON = new Set(["effects-check", "diag-dump-frames", "rollback"]);
+
+/** `rollback` alone: Setup ends the command when going back works, and it needs a choice before it
+ * does anything. */
+const EXIT_ROLLBACK = [
+  { code: "0", meaning: "The command succeeded: it answered, or Setup ran to its end and left it open." },
+  { code: "1", meaning: "Going back did not start or did not finish. The message says why." },
+  { code: "-1", meaning: "Setup closed the command while going back, whether that works or not: read the version with canvas-rgb --version." },
+];
+const EXIT_CHOICE = { code: "2", meaning: "Run without --settings: it says what it can do and starts nothing." };
 
 /** A hand-written meaning for a flag with no doc comment, keyed by command and flag. A flag with
  * neither a doc comment nor an entry here fails generation: there is no fallback sentence. */
@@ -132,6 +141,7 @@ const COMMAND_TITLES = {
   "config-export": "Export the config",
   "config-import": "Import the config",
   update: "Install an update",
+  rollback: "Go back a version",
   "settings-show": "Show settings",
   "settings-set": "Change settings",
   about: "Show build information",
@@ -203,6 +213,7 @@ const FLAG_SOURCES = {
   "diag-bundle": ["variant DiagCommand::Bundle"],
   "diag-fail-sensor": ["variant DiagCommand::FailSensor"],
   update: ["struct UpdateArgs"],
+  rollback: ["struct RollbackArgs"],
   "settings-set": ["struct SettingsSetArgs"],
   about: ["struct AboutArgs"],
 };
@@ -417,7 +428,7 @@ export function generate() {
       title,
       flags: flags.map((flag) => ({ ...flag, value: values.get(`${slug} ${flag.flag}`) ?? "—" })),
       needsDaemon,
-      exitCodes: needsDaemon ? [EXIT_OK, EXIT_API, EXIT_PORT] : [EXIT_OK, EXIT_LOCAL],
+      exitCodes: slug === "rollback" ? [...EXIT_ROLLBACK, EXIT_CHOICE] : needsDaemon ? [EXIT_OK, EXIT_API, EXIT_PORT] : [EXIT_OK, EXIT_LOCAL],
     };
   }
   return { globalFlags, commands };

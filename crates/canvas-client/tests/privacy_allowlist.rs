@@ -368,10 +368,10 @@ fn shipped_sources(root: &Path) -> Vec<PathBuf> {
 
 /// ureq takes a proxy from the environment unless it is told otherwise, and a request for the
 /// local API then carries the API token to that proxy (#855). So every ureq client in shipped code
-/// turns the proxy off, except the one that asks GitHub for the update feed.
+/// turns the proxy off, except those that ask GitHub for a release.
 #[test]
 fn every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds() {
-    const ASKS_GITHUB: &str = "app/src-tauri/src/update/mod.rs";
+    const ASKS_GITHUB: [&str; 2] = ["app/src-tauri/src/update/mod.rs", "crates/canvas-client/src/rollback.rs"];
     let root = Path::new(ROOT);
     let (mut clients, mut bad) = (0, Vec::new());
     for path in shipped_sources(root) {
@@ -397,7 +397,7 @@ fn every_ureq_client_turns_the_proxy_off_or_is_the_update_feeds() {
             }
             clients += 1;
             let built = lines[at..].iter().take_while(|(_, l)| !l.contains(".build()"));
-            if name != ASKS_GITHUB && !built.clone().any(|(_, l)| l.trim() == ".proxy(None)") {
+            if !ASKS_GITHUB.contains(&name.as_str()) && !built.clone().any(|(_, l)| l.trim() == ".proxy(None)") {
                 bad.push(format!("{name}:{number} needs .proxy(None)"));
             }
         }

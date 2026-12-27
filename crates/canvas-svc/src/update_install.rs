@@ -29,11 +29,10 @@ use crate::pipe_server::Admitted;
 use crate::process::ChildProcess;
 use crate::secure::{self, check_tree, offending, refused, FsAcl};
 use crate::paths;
-use base64::Engine;
+use canvas_client::release::{self, SignatureError};
 use canvas_proto::api::error_codes;
 use canvas_proto::consts::{SERVICE_SETUP_ARGS, UPDATE_PUBKEY};
 use canvas_proto::pipe::PipeResponse;
-use minisign_verify::{PublicKey, Signature};
 use semver::{BuildMetadata, Version};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
@@ -243,16 +242,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 // ---- verification ----
 
-fn b64_to_string(text: &str) -> Result<String, String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| e.to_string())?;
-    String::from_utf8(bytes).map_err(|_| "it is not text".to_string())
-}
-
-/// The `version:` field of a minisign trusted comment, which the Tauri CLI writes as tab-separated
-/// `key:value` pairs (`timestamp:..\tfile:..\tversion:0.1.1`).
-pub fn signed_version(trusted_comment: &str) -> Option<&str> {
-    trusted_comment.split('\t').find_map(|field| field.strip_prefix("version:"))
-}
+pub use canvas_client::release::signed_version;
 
 fn parse_version(text: &str) -> Result<Version, semver::Error> {
     let mut v = Version::parse(text.trim().trim_start_matches('v'))?;
@@ -282,16 +272,11 @@ pub fn check_newer(signed: &str, own: &str) -> Result<Version, Refusal> {
 /// `own_version`. Returns the signed version. The trusted comment is read only after the signature,
 /// which covers it, has verified.
 pub fn verify_update(pubkey: &str, own_version: &str, bytes: &[u8], signature_text: &str) -> Result<Version, Refusal> {
-    let key_text = b64_to_string(pubkey.trim()).map_err(|e| Refusal::internal(format!("the release key is unreadable: {e}")))?;
-    let key = PublicKey::decode(&key_text).map_err(|e| Refusal::internal(format!("the release key is unreadable: {e}")))?;
-    let sig_text = b64_to_string(signature_text.trim()).map_err(|e| Refusal::validation(format!("the signature is not base64 text: {e}")))?;
-    let signature = Signature::decode(&sig_text).map_err(|e| Refusal::validation(format!("the signature is unreadable: {e}")))?;
-    key.verify(bytes, &signature, true)
-        .map_err(|e| Refusal::validation(format!("the signature does not match the installer under the release key: {e}")))?;
-    let Some(signed) = signed_version(signature.trusted_comment()) else {
-        return Err(Refusal::validation("the signature carries no version, so it cannot be checked against the installed one"));
-    };
-    check_newer(signed, own_version)
+    let signed = release::verified_version(pubkey, bytes, signature_text).map_err(|e| match e {
+        SignatureError::Key(_) => Refusal::internal(e.to_string()),
+        SignatureError::Signature(_) => Refusal::validation(e.to_string()),
+    })?;
+    check_newer(&signed, own_version)
 }
 
 // ---- request shape ----

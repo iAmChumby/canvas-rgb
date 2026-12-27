@@ -1044,6 +1044,12 @@
     "keywords": "show build information about shows the build: version, commit, build date, operating system, service version and last exit. with `--report`, prints the shareable support report instead; it is scrubbed by the daemon and holds no serials, device ids or private paths. /docs/cli/about"
   },
   {
+    "title": "Go back a version",
+    "hint": "rollback",
+    "href": "/docs/cli/rollback",
+    "keywords": "go back a version rollback goes back to the version you had before the last update: it downloads that release's setup from github, checks that the release key signed it for that version, and runs it. it works when the background service is not running, and needs an internet connection. windows asks for permission. once setup runs, the command says that setup takes over; setup closes the command when you have allowed it, and the earlier version opens when setup is done. `--settings before` puts back the settings and effects that version had before the update; `--settings keep` leaves them as they are now. both copies are kept. it goes back to 0.26.0 at the earliest. when the last version change went down, it offers no earlier version until the next update. without `--settings` it says what it can do, downloads nothing and exits with 2. `--dry-run` says what would happen and downloads nothing. it refuses while a canvas-rgb setup is running and from a window run as administrator. for scripts: `--dry-run --json` is reliable. exit code 1 means going back did not start or did not finish, and the message says why. when setup closes the command, as it does when going back works, the exit code is -1, whether it works or not: when setup has ended, read the version with `canvas-rgb --version`. if canvas-rgb will not start, open command prompt from the start menu and run `canvas-rgb rollback`. if that fails too, download the older setup from the releases page and run it. /docs/cli/rollback"
+  },
+  {
     "title": "Set safe start mode",
     "hint": "safe-start",
     "href": "/docs/cli/safe-start",

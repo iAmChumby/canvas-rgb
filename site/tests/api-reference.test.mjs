@@ -920,11 +920,18 @@ test("no-daemon commands carry no API-listener exit code", () => {
     assert.deepEqual(codes, ["0", "1"], `${slug} has the wrong exit codes: ${codes}`);
   }
   for (const [slug, command] of Object.entries(cliDoc.commands)) {
-    if (["effects-check", "diag-dump-frames"].includes(slug)) continue;
+    if (["effects-check", "diag-dump-frames", "rollback"].includes(slug)) continue;
     assert.equal(command.needsDaemon, true, `${slug} is marked as needing no daemon`);
     assert.deepEqual(command.exitCodes.map((c) => c.code), ["0", "1", "2"], `${slug} has the wrong exit codes`);
     assert.match(command.exitCodes.find((c) => c.code === "2").meaning, /no listener/);
   }
+});
+
+test("rollback needs no daemon, and its exit codes say what Setup and a missing choice do", () => {
+  const command = cliDoc.commands.rollback;
+  assert.equal(command.needsDaemon, false);
+  assert.deepEqual(command.exitCodes.map((c) => c.code), ["0", "1", "-1", "2"]);
+  assert.match(command.exitCodes.find((c) => c.code === "2").meaning, /--settings/);
 });
 
 test("failure documents are a --json condition in the CLI prose", () => {

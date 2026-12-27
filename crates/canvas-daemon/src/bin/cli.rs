@@ -53,6 +53,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Diag(command) => cli::run_diag(&api, command, json)?,
         Command::Config(command) => cli::run_config(&api, command, json)?,
         Command::Update(args) => cli::update(&api, args, json)?,
+        // No daemon is asked: this is the way back when it does not start.
+        Command::Rollback(args) => cli::rollback(&cli::RollbackEnv::real()?, args, json)?,
         Command::Settings(command) => cli::run_settings(&api, command, json)?,
         Command::About(args) => cli::about(&api, args, json)?,
         Command::SafeStart(args) => cli::safe_start(&api, args.switch.is_on(), json)?,

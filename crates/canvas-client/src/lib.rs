@@ -9,5 +9,8 @@
 //!   calling user's SID.
 //! - [`token`]: reading the token file, only once the peer check has passed.
 
+pub mod launch;
 pub mod peer;
+pub mod release;
+pub mod rollback;
 pub mod token;

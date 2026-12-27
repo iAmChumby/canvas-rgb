@@ -21,6 +21,7 @@ name = "bios_curve_probe"
 test = true
 
 [dependencies]
+canvas-client.workspace = true
 canvas-proto.workspace = true
 canvas-diag.workspace = true
 canvas-adapters.workspace = true
@@ -34,7 +35,6 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 libloading = "0.9"
 base64 = "0.23"
-minisign-verify = "0.3"
 semver = "1"
 
 [target.'cfg(windows)'.dependencies]

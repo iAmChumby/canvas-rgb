@@ -7544,7 +7544,7 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli.md
 # CLI reference
 
 The command is `canvas-rgb`. Install puts it on the PATH.
-Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Two commands work without a daemon: `effects check` and `diag dump-frames`. `diag bundle` works without one too: with no `--out` it asks the daemon when one answers, and writes the bundle locally when none does or when `--out` is given.
+Most commands talk to the daemon over the local API. The client checks who holds port 9430 before it reads the token file or sends anything. Three commands work without a daemon: `effects check`, `diag dump-frames` and `rollback`. `diag bundle` works without one too: with no `--out` it asks the daemon when one answers, and writes the bundle locally when none does or when `--out` is given.
 
 ## Global flags
 
@@ -7561,11 +7561,11 @@ Most commands talk to the daemon over the local API. The client checks who holds
 | --- | --- |
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed, such as a file that cannot be read or parsed. |
-| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. The client withholds the token in the first two cases. In the last case the request may have reached the daemon. `rollback` without `--settings` exits with 2 too, after saying what it would do. A wrong argument also exits with 2: the command prints how it is used and never asks the daemon. |
 
 ## JSON output
 
-With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `preview lights` builds `{"frames": [{"lights": {"<light id>": ["#rrggbb"]}}]}`, and `preview effect` and `preview group` build `{"files": [{"file", "width", "height", "bytes"}]}`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `config export` prints `file` and `bytes`. `diag dump-frames` prints `out`, `effect`, `frames`, `fps`, `width` and `height`. `quit` prints `quitting` when the daemon closed before it answered.
+With `--json`, a command prints the API's answer unchanged, unless this paragraph names it. `effects check` prints one report document with the name, properties, frame times and tile scores. `effects source` prints the API answer unchanged, or with `--out` a document with `id`, `file_name`, `out` and `bytes`. `effects thumbnail` prints a document with `effect`, `out`, `format`, `width`, `height`, `frames` and `bytes`. `preview lights` builds `{"frames": [{"lights": {"<light id>": ["#rrggbb"]}}]}`, and `preview effect` and `preview group` build `{"files": [{"file", "width", "height", "bytes"}]}`. `effects preset list` builds its own document with `effect`, `presets` and `user_presets`. The write commands wrap the answer in one document: `scenes create` and `scenes edit` print `saved`, `run` and `scene`; `scenes delete` prints `saved`, `run` and `deleted`; `effects import` prints `saved`, `run`, `effect` and `replaced`; `effects delete` prints `saved`, `run`, `deleted` and `presets_removed`; `effects preset save` prints `saved`, `run`, `effect`, `preset` and `user_presets`; `effects preset replace` prints `saved`, `run`, `effect`, `preset`, `renamed_to` and `user_presets`; `effects preset delete` prints `saved`, `run` and `deleted`, with the effect and preset as the fields of `deleted`. `fans profile-save` with `--run` prints `saved`, `run`, `owned` and `profile`; `fans profile-delete` prints `saved`, `run` and `deleted`. A `stacks save` or `patterns save` with `--run` prints `saved`, `run`, `rev` and the id under `stack` or `pattern`; `stacks delete` and `patterns delete` print `saved`, `run`, `deleted` and `note`. `scenes order --dry-run` prints `saved` and `order`. `diag bundle` prints the daemon's answer, or `path` when it writes the zip itself. `config export` prints `file` and `bytes`. `diag dump-frames` prints `out`, `effect`, `frames`, `fps`, `width` and `height`. `quit` prints `quitting` when the daemon closed before it answered. `rollback` prints `available`, `version`, `from` and `settings_copy`.
 With `--json`, a failed `scenes create`, `scenes edit`, `scenes delete`, `effects import`, `effects check`, `effects source`, `effects delete`, `effects preset list`, `effects preset save`, `effects preset replace`, `effects preset delete`, `stacks save`, `stacks delete`, `patterns save`, `patterns delete`, `fans profile-save` or `fans profile-delete` prints one document on stdout: `{"saved": false, "run": <run or null>, "error": "<text>"}`, except that when the daemon already saved the change and only the run record could not be written, `saved` is `true`, and when `effects check` found problems after building its report, stdout holds that report alone. `run` is null for `effects check`, `effects source` and `effects preset list`. With `--json`, other commands print the API's error body on stdout when there is one. Without `--json`, no command writes a failure document or an error body to stdout. Every failed command also prints a line on stderr.
 With `--json`, every `chains` command prints the API's answer unchanged.
 
@@ -7725,6 +7725,10 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 ### about
 
 - [`canvas-rgb about [--report]`](/docs/cli/about)
+
+### rollback
+
+- [`canvas-rgb rollback [--settings before|keep] [--dry-run]`](/docs/cli/rollback)
 
 ### safe-start
 
@@ -11340,6 +11344,45 @@ Shows the build: version, commit, build date, operating system, service version 
 | 0 | The command succeeded. |
 | 1 | The API refused the request, or a local check failed. |
 | 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Go back a version
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/rollback.md
+
+# Go back a version
+
+## Syntax
+
+```sh
+canvas-rgb rollback [--settings before|keep] [--dry-run]
+```
+
+Goes back to the version you had before the last update: it downloads that release's setup from GitHub, checks that the release key signed it for that version, and runs it. It works when the background service is not running, and needs an internet connection. Windows asks for permission. Once setup runs, the command says that setup takes over; setup closes the command when you have allowed it, and the earlier version opens when setup is done. `--settings before` puts back the settings and effects that version had before the update; `--settings keep` leaves them as they are now. Both copies are kept. It goes back to 0.26.0 at the earliest. When the last version change went down, it offers no earlier version until the next update. Without `--settings` it says what it can do, downloads nothing and exits with 2. `--dry-run` says what would happen and downloads nothing. It refuses while a canvas-rgb setup is running and from a window run as administrator. For scripts: `--dry-run --json` is reliable. Exit code 1 means going back did not start or did not finish, and the message says why. When setup closes the command, as it does when going back works, the exit code is -1, whether it works or not: when setup has ended, read the version with `canvas-rgb --version`. If canvas-rgb will not start, open Command Prompt from the Start menu and run `canvas-rgb rollback`. If that fails too, download the older setup from the releases page and run it.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--settings` | `before\|keep` | Which settings the earlier version starts with. Without it nothing is started. |
+| `--dry-run` | `—` | Say what would happen and download nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded: it answered, or Setup ran to its end and left it open. |
+| 1 | Going back did not start or did not finish. The message says why. |
+| -1 | Setup closed the command while going back, whether that works or not: read the version with canvas-rgb --version. |
+| 2 | Run without --settings: it says what it can do and starts nothing. |
 
 ## Global flags
 
