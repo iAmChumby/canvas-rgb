@@ -76,7 +76,10 @@ type StopCount = std::sync::Arc<std::sync::atomic::AtomicUsize>;
 /// The most stops one gradient holds, and all gradients of one effect together. More are left
 /// out: stops are kept in Rust, where [`JS_MEMORY_LIMIT`] does not count.
 const MAX_GRADIENT_STOPS: usize = 16_384;
-const MAX_ALL_STOPS: usize = 2_000_000;
+const MAX_ALL_STOPS: usize = 100_000;
+/// The most pixels one `createImageData` or `getImageData` call gives: the largest canvas a file
+/// may declare, so all of it can be read back.
+const MAX_IMAGE_PIXELS: u64 = (crate::MAX_CANVAS_EDGE as u64) * (crate::MAX_CANVAS_EDGE as u64);
 
 impl Drop for GradientData {
     fn drop(&mut self) {
@@ -943,7 +946,7 @@ fn define_context_methods<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, host: Shared<H
 /// is held to what the script's own copy could fit in.
 fn image_size(ctx: &Ctx<'_>, w: f64, h: f64) -> rquickjs::Result<(u32, u32)> {
     let (w, h) = (w.max(0.0) as u32, h.max(0.0) as u32);
-    if u64::from(w) * u64::from(h) > JS_MEMORY_LIMIT as u64 / 4 {
+    if u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS {
         return Err(Exception::throw_range(ctx, &format!("an image of {w} x {h} is too large")));
     }
     Ok((w, h))

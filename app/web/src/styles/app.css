@@ -6873,6 +6873,17 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   background: color-mix(in srgb, var(--down) 6%, var(--panel));
 }
 
+/* A taken name: the refusal, then the field and its keys on one line under it. */
+.import-note[data-name] {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.import-note[data-name] .name-field {
+  width: calc(var(--s6) * 10);
+  max-width: 100%;
+}
+
 /* The drop overlay: the page says what it will do with the file. */
 .drop-overlay {
   position: fixed;

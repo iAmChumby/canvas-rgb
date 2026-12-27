@@ -325,7 +325,7 @@ async fn a_file_name_that_would_carry_a_built_in_id_is_refused() {
         ))
         .await
         .expect("the router answers");
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 0);
 }
 
@@ -912,4 +912,190 @@ async fn an_effect_a_little_slower_than_the_normal_budget_is_saved_and_waiting_t
         failed[0].1.contains("took too long to load just now") && failed[0].1.contains("will be tried again"),
         "the failed list says why, in today's words: {failed:?}"
     );
+}
+
+// ---- #1137: a name an effect already has --------------------------------------------------------
+
+/// The status, the error code and the message of one import.
+async fn import_raw(router: &axum::Router, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::EFFECTS_IMPORT, &body.to_string()))
+        .await
+        .expect("the router answers");
+    (response.status(), json(response).await)
+}
+
+fn files_in(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("the folder")
+        .map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A shipped effect's name is refused with and without `replace`, so nothing takes its place.
+/// So is a built-in effect's.
+#[tokio::test]
+async fn an_import_under_a_taken_name_is_refused_and_writes_nothing() {
+    let (router, _app, _home, folder) = build();
+    for (file, replace) in
+        [("ink-drop.html", false), ("WET-SMEAR.html", false), ("palette-knife.html", true), ("solid.html", false)]
+    {
+        let (status, body) =
+            import_raw(&router, serde_json::json!({ "file_name": file, "html": VALID, "replace": replace })).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{file}: {body}");
+        assert_eq!(body["error"], "name_taken", "{file}: {body}");
+        assert!(body["message"].as_str().unwrap_or("").starts_with("An effect is already called "), "{body}");
+    }
+    assert!(files_in(&folder).is_empty(), "{:?}", files_in(&folder));
+}
+
+/// The person gives theirs another name: it becomes the title and the file's name, and the
+/// file they chose is not touched.
+#[tokio::test]
+async fn a_name_sent_with_the_import_names_the_effect_and_its_file() {
+    let (router, _app, _home, folder) = build();
+    let (status, body) = import_raw(
+        &router,
+        serde_json::json!({ "file_name": "ink-drop.html", "html": VALID, "replace": false, "name": "My Ink & Co" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["effect"]["id"], "html:my-ink-co");
+    assert_eq!(body["effect"]["name"], "My Ink & Co");
+    assert_eq!(files_in(&folder), ["my-ink-co.html"]);
+    let written = std::fs::read_to_string(folder.join("my-ink-co.html")).expect("the file");
+    assert_eq!(written, VALID.replace("<title>Spark</title>", "<title>My Ink &amp; Co</title>"));
+
+    // The same name again is taken, and `replace` does not get past a new name.
+    for name in ["My Ink & Co", "Ink Drop", "Solid"] {
+        let (status, body) = import_raw(
+            &router,
+            serde_json::json!({ "file_name": "x.html", "html": VALID, "replace": true, "name": name }),
+        )
+        .await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("name_taken")), "{name}: {body}");
+    }
+    assert_eq!(files_in(&folder), ["my-ink-co.html"]);
+}
+
+/// The editor saving changes to a shipped effect says so, and a file that is already there keeps
+/// being replaced and deleted as before.
+#[tokio::test]
+async fn saving_over_a_shipped_effect_still_works_and_its_file_can_be_replaced_and_deleted() {
+    let (router, _app, _home, folder) = build();
+    let (status, body) = import_raw(
+        &router,
+        serde_json::json!({ "file_name": "ink-drop.html", "html": VALID, "replace": true, "over_shipped": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // With the file there, a plain replace is the person's own file again.
+    import(&router, "ink-drop.html", VALID, true).await;
+    let (status, body) =
+        import_raw(&router, serde_json::json!({ "file_name": "ink-drop.html", "html": VALID, "replace": false })).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("conflict")), "{body}");
+    let response = router
+        .clone()
+        .oneshot(request("DELETE", &routes::EFFECT.replace("{id}", "html:ink-drop")))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(files_in(&folder).is_empty());
+}
+
+/// One effect file cannot fill the folder without end: a new one past the cap is refused.
+#[tokio::test]
+async fn a_new_effect_past_the_folder_s_cap_is_refused() {
+    let (router, _app, _home, folder) = build();
+    for n in 0..500 {
+        std::fs::write(folder.join(format!("e{n:03}.html")), NO_SCRIPT).expect("written");
+    }
+    let (status, body) =
+        import_raw(&router, serde_json::json!({ "file_name": "one-more.html", "html": VALID, "replace": false })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(!folder.join("one-more.html").exists());
+    // A file that is there can still be saved over.
+    import(&router, "e000.html", VALID, true).await;
+}
+
+/// #1137: an import whose shown name or file stem matches a built-in or shipped effect (ignoring
+/// case, spaces, dashes and underscores) is refused, while files already in the folder keep
+/// playing and keep their name.
+#[tokio::test]
+async fn a_shown_name_matching_ours_is_refused_on_import_only() {
+    let (router, app, _home, folder) = build();
+    // Existing legacy copy in the folder with a matching stem and title.
+    let legacy = VALID.replace("<title>Spark</title>", "<title>Wet Smear</title>");
+    std::fs::write(folder.join("wet smear.html"), &legacy).expect("legacy written");
+    app.user_effects.rescan(&folder);
+    assert!(
+        app.user_effects.schemas().iter().any(|s| s.id == "html:wet smear" && s.name == "Wet Smear"),
+        "existing file must keep playing and keep its name"
+    );
+    // Replacing the legacy file in place still works.
+    import(&router, "wet smear.html", &legacy, true).await;
+
+    let cases = [
+        ("ink drop.html", VALID, None, false),
+        ("ink drop.html", VALID, None, true),
+        ("custom-a.html", &VALID.replace("<title>Spark</title>", "<title>Ink Drop</title>"), None, false),
+        ("custom-b.html", &VALID.replace("<title>Spark</title>", "<title>ink_drop</title>"), None, false),
+        ("custom-c.html", &VALID.replace("<title>Spark</title>", "<title>Rainbow-Wave</title>"), None, false),
+        ("custom-d.html", &VALID.replace("<title>Spark</title>", "<title>SOLID</title>"), None, false),
+        ("custom-e.html", VALID, Some("Ink_Drop"), false),
+        ("custom-f.html", VALID, Some("Rainbow Wave"), false),
+    ];
+    for (file, html, name, over_shipped) in cases {
+        let mut payload = serde_json::json!({ "file_name": file, "html": html, "replace": false });
+        if let Some(n) = name {
+            payload["name"] = serde_json::json!(n);
+        }
+        if over_shipped {
+            payload["over_shipped"] = serde_json::json!(true);
+        }
+        let (status, body) = import_raw(&router, payload).await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::CONFLICT, Some("name_taken")),
+            "file={file:?} name={name:?} over_shipped={over_shipped}: {body}"
+        );
+    }
+    assert_eq!(files_in(&folder), ["wet smear.html"]);
+}
+
+/// #1137: folders ending in `.html` are not counted as effect files.
+#[tokio::test]
+async fn folders_ending_in_html_are_not_counted_against_the_cap() {
+    let (router, _app, _home, folder) = build();
+    for n in 0..499 {
+        std::fs::write(folder.join(format!("e{n:03}.html")), NO_SCRIPT).expect("written");
+    }
+    std::fs::create_dir(folder.join("not-a-file.html")).expect("dir created");
+    let (status, body) =
+        import_raw(&router, serde_json::json!({ "file_name": "five-hundredth.html", "html": VALID, "replace": false })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(folder.join("five-hundredth.html").is_file());
+}
+
+/// #1137: a personal copy of a shipped effect whose name sorts past the 500-file cap is still
+/// loaded instead of reverting to the shipped effect.
+#[tokio::test]
+async fn a_stock_named_file_past_the_folder_cap_is_still_loaded() {
+    let (_router, app, _home, folder) = build();
+    for n in 0..500 {
+        std::fs::write(folder.join(format!("a{n:03}.html")), NO_SCRIPT).expect("written");
+    }
+    let personal = VALID.replace("<title>Spark</title>", "<title>My Personal Ink Drop</title>");
+    std::fs::write(folder.join("ink-drop.html"), &personal).expect("written");
+    app.user_effects.rescan(&folder);
+    let schema = app
+        .user_effects
+        .schemas()
+        .into_iter()
+        .find(|s| s.id == "html:ink-drop")
+        .expect("html:ink-drop is listed");
+    assert_eq!(schema.name, "My Personal Ink Drop");
 }

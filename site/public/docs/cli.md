@@ -54,7 +54,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 - [`canvas-rgb effects list`](/docs/cli/effects-list)
 - [`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`](/docs/cli/effects-activate)
-- [`canvas-rgb effects import <file> [--replace] [--run <run>]`](/docs/cli/effects-import)
+- [`canvas-rgb effects import <file> [--replace] [--name <name>] [--run <run>]`](/docs/cli/effects-import)
 - [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`](/docs/cli/effects-check)
 - [`canvas-rgb effects source <id> [--out <file>]`](/docs/cli/effects-source)
 - [`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`](/docs/cli/effects-delete)

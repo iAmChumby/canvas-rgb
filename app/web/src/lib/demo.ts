@@ -63,6 +63,7 @@ import {
 import { demoHtmlEffects, demoSource, isStockEffectId, loadStockEffects, parseUserEffect } from "@/lib/demoEffects";
 import { htmlLimitSentence, SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import { scriptBody } from "@/lib/effectSource";
+import { slugOf, withTitle } from "@/views/effects/blankEffect";
 import { PERIPHERALS, type DemoPeripheral } from "@/lib/peripheralFixtures";
 import type { Status } from "@/proto/Status";
 import type { SafeStartAnswer } from "@/proto/SafeStartAnswer";
@@ -2144,7 +2145,9 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     }
     if (seg[1] === "import" && method === "POST") {
       const req = body as ImportEffect;
-      const fileName = checkFileName(req.file_name);
+      // A `name` of the person's makes the file name and the title, as the daemon does.
+      const fileName = checkFileName(req.name === undefined ? req.file_name : `${slugOf(req.name)}.html`);
+      const html = req.name === undefined ? req.html : withTitle(req.html, req.name);
       (globalThis as { __imports?: unknown[] }).__imports?.push({
         file_name: fileName,
         replace: req.replace,
@@ -2155,12 +2158,19 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       const id = `html:${fileName.slice(0, fileName.length - ".html".length)}`;
       const existing = s.effects[id];
+      const stem = fileName.slice(0, fileName.length - ".html".length);
+      const shipped = isStockEffectId(`html:${stem.toLowerCase()}`);
+      const taken = req.name === undefined ? shipped && !req.over_shipped : !!existing;
+      // `?state=import-name-taken`: the file's name is one an effect already has.
+      if (taken || (req.name === undefined && scenario().has("import-name-taken"))) {
+        fail(409, "name_taken", `An effect is already called ${existing?.summary.name ?? "Ink Drop"}.`);
+      }
       // `?state=import-clash`: another window saved the file between this window's read of the
       // list and its Save, so the route refuses a write that did not ask to replace.
       if (!req.replace && (existing || scenario().has("import-clash"))) {
         fail(409, "conflict", `${req.file_name} is already installed; ask for a replace to overwrite it`);
       }
-      const effect = parseUserEffect(id, req.html);
+      const effect = parseUserEffect(id, html);
       s.effects[id] = effect;
       s.saved[id] = { ...effect.defaults };
       const answer: ImportEffectResponse = { effect: { ...effect.summary }, replaced: !!existing };

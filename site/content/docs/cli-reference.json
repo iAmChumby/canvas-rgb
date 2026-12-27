@@ -409,6 +409,11 @@
           "value": "—"
         },
         {
+          "flag": "--name",
+          "meaning": "Import it under this name instead: the effect's title, and the file's name is made from it. The file you give is left as it is. Use it when an effect already has the file's name.",
+          "value": "<name>"
+        },
+        {
           "flag": "--run",
           "meaning": "The run this import belongs to: its record is `agent-runs/<run>.json`.",
           "value": "<run>"

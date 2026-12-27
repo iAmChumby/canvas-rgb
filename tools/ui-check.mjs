@@ -43,6 +43,7 @@ const VIEWS = [
   { name: "effects", url: "/effects/" },
   { name: "effects-preset", url: "/effects/", steps: [{ clickIn: ".preset-chips" }, { key: "ArrowRight", on: ".rd-eff-inspector [role=slider]", still: ".rd-eff-inspector [role=slider]" }] },
   { name: "effects-stack", url: "/effects/?stack=Sunset%20glow&state=complete,stack" },
+  { name: "effects-import-taken", url: "/effects/?state=import-name-taken", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },
   { name: "devices", url: "/devices/?state=complete,chains" },
   { name: "devices-untested-off", url: "/devices/?state=complete,chains,untested-off" },
   { name: "devices-untested-on", url: "/devices/?state=complete,chains,untested-on" },
@@ -386,6 +387,13 @@ async function run() {
       await s("Page.navigate", { url: base + view.url });
       await settle("the page");
       for (const step of view.steps ?? []) {
+        // A file dropped on the page, which no pointer step can do.
+        if (step.drop) {
+          await js(`(() => { const data = new DataTransfer(); data.items.add(new File(["<title>Ink Drop</title><script></script>"], ${JSON.stringify(step.drop)}, { type: "text/html" })); document.querySelector(${JSON.stringify(step.on)}).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
+          await sleep(600);
+          await settle(`the page after dropping ${step.drop}`);
+          continue;
+        }
         const at = await js(`window.__ui.aim(${JSON.stringify(step)})`);
         const label = step.click ?? step.on ?? step.clickIn;
         if (!at) throw new Error(`no control "${label}"`);

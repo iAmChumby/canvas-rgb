@@ -1453,7 +1453,7 @@ fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
         ("a promise", "for (;;) new Promise(function () { for (;;) {} });"),
         ("a promise in a try", "for (;;) { try { new Promise(function () { for (;;) {} }); } catch (e) {} }"),
         ("a large read in a try", "for (;;) { try { ctx.getImageData(0, 0, 4096, 4096); } catch (e) {} }"),
-        ("a large write", "var image = ctx.createImageData(1, 20000000); for (;;) ctx.putImageData(image, 0, 0);"),
+        ("a large write", "var image = ctx.createImageData(1, 16000000); for (;;) ctx.putImageData(image, 0, 0);"),
     ] {
         let error = load_or_give_up(name, script).expect_err(name);
         assert!(error.contains("longer than"), "{name}: {error}");
@@ -2627,4 +2627,42 @@ fn a_script_that_an_error_ended_for_good_is_reported_failed() {
         effect.update(DT, &mut canvas, &Inputs::default());
     }
     assert_eq!(effect.failure(), None);
+}
+
+// ---- #1137: what one effect file can ask for ----------------------------------------------------
+
+#[test]
+fn an_image_larger_than_the_largest_canvas_is_refused() {
+    let (_canvas, errors) = run_frames(
+        "ctx.createImageData(4096, 4096); requestAnimationFrame(function () { ctx.createImageData(4096, 4097); });",
+        1,
+    );
+    assert!(errors.iter().any(|e| e.contains("is too large")), "{errors:?}");
+}
+
+#[test]
+fn gradient_stops_past_the_total_are_left_out() {
+    // Seven gradients hold 112,000 stops between them; the next one gets none and paints nothing.
+    let (canvas, errors) = run_frames(
+        "var held = []; for (var g = 0; g < 7; g++) { var h = ctx.createLinearGradient(0, 0, 100, 0); \
+           for (var i = 0; i < 16000; i++) h.addColorStop(0, '#000'); held.push(h); } \
+         var last = ctx.createLinearGradient(0, 0, 100, 0); last.addColorStop(0, '#0000ff'); \
+         requestAnimationFrame(function () { ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 100, 100); \
+           ctx.fillStyle = last; ctx.fillRect(0, 0, 100, 100); });",
+        1,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(px8(&canvas, 50, 50), [255, 0, 0]);
+}
+
+#[test]
+fn a_path_past_two_hundred_thousand_segments_takes_no_more() {
+    let (canvas, errors) = run_frames(
+        "ctx.beginPath(); ctx.moveTo(0, 0); for (var i = 0; i < 200000; i++) ctx.lineTo(0, 0); \
+         ctx.rect(10, 10, 50, 50); \
+         requestAnimationFrame(function () { ctx.fillStyle = '#ff0000'; ctx.fill(); });",
+        1,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(px8(&canvas, 30, 30), [0, 0, 0]);
 }

@@ -2726,6 +2726,8 @@ const data = await response.json();
 | `file_name` | `string` | The file name to save it as: letters, digits, space, `-`, `_` and `.`, ending in `.html`. No folders. The name is refused when it holds `..`, when it starts or ends with a space or a dot, when the part before the first dot is a name Windows reserves, or when it would carry a built-in effect's id. |
 | `html` | `string` | The file's contents, at most 1 MiB of bytes. |
 | `replace` | `boolean` | True overwrites a user effect of the same name; without it a file of that name is refused with a conflict. |
+| `name` | `string` | A name of your own for the effect. It becomes the title and the file's name. An import with a name never replaces a file; a name in use is refused as `name_taken`. Optional. |
+| `over_shipped` | `boolean` | True writes a file under a shipped effect's name when there is none yet, which saves your changes to that effect. Without it the name is refused as `name_taken`. Optional. |
 
 **Answer body**: `ImportEffectResponse`.
 
@@ -8000,7 +8002,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 - [`canvas-rgb effects list`](/docs/cli/effects-list)
 - [`canvas-rgb effects activate <name-or-id> [--preset <name>] [--<prop> <value>]... [--group <name>]...`](/docs/cli/effects-activate)
-- [`canvas-rgb effects import <file> [--replace] [--run <run>]`](/docs/cli/effects-import)
+- [`canvas-rgb effects import <file> [--replace] [--name <name>] [--run <run>]`](/docs/cli/effects-import)
 - [`canvas-rgb effects check <file> [--png <path>] [--preview <dir>] [--prop <key=value>]...`](/docs/cli/effects-check)
 - [`canvas-rgb effects source <id> [--out <file>]`](/docs/cli/effects-source)
 - [`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`](/docs/cli/effects-delete)
@@ -8716,16 +8718,17 @@ Source: https://iamchumby.github.io/canvas-rgb/docs/cli/effects-import.md
 ## Syntax
 
 ```sh
-canvas-rgb effects import <file> [--replace] [--run <run>]
+canvas-rgb effects import <file> [--replace] [--name <name>] [--run <run>]
 ```
 
-Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. A file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
+Imports a SignalRGB-format HTML effect. The file name is checked and the file is parsed before anything is written. `--replace` overwrites an effect of the same name. A file named for an effect that comes with canvas-rgb, such as `ink-drop.html`, is refused; `--name` imports it under another name, which becomes its title and its file name, and leaves your file as it is. With `--run`, a run may replace only an effect that same run imported, and the effect's whole content is copied into the run's folder before the import is sent, so the old file is kept. The run record keeps a fingerprint of the effect's source as imported; a `--replace` under `--run` is refused when the source on disk has changed since that import, because the new file would overwrite a change the person made. A file in the effects folder that `effects list` does not show (it does not load, or was added a moment ago) is never overwritten under `--run`. Without `--run` the overwrite is plain: nothing is recorded and no copy is made. A run is the name this invocation gives to the changes it makes; a later delete or preset save must name the same run to change what this one saved.
 
 ## Flags
 
 | Flag | VALUE | What it does |
 | --- | --- | --- |
 | `--replace` | `—` | Overwrite an effect of the same name. With `--run`, a run may replace only an effect that same run imported and nobody changed since, and never a file `effects list` does not show: any other is refused, and the effect's whole content is copied into the run's folder before the import is sent. Without `--run` this is the plain overwrite a person at the keyboard uses, with no record and no copy. |
+| `--name` | `<name>` | Import it under this name instead: the effect's title, and the file's name is made from it. The file you give is left as it is. Use it when an effect already has the file's name. |
 | `--run` | `<run>` | The run this import belongs to: its record is `agent-runs/<run>.json`. |
 
 ## Exit codes

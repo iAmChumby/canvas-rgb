@@ -933,7 +933,13 @@ export function EffectEditor({
     let savedId: string | null = null;
     let savedName = name;
     try {
-      const answer = await api.importEffect({ file_name: wanted, html: toSave, replace: replaceOnDisk });
+      const answer = await api.importEffect({
+        file_name: wanted,
+        html: toSave,
+        replace: replaceOnDisk,
+        // Saving changes to a shipped effect writes the person's copy under its name.
+        ...(!isNew && { over_shipped: true }),
+      });
       savedId = answer.effect.id;
       savedName = answer.effect.name;
     } catch (e) {
