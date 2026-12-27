@@ -1,0 +1,2 @@
+# These run on Linux or are copied there: a CRLF checkout would break them.
+* text eol=lf

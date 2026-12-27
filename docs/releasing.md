@@ -63,9 +63,26 @@ line.
 `tools/set-version.ps1 -Check` fails when any copy differs from `Cargo.toml`. CI runs it on every push
 to main and on a pull request that changes a file carrying the version; the release workflow runs it before it builds.
 
+## The clean PC test
+
+Run it before a release that changes setup, the background service, the files the installer bundles, or
+their dependencies (a new crate, a new OpenRGB pin or a new compiler can add a DLL a fresh Windows does
+not have). `tools/vm-test/README.md` has the virtual PC and the commands.
+
+Run it on a Test build of the commit to be released. Before the tag, all of these are true:
+
+- `b1` (the wizard) and `b2` (`/SILENT`) say PASS.
+- `b3` (update from the last release) says PASS.
+- `c1` (no network) says PASS.
+- `b5` (uninstall keeping the data, install again, uninstall deleting it) says PASS, when setup or the
+  uninstaller changed.
+- Someone opened the pictures in each result folder.
+
+FAIL and UNKNOWN both hold the tag.
+
 ## Cutting a release
 
-1. Make sure `main` is green in CI.
+1. Make sure `main` is green in CI, and that the clean PC test above passed if this release needs it.
 2. Set the version: `powershell -NoProfile -File tools/set-version.ps1 0.1.1`. It also moves every
    file in `changelog.d/` into a new `## [0.1.1] - YYYY-MM-DD` section of `CHANGELOG.md`, updates the
    compare links and deletes the files.
