@@ -11,13 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use canvas_proto::tauri::{
-    CheckFailReason, EditorChoice, UpdateInfo, UpdatePhase, UpdateState,
+    CheckFailReason, EditorChoice, GoBackStep, PreviousVersion, RollbackSettings, UpdateInfo, UpdatePhase, UpdateState,
 };
 use semver::Version;
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime};
 use time::OffsetDateTime;
 use url::Url;
 
+use canvas_client::rollback::FetchError;
+
+use super::go_back::{self, GoBack};
 use super::launch::{self, LaunchError, RunError, Started};
 use super::rules::{self, DownloadPolicy};
 use super::state::{self, LastResult, Stored};
@@ -509,6 +512,9 @@ fn state_file_round_trips() {
         updated_to: Some(info("0.1.0")),
         last_settled: Some("0.1.0".into()),
         last_failed_settled: Some(state::FailedReport { version: "0.0.9".into(), modified_ms: 1_790_000_000_000 }),
+        rollback: None,
+        ran_version: Some("0.1.1".into()),
+        went_back_to: None,
     };
     state::save(&path, &state::Loaded::new(stored.clone())).unwrap();
     assert_eq!(state::load(&path).value, stored);
@@ -755,7 +761,7 @@ fn a_dead_server_is_offline() {
             prefs_path: h.dir.path().join("p2.json"),
             result_path: h.dir.path().join("r2.json"),
             guard_root: h.dir.path().to_path_buf(),
-            progress_every: Duration::ZERO,
+                        progress_every: Duration::ZERO,
             download_timeout: TEST_DOWNLOAD_TIMEOUT,
         },
         v("0.1.0"),
@@ -794,7 +800,7 @@ fn a_redirect_to_a_foreign_host_is_refused_and_one_to_an_allowed_host_is_followe
             prefs_path: h.dir.path().join("p3.json"),
             result_path: h.dir.path().join("r3.json"),
             guard_root: h.dir.path().to_path_buf(),
-            progress_every: Duration::ZERO,
+                        progress_every: Duration::ZERO,
             download_timeout: TEST_DOWNLOAD_TIMEOUT,
         },
         v("0.1.0"),
@@ -902,7 +908,7 @@ fn the_host_list_stops_a_download_before_any_request() {
             prefs_path: h.dir.path().join("p4.json"),
             result_path: h.dir.path().join("r4.json"),
             guard_root: h.dir.path().to_path_buf(),
-            progress_every: Duration::ZERO,
+                        progress_every: Duration::ZERO,
             download_timeout: TEST_DOWNLOAD_TIMEOUT,
         },
         v("0.1.0"),
@@ -1803,7 +1809,7 @@ fn an_http_download_address_is_refused_before_any_request() {
         prefs_path: h.dir.path().join("p5.json"),
         result_path: h.dir.path().join("r5.json"),
         guard_root: h.dir.path().to_path_buf(),
-        progress_every: Duration::ZERO,
+                progress_every: Duration::ZERO,
         download_timeout: TEST_DOWNLOAD_TIMEOUT,
     };
     let mut ctl = Controller::new(settings, v("0.1.0"), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}));
@@ -1996,7 +2002,7 @@ fn a_download_that_never_ends_fails_at_the_deadline_the_test_sets() {
             prefs_path: h.dir.path().join("p9.json"),
             result_path: h.dir.path().join("r9.json"),
             guard_root: h.dir.path().to_path_buf(),
-            progress_every: Duration::ZERO,
+                        progress_every: Duration::ZERO,
             download_timeout: Duration::from_secs(1),
         },
         v("0.1.0"),
@@ -3042,4 +3048,197 @@ fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
     assert!(!ctl.follow_service_install());
     assert!(matches!(ctl.state().phase, UpdatePhase::InstallFailed { ref message } if message.contains("cannot follow")));
     assert!(state::load(&h.dir.path().join("update.json")).pending.is_some());
+}
+
+// ---- going back (#1109) ----
+
+/// A fake library: offers `offer`, reports one progress step, and fails where told to.
+#[derive(Default)]
+struct FakeBack {
+    offer: Mutex<Option<PreviousVersion>>,
+    fetch_error: Option<FetchError>,
+    start_error: Option<go_back::StartFailure>,
+    /// What Setup writes, and where.
+    report: Option<(PathBuf, String)>,
+    started: Arc<Mutex<Vec<RollbackSettings>>>,
+}
+
+impl GoBack for FakeBack {
+    fn available(&self, _: &str) -> Option<PreviousVersion> {
+        self.offer.lock().unwrap().clone()
+    }
+
+    fn fetch(
+        &self,
+        _: &str,
+        progress: &mut dyn FnMut(GoBackStep),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> Result<go_back::Installer, FetchError> {
+        progress(GoBackStep::Downloading { downloaded: 1, total: Some(2) });
+        if let Some(e) = &self.fetch_error {
+            return Err(e.clone());
+        }
+        let (started, report, error) = (self.started.clone(), self.report.clone(), self.start_error.clone());
+        Ok(Box::new(move |settings| {
+            started.lock().unwrap().push(settings);
+            if let Some((path, text)) = report {
+                std::fs::write(path, text).unwrap();
+            }
+            error.map_or(Ok(()), Err)
+        }))
+    }
+}
+
+fn earlier() -> PreviousVersion {
+    PreviousVersion { version: "0.1.0".into(), has_settings: true }
+}
+
+fn offering(fake: FakeBack) -> Arc<FakeBack> {
+    *fake.offer.lock().unwrap() = Some(earlier());
+    Arc::new(fake)
+}
+
+fn rollback_tray(dir: &Path, current: &str, fake: Arc<FakeBack>) -> Controller {
+    Controller::new(Settings::production().with_dir(dir), v(current), Arc::new(|_: &Path| Ok(None)), Box::new(|_| {}))
+        .with_go_back(fake)
+}
+
+fn report(dir: &Path, text: &str) -> Option<(PathBuf, String)> {
+    Some((dir.join("update-result.json"), text.to_string()))
+}
+
+fn go_back_now(tray: &Controller, settings: RollbackSettings) {
+    tray.refresh_previous();
+    let (previous, gen) = tray.begin_rollback().expect("something to go back to");
+    tray.run_rollback(&previous, gen, settings);
+}
+
+#[test]
+fn nothing_to_go_back_to_hides_the_control() {
+    let dir = TempDir::new();
+    let fake = Arc::new(FakeBack::default());
+    let tray = rollback_tray(dir.path(), "0.2.0", fake.clone());
+    tray.refresh_previous();
+    assert_eq!(tray.state().previous, None);
+    assert!(tray.begin_rollback().is_none());
+    *fake.offer.lock().unwrap() = Some(earlier());
+    tray.refresh_previous();
+    assert_eq!(tray.state().previous, Some(earlier()));
+}
+
+#[test]
+fn while_going_back_nothing_else_starts_and_cancel_stops_the_download() {
+    let dir = TempDir::new();
+    let fake = offering(FakeBack::default());
+    let tray = rollback_tray(dir.path(), "0.2.0", fake.clone());
+    tray.refresh_previous();
+    let (previous, gen) = tray.begin_rollback().unwrap();
+    assert!(matches!(tray.state().phase, UpdatePhase::GoingBack { step: GoBackStep::Downloading { .. }, .. }));
+    assert!(tray.begin_rollback().is_none());
+    assert!(!tray.begin(UpdatePhase::Checking));
+    assert!(!tray.auto_due(OffsetDateTime::now_utc()));
+    assert_eq!(tray.cancel_download().phase, UpdatePhase::Idle);
+    tray.run_rollback(&previous, gen, RollbackSettings::Keep);
+    assert!(fake.started.lock().unwrap().is_empty());
+    assert_eq!(tray.state().phase, UpdatePhase::Idle);
+    assert_eq!(tray.state().skipped_version, None);
+}
+
+/// The tray dies while Setup runs; the earlier one reads what it left.
+#[test]
+fn going_back_skips_the_version_left_and_the_earlier_tray_says_it_went_back() {
+    let dir = TempDir::new();
+    let fake = offering(FakeBack { report: report(dir.path(), r#"{"version":"0.1.0","ok":true}"#), ..Default::default() });
+    let tray = rollback_tray(dir.path(), "0.2.0", fake.clone());
+    tray.note_version();
+    go_back_now(&tray, RollbackSettings::Before);
+    assert_eq!(*fake.started.lock().unwrap(), [RollbackSettings::Before]);
+
+    let after = rollback_tray(dir.path(), "0.1.0", Arc::new(FakeBack::default()));
+    after.settle_rollback(false);
+    after.note_version();
+    after.settle_unrecorded_update();
+    let s = after.state();
+    assert_eq!(s.went_back_to.as_deref(), Some("0.1.0"));
+    assert_eq!(s.skipped_version.as_deref(), Some("0.2.0"));
+    assert_eq!((s.updated_to, s.go_back_error), (None, None));
+    // Shown once.
+    assert_eq!(after.dismiss_updated().went_back_to, None);
+    let again = rollback_tray(dir.path(), "0.1.0", Arc::new(FakeBack::default()));
+    again.settle_rollback(false);
+    again.note_version();
+    again.settle_unrecorded_update();
+    assert_eq!(again.state().went_back_to, None);
+    assert_eq!(again.state().updated_to, None);
+}
+
+#[test]
+fn a_failed_report_for_the_earlier_version_is_shown_and_the_skip_is_undone() {
+    let dir = TempDir::new();
+    let fake = offering(FakeBack {
+        report: report(dir.path(), r#"{"version":"0.1.0","ok":false,"message":"The disk is full."}"#),
+        ..Default::default()
+    });
+    let tray = rollback_tray(dir.path(), "0.2.0", fake);
+    go_back_now(&tray, RollbackSettings::Keep);
+    let s = tray.state();
+    assert_eq!(s.go_back_error.as_deref(), Some("The disk is full."));
+    assert_eq!((s.skipped_version, s.went_back_to), (None, None));
+    assert_eq!(s.phase, UpdatePhase::Idle);
+}
+
+#[test]
+fn a_failed_download_or_a_declined_prompt_changes_nothing_and_says_why() {
+    for fake in [
+        FakeBack { fetch_error: Some(FetchError::Offline), ..Default::default() },
+        FakeBack { start_error: Some(go_back::StartFailure { why: "Permission was declined. Nothing changed.".into(), may_have_installed: false }), ..Default::default() },
+    ] {
+        let dir = TempDir::new();
+        let tray = rollback_tray(dir.path(), "0.2.0", offering(fake));
+        go_back_now(&tray, RollbackSettings::Keep);
+        let s = tray.state();
+        assert_eq!(s.phase, UpdatePhase::Idle);
+        assert!(s.go_back_error.is_some());
+        assert_eq!(s.skipped_version, None);
+        assert!(state::load(&dir.path().join("update.json")).rollback.is_none());
+    }
+}
+
+/// The tray that starts after `ran` ran, with an ok report for itself, as an installer leaves it.
+fn start_after(dir: &Path, ran: &str, now: &str) -> UpdateState {
+    rollback_tray(dir, ran, Arc::new(FakeBack::default())).note_version();
+    let (path, text) = report(dir, &format!(r#"{{"version":"{now}","ok":true}}"#)).unwrap();
+    std::fs::write(path, text).unwrap();
+    let tray = rollback_tray(dir, now, Arc::new(FakeBack::default()));
+    tray.settle_rollback(false);
+    tray.note_version();
+    tray.settle_unrecorded_update();
+    tray.state()
+}
+
+#[test]
+fn a_lower_version_at_start_went_back_however_it_got_there() {
+    let dir = TempDir::new();
+    let s = start_after(dir.path(), "0.2.0", "0.1.0");
+    assert_eq!(s.went_back_to.as_deref(), Some("0.1.0"));
+    assert_eq!(s.skipped_version.as_deref(), Some("0.2.0"));
+    assert_eq!(s.updated_to, None);
+}
+
+#[test]
+fn a_higher_version_at_start_is_an_update() {
+    let dir = TempDir::new();
+    let s = start_after(dir.path(), "0.1.0", "0.2.0");
+    assert_eq!(s.updated_to.map(|u| u.version).as_deref(), Some("0.2.0"));
+    assert_eq!((s.went_back_to, s.skipped_version), (None, None));
+}
+
+#[test]
+fn the_same_version_at_start_says_nothing() {
+    let dir = TempDir::new();
+    rollback_tray(dir.path(), "0.2.0", Arc::new(FakeBack::default())).note_version();
+    let tray = rollback_tray(dir.path(), "0.2.0", Arc::new(FakeBack::default()));
+    tray.note_version();
+    let s = tray.state();
+    assert_eq!((s.went_back_to, s.updated_to, s.skipped_version), (None, None, None));
 }

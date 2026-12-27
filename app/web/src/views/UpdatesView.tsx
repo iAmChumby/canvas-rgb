@@ -24,11 +24,13 @@ import { BUNDLED_RELEASES, whatsNewReleases } from "@/lib/releaseHistory";
 import { patchSnap, refreshUpdate, serviceDown, useSnap } from "@/lib/store";
 import { cameFromVersion, readSeenVersion, rememberVersion } from "@/lib/updateFrom";
 import { sendUpdate } from "@/lib/updateActions";
+import { GoBack, GoingBack } from "@/views/updates/GoBack";
 import {
   KEY_LABELS,
   cardTitle,
   downloadingLabel,
   fmtChecked,
+  isGoingBack,
   isInstalling,
   isSkipped,
   isWorking,
@@ -37,6 +39,7 @@ import {
   stateLine,
   stateTone,
   uacLine,
+  wentBackLine,
 } from "@/lib/updateWords";
 import type { UpdateState } from "@/proto/UpdateState";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
@@ -69,7 +72,8 @@ function UpdateKey({
 }) {
   const [err, setErr] = useState<Failure | null>(null);
   const step = keyStep(u);
-  const fill = slotFill(u);
+  // Going back has a key and a slot of its own.
+  const fill = isGoingBack(u) ? 0 : slotFill(u);
   const busy = isWorking(u);
   const acts = canUpdate();
   const downloading = u.phase.kind === "downloading";
@@ -81,7 +85,7 @@ function UpdateKey({
             ref={installRef}
             variant="primary"
             busy={busy}
-            disabled={!acts}
+            disabled={!acts || isGoingBack(u)}
             onClick={() => {
               setErr(null);
               onInstall();
@@ -118,9 +122,11 @@ function UpdateKey({
 }
 
 /** The state line: as tall as its words. Only what stands under it moves when they wrap. */
-function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
-  const line = stopped ?? stateLine(u);
-  const tone = stopped ? "mute" : stateTone(u);
+function StateLine({ u, stopped, wentBack }: { u: UpdateState; stopped: string | null; wentBack: string | null }) {
+  // The notice after going back stands until something runs.
+  const notice = isWorking(u) || isGoingBack(u) ? null : wentBack;
+  const line = notice ?? stopped ?? stateLine(u);
+  const tone = notice ? "ok" : stopped ? "mute" : stateTone(u);
   return (
     <div className="upd-state" role="status" aria-live="polite">
       <StateDot tone={tone}>{line}</StateDot>
@@ -132,7 +138,15 @@ function StateLine({ u, stopped }: { u: UpdateState; stopped: string | null }) {
  * The live half of the update card: the key, Cancel download, and the state line. It stays when
  * Update now finds a newer version, so the key keeps the focus (#902).
  */
-function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateState["available"]> }) {
+function UpdateCard({
+  u,
+  avail,
+  wentBack,
+}: {
+  u: UpdateState;
+  avail: NonNullable<UpdateState["available"]>;
+  wentBack: string | null;
+}) {
   // The version whose download this page stopped. Cleared by the next Install press; another
   // version on offer does not show it.
   const [stoppedFor, setStoppedFor] = useState<string | null>(null);
@@ -168,7 +182,7 @@ function UpdateCard({ u, avail }: { u: UpdateState; avail: NonNullable<UpdateSta
   return (
     <>
       <UpdateKey u={u} installRef={installKey} onInstall={() => setStoppedFor(null)} onCancel={cancelDownload} />
-      <StateLine u={u} stopped={stopped} />
+      <StateLine u={u} stopped={stopped} wentBack={wentBack} />
       {err && <ErrorState compact error={err} />}
     </>
   );
@@ -192,6 +206,8 @@ export function UpdatesView() {
   // the tray confirms it, and tried again on the next push after a failure (#926).
   const dismissedFor = useRef<string | null>(null);
   const dismissingFor = useRef<string | null>(null);
+  // The same for the notice after going back: kept for the visit, dismissed once.
+  const [wentBackTo, setWentBackTo] = useState<string | null>(() => u?.went_back_to ?? null);
 
   // The version this build replaced (#595): the one the editor last ran at, remembered across a
   // restart, since the tray's state names only the version running and the one installed. Read
@@ -221,6 +237,18 @@ export function UpdatesView() {
       if (failure) return;
       dismissedFor.current = version;
       setSeenNotes((cur) => (cur?.version === version ? cur : to));
+    });
+  }, [u]);
+
+  useEffect(() => {
+    const to = u?.went_back_to ?? null;
+    if (!to || dismissedFor.current === to || dismissingFor.current === to) return;
+    dismissingFor.current = to;
+    void sendUpdate(updateDismissUpdated).then((failure) => {
+      if (dismissingFor.current === to) dismissingFor.current = null;
+      if (failure) return;
+      dismissedFor.current = to;
+      setWentBackTo(to);
     });
   }, [u]);
 
@@ -272,6 +300,9 @@ export function UpdatesView() {
   const acts = canUpdate();
   // Skip works during a check: it calls off the install Update now would start (#902).
   const busy = isInstalling(u);
+  const goingBack = isGoingBack(u);
+  const backTo = u.went_back_to ?? wentBackTo;
+  const wentBack = backTo ? wentBackLine(backTo, u.skipped_version) : null;
 
   return (
     <div className="rd-page rd-updates">
@@ -299,14 +330,14 @@ export function UpdatesView() {
         <div className="stack">
           {avail ? (
             <Panel title={`canvas-rgb ${avail.version}`}>
-              <UpdateCard u={u} avail={avail} />
+              <UpdateCard u={u} avail={avail} wentBack={wentBack} />
               <p className="upd-uac">{uacLine(avail.version)}</p>
               <div className="row-wrap upd-more">
                 {!isSkipped(u) && (
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={busy || !acts}
+                    disabled={busy || goingBack || !acts}
                     onClick={() => {
                       setErr(null);
                       void sendUpdate(updateSkip).then(setErr);
@@ -321,7 +352,7 @@ export function UpdatesView() {
                 {!isSkipped(u) && busy && acts && (
                   <span className="mute upd-note upd-note-line">Skip is off while the update runs.</span>
                 )}
-                {isSkipped(u) && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
+                {isSkipped(u) && !wentBack && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
                 {u.phase.kind === "install_failed" && (
                   <Button
                     size="sm"
@@ -338,16 +369,18 @@ export function UpdatesView() {
                 {(!acts || (u.phase.kind === "install_failed" && tauriHost() === null)) && (
                   <span className="mute upd-note">Tray app only</span>
                 )}
+                <GoBack u={u} />
               </div>
+              <GoingBack u={u} />
               {err && <ErrorState compact error={err} />}
             </Panel>
           ) : (
             <Panel title={cardTitle(u)}>
-              <StateLine u={u} stopped={null} />
+              <StateLine u={u} stopped={null} wentBack={wentBack} />
               <div className="row-wrap upd-more">
                 <Button
                   busy={u.phase.kind === "checking"}
-                  disabled={isInstalling(u) || !acts}
+                  disabled={isInstalling(u) || goingBack || !acts}
                   onClick={() => {
                     setErr(null);
                     void sendUpdate(updateCheckNow).then(setErr);
@@ -358,7 +391,9 @@ export function UpdatesView() {
                 <span className="mute upd-note">
                   {acts ? `Last checked ${fmtChecked(u.last_check)}` : "Tray app only"}
                 </span>
+                <GoBack u={u} />
               </div>
+              <GoingBack u={u} />
               {err && <ErrorState compact error={err} />}
             </Panel>
           )}

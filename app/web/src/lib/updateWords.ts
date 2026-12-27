@@ -35,6 +35,25 @@ export function isInstalling(u: UpdateState): boolean {
   return k === "downloading" || k === "verifying" || k === "waiting_for_uac" || k === "installing";
 }
 
+/** True while the tray downloads, checks or starts an earlier version. */
+export function isGoingBack(u: UpdateState): boolean {
+  return u.phase.kind === "going_back";
+}
+
+/** The label of the key that shows going back: an index of GO_BACK_LABELS. */
+export const GO_BACK_LABELS = ["Downloading", "Checking download", "Waiting for Windows"];
+
+export function goBackStep(u: UpdateState): number {
+  const step = u.phase.kind === "going_back" ? u.phase.step.kind : "downloading";
+  return step === "downloading" ? 0 : step === "checking" ? 1 : 2;
+}
+
+/** The notice after going back. `left` is the version that is now skipped. */
+export function wentBackLine(to: string, left: string | null): string {
+  const first = `Went back to canvas-rgb ${to}.`;
+  return left ? `${first} ${left} is skipped until a newer release.` : first;
+}
+
 /** The same, or the check Update now makes first: it installs the newest release (#902). */
 export function isWorking(u: UpdateState): boolean {
   return u.phase.kind === "checking" || isInstalling(u);
@@ -87,8 +106,10 @@ export function downloadingLabel(u: UpdateState): string {
 
 /** How full the slot under the key is, 0 to 1, or null when the length is not known. */
 export function slotFill(u: UpdateState): number | null {
-  const p = u.phase;
+  const p = u.phase.kind === "going_back" && u.phase.step.kind === "downloading" ? u.phase.step : u.phase;
   switch (p.kind) {
+    case "going_back":
+      return null;
     case "downloading":
       return p.total && p.total > 0 ? Math.min(1, p.downloaded / p.total) : null;
     case "checking":
@@ -154,6 +175,16 @@ export function stateLine(u: UpdateState): string {
       return "Permission declined. Nothing was changed.";
     case "installing":
       return `Installing ${v}.`;
+    case "going_back":
+      if (p.step.kind === "downloading") {
+        const { downloaded, total } = p.step;
+        return total && total > 0
+          ? `Downloading ${p.version}: ${mb(downloaded)} of ${mb(total)} MB.`
+          : `Downloading ${p.version}: ${mb(downloaded)} MB.`;
+      }
+      return p.step.kind === "checking"
+        ? "Checking the download against canvas-rgb's release key."
+        : `Going back to canvas-rgb ${p.version}. Windows will ask for permission.`;
     case "check_failed":
       return p.reason === "offline"
         ? "Could not check for updates: no connection. Check your connection, then try again."
@@ -198,6 +229,8 @@ export function cardTitle(u: UpdateState): string {
       return "Waiting for Windows";
     case "installing":
       return "Installing";
+    case "going_back":
+      return "Going back";
     default:
       return "Up to date";
   }
@@ -217,6 +250,7 @@ export function stateTone(u: UpdateState): DotTone {
     case "verifying":
     case "waiting_for_uac":
     case "installing":
+    case "going_back":
       return "work";
     default:
       return u.available ? "work" : "ok";
@@ -242,6 +276,8 @@ export function settingsStatus(u: UpdateState): { tone: DotTone; text: string } 
       return { tone: "work", text: "Waiting for Windows" };
     case "installing":
       return { tone: "work", text: `Installing ${u.available?.version ?? ""}` };
+    case "going_back":
+      return { tone: "work", text: `Going back to ${p.version}` };
     case "declined":
       return { tone: "warn", text: "Permission declined" };
     case "verify_failed":

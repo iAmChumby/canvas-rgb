@@ -57,6 +57,19 @@ const VIEWS = [
   { name: "updates-available", url: "/updates/?update=available" },
   { name: "updates-failed", url: "/updates/?update=install-failed" },
   { name: "updates-down", url: "/updates/?state=daemon-down&update=available" },
+  { name: "updates-go-back", url: "/updates/?update=go-back" },
+  { name: "updates-go-back-offer", url: "/updates/?update=go-back-offer" },
+  { name: "updates-back-downloading", url: "/updates/?update=back-downloading", busy: true },
+  { name: "updates-back-checking", url: "/updates/?update=back-checking", busy: true },
+  { name: "updates-back-starting", url: "/updates/?update=back-starting", busy: true },
+  { name: "updates-back-declined", url: "/updates/?update=back-declined" },
+  { name: "updates-back-offline", url: "/updates/?update=back-offline" },
+  { name: "updates-back-signature", url: "/updates/?update=back-signature" },
+  { name: "updates-back-failed", url: "/updates/?update=back-failed" },
+  { name: "updates-went-back", url: "/updates/?update=went-back" },
+  { name: "updates-go-back-question", url: "/updates/?update=go-back", steps: [{ click: "Go back to 0.1.0", still: ".rd-updates-grid" }] },
+  { name: "updates-go-back-no-copy", url: "/updates/?update=go-back-no-copy", steps: [{ click: "Go back to 0.1.0", still: ".rd-updates-grid" }] },
+  { name: "updates-go-back-down", url: "/updates/?state=daemon-down&update=go-back" },
   { name: "help", url: "/help/" },
 ];
 
@@ -206,11 +219,12 @@ function inPage() {
   }
 
   /** What the page is still waiting for, in words; empty when it has settled. */
-  const waiting = () => {
+  // `busy`: the row is a state whose own key stays busy, so a busy button is not waited for.
+  const waiting = (busy) => {
     const why = [];
     if (document.readyState !== "complete") why.push(`document ${document.readyState}`);
     if (document.fonts.status !== "loaded") why.push(`fonts ${document.fonts.status}`);
-    for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) why.push(`loading ${name(e)}`);
+    for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) if (!(busy && e.matches("button"))) why.push(`loading ${name(e)}`);
     if (cards().length === 0) why.push("no card");
     for (const a of document.getAnimations()) {
       if (a.playState === "finished" || a.effect?.getTiming().iterations === Infinity) continue;
@@ -290,7 +304,7 @@ async function run() {
     const settle = async (what) => {
       const until = Date.now() + WAIT_MS;
       for (;;) {
-        const why = await js('window.__ui ? window.__ui.waiting() : ["the page to load"]').catch((e) => [e.message]);
+        const why = await js(`window.__ui ? window.__ui.waiting(${view.busy === true}) : ["the page to load"]`).catch((e) => [e.message]);
         if (why.length === 0) return;
         if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
         await sleep(50);

@@ -12,6 +12,7 @@
 //! The editor never touches the network or the file system here. It reads [`UpdateState`] and sends
 //! the person's choices through the commands at the bottom.
 
+mod go_back;
 mod launch;
 pub mod rules;
 pub(crate) mod service;
@@ -20,13 +21,15 @@ pub(crate) mod state;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use canvas_proto::tauri::{
-    CheckFailReason, TrayPrefs, UpdateInfo, UpdatePhase, UpdateState,
+    CheckFailReason, GoBackStep, PreviousVersion, RollbackSettings, TrayPrefs, UpdateInfo, UpdatePhase, UpdateState,
     AFTER_UPDATE_ARG, EVT_UPDATE_STATE,
 };
+
 use semver::Version;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -37,6 +40,8 @@ use url::Url;
 use crate::log;
 use rules::DownloadPolicy;
 use service::{ServiceAnswer, ServiceAsker};
+use canvas_client::rollback::FetchError;
+use go_back::GoBack;
 use state::Stored;
 
 /// The file the installer writes into its install folder when it ran with `/UPDATE`.
@@ -219,6 +224,7 @@ fn in_flight(phase: &UpdatePhase) -> bool {
             | UpdatePhase::Verifying
             | UpdatePhase::WaitingForUac
             | UpdatePhase::Installing
+            | UpdatePhase::GoingBack { .. }
     )
 }
 
@@ -252,6 +258,11 @@ struct Inner {
     /// rediscovered once, at the first automatic check; this keeps that rediscovery (and a feed
     /// that is down) from being retried on every poll of the same run (A-004).
     checked_this_run: bool,
+    /// What there is to go back to, as last read by [`Controller::refresh_previous`].
+    previous: Option<PreviousVersion>,
+    /// Cancel download while going back sets it; each run has its own.
+    go_back_cancel: Arc<AtomicBool>,
+    go_back_error: Option<String>,
 }
 
 pub struct Controller {
@@ -259,6 +270,7 @@ pub struct Controller {
     current: Version,
     inner: Mutex<Inner>,
     launcher: Launcher,
+    go_back: Arc<dyn GoBack>,
     /// Asked before the launcher. The default has no service, so the launcher always runs.
     service: ServiceAsker,
     /// Milliseconds since the Unix epoch. The tests move it.
@@ -291,8 +303,12 @@ impl Controller {
                 cancel_requested: false,
                 put_off: false,
                 checked_this_run: false,
+                previous: None,
+                go_back_cancel: Arc::default(),
+                go_back_error: None,
             }),
             launcher,
+            go_back: Arc::new(go_back::Library::on_this_pc()),
             service: Arc::new(|_: &Path, _: &str| ServiceAnswer::Unavailable),
             clock: Box::new(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)),
             on_change,
@@ -309,6 +325,13 @@ impl Controller {
     /// True while a start stamped `since_ms` is younger than [`SERVICE_FOLLOW_BOUND`].
     fn within_follow_bound(&self, since_ms: Option<u64>) -> bool {
         since_ms.is_some_and(|t| (self.clock)().saturating_sub(t) < SERVICE_FOLLOW_BOUND.as_millis() as u64)
+    }
+
+    /// Replaces what reads, downloads and starts an earlier version.
+    #[cfg(test)]
+    pub fn with_go_back(mut self, go_back: Arc<dyn GoBack>) -> Self {
+        self.go_back = go_back;
+        self
     }
 
     /// Replaces the "ask the service" step.
@@ -331,6 +354,9 @@ impl Controller {
             skipped_version: inner.stored.skipped_version.clone(),
             snoozed: state::snoozed(&inner.stored, OffsetDateTime::now_utc()),
             updated_to: inner.stored.updated_to.clone(),
+            previous: inner.previous.clone(),
+            went_back_to: inner.stored.went_back_to.clone(),
+            go_back_error: inner.go_back_error.clone(),
         }
     }
 
@@ -508,6 +534,9 @@ impl Controller {
     /// - No report past the bound: keep `pending` (the install may still finish) and show the
     ///   "cannot follow" text.
     pub fn follow_service_install(&self) -> bool {
+        if matches!(self.lock().phase, UpdatePhase::GoingBack { .. }) {
+            return self.settle_rollback(true);
+        }
         let (pending, since_ms) = {
             let inner = self.lock();
             (inner.stored.pending.as_ref().map(|p| p.version.clone()), inner.stored.pending_since_ms)
@@ -564,7 +593,8 @@ impl Controller {
             let inner = self.lock();
             inner.stored.pending.is_some() && inner.phase == UpdatePhase::Installing
         };
-        pending_installing || self.unrecorded_failure_waiting().is_some()
+        let going_back = matches!(self.lock().phase, UpdatePhase::GoingBack { step: GoBackStep::Starting, .. });
+        pending_installing || going_back || self.unrecorded_failure_waiting().is_some()
     }
 
     /// A not-ok report from an update started elsewhere that this tray has not shown yet,
@@ -725,7 +755,179 @@ impl Controller {
     }
 
     pub fn dismiss_updated(&self) -> UpdateState {
-        self.change(|i| i.stored.updated_to = None)
+        self.change(|i| {
+            i.stored.updated_to = None;
+            i.stored.went_back_to = None;
+        })
+    }
+
+    // ---- going back (#1109) ----
+
+    /// Records the running version at start. One lower than the last recorded one went back, by
+    /// whatever way (the button, `canvas-rgb rollback`, an older setup run by hand): it says so, and
+    /// skips the version it left until a newer release.
+    pub fn note_version(&self) {
+        let running = self.current.to_string();
+        self.change(|i| {
+            let Some(last) = i.stored.ran_version.replace(running.clone()).filter(|last| *last != running) else {
+                return;
+            };
+            i.stored.went_back_to = None;
+            if last.parse::<Version>().is_ok_and(|last| last > self.current) {
+                i.stored.went_back_to = Some(running.clone());
+                i.stored.skipped_version = Some(last);
+                // Not an update: an installer's ok report for this version is not news.
+                i.stored.updated_to = None;
+                i.stored.last_settled = Some(running.clone());
+                i.stored.pending = None;
+                i.stored.pending_since_ms = None;
+            }
+        });
+    }
+
+    /// Reads what there is to go back to. Files only, but called off the UI thread.
+    pub fn refresh_previous(&self) {
+        let found = self.go_back.available(&self.current.to_string());
+        if self.lock().previous != found {
+            self.change(|i| i.previous = found);
+        }
+    }
+
+    /// Takes the version to go back to and moves to `GoingBack`, so no check, install or second
+    /// rollback can start. Returns it with this run's number. `None` while something else runs or
+    /// with nothing to go back to.
+    pub fn begin_rollback(&self) -> Option<(PreviousVersion, u64)> {
+        let mut taken = None;
+        self.change(|i| {
+            if let Some(previous) = i.previous.clone().filter(|_| !in_flight(&i.phase)) {
+                i.install_gen += 1;
+                i.cancel_requested = false;
+                i.go_back_cancel = Arc::default();
+                i.phase = going_back(&previous.version, GoBackStep::Downloading { downloaded: 0, total: None });
+                i.go_back_error = None;
+                taken = Some((previous, i.install_gen));
+            }
+        });
+        taken
+    }
+
+    /// Downloads, checks and starts the earlier version's Setup. Blocking. Setup ends this tray;
+    /// the next start settles how it went ([`settle_rollback`](Self::settle_rollback)).
+    pub fn run_rollback(&self, previous: &PreviousVersion, gen: u64, settings: RollbackSettings) {
+        let version = previous.version.as_str();
+        let current = || self.lock().install_gen == gen;
+        let cancel = self.lock().go_back_cancel.clone();
+        let mut last_sent: Option<Instant> = None;
+        let fetched = self.go_back.fetch(
+            &self.current.to_string(),
+            &mut |step| {
+                let due = !matches!(step, GoBackStep::Downloading { .. })
+                    || last_sent.is_none_or(|at| at.elapsed() >= self.settings.progress_every);
+                if due && current() {
+                    last_sent = Some(Instant::now());
+                    self.set_phase(going_back(version, step));
+                }
+            },
+            &cancel,
+        );
+        let installer = match fetched {
+            // Cancel already left its own phase.
+            _ if !current() => return,
+            Ok(installer) => installer,
+            Err(FetchError::Cancelled) => return self.end_rollback(None),
+            Err(e) => return self.end_rollback(Some(e.to_string())),
+        };
+        // Written before Setup runs: the tray dies during it, and the next start reads this.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map_or(0, |d| d.as_millis() as u64);
+        let mut started = false;
+        self.change(|i| {
+            if i.install_gen != gen {
+                return;
+            }
+            started = true;
+            i.stored.rollback = Some(state::PendingRollback {
+                from: self.current.to_string(),
+                to: version.to_string(),
+                since_ms: now,
+                skipped_before: i.stored.skipped_version.clone(),
+            });
+            // So the automatic check does not push the version just left.
+            i.stored.skipped_version = Some(self.current.to_string());
+            i.stored.pending = None;
+            i.stored.pending_since_ms = None;
+            i.phase = going_back(version, GoBackStep::Starting);
+        });
+        if !started {
+            return;
+        }
+        match installer(settings) {
+            Ok(()) => {
+                // Setup normally ends this tray. If it does not, its report says how it went.
+                while self.follow_service_install() {
+                    std::thread::sleep(SERVICE_POLL_EVERY);
+                }
+            }
+            Err(failure) => {
+                // With files changed the record stays: the next start reads how it ended.
+                if !failure.may_have_installed {
+                    self.change(forget_rollback);
+                }
+                self.end_rollback(Some(failure.why));
+            }
+        }
+    }
+
+    /// Nothing was installed: back to what the page showed, with why when there is a why.
+    fn end_rollback(&self, why: Option<String>) {
+        if let Some(why) = &why {
+            log::append(&format!("update: going back failed: {why}"));
+        }
+        self.change(|i| {
+            i.go_back_error = why;
+            i.phase = if i.available.is_some() { UpdatePhase::Available } else { UpdatePhase::Idle };
+        });
+        self.refresh_previous();
+    }
+
+    /// How a recorded rollback ended, from the running version and Setup's report, the same
+    /// evidence as an update. Waits while Setup still runs; `wait_for_report` also waits for a
+    /// Setup that has not written one yet, as [`reconcile`](Self::reconcile) does. True while
+    /// there is something to look for again.
+    pub fn settle_rollback(&self, wait_for_report: bool) -> bool {
+        let Some(pending) = self.lock().stored.rollback.clone() else { return false };
+        let fresh = read_fresh_result(&self.settings.result_path, UNIX_EPOCH + Duration::from_millis(pending.since_ms))
+            .filter(|r| r.version == pending.to);
+        let running = self.current.to_string();
+        let unanswered = fresh.is_none() && running != pending.to;
+        // An ok report with this tray still running: the restart is next, and settles it.
+        if wait_for_report && running != pending.to && fresh.as_ref().is_some_and(|r| r.ok) {
+            return false;
+        }
+        if (!fresh.as_ref().is_some_and(|r| r.ok) && self.setup_running())
+            || (wait_for_report && unanswered && self.within_follow_bound(Some(pending.since_ms)))
+        {
+            self.set_phase(going_back(&pending.to, GoBackStep::Starting));
+            return true;
+        }
+        let marked_ms = result_modified_ms(&self.settings.result_path);
+        self.change(|i| {
+            match settle(&pending.to, &running, fresh.as_ref()) {
+                // `note_version` says it went back.
+                Settled::Updated => i.stored.rollback = None,
+                Settled::Failed(why) => {
+                    log::append(&format!("update: going back to {} did not finish: {why}", pending.to));
+                    if let (Some(r), Some(modified_ms)) = (fresh.as_ref(), marked_ms) {
+                        i.stored.last_failed_settled = Some(state::FailedReport { version: r.version.clone(), modified_ms });
+                    }
+                    forget_rollback(i);
+                    i.go_back_error = Some(why);
+                }
+            }
+            if matches!(i.phase, UpdatePhase::GoingBack { .. }) {
+                i.phase = UpdatePhase::Idle;
+            }
+        });
+        false
     }
 
     // ---- the schedule ----
@@ -964,6 +1166,12 @@ impl Controller {
     pub fn cancel_download(&self) -> UpdateState {
         let mut task = None;
         let state = self.change(|i| {
+            if matches!(i.phase, UpdatePhase::GoingBack { step: GoBackStep::Downloading { .. }, .. }) {
+                // The library stops at the flag; the worker sees its number is stale.
+                i.go_back_cancel.store(true, Ordering::SeqCst);
+                i.install_gen += 1;
+                i.phase = if i.available.is_some() { UpdatePhase::Available } else { UpdatePhase::Idle };
+            }
             if matches!(i.phase, UpdatePhase::Downloading { .. }) {
                 i.cancel_requested = true;
                 task = i.install_task.take().map(|(_, task)| task);
@@ -1245,6 +1453,17 @@ impl Controller {
     }
 }
 
+/// Drops the rollback record and puts the skipped version back: nothing was left.
+fn forget_rollback(i: &mut Inner) {
+    if let Some(r) = i.stored.rollback.take() {
+        i.stored.skipped_version = r.skipped_before;
+    }
+}
+
+fn going_back(version: &str, step: GoBackStep) -> UpdatePhase {
+    UpdatePhase::GoingBack { version: version.to_string(), step }
+}
+
 fn info_of(update: &Update) -> UpdateInfo {
     UpdateInfo {
         version: update.version.clone(),
@@ -1383,6 +1602,12 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
         Controller::new(Settings::production(), current, launcher, on_change).with_service(Arc::new(service::ask_daemon)),
     );
     app.manage(controller.clone());
+    // First: a rollback's report names an older version, which the update rules below ignore.
+    controller.settle_rollback(false);
+    // After the rollback's report, which may undo its skip; before the update rules below.
+    controller.note_version();
+    let reader = controller.clone();
+    tauri::async_runtime::spawn_blocking(move || reader.refresh_previous());
     if has_after_update_arg(args) {
         log::append("update: started by the installer (--after-update)");
         controller.settle_unrecorded_update();
@@ -1399,6 +1624,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
 /// ended before it stopped this tray, so look at what it reported.
 pub fn forwarded_after_update<R: Runtime>(app: &AppHandle<R>) {
     let Some(controller) = app.try_state::<Arc<Controller>>().map(|c| c.inner().clone()) else { return };
+    controller.settle_rollback(false);
     controller.settle_unrecorded_update();
     controller.reconcile_after_update();
     if controller.is_following() {
@@ -1444,7 +1670,11 @@ pub fn check_note<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 
 #[tauri::command]
 pub fn update_state<R: Runtime>(app: AppHandle<R>) -> UpdateState {
-    controller(&app).state()
+    let c = controller(&app);
+    // The kept Setup can change under a running tray; a change arrives as the state event.
+    let reader = c.clone();
+    tauri::async_runtime::spawn_blocking(move || reader.refresh_previous());
+    c.state()
 }
 
 #[tauri::command]
@@ -1461,6 +1691,17 @@ pub fn update_install<R: Runtime>(app: AppHandle<R>) -> UpdateState {
 
 /// Cancel download: stops a download in progress. The version stays on offer; Install starts it
 /// again from the beginning. Any other phase is left as it is.
+/// `invoke("update_rollback", { settings })`. Returns at once; Setup runs on a blocking thread.
+#[tauri::command]
+pub fn update_rollback<R: Runtime>(app: AppHandle<R>, settings: RollbackSettings) -> UpdateState {
+    let c = controller(&app);
+    if let Some((previous, gen)) = c.begin_rollback() {
+        let worker = c.clone();
+        tauri::async_runtime::spawn_blocking(move || worker.run_rollback(&previous, gen, settings));
+    }
+    c.state()
+}
+
 #[tauri::command]
 pub fn update_cancel<R: Runtime>(app: AppHandle<R>) -> UpdateState {
     controller(&app).cancel_download()

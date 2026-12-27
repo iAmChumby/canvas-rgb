@@ -20,6 +20,9 @@ function updateState(current_version: string): UpdateState {
     skipped_version: null,
     snoozed: false,
     updated_to: null,
+    previous: null,
+    went_back_to: null,
+    go_back_error: null,
   };
 }
 

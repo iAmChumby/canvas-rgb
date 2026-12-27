@@ -12,6 +12,7 @@ export const CMD_UPDATE_SKIP = "update_skip";
 export const CMD_UPDATE_UNSKIP = "update_unskip";
 export const CMD_UPDATE_SET_AUTO = "update_set_auto";
 export const CMD_UPDATE_DISMISS_UPDATED = "update_dismiss_updated";
+export const CMD_UPDATE_ROLLBACK = "update_rollback";
 export const EVT_UPDATE_STATE = "canvas://update-state";
 export const AFTER_UPDATE_ARG = "--after-update";
 export const TRAY_PREFS_FILE = "prefs.json";

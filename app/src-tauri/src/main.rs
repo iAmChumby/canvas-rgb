@@ -61,6 +61,7 @@ fn main() {
             update::update_check_now,
             update::update_install,
             update::update_cancel,
+            update::update_rollback,
             update::update_later,
             update::update_skip,
             update::update_unskip,

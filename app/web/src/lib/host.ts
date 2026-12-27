@@ -8,6 +8,7 @@ import {
   CMD_UPDATE_CHECK_NOW,
   CMD_UPDATE_CANCEL,
   CMD_UPDATE_DISMISS_UPDATED,
+  CMD_UPDATE_ROLLBACK,
   CMD_UPDATE_INSTALL,
   CMD_UPDATE_LATER,
   CMD_UPDATE_SET_AUTO,
@@ -21,6 +22,7 @@ import {
 import type { ApiConfig } from "@/proto/ApiConfig";
 import { previewActive } from "@/lib/previewMode";
 import type { DiagBundle } from "@/proto/DiagBundle";
+import type { RollbackSettings } from "@/proto/RollbackSettings";
 import type { UpdateState } from "@/proto/UpdateState";
 import { demoUpdateActive, demoUpdateCommand } from "@/lib/demoUpdate";
 
@@ -193,6 +195,7 @@ export const updateSkip = () => updateCall(CMD_UPDATE_SKIP);
 export const updateUnskip = () => updateCall(CMD_UPDATE_UNSKIP);
 export const updateSetAuto = (enabled: boolean) => updateCall(CMD_UPDATE_SET_AUTO, { enabled });
 export const updateDismissUpdated = () => updateCall(CMD_UPDATE_DISMISS_UPDATED);
+export const updateRollback = (settings: RollbackSettings) => updateCall(CMD_UPDATE_ROLLBACK, { settings });
 
 /** Listens for the tray's update-state event. Returns an unlisten function. */
 export async function onUpdateState(handler: (state: UpdateState) => void): Promise<Unlisten> {

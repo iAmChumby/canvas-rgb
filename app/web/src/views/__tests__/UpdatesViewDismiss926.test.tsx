@@ -17,6 +17,9 @@ function state(over: Partial<UpdateState> = {}): UpdateState {
     skipped_version: null,
     snoozed: false,
     updated_to: null,
+    previous: null,
+    went_back_to: null,
+    go_back_error: null,
     ...over,
   };
 }
