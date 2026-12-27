@@ -187,6 +187,8 @@ Markdown twin at the same URL with `.md` appended.
 - [Complete onboarding](https://iamchumby.github.io/canvas-rgb/docs/cli/setup-complete.md): Says the first-run onboarding is complete.
 - [Quit the daemon](https://iamchumby.github.io/canvas-rgb/docs/cli/quit.md): Quits the daemon. It applies the `on_quit` setting and ends. The daemon may close the connection as it answers; the command still exits 0 when the quit worked.
 - [Writing an effect](https://iamchumby.github.io/canvas-rgb/docs/effects.md): The HTML effect format, the runtime and how to check a file before you install it.
+- [Guides](https://iamchumby.github.io/canvas-rgb/guides.md): Plain guides for using canvas-rgb on your PC.
+- [Porting from SignalRGB](https://iamchumby.github.io/canvas-rgb/guides/porting-from-signalrgb.md): Fix a SignalRGB effect that does not work in canvas-rgb.
 
 ## Machine-readable data
 

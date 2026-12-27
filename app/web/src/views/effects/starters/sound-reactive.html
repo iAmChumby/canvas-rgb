@@ -1,0 +1,118 @@
+<!-- Original canvas-rgb template. SPDX-License-Identifier: Apache-2.0 -->
+<head>
+  <title>Sound-reactive</title>
+  <meta description="Bars that follow PC audio; glows softly when silent." />
+  <meta needs="audio" />
+  <meta property="lowColor" label="Bass color" type="color" default="#00d2ff" />
+  <meta property="highColor" label="Treble color" type="color" default="#ff2e88" />
+  <meta property="bars" label="Bars" type="number" min="8" max="32" default="20" />
+  <meta property="sensitivity" label="Sensitivity" type="number" min="20" max="200" default="110" />
+  <meta property="smoothing" label="Smoothing" type="number" min="0" max="95" default="72" />
+  <meta property="idleGlow" label="Glow when silent" type="boolean" default="true" />
+</head>
+<body style="margin: 0; padding: 0">
+  <canvas id="stage" width="320" height="200"></canvas>
+</body>
+<script>
+  // Property values arrive as globals; read them inside draw() so edits apply immediately.
+  var lowColor = "#00d2ff";
+  var highColor = "#ff2e88";
+  var bars = 20;
+  var sensitivity = 110;
+  var smoothing = 72;
+  var idleGlow = true;
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  var W = canvas.width;
+  var H = canvas.height;
+  var MAX_BARS = 32;
+  var levels = [];
+  for (var i = 0; i < MAX_BARS; i++) levels.push(0);
+  var clock = 0;
+  var lastMs = 0;
+
+  // Turn a #rrggbb hex string into [r, g, b] numbers for smooth color mixing.
+  function hexToRgb(hex) {
+    var clean = String(hex).replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    var n = parseInt(clean, 16) || 0;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgba(rgb, alpha) {
+    return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha + ")";
+  }
+
+  function draw(nowMs) {
+    var dt = lastMs ? Math.min(0.1, (nowMs - lastMs) / 1000) : 0;
+    lastMs = nowMs;
+    clock += dt;
+
+    var count = Math.max(8, Math.min(MAX_BARS, Math.round(bars)));
+    var gain = Math.max(0.2, sensitivity / 100);
+    var smooth = Math.max(0, Math.min(0.95, smoothing / 100));
+    var cLow = hexToRgb(lowColor);
+    var cHigh = hexToRgb(highColor);
+
+    // Read PC audio (200 bins, 0..100). If no audio device is active, values stay at 0 / -100.
+    var freq = engine.audio.freq;
+    var levelDb = engine.audio.level;
+    var quiet = levelDb <= -80;
+
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    var slot = W / count;
+    var gap = Math.max(2, slot * 0.18);
+    var barW = slot - gap;
+    var binsPerBar = Math.max(1, Math.floor(freq.length / count));
+
+    for (var b = 0; b < count; b++) {
+      var peak = 0;
+      var start = b * binsPerBar;
+      for (var j = 0; j < binsPerBar && start + j < freq.length; j++) {
+        var v = freq[start + j];
+        if (v > peak) peak = v;
+      }
+      var target = Math.min(1, (peak / 100) * gain);
+      // When silent, breathe a soft wave across the bars so the lights stay gently lit.
+      if (quiet && idleGlow) {
+        var t = b / Math.max(1, count - 1);
+        target = Math.max(target, 0.14 + 0.12 * (0.5 + 0.5 * Math.sin(clock * 1.1 + t * Math.PI * 2)));
+      }
+      // Fast rise, smooth fall keeps the bars lively without flickering.
+      levels[b] = target > levels[b]
+        ? levels[b] + (target - levels[b]) * (1 - smooth * 0.55)
+        : levels[b] * smooth + target * (1 - smooth);
+
+      var mix = b / Math.max(1, count - 1);
+      var rgb = [
+        Math.round(cLow[0] * (1 - mix) + cHigh[0] * mix),
+        Math.round(cLow[1] * (1 - mix) + cHigh[1] * mix),
+        Math.round(cLow[2] * (1 - mix) + cHigh[2] * mix),
+      ];
+      var h = Math.max(quiet && !idleGlow ? 0 : 6, levels[b] * (H - 12));
+      var x = b * slot + gap * 0.5;
+      var y = H - h;
+
+      var cap = [
+        Math.min(255, Math.round(rgb[0] * 0.55 + 255 * 0.45)),
+        Math.min(255, Math.round(rgb[1] * 0.55 + 255 * 0.45)),
+        Math.min(255, Math.round(rgb[2] * 0.55 + 255 * 0.45)),
+      ];
+      var grad = ctx.createLinearGradient(x, H, x, y);
+      grad.addColorStop(0, rgba(rgb, quiet ? 0.55 : 0.78));
+      grad.addColorStop(0.86, rgba(rgb, quiet ? 0.78 : 1));
+      grad.addColorStop(1, rgba(cap, quiet ? 0.72 : 1));
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, barW, h);
+    }
+
+    window.requestAnimationFrame(draw);
+  }
+
+  window.requestAnimationFrame(draw);
+</script>

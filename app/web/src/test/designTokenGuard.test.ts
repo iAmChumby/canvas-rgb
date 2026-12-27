@@ -112,11 +112,11 @@ function sources(dir: string): string[] {
   });
 }
 
-// The app's built-in effect files, copied whole for the website demo (#929): effect code with
-// colors of its own, not the editor's styling.
-const EFFECT_SOURCES = "stockEffects.generated.ts";
+// Effect HTML files copied whole for the demo (#929) and the New effect starter templates (#1161):
+// effect code with colors of its own, not the editor's styling.
+const EFFECT_SOURCES = ["stockEffects.generated.ts", "starterEffects.generated.ts"];
 
-const files = sources(ROOT).filter((path) => !path.endsWith(EFFECT_SOURCES)).map((path) => ({
+const files = sources(ROOT).filter((path) => !EFFECT_SOURCES.some((s) => path.endsWith(s))).map((path) => ({
   name: relative(ROOT, path).replace(/\\/g, "/"),
   // Line comments first: a `/*` inside one would open a block that hides the code under it.
   text: readFileSync(path, "utf8")

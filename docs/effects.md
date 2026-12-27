@@ -410,6 +410,9 @@ nothing, and it writes a line to the log.
 - Modules: a `<script type="module">` is run as an ordinary script, so `import` and
   `export` do not work.
 
+For before-and-after fixes when adapting a SignalRGB effect, see
+`site/content/guides/porting-from-signalrgb.md`.
+
 ## Check the effect
 
 In the commands below, `canvas-rgb` is the command-line tool: `canvas-rgb-cli.exe` in the folder

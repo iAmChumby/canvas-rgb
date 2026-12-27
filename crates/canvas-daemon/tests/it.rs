@@ -57,6 +57,7 @@ mod saved_files;
 mod stack_follow;
 mod stacks;
 mod start_decision_log;
+mod starter_templates;
 mod unchecked_state;
 mod wave1;
 mod white_effect;

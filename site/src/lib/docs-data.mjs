@@ -57,6 +57,18 @@ export const sources = {
   effects: readSource("effects.md"),
 };
 
+/** The plain guides for people who use the app, in reading order. */
+export const guidesDir = path.join(siteDir, "content", "guides");
+export const guides = fs
+  .readdirSync(guidesDir)
+  .filter((file) => file.endsWith(".md"))
+  .map((file) => {
+    const { meta, body } = readFrontMatter(fs.readFileSync(path.join(guidesDir, file), "utf8"));
+    const slug = file.slice(0, -3);
+    return { slug, url: `/guides/${slug}`, title: meta.title, summary: meta.summary, order: Number(meta.order), body };
+  })
+  .sort((a, b) => a.order - b.order);
+
 export const apiDoc = JSON.parse(fs.readFileSync(path.join(contentDir, "api-reference.json"), "utf8"));
 /** Flag meanings and real exit codes, generated from the CLI's clap definitions. */
 export const cliReferenceDoc = JSON.parse(fs.readFileSync(path.join(contentDir, "cli-reference.json"), "utf8"));
@@ -442,6 +454,8 @@ function cliOverviewMarkdown() {
   return out.join("\n").trim() + "\n";
 }
 
+const guidesIntro = "Plain guides for using canvas-rgb on your PC.";
+
 /** Every page the docs ship, in one list. `mdPath` is where its Markdown twin is served. */
 const pageList = [
   {
@@ -502,6 +516,22 @@ const pageList = [
     kind: "effects",
     markdown: sources.effects.body,
   },
+  {
+    url: "/guides",
+    title: "Guides",
+    summary: guidesIntro,
+    group: "User guides",
+    kind: "guides",
+    markdown: `${guidesIntro}\n\n${guides.map((g) => `- [${g.title}](${BASE_URL}${g.url}): ${g.summary}`).join("\n")}\n`,
+  },
+  ...guides.map((guide) => ({
+    url: guide.url,
+    title: guide.title,
+    summary: guide.summary,
+    group: "User guides",
+    kind: "guide",
+    markdown: guide.body,
+  })),
 ];
 
 export const pages = pageList.map((page, index) => ({

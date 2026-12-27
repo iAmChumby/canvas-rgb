@@ -16,8 +16,7 @@ function write(file, text) {
 }
 
 function cleanGenerated() {
-  if (!fs.existsSync(docsPublic)) return;
-  // Remove only the files this script owns. Nothing else is allowed in public/docs.
+  // Remove only the files this script owns. Nothing else is allowed in these two folders.
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
@@ -29,7 +28,7 @@ function cleanGenerated() {
       }
     }
   };
-  walk(docsPublic);
+  for (const dir of [docsPublic, path.join(publicDir, "guides")]) if (fs.existsSync(dir)) walk(dir);
 }
 
 function main() {

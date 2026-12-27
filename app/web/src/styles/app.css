@@ -3890,22 +3890,30 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   line-height: 1.3;
 }
 
-/* New effect: a copy first, a blank second (D2.3). */
+/* New effect: four templates, copying an effect, and starting blank (D2.3, #1161). */
 .eff-choose {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
   min-height: 0;
-  /* The chooser takes the pane's height so the copy list can grow into what is left (A-281). */
+  /* The chooser takes the pane's height so its one pane scrolls inside it (A-281). */
   flex: 1 1 auto;
 }
 
-/* The copy panel is the chooser's growing part; Start blank keeps its own height below it. */
-.eff-choose-panel:first-of-type {
+/* The one pane that scrolls: templates, copy list and blank in one column. */
+.eff-choose-grid {
   display: flex;
   flex-direction: column;
+  gap: var(--s3);
   flex: 1 1 auto;
   min-height: 0;
+  overflow: auto;
+}
+
+.eff-choose-templates,
+.eff-choose-copy,
+.eff-choose-blank {
+  flex: none;
 }
 
 .eff-choose-head {
@@ -3933,11 +3941,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  /* Grows into the panel's spare height and scrolls only when the window is too short for
-     every copy (A-281). */
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
 }
 
 .eff-choose-row {
@@ -3956,6 +3959,29 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   text-align: left;
   cursor: default;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.eff-choose-tpl {
+  padding: var(--s15) var(--s2);
+}
+
+.eff-choose-tpl-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s05);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.eff-choose-tpl-text .eff-choose-name {
+  flex: none;
+}
+
+.eff-choose-summary {
+  font-size: var(--t14);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .eff-choose-row:hover:not(:disabled) {
@@ -3985,6 +4011,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .eff-choose-thumb .thumb-sm {
   width: 64px;
   height: 40px;
+}
+
+.eff-choose-thumb .thumb-sm img {
+  display: block;
+  width: 64px;
+  height: 40px;
+  object-fit: cover;
 }
 
 .eff-choose-name {

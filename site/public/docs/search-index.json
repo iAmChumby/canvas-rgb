@@ -1090,5 +1090,17 @@
     "hint": "Guides",
     "href": "/docs/effects",
     "keywords": "writing an effect guides the html effect format, the runtime and how to check a file before you install it. /docs/effects"
+  },
+  {
+    "title": "Guides",
+    "hint": "User guides",
+    "href": "/guides",
+    "keywords": "guides user guides plain guides for using canvas-rgb on your pc. /guides"
+  },
+  {
+    "title": "Porting from SignalRGB",
+    "hint": "User guides",
+    "href": "/guides/porting-from-signalrgb",
+    "keywords": "porting from signalrgb user guides fix a signalrgb effect that does not work in canvas-rgb. /guides/porting-from-signalrgb"
   }
 ]
