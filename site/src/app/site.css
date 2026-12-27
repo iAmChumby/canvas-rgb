@@ -535,6 +535,78 @@
   }
 }
 
+/* ---------- what it works with ---------- */
+
+.site-hardware {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  color: var(--dim);
+  font-size: var(--t15);
+  line-height: 1.65;
+}
+
+.site-hardware > p {
+  margin: 0;
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+
+.site-hardware strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.site-hardware-details {
+  margin: 0;
+}
+
+.site-hardware-summary {
+  display: list-item;
+  width: fit-content;
+  min-height: 44px;
+  padding: 10px var(--s2) 10px 0;
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: var(--t15);
+  font-weight: 600;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.site-hardware-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.site-hardware-boards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: var(--s2) var(--s5);
+  margin: var(--s2) 0 var(--s1);
+  padding: 0;
+  list-style: none;
+  font-size: var(--t14);
+  line-height: 1.5;
+}
+
+.site-hardware-boards li {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.site-hardware-board-name {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.site-hardware-board-code {
+  color: var(--mute);
+  font-family: var(--fm);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 /* ---------- install ---------- */
 
 .site-install-download {
