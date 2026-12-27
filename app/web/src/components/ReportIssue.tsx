@@ -18,15 +18,18 @@ import s from "./ReportIssue.module.css";
 export function ReportIssue({
   report,
   errorTitle = null,
+  checksText = null,
   compact = false,
 }: {
   report: AboutReport | null;
   errorTitle?: string | null;
+  /** What "Fix a problem" found, for the form's checks field. */
+  checksText?: string | null;
   compact?: boolean;
 }) {
   const built = useMemo(
-    () => buildReportUrl(report ?? emptyReport(), errorTitle),
-    [report, errorTitle],
+    () => buildReportUrl(report ?? emptyReport(), errorTitle, checksText),
+    [report, errorTitle, checksText],
   );
   const clipboard = useClipboardCopy();
   const [openFailed, setOpenFailed] = useState(false);
@@ -48,6 +51,8 @@ export function ReportIssue({
     ["other-rgb-apps", filled.other_rgb_apps || "not collected"],
     ["what-happened", built.whatHappened || "add your own words"],
   ];
+  const checks = new URL(built.url).searchParams.get("checks");
+  if (checks) fields.push(["checks", `\n${checks}`]);
 
   return (
     <div className={s.body}>
@@ -58,10 +63,13 @@ export function ReportIssue({
       </p>
       <pre className={s.preview} aria-label="Report issue preview">
         {/* A list starts on its own line, so its first row lines up with the rest. */}
-        {fields.map(([name, value]) => `${name}:${value.startsWith("- ") ? "\n" : " "}${value}`).join("\n")}
+        {fields.map(([name, value]) => `${name}:${value.startsWith("- ") ? "\n" : value.startsWith("\n") ? "" : " "}${value}`).join("\n")}
       </pre>
       {built.droppedHardware ? (
         <p className={s.warn}>Hardware was dropped to fit the address. Add it by hand; Copy report has the full text.</p>
+      ) : null}
+      {built.shortenedChecks ? (
+        <p className={s.warn}>Some check results were shortened to fit the address. Copy report has the full text.</p>
       ) : null}
       {built.truncated ? <p className={s.warn}>What happened was truncated. Copy report has the full text.</p> : null}
       {!report ? (

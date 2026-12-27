@@ -31,6 +31,7 @@ export function DaemonDown({
       nextTryInMs={nextTryInMs}
       keys={
         <RecoveryKeys
+          problem="service_down"
           title="canvas-rgb is not answering"
           detail="canvas-rgb's background service did not answer. It may be stopping or restarting."
         />

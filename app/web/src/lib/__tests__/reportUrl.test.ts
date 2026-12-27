@@ -135,3 +135,28 @@ describe("bug_report.yml matches the report URL (#1120)", () => {
     }
   });
 });
+
+describe("what Fix a problem found (#1140)", () => {
+  it("goes in the checks field", () => {
+    const built = buildReportUrl(report(), null, "[Problem] A: b\n  Next: c");
+    expect(new URL(built.url).searchParams.get("checks")).toBe("[Problem] A: b\n  Next: c");
+    expect(built.clipboardText).toContain("Next: c");
+    expect(built.shortenedChecks).toBe(false);
+  });
+
+  it("gives way after the hardware, stays under the cap, and is whole in the copy", () => {
+    const long = "[Problem] something long\n".repeat(600);
+    const built = buildReportUrl(report({ hardware: "device ".repeat(600) }), null, long);
+    expect(built.url.length).toBeLessThanOrEqual(REPORT_URL_MAX);
+    expect(built.droppedHardware).toBe(true);
+    expect(built.shortenedChecks).toBe(true);
+    expect(new URL(built.url).searchParams.get("checks")).toContain("(shortened)");
+    expect(built.clipboardText).toContain(long.trimEnd());
+  });
+
+  it("scrubs device ids", () => {
+    const built = buildReportUrl(report(), null, "openrgb:SERIAL-77 is missing");
+    expect(built.url).not.toContain("SERIAL-77");
+    expect(built.clipboardText).not.toContain("SERIAL-77");
+  });
+});
