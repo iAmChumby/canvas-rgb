@@ -24,7 +24,7 @@ function New-FakeUninstall([string]$Key, [string]$DisplayName, [string]$InstallL
 
 try {
     # ---- PawnIO
-    Test-Case 'pawnio: driver registered, library and both modules present is Ready' {
+    Test-Case 'pawnio: driver registered, library and the modules present is Ready' {
         $h = New-FakePawnIo 'p-ready'
         $r = Get-PawnIoStatus -HomeCandidates @($h) -DriverRegistered $true
         Assert-Equal $r.State 'Ready'
@@ -35,6 +35,14 @@ try {
         $r = Get-PawnIoStatus -HomeCandidates @($h) -DriverRegistered $true
         Assert-Equal $r.State 'NeedsModules'
         Assert-Equal (@($r.Missing) -join ',') 'AMDFamily17.bin'
+    }
+    Test-Case 'pawnio: an Intel processor needs IntelMSR.bin and not the AMD module' {
+        $h = New-FakePawnIo 'p-intel' -Modules @('LpcIO.bin', 'AMDFamily17.bin')
+        $r = Get-PawnIoStatus -HomeCandidates @($h) -DriverRegistered $true -Intel $true
+        Assert-Equal $r.State 'NeedsModules'
+        Assert-Equal (@($r.Missing) -join ',') 'IntelMSR.bin'
+        $h = New-FakePawnIo 'p-intel-ready' -Modules @('LpcIO.bin', 'IntelMSR.bin')
+        Assert-Equal (Get-PawnIoStatus -HomeCandidates @($h) -DriverRegistered $true -Intel $true).State 'Ready'
     }
     Test-Case 'pawnio: no driver registration is NotFound even when the folder exists' {
         $h = New-FakePawnIo 'p-nodrv'
@@ -60,7 +68,7 @@ try {
         Assert-Equal $e.Count 1
         Assert-Equal $e[0].InstallLocation 'C:\Somewhere\PawnIO'
     }
-    Test-Case 'pawnio: the app and the detector use the same files (PawnIOLib.dll, LpcIO.bin, AMDFamily17.bin, default folder)' {
+    Test-Case 'pawnio: the app and the detector use the same files (PawnIOLib.dll, LpcIO.bin, AMDFamily17.bin, IntelMSR.bin, default folder)' {
         # The service keeps these names in two files since #670: the loader holds the library's name.
         $svc = Join-Path $PSScriptRoot '..\..\crates\canvas-svc\src'
         $rs = (Get-Content -LiteralPath (Join-Path $svc 'pawnio.rs') -Raw) + (Get-Content -LiteralPath (Join-Path $svc 'pawnio_load.rs') -Raw)

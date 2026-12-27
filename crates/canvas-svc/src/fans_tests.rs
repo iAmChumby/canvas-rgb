@@ -277,6 +277,60 @@ fn a_stop_hands_the_fans_back_while_another_program_keeps_the_chip() {
     assert!(total < Duration::from_secs(5), "{total:?}");
 }
 
+/// A CPU sensor that reads its own rating, as the Intel one does.
+struct RatedCpu;
+
+impl TempReader for RatedCpu {
+    fn read_celsius(&mut self) -> std::io::Result<f32> {
+        Ok(55.0)
+    }
+    fn rated_max_c(&self) -> Option<f32> {
+        Some(100.0)
+    }
+}
+
+/// The processor's sensor has one plain name for both makers, in the status row and in the
+/// reason for a handback. A curve names it by its id, which does not change.
+#[test]
+fn the_processor_sensor_is_named_in_plain_words() {
+    let t0 = Instant::now();
+    let dir = tempfile::tempdir().unwrap();
+    let cpu = FakeTemp::new(40.0);
+    let chip: Box<dyn FanChip> = Box::new(Nct6687::detect(FakeChip::new(MSI_ALT1_MAP), MSI_ALT1_MAP).unwrap());
+    let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip), None, temps, FansFile::default(), confirmed());
+    fans.startup(t0);
+    let curve: FanMode = serde_json::from_str(
+        r#"{"mode":"curve","source":{"type":"cpu"},"points":[{"temp_c":30,"percent":20},{"temp_c":70,"percent":100}]}"#,
+    )
+    .unwrap();
+    fans.set_header_mode("sys_fan1", curve, t0).unwrap();
+    fans.tick(t0);
+    let status = fans.status();
+    assert_eq!(status.temps.iter().find(|t| t.source == TempSource::Cpu).unwrap().label, "CPU");
+    cpu.set(None);
+    fans.tick(t0 + Duration::from_secs(10));
+    let why = header_status(&mut fans, "sys_fan1").override_reason.unwrap();
+    assert_eq!(why, "curve source CPU unavailable for over 3000 ms");
+}
+
+/// #1131: the processor's own rated maximum sets the CPU's hot limits, and the reading is not
+/// called by AMD's name.
+#[test]
+fn a_sensor_that_reads_its_rating_sets_the_cpu_hot_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let temps = BTreeMap::from([(TempSource::Cpu, Box::new(RatedCpu) as Box<dyn TempReader>)]);
+    let mut fans = FanController::new(dir.path().to_path_buf(), None, None, temps, FansFile::default(), None);
+    fans.set_rated(Some("Intel(R) Core(TM) Ultra 7 265K"), None);
+    fans.tick(Instant::now());
+    let status = fans.status();
+    let cpu = status.hot.iter().find(|h| h.kind == canvas_proto::fans::HotKind::Cpu).unwrap();
+    assert_eq!(cpu.rated_max_c, Some(100.0));
+    assert_eq!(cpu.ceiling_c, 95.0);
+    let reading = status.temps.iter().find(|t| t.source == TempSource::Cpu).unwrap();
+    assert_eq!((reading.label.as_str(), reading.celsius), ("CPU", Some(55.0)));
+}
+
 #[test]
 fn unconfirmed_writes_nothing_and_every_header_says_why() {
     let t0 = Instant::now();

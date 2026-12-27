@@ -30,7 +30,7 @@ $script:CanvasConst = @{
     Publisher          = 'Luke Edwards'
     ProjectUrl         = 'https://github.com/iAmChumby/canvas-rgb'
     PawnIoLib          = 'PawnIOLib.dll'
-    PawnIoModules      = @('LpcIO.bin', 'AMDFamily17.bin')
+    PawnIoModules      = @('LpcIO.bin', 'AMDFamily17.bin', 'IntelMSR.bin')
     PawnIoDriverKey    = 'HKLM:\SYSTEM\CurrentControlSet\Services\PawnIO'
     PawnIoUrl          = 'https://github.com/namazso/PawnIO'
     StartMenuShortcut  = 'canvas-rgb.lnk'
@@ -1912,13 +1912,14 @@ function Get-DefaultUninstallRoots {
 }
 
 # PawnIO, judged the way canvas-svc itself finds it (crates/canvas-svc/src/pawnio.rs): PawnIOLib.dll in the PawnIO
-# folder (CANVAS_RGB_PAWNIO_HOME, else C:\Program Files\PawnIO) and the two module files in its modules\ folder.
+# folder (CANVAS_RGB_PAWNIO_HOME, else C:\Program Files\PawnIO) and the module files in its modules\ folder:
+# LpcIO for the fan chip, and the CPU temperature module of this processor's maker (-Intel).
 # The Windows driver registration and the Uninstall entry are the extra signals. Pure given its inputs.
-#   State: Ready        driver registered, PawnIOLib.dll found, both modules present
+#   State: Ready        driver registered, PawnIOLib.dll found, every module this processor needs present
 #          NeedsModules driver registered, PawnIOLib.dll found, a module file is missing (Missing names them)
 #          NotFound     anything else (including a half-removed install)
 function Get-PawnIoStatus {
-    param([string[]]$HomeCandidates = @(), [bool]$DriverRegistered)
+    param([string[]]$HomeCandidates = @(), [bool]$DriverRegistered, [bool]$Intel = $false)
     $c = $script:CanvasConst
     $home_ = $null
     foreach ($h in $HomeCandidates) {
@@ -1926,7 +1927,8 @@ function Get-PawnIoStatus {
     }
     $missing = @()
     if ($home_) {
-        foreach ($m in $c.PawnIoModules) {
+        $otherMaker = $(if ($Intel) { 'AMDFamily17.bin' } else { 'IntelMSR.bin' })
+        foreach ($m in @($c.PawnIoModules | Where-Object { $_ -ne $otherMaker })) {
             if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $home_ 'modules') $m) -PathType Leaf)) { $missing += $m }
         }
     }
@@ -1944,7 +1946,9 @@ function Get-PawnIoStatusNow {
     foreach ($e in @(Get-UninstallEntries -Roots $UninstallRoots -NameLike 'PawnIO')) { if ($e.InstallLocation) { $cands += $e.InstallLocation } }
     $cands += (Join-Path $env:ProgramFiles 'PawnIO')
     $drv = Test-Path -LiteralPath $c.PawnIoDriverKey
-    return (Get-PawnIoStatus -HomeCandidates $cands -DriverRegistered $drv)
+    # Windows sets this for every process, e.g. "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel".
+    $intel = ([string]$env:PROCESSOR_IDENTIFIER) -like '*GenuineIntel*'
+    return (Get-PawnIoStatus -HomeCandidates $cands -DriverRegistered $drv -Intel $intel)
 }
 
 function Test-SignalRgbProcessName {

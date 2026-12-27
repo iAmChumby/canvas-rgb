@@ -724,11 +724,13 @@ impl FanController {
         self.header_overrides = overrides;
     }
 
-    /// Sets the rated maximum temperatures (issue #130). `cpu_brand` is the CPU brand string the
-    /// service read from the hardware; `gpu_max_c` is NVML's slowdown threshold. Tests set
+    /// Sets the rated maximum temperatures (issue #130). The CPU one is the sensor's own when it
+    /// can read it (Intel, #1131), else looked up by `cpu_brand`, the brand string the service
+    /// read from the hardware; `gpu_max_c` is NVML's slowdown threshold. Tests set
     /// either through the same setters with fake values.
     pub fn set_rated(&mut self, cpu_brand: Option<&str>, gpu_max_c: Option<f32>) {
-        self.cpu_rated_max_c = cpu_brand.and_then(rated_cpu_max_c);
+        let read = self.temps.get(&TempSource::Cpu).and_then(|sensor| sensor.rated_max_c());
+        self.cpu_rated_max_c = read.or_else(|| cpu_brand.and_then(rated_cpu_max_c));
         self.cpu_brand = cpu_brand.map(str::to_string);
         self.gpu_rated_max_c = gpu_max_c;
         self.hot_logged = false;
@@ -2551,17 +2553,16 @@ fn missing_saved_headers(saved: &BiosState, chip: &dyn FanChip) -> (Vec<String>,
 
 fn source_label(source: &TempSource) -> String {
     match source {
-        TempSource::Cpu => "CPU (Tctl)".into(),
+        TempSource::Cpu => "CPU".into(),
         TempSource::Gpu => "GPU (NVML)".into(),
         TempSource::Board(name) => name.clone(),
     }
 }
 
-/// The short name a reason sentence uses for a source: "CPU (Tctl)" reads as "CPU" in a
+/// The short name a reason sentence uses for a source: "GPU (NVML)" reads as "GPU" in a
 /// reason; a board sensor keeps its own name.
 fn hot_name(label: &str) -> &str {
     match label {
-        "CPU (Tctl)" => "CPU",
         "GPU (NVML)" => "GPU",
         other => other,
     }

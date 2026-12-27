@@ -43,6 +43,8 @@ Protocol knowledge from other people's open work (no code copied; cited in comme
 Facts only, no code copied (cited in comments): register addresses for the Nuvoton NCT6687D-R
 from the nct6687d Linux driver (GPL) and LibreHardwareMonitor's Nct677X.cs (MPL-2.0); PawnIO
 LpcIO module ioctl names from PawnIO.Modules (GPL-2.0), used through PawnIO's IOCTL interface.
+The IntelMSR module's read ioctl (PawnIO.Modules, LGPL-2.1-or-later), used the same way, and the
+decode of the Intel package temperature from LibreHardwareMonitor's IntelCpu.cs (MPL-2.0).
 
 Third-party content not covered by this repository's license:
 

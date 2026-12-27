@@ -49,7 +49,7 @@ pub const PIPE_LOST_WARN_MS: u64 = 10_000;
 #[ts(export)]
 #[serde(rename_all = "snake_case", tag = "type", content = "name")]
 pub enum TempSource {
-    /// AMD Tctl via PawnIO.
+    /// The CPU via PawnIO: AMD Tctl or the Intel package.
     Cpu,
     /// NVML.
     Gpu,

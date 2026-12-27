@@ -4,7 +4,7 @@
 use crate::chip::{ChipError, FanChip, Nct6687, PortIo, RegisterMap};
 use crate::gpu_fans::{CompositeChip, GpuFanApi, NvmlFans};
 use crate::isa_lock::{IsaLock, NamedMutex, ISA_BUS_MUTEX};
-use crate::pawnio::{pawnio_home, PawnIoError, PawnIoPortIo, TctlSource};
+use crate::pawnio::{pawnio_home, IntelPackageSource, PawnIoError, PawnIoPortIo, TctlSource};
 use crate::temps::{NvmlSource, TempReader};
 use canvas_proto::fans::{ChipProblem, TempSource};
 use std::collections::BTreeMap;
@@ -207,6 +207,24 @@ pub fn chip_error_problem(error: &ChipError) -> ChipProblem {
     }
 }
 
+/// The CPU temperature: AMD's module first, then Intel's. Each refuses the other's processors.
+fn cpu_source(
+    amd: impl FnOnce() -> Result<Box<dyn TempReader>, PawnIoError>,
+    intel: impl FnOnce() -> Result<Box<dyn TempReader>, PawnIoError>,
+) -> Option<Box<dyn TempReader>> {
+    let amd_error = match amd() {
+        Ok(source) => return Some(source),
+        Err(e) => e,
+    };
+    match intel() {
+        Ok(source) => Some(source),
+        Err(intel_error) => {
+            tracing::warn!(amd = %amd_error, intel = %intel_error, "CPU temperature unavailable");
+            None
+        }
+    }
+}
+
 /// Opens every source the service can read. Nothing here panics on a missing driver.
 pub fn open(map: RegisterMap) -> Hardware {
     let opened = open_chip_and_threshold(map);
@@ -221,11 +239,13 @@ pub fn open(map: RegisterMap) -> Hardware {
         }
     };
     let mut temps: BTreeMap<TempSource, Box<dyn TempReader>> = BTreeMap::new();
-    match TctlSource::open(&pawnio_home()) {
-        Ok(source) => {
-            temps.insert(TempSource::Cpu, Box::new(source));
-        }
-        Err(e) => tracing::warn!(error = %e, "CPU Tctl unavailable"),
+    let home = pawnio_home();
+    let cpu = cpu_source(
+        || TctlSource::open(&home).map(|s| Box::new(s) as Box<dyn TempReader>),
+        || IntelPackageSource::open(&home).map(|s| Box::new(s) as Box<dyn TempReader>),
+    );
+    if let Some(source) = cpu {
+        temps.insert(TempSource::Cpu, source);
     }
     match NvmlSource::open() {
         Ok(source) => {
@@ -285,7 +305,6 @@ mod tests {
         );
     }
 
-    use crate::pawnio::PawnIoError;
     use std::io;
 
     #[test]
@@ -340,6 +359,25 @@ mod tests {
         let mut chip = open_nct_with(&opener, crate::chip::DEFAULT_MAP).unwrap();
         assert_eq!(chip.map_name(), "default");
         assert_eq!(chip.read_rpm(2).unwrap(), Some(900));
+    }
+
+    struct Reading(f32);
+
+    impl TempReader for Reading {
+        fn read_celsius(&mut self) -> io::Result<f32> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn the_cpu_sensor_is_amds_and_else_intels() {
+        let amd = || Ok::<_, PawnIoError>(Box::new(Reading(1.0)) as Box<dyn TempReader>);
+        let intel = || Ok(Box::new(Reading(2.0)) as Box<dyn TempReader>);
+        let no = || Err(PawnIoError::Unavailable("not this vendor".into()));
+        let read = |source: Option<Box<dyn TempReader>>| source.map(|mut s| s.read_celsius().unwrap());
+        assert_eq!(read(cpu_source(amd, || panic!("an AMD PC never loads the Intel module"))), Some(1.0));
+        assert_eq!(read(cpu_source(no, intel)), Some(2.0));
+        assert_eq!(read(cpu_source(no, no)), None);
     }
 
     #[test]
