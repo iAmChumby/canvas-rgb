@@ -16,6 +16,9 @@ path = "src/main.rs"
 name = "canvas-rgb-cli"
 path = "src/bin/cli.rs"
 
+[build-dependencies]
+tauri-winres.workspace = true
+
 [dependencies]
 semver = "1"
 canvas-proto.workspace = true

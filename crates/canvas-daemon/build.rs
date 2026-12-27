@@ -1,8 +1,10 @@
 //! Build-time facts for Help & About (#574): the short commit and the UTC build date.
 //!
 //! Both are optional. A build without git (a source archive, a vendor drop) still compiles: no
-//! environment variable is emitted, and the daemon reports the field as absent. Failure here
-//! never fails the build.
+//! environment variable is emitted, and the daemon reports the field as absent. Missing facts
+//! never fail the build.
+//!
+//! The programs' name and version (#1110) are not optional: a failure there fails the build.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,6 +12,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // What Windows shows for canvas-rgbd.exe and canvas-rgb-cli.exe (one resource for both). The
+    // versions come from the package.
+    tauri_winres::WindowsResource::new()
+        .set("ProductName", "canvas-rgb")
+        .set("FileDescription", "canvas-rgb background service")
+        .compile()
+        .expect("embed the name and version in the programs");
     // A commit changes HEAD (or the refs) without touching this crate's sources. In a linked
     // worktree `.git` is a file, not a directory: ask git where the real git dir is. No git means
     // no watch lines and no build failure.

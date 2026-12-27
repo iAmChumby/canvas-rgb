@@ -78,6 +78,9 @@ foreach ($exe in $c.DaemonExe, $c.TrayExe, $c.ServiceExe, $c.CliExe) {
     if (-not (Test-Path -LiteralPath $src)) { throw "target\release\$exe is missing; build first (do not pass -SkipBuild)." }
     Copy-Item -LiteralPath $src -Destination $payload
 }
+$exes = foreach ($exe in $c.DaemonExe, $c.TrayExe, $c.ServiceExe, $c.CliExe) { Join-Path $payload $exe }
+$unnamed = @(Get-ProgramVersionProblems -Paths $exes -Version $version)
+if ($unnamed.Count -gt 0) { throw ("programs without the name and version (#1110):`n" + ($unnamed -join "`n")) }
 foreach ($f in 'LICENSE', 'NOTICE') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $payload }
 foreach ($f in 'lib.ps1', 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'restart-canvas.ps1', 'fetch-openrgb.ps1', 'install-vcredist.ps1', 'setup-report.ps1', 'log-reason.ps1', 'preflight.ps1', 'detect.ps1', 'check-install-dir.ps1', 'openrgb.lock.json') {
     Copy-Item -LiteralPath (Join-Path $repo "installer\$f") -Destination (Join-Path $payload 'installer')
