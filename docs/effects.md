@@ -252,9 +252,13 @@ The host adds these:
 | Name | What it is |
 | --- | --- |
 | `window` | The global object. |
+| `window.innerWidth`, `window.innerHeight` | The effect canvas' logical width and height. |
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
+| `document.createElement("canvas")` | Creates an offscreen canvas (default 300x150). Total offscreen pixels are capped at 32 MB per effect, and each edge at 4096. Any other tag throws an error. |
+| `document.body`, `document.documentElement` | Minimal objects with read-only `clientWidth`, `clientHeight`, `offsetWidth` and `offsetHeight` matching the canvas size, plus an ignored `style` object. `document.body.appendChild(node)` does nothing and returns `node`. |
+| `addEventListener(type, fn)`, `removeEventListener(type, fn)` | Available on `window`, `document` and every canvas. `"DOMContentLoaded"` and `"load"` run once after the scripts finish (up to 64 listeners total). Every other event (mouse, keyboard, resize and so on) is accepted and never fires. |
 | `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
-| `canvas.id`, `canvas.width`, `canvas.height` | The canvas' own values. |
+| `canvas.id`, `canvas.width`, `canvas.height`, `canvas.style` | The canvas' own values (`style` is an ignored object). Setting `width` or `height` clears the canvas and resets its 2D context state; edges past 4096 throw a `RangeError`. |
 | `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
 | `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
 | `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
@@ -276,6 +280,10 @@ Properties:
 | `strokeStyle` | A color string or a gradient. |
 | `globalAlpha` | A number, 0 to 1. |
 | `lineWidth` | A number. |
+| `lineCap` | `"butt"` (the default), `"round"`, `"square"`. |
+| `lineJoin` | `"miter"` (the default), `"round"`, `"bevel"`. |
+| `miterLimit` | A finite positive number (default 10). |
+| `lineDashOffset` | A finite number (default 0). |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
 
 Methods:
@@ -296,7 +304,10 @@ Methods:
 | `rect(x, y, w, h)` | Adds a rectangle to the path. |
 | `fill()` | Fills the path. |
 | `stroke()` | Strokes the path. |
-| `save()` | Pushes the drawing state. The newest 256 are kept. |
+| `clip([fillRule])` | Clips drawing to the current path (`"nonzero"` or `"evenodd"`). Intersects with any active clip. Capped at depth 32 and 32 MB of masks per effect. |
+| `setLineDash(segments)` | Sets the dash pattern (up to 1024 entries). Negative or non-finite values leave the previous pattern in force. Odd lists are doubled. |
+| `getLineDash()` | Returns a copy of the current dash pattern. |
+| `save()` | Pushes the drawing state (including line styles and clip). The newest 256 are kept. |
 | `restore()` | Pops the drawing state. |
 | `translate(x, y)` | Moves the origin. |
 | `scale(x, y)` | Scales the transform. |
@@ -305,6 +316,7 @@ Methods:
 | `resetTransform()` | Clears the transform. |
 | `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
+| `drawImage(canvas, ...)` | Draws a canvas (3, 5 or 9 arguments), honoring transforms, alpha, compositing and clipping. Non-canvas sources throw a `TypeError`; no network fetch is made. Self-copy with overlap is safe. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
 | `getImageData(x, y, w, h)` | Reads the pixels back. An area over 16.7 million pixels (4096 x 4096) throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
@@ -341,17 +353,16 @@ nothing, and it writes a line to the log.
 
 - Text: `strokeText`, `measureText`, and the text state `font`, `textAlign`,
   `textBaseline`. `fillText` draws nothing.
-- Paths: `clip`, `isPointInPath`, `arcTo`, `roundRect`.
-- Lines: `lineCap`, `lineJoin`, `miterLimit`, `setLineDash`, `getLineDash`,
-  `lineDashOffset`.
+- Paths: `isPointInPath`, `arcTo`, `roundRect`.
 - Shadows: `shadowBlur`, `shadowColor`, `shadowOffsetX`, `shadowOffsetY`.
-- Images: `drawImage`, `createPattern`.
+- Images: `createPattern`, and `drawImage` from non-canvas sources (such as images or URLs).
 - Filters: `filter`.
 - Smoothing: `imageSmoothingEnabled`.
 - Timers: `setInterval` and `clearTimeout` are not there. `setTimeout` runs a callback on the
   first frame at or after its due time on the effect clock.
-- The DOM: there is no `document.createElement`, no `addEventListener`, no
-  `document.body`, no `window.innerWidth`, no `localStorage`.
+- The DOM: there is no `document.createElement` for tags other than `"canvas"`, no
+  `localStorage`. Mouse, keyboard, resize and other non-load events passed to
+  `addEventListener` are accepted and never fire.
 - The network: no `fetch`, no `XMLHttpRequest`, no `WebSocket`.
 - Modules: a `<script type="module">` is run as an ordinary script, so `import` and
   `export` do not work.

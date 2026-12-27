@@ -7,9 +7,13 @@
 //! The JS bindings in [`crate::js`] call into this module; nothing here knows about JS.
 
 use crate::color::CssColor;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tiny_skia::{
-    BlendMode, ColorSpace, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap,
-    Point, PremultipliedColorU8, RadialGradient, Shader, SpreadMode, Stroke, Transform,
+    BlendMode, ColorSpace, FillRule, FilterQuality, GradientStop, IntRect, LineCap, LineJoin,
+    LinearGradient, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, PremultipliedColorU8,
+    RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
 /// Default canvas size when the file declares none.
@@ -105,15 +109,24 @@ impl Composite {
 }
 
 /// The drawing state, as the HTML spec defines it. `save`/`restore` push and pop these.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct State {
     pub fill_style: FillStyle,
     pub stroke_style: FillStyle,
     pub global_alpha: f32,
     pub line_width: f32,
+    pub line_cap: LineCap,
+    pub line_join: LineJoin,
+    pub miter_limit: f32,
+    pub line_dash: Vec<f32>,
+    pub line_dash_offset: f32,
     pub composite: Composite,
     /// The current transformation matrix.
     pub transform: Transform,
+    /// The active clip mask, shared across `save()`/`restore()` until replaced by `clip()`.
+    pub clip_mask: Option<Arc<TrackedMask>>,
+    /// How many `clip()` calls are active in this state.
+    pub clip_depth: usize,
 }
 
 impl Default for State {
@@ -124,15 +137,79 @@ impl Default for State {
             stroke_style: FillStyle::Solid(CssColor::BLACK),
             global_alpha: 1.0,
             line_width: 1.0,
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Miter,
+            miter_limit: 10.0,
+            line_dash: Vec::new(),
+            line_dash_offset: 0.0,
             composite: Composite::SourceOver,
             transform: Transform::identity(),
+            clip_mask: None,
+            clip_depth: 0,
         }
     }
+}
+
+/// Shared byte counter for all live clip masks belonging to one effect.
+#[derive(Debug, Clone, Default)]
+pub struct ClipBudget(Arc<AtomicUsize>);
+
+impl ClipBudget {
+    fn try_reserve(&self, bytes: usize) -> bool {
+        let mut current = self.0.load(Ordering::Relaxed);
+        loop {
+            let Some(next) = current.checked_add(bytes) else {
+                return false;
+            };
+            if next > MAX_CLIP_BYTES {
+                return false;
+            }
+            match self.0.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        self.0.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+/// A `tiny-skia::Mask` that returns its bytes to [`ClipBudget`] when dropped.
+pub struct TrackedMask {
+    mask: Mask,
+    budget: ClipBudget,
+    bytes: usize,
+}
+
+impl Drop for TrackedMask {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
+}
+
+/// A cropped source region prepared for `drawImage`.
+pub struct DrawSnapshot {
+    pixmap: Pixmap,
+    tx: f32,
+    ty: f32,
+    sx: f32,
+    sy: f32,
 }
 
 /// The most states `save()` keeps. Past it the oldest is forgotten, so an effect that saves every
 /// frame and never restores keeps running and its memory stays bounded.
 pub const MAX_SAVED_STATES: usize = 256;
+
+/// The most nested `clip()` calls allowed in one state stack.
+pub const MAX_CLIP_DEPTH: usize = 32;
+
+/// The most bytes of clip mask data allowed across all canvases of one effect.
+pub const MAX_CLIP_BYTES: usize = 32 * 1024 * 1024;
+
+/// The most segments `setLineDash` accepts in one call.
+pub const MAX_LINE_DASH: usize = 1024;
 
 /// The most segments one path holds; more are left out. The path is kept outside the script's own
 /// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
@@ -170,6 +247,10 @@ pub struct Context {
     /// uses, and the image-data calls, are in these units.
     logical_width: u32,
     logical_height: u32,
+    /// True when the canvas has a zero logical width or height (drawing is a no-op).
+    empty: bool,
+    /// Shared clip-mask byte budget for this effect.
+    clip_budget: ClipBudget,
     state: State,
     stack: Vec<State>,
     /// The current path, in user space.
@@ -244,6 +325,7 @@ impl Context {
         device_width: u32,
         device_height: u32,
     ) -> Self {
+        let empty = logical_width == 0 || logical_height == 0 || device_width == 0 || device_height == 0;
         let mut pixmap = match Pixmap::new(device_width.max(1), device_height.max(1)) {
             Some(pixmap) => pixmap,
             // A size the pixmap cannot hold falls back to 1x1. The stored size follows the
@@ -251,13 +333,19 @@ impl Context {
             None => Pixmap::new(1, 1).expect("a 1x1 pixmap always fits"),
         };
         pixmap.fill(tiny_skia::Color::TRANSPARENT);
-        let (width, height) = (pixmap.width(), pixmap.height());
+        let (width, height) = if empty {
+            (device_width, device_height)
+        } else {
+            (pixmap.width(), pixmap.height())
+        };
         Self {
             pixmap,
             width,
             height,
-            logical_width: logical_width.max(1),
-            logical_height: logical_height.max(1),
+            logical_width,
+            logical_height,
+            empty,
+            clip_budget: ClipBudget::default(),
             state: State::default(),
             stack: Vec::new(),
             path: PathBuilder::new(),
@@ -266,6 +354,57 @@ impl Context {
             fast_annulus: true,
             fast_strokes: 0,
         }
+    }
+
+    /// Connects this context to a shared clip-mask budget across an effect's canvases.
+    pub fn set_clip_budget(&mut self, budget: ClipBudget) {
+        self.clip_budget = budget;
+    }
+
+    /// The script-visible canvas width in pixels.
+    pub fn logical_width(&self) -> u32 {
+        self.logical_width
+    }
+
+    /// The script-visible canvas height in pixels.
+    pub fn logical_height(&self) -> u32 {
+        self.logical_height
+    }
+
+    /// Replaces the backing buffer with a freshly cleared canvas of `width` x `height`
+    /// and resets drawing state, stack, clip, and path (per HTML canvas resize rules).
+    /// Callers must enforce edge and memory budgets before calling this.
+    pub fn reset_canvas(&mut self, width: u32, height: u32) -> Result<(), String> {
+        // Release old state, clips, and backing buffer before allocating the new one.
+        self.state = State::default();
+        self.stack.clear();
+        self.path = PathBuilder::new();
+        self.path_has_content = false;
+        self.circle = None;
+
+        if width == 0 || height == 0 {
+            self.pixmap = Pixmap::new(1, 1).expect("a 1x1 pixmap always fits");
+            self.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+            self.width = width;
+            self.height = height;
+            self.logical_width = width;
+            self.logical_height = height;
+            self.empty = true;
+            return Ok(());
+        }
+
+        // Drop the old buffer before allocating the new one so peak memory stays <= new size.
+        self.pixmap = Pixmap::new(1, 1).expect("a 1x1 pixmap always fits");
+        let mut next = Pixmap::new(width, height)
+            .ok_or_else(|| format!("canvas {width}x{height} could not be allocated"))?;
+        next.fill(tiny_skia::Color::TRANSPARENT);
+        self.pixmap = next;
+        self.width = width;
+        self.height = height;
+        self.logical_width = width;
+        self.logical_height = height;
+        self.empty = false;
+        Ok(())
     }
 
     /// The canvas' width in pixels.
@@ -285,18 +424,29 @@ impl Context {
 
     /// Device pixels per logical pixel, horizontally.
     pub fn scale_x(&self) -> f32 {
-        self.width as f32 / self.logical_width as f32
+        if self.empty || self.logical_width == 0 {
+            1.0
+        } else {
+            self.width as f32 / self.logical_width as f32
+        }
     }
 
     /// Device pixels per logical pixel, vertically.
     pub fn scale_y(&self) -> f32 {
-        self.height as f32 / self.logical_height as f32
+        if self.empty || self.logical_height == 0 {
+            1.0
+        } else {
+            self.height as f32 / self.logical_height as f32
+        }
     }
 
     /// Resizes the device pixmap, keeping the drawing: the old pixels are resampled
     /// (nearest) into the new size, so a trail survives a change of render scale. A size
     /// the pixmap cannot hold leaves the context as it was.
     pub fn set_device_size(&mut self, width: u32, height: u32) {
+        if self.empty {
+            return;
+        }
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) == (self.width, self.height) {
             return;
@@ -314,6 +464,30 @@ impl Context {
                 let sx = (x * old_w / new_w).min(old_w - 1);
                 new[y * new_w + x] = old[sy * old_w + sx];
             }
+        }
+        // Keep active clip masks aligned with the new device pixmap dimensions.
+        let mut remapped: HashMap<*const TrackedMask, Option<Arc<TrackedMask>>> = HashMap::new();
+        let budget = self.clip_budget.clone();
+        let mut remap = |slot: &mut Option<Arc<TrackedMask>>| {
+            let Some(old_arc) = slot.take() else { return };
+            let key = Arc::as_ptr(&old_arc);
+            if let Some(existing) = remapped.get(&key) {
+                *slot = existing.clone();
+                return;
+            }
+            let bytes = (width as usize).saturating_mul(height as usize);
+            let resampled = resample_mask(&old_arc.mask, width, height)
+                .map(|mask| Arc::new(TrackedMask { mask, budget: budget.clone(), bytes }));
+            if resampled.is_some() {
+                // Account for the replacement mask's bytes; old_arc releases its bytes when dropped.
+                budget.0.fetch_add(bytes, Ordering::Relaxed);
+            }
+            remapped.insert(key, resampled.clone());
+            *slot = resampled;
+        };
+        remap(&mut self.state.clip_mask);
+        for saved in &mut self.stack {
+            remap(&mut saved.clip_mask);
         }
         self.pixmap = next;
         self.width = width;
@@ -371,6 +545,99 @@ impl Context {
         if width.is_finite() && width > 0.0 {
             self.state.line_width = width;
         }
+    }
+
+    pub fn set_line_cap(&mut self, cap: LineCap) {
+        self.state.line_cap = cap;
+    }
+
+    pub fn set_line_join(&mut self, join: LineJoin) {
+        self.state.line_join = join;
+    }
+
+    pub fn set_miter_limit(&mut self, limit: f32) {
+        if limit.is_finite() && limit > 0.0 {
+            self.state.miter_limit = limit;
+        }
+    }
+
+    /// Sets the line dash pattern. Returns `false` (leaving the previous pattern in force)
+    /// when any segment is negative or non-finite, or when the list exceeds [`MAX_LINE_DASH`].
+    pub fn set_line_dash(&mut self, segments: &[f32]) -> bool {
+        if segments.len() > MAX_LINE_DASH {
+            return false;
+        }
+        if segments.iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return false;
+        }
+        let mut dash = segments.to_vec();
+        if dash.len() % 2 == 1 {
+            dash.extend_from_within(..);
+        }
+        self.state.line_dash = dash;
+        true
+    }
+
+    pub fn set_line_dash_offset(&mut self, offset: f32) {
+        if offset.is_finite() {
+            self.state.line_dash_offset = offset;
+        }
+    }
+
+    /// Intersects the current clip region with the current path using `fill_rule`.
+    /// Enforces [`MAX_CLIP_DEPTH`] and [`MAX_CLIP_BYTES`] before allocating any mask.
+    pub fn clip(&mut self, fill_rule: FillRule) -> Result<(), String> {
+        if self.empty {
+            return Ok(());
+        }
+        if self.state.clip_depth >= MAX_CLIP_DEPTH {
+            return Err(format!("clip depth limit reached ({MAX_CLIP_DEPTH})"));
+        }
+        let bytes = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .ok_or_else(|| "clip mask size overflow".to_string())?;
+        if !self.clip_budget.try_reserve(bytes) {
+            return Err(format!(
+                "clip mask memory limit reached ({} MB per effect)",
+                MAX_CLIP_BYTES / (1024 * 1024)
+            ));
+        }
+
+        let built = match &self.state.clip_mask {
+            Some(prev) => {
+                let mut next = prev.mask.clone();
+                match self.path.clone().finish() {
+                    Some(path) if self.can_paint(&path, 0.0) => {
+                        next.intersect_path(&path, fill_rule, true, self.device_transform());
+                    }
+                    _ => {
+                        next.data_mut().fill(0);
+                    }
+                }
+                next
+            }
+            None => {
+                let Some(mut next) = Mask::new(self.width, self.height) else {
+                    self.clip_budget.release(bytes);
+                    return Err("clip mask could not be allocated".to_string());
+                };
+                if let Some(path) = self.path.clone().finish() {
+                    if self.can_paint(&path, 0.0) {
+                        next.fill_path(&path, fill_rule, true, self.device_transform());
+                    }
+                }
+                next
+            }
+        };
+
+        let tracked = Arc::new(TrackedMask {
+            mask: built,
+            budget: self.clip_budget.clone(),
+            bytes,
+        });
+        self.state.clip_mask = Some(tracked);
+        self.state.clip_depth += 1;
+        Ok(())
     }
 
     pub fn set_composite(&mut self, composite: Composite) {
@@ -650,24 +917,29 @@ impl Context {
     // ------------------------------------------------------------ painting
 
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.empty {
+            return;
+        }
         // A `fillRect` paints its own rectangle and leaves the current path untouched.
         let Some(rect) = normalized_rect(x, y, w, h) else {
             return;
         };
         // A solid fill of whole device pixels is fully covered inside, so it is written pixel
         // by pixel in the browser's arithmetic (this is the full-canvas background every frame).
-        if let FillStyle::Solid(c) = self.state.fill_style {
-            if self.state.composite == Composite::SourceOver {
-                if let Some((x0, y0, x1, y1)) = self.device_pixel_rect(&rect) {
-                    let src = SolidSource::new(c, self.state.global_alpha);
-                    let (width, height) = (self.width as i32, self.height as i32);
-                    let pixels = self.pixmap.pixels_mut();
-                    for py in y0.max(0)..y1.min(height) {
-                        for px in x0.max(0)..x1.min(width) {
-                            blend_skia(&mut pixels[(py * width + px) as usize], src, 255);
+        if self.state.clip_mask.is_none() {
+            if let FillStyle::Solid(c) = self.state.fill_style {
+                if self.state.composite == Composite::SourceOver {
+                    if let Some((x0, y0, x1, y1)) = self.device_pixel_rect(&rect) {
+                        let src = SolidSource::new(c, self.state.global_alpha);
+                        let (width, height) = (self.width as i32, self.height as i32);
+                        let pixels = self.pixmap.pixels_mut();
+                        for py in y0.max(0)..y1.min(height) {
+                            for px in x0.max(0)..x1.min(width) {
+                                blend_skia(&mut pixels[(py * width + px) as usize], src, 255);
+                            }
                         }
+                        return;
                     }
-                    return;
                 }
             }
         }
@@ -705,6 +977,9 @@ impl Context {
     }
 
     pub fn stroke_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.empty {
+            return;
+        }
         // A stroked rect is four open lines, not a closed path (the corners are not
         // joined), which is why a browser strokes it as a separate path.
         let mut pb = PathBuilder::new();
@@ -715,19 +990,15 @@ impl Context {
         pb.line_to(x, y);
         if let Some(path) = pb.finish() {
             let paint = self.make_paint(&self.state.stroke_style.clone());
-            let mut stroke = Stroke {
-                width: self.state.line_width,
-                ..Stroke::default()
-            };
-            // `Stroke::default` has a hairline width; a zero width means hairline.
-            if self.state.line_width <= 0.0 {
-                stroke.width = 0.0;
-            }
+            let stroke = self.make_stroke();
             self.paint_stroke(&path, &paint, &stroke);
         }
     }
 
     pub fn clear_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if self.empty {
+            return;
+        }
         // `clearRect` clears to transparent black regardless of the composite mode.
         let Some(rect) = normalized_rect(x, y, w, h) else {
             return;
@@ -754,8 +1025,16 @@ impl Context {
     fn can_paint(&self, path: &tiny_skia::Path, width: f32) -> bool {
         use tiny_skia::PathSegment as S;
         let t = self.device_transform();
-        // A miter join reaches at most four half widths out.
-        let grow = 2.0 * width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        // A miter join reaches at most half the miter limit times the line width out.
+        let miter = self.state.miter_limit.max(2.0);
+        let grow = if width > 0.0 {
+            (miter * 0.5 + 1.0) * width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs())
+        } else {
+            0.0
+        };
+        if !grow.is_finite() {
+            return false;
+        }
         let Some(bounds) = path.bounds().transform(t) else {
             return false;
         };
@@ -816,17 +1095,34 @@ impl Context {
         rows <= MAX_PAINT_ROWS && crowd.is_none_or(|crowd| crowd.pairs() <= MAX_EDGE_PAIRS)
     }
 
+    fn make_stroke(&self) -> Stroke {
+        let dash = if !self.state.line_dash.is_empty() {
+            StrokeDash::new(self.state.line_dash.clone(), self.state.line_dash_offset)
+        } else {
+            None
+        };
+        Stroke {
+            width: if self.state.line_width <= 0.0 { 0.0 } else { self.state.line_width },
+            miter_limit: self.state.miter_limit,
+            line_cap: self.state.line_cap,
+            line_join: self.state.line_join,
+            dash,
+        }
+    }
+
     fn paint_fill(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>) {
         if self.can_paint(path, 0.0) {
             let t = self.device_transform();
-            self.pixmap.fill_path(path, paint, FillRule::Winding, t, None);
+            let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+            self.pixmap.fill_path(path, paint, FillRule::Winding, t, mask);
         }
     }
 
     fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
         if self.can_paint(path, stroke.width) {
             let t = self.device_transform();
-            self.pixmap.stroke_path(path, paint, stroke, t, None);
+            let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+            self.pixmap.stroke_path(path, paint, stroke, t, mask);
         }
     }
 
@@ -849,6 +1145,9 @@ impl Context {
 
     /// Fills the current path.
     pub fn fill(&mut self) {
+        if self.empty {
+            return;
+        }
         // The builder is cloned so the path survives, as a browser's path does.
         let Some(path) = self.path.clone().finish() else {
             return;
@@ -859,6 +1158,9 @@ impl Context {
 
     /// Strokes the current path.
     pub fn stroke(&mut self) {
+        if self.empty {
+            return;
+        }
         if let Some((cx, cy, r)) = self.circle {
             if self.stroke_circle_fast(cx, cy, r) {
                 return;
@@ -868,24 +1170,145 @@ impl Context {
             return;
         };
         let paint = self.make_paint(&self.state.stroke_style.clone());
-        let mut stroke = Stroke {
-            width: self.state.line_width,
-            ..Stroke::default()
-        };
-        if self.state.line_width <= 0.0 {
-            stroke.width = 0.0;
-        }
+        let stroke = self.make_stroke();
         self.paint_stroke(&path, &paint, &stroke);
+    }
+
+    /// Captures the cropped source region for `drawImage`, handling negative, zero,
+    /// non-finite, and out-of-bounds rectangles without panicking or double-locking.
+    #[allow(clippy::too_many_arguments)]
+    pub fn snapshot_for_draw(
+        &self,
+        sx: f32,
+        sy: f32,
+        sw: f32,
+        sh: f32,
+        dx: f32,
+        dy: f32,
+        dw: f32,
+        dh: f32,
+    ) -> Option<DrawSnapshot> {
+        if self.empty {
+            return None;
+        }
+        if !sx.is_finite()
+            || !sy.is_finite()
+            || !sw.is_finite()
+            || !sh.is_finite()
+            || !dx.is_finite()
+            || !dy.is_finite()
+            || !dw.is_finite()
+            || !dh.is_finite()
+            || sw == 0.0
+            || sh == 0.0
+            || dw == 0.0
+            || dh == 0.0
+        {
+            return None;
+        }
+        if [sx, sy, sw, sh, dx, dy, dw, dh].iter().any(|v| v.abs() > MAX_REACH) {
+            return None;
+        }
+        let (mut sx, mut sw, mut dx, mut dw) = if sw < 0.0 {
+            (sx + sw, -sw, dx + dw, -dw)
+        } else {
+            (sx, sw, dx, dw)
+        };
+        let (mut sy, mut sh, mut dy, mut dh) = if sh < 0.0 {
+            (sy + sh, -sh, dy + dh, -dh)
+        } else {
+            (sy, sh, dy, dh)
+        };
+        let src_logical_w = self.logical_width as f32;
+        let src_logical_h = self.logical_height as f32;
+        let scale_x = dw / sw;
+        let scale_y = dh / sh;
+        if sx < 0.0 {
+            let cut = -sx;
+            sx = 0.0;
+            sw -= cut;
+            dx += cut * scale_x;
+            dw -= cut * scale_x;
+        }
+        if sy < 0.0 {
+            let cut = -sy;
+            sy = 0.0;
+            sh -= cut;
+            dy += cut * scale_y;
+            dh -= cut * scale_y;
+        }
+        if sx + sw > src_logical_w {
+            let cut = (sx + sw) - src_logical_w;
+            sw -= cut;
+            dw -= cut * scale_x;
+        }
+        if sy + sh > src_logical_h {
+            let cut = (sy + sh) - src_logical_h;
+            sh -= cut;
+            dh -= cut * scale_y;
+        }
+        if sw <= 0.0 || sh <= 0.0 || dw == 0.0 || dh == 0.0 {
+            return None;
+        }
+        let src_sx = self.scale_x();
+        let src_sy = self.scale_y();
+        let px0 = (sx * src_sx).floor().clamp(0.0, self.width as f32) as i32;
+        let py0 = (sy * src_sy).floor().clamp(0.0, self.height as f32) as i32;
+        let px1 = ((sx + sw) * src_sx).ceil().clamp(0.0, self.width as f32) as i32;
+        let py1 = ((sy + sh) * src_sy).ceil().clamp(0.0, self.height as f32) as i32;
+        if px0 >= px1 || py0 >= py1 {
+            return None;
+        }
+        let rect = IntRect::from_ltrb(px0, py0, px1, py1)?;
+        let pixmap = self.pixmap.clone_rect(rect)?;
+        let tx = dx + (px0 as f32 / src_sx - sx) * scale_x;
+        let ty = dy + (py0 as f32 / src_sy - sy) * scale_y;
+        let out_sx = scale_x / src_sx;
+        let out_sy = scale_y / src_sy;
+        if !tx.is_finite() || !ty.is_finite() || !out_sx.is_finite() || !out_sy.is_finite() {
+            return None;
+        }
+        Some(DrawSnapshot { pixmap, tx, ty, sx: out_sx, sy: out_sy })
+    }
+
+    /// Paints a [`DrawSnapshot`] onto this canvas, respecting transforms, alpha, composite, and clip.
+    pub fn paint_snapshot(&mut self, snap: DrawSnapshot) {
+        if self.empty {
+            return;
+        }
+        let local = Transform::from_row(snap.sx, 0.0, 0.0, snap.sy, snap.tx, snap.ty);
+        let transform = self.device_transform().pre_concat(local);
+        if ![
+            transform.sx,
+            transform.kx,
+            transform.ky,
+            transform.sy,
+            transform.tx,
+            transform.ty,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        {
+            return;
+        }
+        let paint = PixmapPaint {
+            opacity: self.state.global_alpha.clamp(0.0, 1.0),
+            blend_mode: self.state.composite.to_blend(),
+            quality: FilterQuality::Nearest,
+        };
+        let mask = self.state.clip_mask.as_deref().map(|m| &m.mask);
+        self.pixmap.draw_pixmap(0, 0, snap.pixmap.as_ref(), &paint, transform, mask);
     }
 
     /// Strokes the current full circle as an anti-aliased annulus, without tiny-skia's
     /// stroker. Returns `false`, painting nothing, when the stroke needs the general path:
-    /// the fast path is off, the composite is not source-over, the style is a gradient,
-    /// the device transform is not a uniform scale plus translation (a skew or two
-    /// different axis scales turns the circle into an ellipse), or the width or radius is
-    /// zero.
+    /// the fast path is off, the composite is not source-over, a clip mask or dash pattern
+    /// is active, the style is a gradient, the device transform is not a uniform scale plus
+    /// translation, or the width or radius is zero.
     fn stroke_circle_fast(&mut self, cx: f32, cy: f32, r: f32) -> bool {
         if !self.fast_annulus
+            || self.state.clip_mask.is_some()
+            || !self.state.line_dash.is_empty()
             || self.state.composite != Composite::SourceOver
             || self.state.line_width.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
             || r.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
@@ -979,6 +1402,9 @@ impl Context {
     /// under its centre, so the call works at any render scale.
     pub fn get_image_data(&self, x: i32, y: i32, w: u32, h: u32) -> Vec<u8> {
         let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+        if self.empty {
+            return out;
+        }
         let pixels = self.pixmap.pixels();
         let (sx, sy) = (self.scale_x(), self.scale_y());
         // An image without a column has no byte to read, however many rows it is asked to have.
@@ -1010,6 +1436,9 @@ impl Context {
     /// covers, so a canvas rendered at 2x or 4x is filled whole, not dotted. The image's own
     /// width is needed to know the stride, so the caller supplies it.
     pub fn put_image_data_with_width(&mut self, data: &[u8], x: i32, y: i32, img_width: u32) {
+        if self.empty {
+            return;
+        }
         let img_width = img_width.max(1);
         let img_height = (data.len() / 4) as u32 / img_width;
         let (sx, sy) = (self.scale_x(), self.scale_y());
@@ -1057,6 +1486,23 @@ impl Context {
             }
         }
     }
+}
+
+/// Nearest-neighbor resample of a clip mask to a new device size.
+fn resample_mask(old: &Mask, new_w: u32, new_h: u32) -> Option<Mask> {
+    let mut next = Mask::new(new_w, new_h)?;
+    let (old_w, old_h) = (old.width() as usize, old.height() as usize);
+    let (nw, nh) = (new_w as usize, new_h as usize);
+    let src = old.data();
+    let dst = next.data_mut();
+    for y in 0..nh {
+        let sy = (y * old_h / nh).min(old_h - 1);
+        for x in 0..nw {
+            let sx = (x * old_w / nw).min(old_w - 1);
+            dst[y * nw + x] = src[sy * old_w + sx];
+        }
+    }
+    Some(next)
 }
 
 /// How far the band's coverage can reach past an edge: half a pixel diagonal.

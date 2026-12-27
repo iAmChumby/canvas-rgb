@@ -193,7 +193,7 @@ const QUEUE_READ_MS: u64 = 5;
 const MAX_TIMEOUT_RETRIES: usize = 10;
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
-const MAX_CANVAS_EDGE: u32 = 4096;
+pub const MAX_CANVAS_EDGE: u32 = 4096;
 
 /// The time the top-level script of an effect may take, in milliseconds.
 ///
@@ -468,10 +468,12 @@ impl HtmlEffect {
         // Run the script now so a broken script is reported at load time, as the brief
         // asks. The property globals are installed first, then re-installed after the
         // script's top-level code has run.
+        let load_started = std::time::Instant::now();
         let defaults = effect.schema.defaults();
         effect.install_globals(&defaults)?;
-        effect.run_scripts(load_budget_ms)?;
+        effect.run_scripts(load_started, load_budget_ms)?;
         effect.install_globals(&defaults)?;
+        effect.run_load_events(load_started, load_budget_ms)?;
         effect.values = defaults;
         effect.loaded = true;
 
@@ -578,10 +580,9 @@ impl HtmlEffect {
     }
 
     /// Runs the script bodies in order, each held to what is left of `load_budget_ms`.
-    fn run_scripts(&mut self, load_budget_ms: u64) -> Result<(), HtmlError> {
+    fn run_scripts(&mut self, load_started: std::time::Instant, load_budget_ms: u64) -> Result<(), HtmlError> {
         let scripts = self.scripts.clone();
         // One budget for the whole load, not one per <script>.
-        let load_started = std::time::Instant::now();
         for (i, body) in scripts.into_iter().enumerate() {
             // Browsers run page scripts in sloppy mode unless they say "use strict"; SignalRGB
             // effects rely on that (they assign an undeclared `i` in a `for`). rquickjs
@@ -619,6 +620,49 @@ impl HtmlEffect {
             }
         }
         Ok(())
+    }
+
+    /// Runs queued `DOMContentLoaded` and `load` listeners once after the scripts finish,
+    /// sharing the same load budget. Skipped when no listener was registered so an effect
+    /// without load listeners behaves identically to before.
+    fn run_load_events(&mut self, load_started: std::time::Instant, load_budget_ms: u64) -> Result<(), HtmlError> {
+        self.runtime.deadline.start(QUEUE_READ_MS);
+        let has_any = self.runtime.context.with(|ctx| js::has_load_events(&ctx));
+        self.runtime.deadline.clear();
+        if !has_any {
+            return Ok(());
+        }
+        let remaining = match remaining_budget(load_budget_ms, load_started.elapsed().as_millis() as u64) {
+            Some(left) => left,
+            None => {
+                return Err(HtmlError::Timeout(format!(
+                    "the effect's scripts ran longer than {load_budget_ms} ms together"
+                )))
+            }
+        };
+        self.runtime.deadline.start(remaining);
+        let result = self
+            .runtime
+            .context
+            .with(|ctx| js::fire_load_events(&ctx).map_err(|e| thrown_message(&ctx, &e)));
+        let timed_out = self.runtime.deadline.timed_out();
+        self.runtime.deadline.clear();
+
+        if timed_out {
+            return Err(HtmlError::Timeout(format!(
+                "the effect's script ran longer than {load_budget_ms} ms"
+            )));
+        }
+        match result {
+            Ok(None) => Ok(()),
+            Ok(Some(message)) | Err(message) => {
+                let (block, message) = name_blocks(&message);
+                Err(HtmlError::Script(match block {
+                    Some(b) => format!("script {b}: {message}"),
+                    None => message,
+                }))
+            }
+        }
     }
 
     /// Runs one animation frame: calls every queued `requestAnimationFrame` callback
@@ -832,7 +876,7 @@ impl HtmlEffect {
     /// reference uses the same convention.
     fn blit(&mut self, canvas: &mut Canvas) {
         let Ok(host) = self.runtime.host.lock() else { return };
-        let raster = &host.raster;
+        let Ok(raster) = host.raster.lock() else { return };
         let pixels = raster.pixels();
         let src_w = raster.width() as usize;
         let src_h = raster.height() as usize;
@@ -1205,7 +1249,9 @@ impl Effect for HtmlEffect {
             host.now_ms = self.time * 1000.0;
             // The device pixmap follows the render scale: its size is the incoming canvas.
             // The script still sees the file's size; the transform maps between them.
-            host.raster.set_device_size(canvas.width, canvas.height);
+            if let Ok(mut raster) = host.raster.lock() {
+                raster.set_device_size(canvas.width, canvas.height);
+            }
         }
 
         // The effect runs at its own rate; the accumulator turns the engine's variable
