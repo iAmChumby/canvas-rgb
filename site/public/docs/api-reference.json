@@ -2815,6 +2815,12 @@
               "type": "boolean",
               "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off.",
               "optional": true
+            },
+            {
+              "name": "fans_file_newer",
+              "type": "boolean",
+              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
+              "optional": true
             }
           ]
         }
@@ -2926,6 +2932,12 @@
               "name": "read_only",
               "type": "boolean",
               "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off.",
+              "optional": true
+            },
+            {
+              "name": "fans_file_newer",
+              "type": "boolean",
+              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
               "optional": true
             }
           ]
@@ -3126,6 +3138,11 @@
               "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
             },
             {
+              "name": "fans_file_newer",
+              "type": "boolean",
+              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services."
+            },
+            {
               "name": "read_only",
               "type": "boolean",
               "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off."
@@ -3250,6 +3267,12 @@
               "name": "read_only",
               "type": "boolean",
               "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off.",
+              "optional": true
+            },
+            {
+              "name": "fans_file_newer",
+              "type": "boolean",
+              "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services.",
               "optional": true
             }
           ]
@@ -7042,6 +7065,12 @@
           "type": "boolean",
           "optional": true,
           "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off."
+        },
+        {
+          "name": "fans_file_newer",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services."
         }
       ]
     },

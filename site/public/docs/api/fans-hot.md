@@ -56,6 +56,7 @@ const data = await response.json();
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
+| `fans_file_newer` | `boolean` | True when the saved fan settings come from a newer canvas-rgb version, so no fan change is saved. Absent from older services. Optional. |
 
 ## Route index
 
