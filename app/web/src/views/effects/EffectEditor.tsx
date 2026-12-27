@@ -92,6 +92,12 @@ function readKept(key: string): KeptDraft | null {
   }
 }
 
+/** When the code an editor kept for `id` and never saved was written, "14:32"; null for none. */
+export function unsavedCodeAt(id: string, saved: string): string | null {
+  const kept = readKept(keptKey(id));
+  return kept && kept.source !== saved ? clockOf(kept.at) : null;
+}
+
 /** The time of day a kept draft was written, "14:32". */
 function clockOf(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

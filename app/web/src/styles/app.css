@@ -6914,6 +6914,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 /* The delete of a user effect, asked inline. */
+.effect-export-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+p.effect-export-note {
+  color: var(--warn);
+}
 .effect-delete {
   display: flex;
   flex-wrap: wrap;

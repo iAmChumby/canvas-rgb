@@ -1,6 +1,7 @@
 // Settings > Export and Import. Both buttons go through this one module, and so does the
 // Import control's file read, so a refusal shows the daemon's own 422 reason in one place.
 
+import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
 import type { ConfigImported } from "@/proto/ConfigImported";
@@ -20,17 +21,9 @@ export function localDateStamp(date: Date = new Date()): string {
 export async function exportConfig(): Promise<string> {
   const bundle = await api.configExport();
   const text = JSON.stringify(bundle, null, 2);
-  const blob = new Blob([text], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
   const stamp = localDateStamp();
   const name = `canvas-rgb-config-${stamp}.json`;
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  downloadTextFile(name, text, "application/json");
   return name;
 }
 
