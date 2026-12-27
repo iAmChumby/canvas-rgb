@@ -3082,7 +3082,12 @@ impl GoBack for FakeBack {
         Ok(Box::new(move |settings| {
             started.lock().unwrap().push(settings);
             if let Some((path, text)) = report {
-                std::fs::write(path, text).unwrap();
+                std::fs::write(&path, text).unwrap();
+                // A real Setup reports seconds after it starts. Files are stamped with a clock up
+                // to a timer tick behind `SystemTime::now()`, so a report written at once can look
+                // older than the start, and the tray would wait its 30 minutes for a newer one.
+                let file = std::fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
             }
             error.map_or(Ok(()), Err)
         }))
