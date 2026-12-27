@@ -10,7 +10,7 @@ const FEATURES = [
   },
   {
     title: "Mouse and controller",
-    text: "Over the 2.4G receiver (or a cable for the Ultimate 2 in XInput mode), the X6 and 8BitDo apps can stay closed for the settings Canvas reads and changes. Over Bluetooth the pad sends buttons, sticks, triggers and battery only, and firmware updates still need the makers' apps.",
+    text: "Over the 2.4G receiver (or a USB cable for the Ultimate 2), the X6 and 8BitDo apps can stay closed for the settings Canvas covers. Over Bluetooth you see the controller's buttons, sticks, triggers and battery. Firmware updates, the mouse's button map, and the controller's other buttons and motor strengths still need the maker's app.",
   },
   {
     title: "For developers",
