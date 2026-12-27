@@ -76,12 +76,22 @@ foreach ($exe in $c.DaemonExe, $c.TrayExe, $c.ServiceExe, $c.CliExe) {
     Copy-Item -LiteralPath $src -Destination $payload
 }
 foreach ($f in 'LICENSE', 'NOTICE') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $payload }
-foreach ($f in 'lib.ps1', 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'restart-canvas.ps1', 'fetch-openrgb.ps1', 'preflight.ps1', 'detect.ps1', 'check-install-dir.ps1', 'openrgb.lock.json') {
+foreach ($f in 'lib.ps1', 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'restart-canvas.ps1', 'fetch-openrgb.ps1', 'install-vcredist.ps1', 'preflight.ps1', 'detect.ps1', 'check-install-dir.ps1', 'openrgb.lock.json') {
     Copy-Item -LiteralPath (Join-Path $repo "installer\$f") -Destination (Join-Path $payload 'installer')
 }
 $lock = Test-OpenRgbLock -Path (Join-Path $payload 'installer\openrgb.lock.json')
 if (-not $lock.Ok) { throw $lock.Message }
 Write-Host "payload: $payload"
+
+# Setup installs a fixed list of Visual C++ runtime files. Read what our programs and the pinned
+# OpenRGB import, so the list cannot go stale (#1098).
+$check = Join-Path $dist 'openrgb-check'
+if (Test-Path -LiteralPath $check) { Remove-Item -LiteralPath $check -Recurse -Force }
+$orgb = Join-Path $check 'tree'
+Expand-Archive -LiteralPath (Get-VerifiedOpenRgbZip -Lock $lock -OutDir $check) -DestinationPath $orgb
+$gaps = @(Get-VcRuntimeGaps -Paths $payload, $orgb)
+if ($gaps.Count -gt 0) { throw ("runtime files Setup does not install (`$script:VcRuntimeDlls in installer\lib.ps1):`n" + ($gaps -join "`n")) }
+Remove-Item -LiteralPath $check -Recurse -Force
 
 $iss = Join-Path $repo 'installer\inno\canvas-rgb.iss'
 Write-Host "iscc: $IsccPath"

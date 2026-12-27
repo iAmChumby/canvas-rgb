@@ -6,7 +6,7 @@
 //! (no PowerShell, no WMI). Both reads go through the [`Registry`] and [`Processes`] seams so
 //! every case (found, not found, unreadable) runs on fakes in the tests.
 //!
-//! Privacy (docs/privacy.md, row 6): only the facts above. Installed software outside
+//! Privacy (docs/privacy.md, row 7): only the facts above. Installed software outside
 //! [`KNOWN_APPS`] is never listed; no serial, device id, path, user name or machine name is
 //! kept. A path is read only to tell canvas-rgb's own OpenRGB from another copy, and is never
 //! stored in the output. A failed read says "could not be read", never "not installed".

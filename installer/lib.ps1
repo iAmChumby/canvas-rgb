@@ -64,6 +64,18 @@ function Test-IsAdmin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# ---------------------------------------------------------------- Windows version (#1097)
+
+# Windows 11 starts at build 22000. Split out so a test can say what build the PC has.
+function Get-WindowsBuild { return [Environment]::OSVersion.Version.Build }
+
+# $null on Windows 11; else the sentence setup shows. The .iss says the same words.
+function Get-WindowsVersionRefusal {
+    param([int]$Build)
+    if ($Build -ge 22000) { return $null }
+    return 'canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.'
+}
+
 # ---------------------------------------------------------------- ProgramData security
 
 function Get-MachineHomeSddl { return $script:CanvasConst.MachineHomeSddl }
@@ -1587,6 +1599,173 @@ function Get-VerifiedOpenRgbZip {
         throw "OpenRGB SHA-256 mismatch. expected $($Lock.Sha256) got $actual. Aborted; the download was deleted."
     }
     return $zip
+}
+
+# ---------------------------------------------------------------- Visual C++ runtime (#1098)
+# The service, the daemon, the command line and the bundled OpenRGB need it. Setup fetches it from
+# Microsoft only when it is missing.
+
+$script:VcRedistUrl = 'https://aka.ms/vc14/vc_redist.x64.exe'
+
+# Split out so a test can point it at its own folder.
+function Get-SystemDir { return [Environment]::SystemDirectory }
+
+# Every runtime file our programs and the bundled OpenRGB import, read from their import tables
+# (a clean PC test, #559). tools\build-installer.ps1 fails when they need one that is not here.
+$script:VcRuntimeDlls = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_codecvt_ids.dll'
+
+function Get-VcRuntimeMissing {
+    param([string]$SystemDir)
+    return @($script:VcRuntimeDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $SystemDir $_) -PathType Leaf) })
+}
+
+function Test-VcRuntimePresent {
+    param([string]$SystemDir)
+    return @(Get-VcRuntimeMissing -SystemDir $SystemDir).Count -eq 0
+}
+
+# The DLL names a Windows program file imports, delay loads included, read from its headers.
+function Get-PeImports {
+    param([string]$Path)
+    $b = [System.IO.File]::ReadAllBytes($Path)
+    if ($b.Length -lt 0x40 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { throw "not a program file: $Path" }
+    $pe = [BitConverter]::ToInt32($b, 0x3C)
+    $opt = $pe + 24
+    $sections = [BitConverter]::ToUInt16($b, $pe + 6)
+    $first = $opt + [BitConverter]::ToUInt16($b, $pe + 20)
+    $dirs = $opt + $(if ([BitConverter]::ToUInt16($b, $opt) -eq 0x20B) { 112 } else { 96 })
+    $offset = {
+        param([long]$rva)
+        for ($i = 0; $i -lt $sections; $i++) {
+            $s = $first + 40 * $i
+            $va = [BitConverter]::ToUInt32($b, $s + 12)
+            if ($rva -ge $va -and $rva -lt $va + [BitConverter]::ToUInt32($b, $s + 16)) { return [int]($rva - $va + [BitConverter]::ToUInt32($b, $s + 20)) }
+        }
+        throw "address outside every section in $Path"
+    }
+    # Import table (directory 1): 20-byte entries, name at +12. Delay imports (13): 32 bytes, name at +4.
+    foreach ($table in @(@{ Dir = 1; Size = 20; Name = 12 }, @{ Dir = 13; Size = 32; Name = 4 })) {
+        $rva = [BitConverter]::ToUInt32($b, $dirs + 8 * $table.Dir)
+        if ($rva -eq 0) { continue }
+        for ($at = (& $offset $rva); $true; $at += $table.Size) {
+            $name = [BitConverter]::ToUInt32($b, $at + $table.Name)
+            if ($name -eq 0) { break }
+            $n = & $offset $name
+            [System.Text.Encoding]::ASCII.GetString($b, $n, [Array]::IndexOf($b, [byte]0, $n) - $n)
+        }
+    }
+}
+
+# One line per Visual C++ runtime file a program or DLL under -Paths needs that setup neither
+# installs nor finds beside it. Reading no file at all is a finding too.
+function Get-VcRuntimeGaps {
+    param([string[]]$Paths)
+    $files = @(Get-ChildItem -LiteralPath $Paths -Recurse -File | Where-Object { '.exe', '.dll' -contains $_.Extension })
+    if ($files.Count -eq 0) { return "no program files to read under $($Paths -join ', ')" }
+    foreach ($f in $files) {
+        foreach ($dll in @(Get-PeImports -Path $f.FullName)) {
+            if ($dll -notmatch '^(vcruntime|msvcp|concrt|vccorlib|vcomp|vcamp|mfc)\d') { continue }
+            if ($script:VcRuntimeDlls -contains $dll -or (Test-Path -LiteralPath (Join-Path $f.DirectoryName $dll))) { continue }
+            "$($f.Name) needs $dll"
+        }
+    }
+}
+
+# Pure: Authenticode status text + certificate subject in, verdict out.
+function Test-VcRedistSignature {
+    param([string]$Status, [string]$Subject)
+    if ($Status -ne 'Valid') { return [pscustomobject]@{ Ok = $false; Reason = "the signature is $Status, not Valid" } }
+    $f = Get-SubjectFields $Subject
+    if ($f -and @($f['CN']).Count -eq 1 -and @($f['O']).Count -eq 1 -and
+        @($f['CN'])[0] -ceq 'Microsoft Corporation' -and @($f['O'])[0] -ceq 'Microsoft Corporation') {
+        return [pscustomobject]@{ Ok = $true; Reason = '' }
+    }
+    return [pscustomobject]@{ Ok = $false; Reason = "it is signed by '$Subject', not by Microsoft" }
+}
+
+# The whole subject, read from the start: a quoted value ("" is a quote inside one) is one value,
+# so text inside it is never read as a field. $null when the text does not parse to the end.
+function Get-SubjectFields {
+    param([string]$Subject)
+    $rx = [regex]'\G\s*([A-Za-z0-9.]+)\s*=\s*("(?:[^"]|"")*"|[^",+;]*)\s*(?:[,+;]|$)'
+    $fields = @{}
+    $at = 0
+    while ($at -lt $Subject.Length) {
+        $m = $rx.Match($Subject, $at)
+        if (-not $m.Success) { return $null }
+        $v = $m.Groups[2].Value.Trim()
+        if ($v.StartsWith('"')) { $v = $v.Substring(1, $v.Length - 2).Replace('""', '"') }
+        $fields[$m.Groups[1].Value] = @($fields[$m.Groups[1].Value] | Where-Object { $null -ne $_ }) + $v
+        $at += $m.Length
+    }
+    return $fields
+}
+
+# 1638: a newer runtime is already installed. 3010: installed, the PC must restart.
+function Get-VcRedistOutcome {
+    param([int]$ExitCode)
+    if ($ExitCode -eq 0 -or $ExitCode -eq 1638) { return 'ok' }
+    if ($ExitCode -eq 3010) { return 'reboot' }
+    return 'fail'
+}
+
+# The next three are split out so a test can stand in for them: a test never downloads or runs it.
+function Get-VcRedistDownload {
+    param([string]$Path)
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar slows a download to a crawl in PowerShell 5.1
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -Uri $script:VcRedistUrl -OutFile $Path -UseBasicParsing -TimeoutSec 300
+}
+
+function Get-VcRedistFileSignature {
+    param([string]$Path)
+    $sig = Get-AuthenticodeSignature -LiteralPath $Path
+    return [pscustomobject]@{ Status = [string]$sig.Status; Subject = $(if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }) }
+}
+
+# A bounded wait: a silent update must never hang on it. $null when it has not finished; it is left
+# running, because killing an installer half way can break what it installs.
+function Invoke-VcRedist {
+    param([string]$Path)
+    # token: Setup's own administrator token. Microsoft's installer, signature checked; not the daemon.
+    $p = Start-Process -FilePath $Path -ArgumentList '/install', '/quiet', '/norestart' -PassThru
+    $null = $p.Handle   # without this, ExitCode reads back empty
+    if (-not $p.WaitForExit(15 * 60 * 1000)) { return $null }
+    return $p.ExitCode
+}
+
+# Returns 0, 3010 (restart), the failing exit code of Microsoft's installer, or one of ours, which
+# the .iss turns into words: 20001 no download, 20002 not signed by Microsoft, 20003 still running,
+# 20004 files still missing after it.
+function Install-VcRuntime {
+    param([string]$OutDir, [string]$LogFile)
+    if (Test-VcRuntimePresent -SystemDir (Get-SystemDir)) { Write-Step 'Visual C++ runtime already installed' $LogFile; return 0 }
+    New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    $exe = Join-Path $OutDir 'vc_redist.x64.exe'
+    Write-Step "downloading $script:VcRedistUrl" $LogFile
+    try { Get-VcRedistDownload -Path $exe }
+    catch { Write-Step "the download failed: $($_.Exception.Message)" $LogFile; return 20001 }
+    # Held from the check to the end of the run: nobody can write to or delete it, so the file
+    # that was checked is the file that runs.
+    $held = [System.IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    try {
+        $sig = Get-VcRedistFileSignature -Path $exe
+        $v = Test-VcRedistSignature -Status $sig.Status -Subject $sig.Subject
+        if (-not $v.Ok) { Write-Step "the download was refused and not run: $($v.Reason)" $LogFile; return 20002 }
+        $code = Invoke-VcRedist -Path $exe
+    } finally { $held.Dispose() }
+    if ($null -eq $code) { Write-Step "Microsoft's installer did not finish in 15 minutes and was left running" $LogFile; return 20003 }
+    Write-Step "Visual C++ runtime installer exit code $code" $LogFile
+    # A success code is not the files: they are looked for again.
+    if ((Get-VcRedistOutcome -ExitCode $code) -ne 'fail') {
+        $missing = Get-VcRuntimeMissing -SystemDir (Get-SystemDir)
+        if (@($missing).Count -gt 0) { Write-Step "still missing after the install: $($missing -join ', ')" $LogFile; return 20004 }
+    }
+    switch (Get-VcRedistOutcome -ExitCode $code) {
+        'ok' { return 0 }
+        'reboot' { return 3010 }
+        default { return $code }
+    }
 }
 
 # ---------------------------------------------------------------- detection (read-only, used by the Inno wizard)

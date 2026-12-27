@@ -88,7 +88,7 @@ file is not signed yet, so Windows warns about it. In "Windows protected your PC
 info, then Run anyway. If Windows Smart App Control is on, it blocks unsigned apps and offers no
 way past. Check the SHA-256 on the release page or the
 [site](https://iamchumby.github.io/canvas-rgb/#install) before you run the file. See the
-[Code signing policy](https://iamchumby.github.io/canvas-rgb/code-signing/).
+[Code signing policy](https://iamchumby.github.io/canvas-rgb/code-signing/). Windows 11 only.
 
 Setup looks for Signal and PawnIO first and only asks about what it finds or misses. Its
 uninstaller hands the fans back to BIOS before it removes a single file. For a silent install:

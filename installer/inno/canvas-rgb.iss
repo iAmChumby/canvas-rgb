@@ -76,6 +76,7 @@ Source: "{#PayloadDir}\installer\preflight.ps1";      DestDir: "{tmp}"; Flags: d
 Source: "{#PayloadDir}\installer\detect.ps1";         DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\stop-canvas.ps1";    DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\fetch-openrgb.ps1";  DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#PayloadDir}\installer\install-vcredist.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\check-install-dir.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\restart-canvas.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "{#PayloadDir}\installer\openrgb.lock.json";  DestDir: "{tmp}"; Flags: dontcopy
@@ -133,6 +134,7 @@ var
   FOpenRgbZip: AnsiString;
   FFailCode: Integer;       // 0 = ok; else the exit code Setup returns (GetCustomSetupExitCode)
   FFailText: String;
+  FRestartNeeded: Boolean;  // the Visual C++ runtime asked for a restart (#1098)
   FPrepError: String;       // why PrepareToInstall stopped Setup, for the /UPDATE result file
   FPurge: String;           // ' -PurgeConfig' or empty
   FStoppedRunningService: Boolean;  // the first step stopped a running service (#60)
@@ -417,6 +419,21 @@ begin
   ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '{#PawnIoUrl}', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+// Windows 11 starts at build 22000 (#1097). A run by hand is refused here, before the wizard. An update
+// shows no box: preflight.ps1 refuses it and its words reach the tray through update-result.json.
+function InitializeSetup: Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  Result := True;
+  GetWindowsVersionEx(Version);
+  if (Version.Build < 22000) and (not IsUpdateRun) and (not IsServiceUpdateRun) then
+  begin
+    SuppressibleMsgBox('canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.', mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
 procedure InitializeWizard;
 var
   Intro, SgLabel: String;
@@ -598,6 +615,27 @@ begin
   end;
 end;
 
+// Why the Visual C++ runtime step stopped Setup, by install-vcredist.ps1's exit code (#1098). It
+// runs before anything is stopped or copied.
+function VcRuntimeFailure(Code: Integer): String;
+var
+  Lead: String;
+begin
+  Lead := 'Setup needs Microsoft''s Visual C++ runtime';
+  if Code = 20001 then
+    Result := Lead + ' and could not download it. Nothing was changed. Check your internet connection and run setup again.'
+  else if Code = 20002 then
+    Result := Lead + '. The file it downloaded is not signed by Microsoft, so it was not run. Nothing was changed. Run setup again later.'
+  else if Code = 20003 then
+    Result := Lead + '. Microsoft''s installer did not finish in 15 minutes and may still be running. Wait for it to finish, restart your PC if needed, then run setup again.'
+  else if Code = 20004 then
+    Result := Lead + '. Microsoft''s installer finished, but some of its files are still missing. canvas-rgb was not changed. Restart your PC, then run setup again.'
+  else if Code = 1618 then
+    Result := Lead + '. Another installation is running on this PC. Nothing was changed. Finish it, then run setup again.'
+  else
+    Result := Lead + ' and could not install it (code ' + IntToStr(Code) + '). canvas-rgb was not changed. Run setup again.';
+end;
+
 // Before any file is copied: fetch and verify OpenRGB (nothing is changed if this fails), then stop a running install.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
@@ -613,6 +651,7 @@ begin
   ExtractTemporaryFile('stop-canvas.ps1');
   ExtractTemporaryFile('fetch-openrgb.ps1');
   ExtractTemporaryFile('openrgb.lock.json');
+  ExtractTemporaryFile('install-vcredist.ps1');
 
   // Every check that can fail early runs here, before any file is copied. A non-empty result stops
   // Setup on the Preparing to Install page with exit code 7 ("cannot proceed with installation").
@@ -650,6 +689,15 @@ begin
     Result := PrepFail('The lighting component (OpenRGB) download left no file behind. Nothing was changed.');
     Exit;
   end;
+
+  // Our programs and OpenRGB need Microsoft's runtime; a PC that has it downloads nothing (#1098).
+  WizardForm.PreparingLabel.Caption := 'Checking for Microsoft''s Visual C++ runtime...';
+  if not RunPs(ExpandConstant('{tmp}\install-vcredist.ps1'), '-OutDir "' + ExpandConstant('{tmp}\vcredist') + '" -LogFile "' + Log + '"', False, Code) or ((Code <> 0) and (Code <> 3010)) then
+  begin
+    Result := PrepFail(VcRuntimeFailure(Code));
+    Exit;
+  end;
+  if Code = 3010 then FRestartNeeded := True;
 
   WizardForm.PreparingLabel.Caption := 'Closing canvas-rgb if it is running...';
   // A marker from an earlier run says nothing about this one.
@@ -802,7 +850,11 @@ begin
   end;
   FScriptsOk := True;
   // Before the tray starts: it reads the report, which still says "did not finish" (#950).
-  if IsUpdateRun then WriteUpdateResult(True, '');
+  // The tray shows no message for an update that finished, so a restart it needs is recorded here
+  // and in the setup log (DeinitializeSetup).
+  Args := '';
+  if FRestartNeeded then Args := 'Restart your PC to finish setting up canvas-rgb.';
+  if IsUpdateRun then WriteUpdateResult(True, Args);
   { The service owns launching the daemon (in the user's session). Starting canvas-rgbd.exe here raced it:
     the service's daemon then failed to bind the API (os error 10048) and was refused as not the launched one. }
   { The tray, in the user's session. ShouldLaunchTrayOnFinish (above) says which runs start it here;
@@ -838,6 +890,13 @@ begin
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'canvas-rgb setup did not finish';
     WizardForm.FinishedLabel.Caption := FFailText;
+  end;
+  if (CurPageID = wpFinished) and FRestartNeeded then
+  begin
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10 + #13#10 + 'Restart your PC to finish setting up canvas-rgb.';
+    // The launch checkbox sits below the label, so it moves down with it.
+    WizardForm.FinishedLabel.AdjustHeight;
+    WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
   end;
 end;
 
@@ -898,6 +957,11 @@ begin
       else Msg := 'Setup did not finish.';
       if Note <> '' then Msg := Msg + ' ' + Note;
     end;
+    if Ok and FRestartNeeded then
+    begin
+      Msg := 'Restart your PC to finish setting up canvas-rgb.';
+      Log(Msg);
+    end;
     WriteUpdateResult(Ok, Msg);
     // The report is final now. Released before the tray below is started, so it can settle it.
     if FRunningLock <> nil then
@@ -927,7 +991,7 @@ end;
 function InitializeUninstall: Boolean;
 var
   Code: Integer;
-  Log, Args, CheckLog, CheckScript, Msg: String;
+  ElevatedLog, Args, CheckLog, CheckScript, Msg: String;
   Ran: Boolean;
 begin
   Result := True;
@@ -995,8 +1059,8 @@ begin
       FPurge := ' -PurgeConfig';
   end;
 
-  Log := ExpandConstant('{tmp}\canvas-rgb-uninstall-elevated.log');
-  Args := '-InstallDir "' + ExpandConstant('{app}') + '" -InnoMode -LogFile "' + Log + '"' + FPurge;
+  ElevatedLog := ExpandConstant('{tmp}\canvas-rgb-uninstall-elevated.log');
+  Args := '-InstallDir "' + ExpandConstant('{app}') + '" -InnoMode -LogFile "' + ElevatedLog + '"' + FPurge;
   // A state file from an earlier uninstall says nothing about this one.
   DeleteFile(UninstallStatePath);
   Ran := RunPs(ExpandConstant('{app}\installer\uninstall-elevated.ps1'), Args, False, Code);
@@ -1006,7 +1070,7 @@ begin
     // folder it holds was kept whole instead of being deleted half way (#60).
     if not UninstallSilent then
       MsgBox('canvas-rgb is being removed, except one thing: an OpenRGB is still running, so its folder was kept whole and not deleted. Close OpenRGB (or restart the PC) and remove that folder by hand.' + #13#10 + #13#10 +
-        LogTail(Log), mbInformation, MB_OK);
+        LogTail(ElevatedLog), mbInformation, MB_OK);
   end
   else if Ran and (Code = 2) then
   begin
@@ -1014,7 +1078,7 @@ begin
     // The service is already gone, so the uninstall carries on; say what was not restored.
     if not UninstallSilent then
       MsgBox('canvas-rgb is being removed, except one thing: SignalRGB''s start-up setting was not put back (its saved record is unreadable, so it was kept).' + #13#10 + #13#10 +
-        LogTail(Log), mbInformation, MB_OK);
+        LogTail(ElevatedLog), mbInformation, MB_OK);
   end
   else if (not Ran) or (Code <> 0) then
   begin
@@ -1035,7 +1099,7 @@ begin
         else
           Msg := 'canvas-rgb was not removed cleanly, and Setup cannot tell what the uninstall had already done. The log below says what happened.';
       end;
-      MsgBox(Msg + #13#10 + #13#10 + LogTail(Log), mbError, MB_OK);
+      MsgBox(Msg + #13#10 + #13#10 + LogTail(ElevatedLog), mbError, MB_OK);
     end;
     Result := False;
   end;

@@ -160,6 +160,11 @@ const ELEVATION_ALLOWED: &[(&str, &str, &str)] = &[
 /// start in a file that also names the daemon, and is not the daemon. The scan fails on an entry that
 /// matches no line, so this list cannot collect dead entries.
 const DAEMON_FILE_STARTS_ALLOWED: &[(&str, &str, &str)] = &[(
+    "installer/lib.ps1",
+    "$p = Start-Process -FilePath $Path -ArgumentList '/install', '/quiet', '/norestart' -PassThru",
+    "Microsoft's Visual C++ installer, run by setup once its signature is checked; not the daemon",
+),
+(
     "installer/setup.ps1",
     "Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs",
     "elevates the machine-wide child script, not the daemon",

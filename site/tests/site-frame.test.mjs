@@ -18,15 +18,14 @@ test("home sections offset anchor jumps by the header height variable (#957)", (
   assert.match(block[1], /scroll-margin-top:\s*var\(--header-h\)/);
 });
 
-test("checksum scrolls horizontally on one line instead of splitting mid-hash (#957)", () => {
+test("checksum wraps inside its box on a narrow screen, so all 64 characters show (#1097)", () => {
   const install = read("src/components/Install.tsx");
   const css = read("src/app/site.css");
   assert.match(install, /<pre className="site-code-hash">/);
   const hashRule = /\.site-code pre\.site-code-hash\s*\{([\s\S]*?)\}/.exec(css);
   assert.ok(hashRule, ".site-code pre.site-code-hash rule is missing");
-  assert.match(hashRule[1], /white-space:\s*pre\b/);
-  assert.match(hashRule[1], /overflow-x:\s*auto/);
-  assert.match(hashRule[1], /overflow-wrap:\s*normal/);
+  assert.match(hashRule[1], /white-space:\s*pre-wrap/);
+  assert.match(hashRule[1], /overflow-wrap:\s*anywhere/);
 });
 
 test("code examples keep hyphens whole, break before capitals, and put no wbr inside flag groups (#957)", () => {

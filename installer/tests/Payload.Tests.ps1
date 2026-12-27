@@ -256,7 +256,7 @@ try {
         foreach ($m in 'FPrepError := Text;') { Assert-True ($iss.Contains($m)) "PrepareToInstall failures are remembered ($m)" }
         $p = $iss.IndexOf('function PrepareToInstall'); $q = $iss.IndexOf('procedure CurStepChanged')
         $prep = $iss.Substring($p, $q - $p)
-        Assert-True ((([regex]::Matches($prep, 'Result := PrepFail\(')).Count) -eq 5) 'all five PrepareToInstall failures go through PrepFail (the install-folder check is the fifth, #46)'
+        Assert-True ((([regex]::Matches($prep, 'Result := PrepFail\(')).Count) -eq 6) 'all six PrepareToInstall failures go through PrepFail (install folder #46, Visual C++ runtime #1098)'
         Assert-True (-not ($prep -match "Result := '[^']")) 'no failure bypasses PrepFail'
     }
     Test-Case 'iss and tray agree on the installer switches (no /SUPPRESSMSGBOXES: the failure page must show)' {
@@ -278,7 +278,7 @@ try {
     }
 
     Test-Case 'iss: every payload script the [Code] section runs is a [Files] source' {
-        foreach ($f in 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'fetch-openrgb.ps1', 'preflight.ps1', 'lib.ps1', 'openrgb.lock.json') {
+        foreach ($f in 'setup-elevated.ps1', 'setup-user.ps1', 'uninstall-elevated.ps1', 'uninstall-user.ps1', 'stop-canvas.ps1', 'fetch-openrgb.ps1', 'install-vcredist.ps1', 'preflight.ps1', 'lib.ps1', 'openrgb.lock.json') {
             Assert-True (Test-Path -LiteralPath (Join-Path $instDir $f)) "$f missing from installer\"
         }
         Assert-True ($iss -match 'installer\\\*";\s+DestDir: "\{app\}\\installer"') 'installer\* goes to {app}\installer'
