@@ -31,6 +31,7 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
+import { NO_PROFILE_PROBLEM } from "@/lib/peripherals";
 import { ROW_STATUS, deviceRows, holdOrder, inOrder, type DeviceRow } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
@@ -176,6 +177,32 @@ function scrollerOf(el: Element): Element {
     if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
   }
   return document.scrollingElement ?? document.documentElement;
+}
+
+/** The pad the stick rings are on (`crates/canvas-adapters/src/eightbitdo_ultimate2`). */
+const RING_PAD_ID = "eightbitdo-ultimate-2:2dc8";
+
+/**
+ * Why the controller's stick rings cannot be set, when its pad has no saved profile (#1089). A
+ * plain read of the peripheral: the pad itself is not asked.
+ */
+function NoProfileNote() {
+  const [why, setWhy] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    api.peripheral(RING_PAD_ID).then(
+      (detail) => {
+        const problem = detail.problem ?? "";
+        if (!gone && problem.startsWith(NO_PROFILE_PROBLEM)) setWhy(problem);
+      },
+      // Nothing to add when the peripheral cannot be asked: the row's own status stands.
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, []);
+  return why && <p className={s.facts}>{why}</p>;
 }
 
 export function DevicesView() {
@@ -967,6 +994,7 @@ export function DevicesView() {
                       </p>
                     )}
                     {noBlinkReason(d.id) && <p className={s.facts}>{noBlinkReason(d.id)}</p>}
+                    {d.id.startsWith("ring:") && <NoProfileNote />}
                     {d.zones.length === 0 && (
                       <p className={s.facts}>OpenRGB lists this device but no zones for it yet. Look again once it is lit.</p>
                     )}

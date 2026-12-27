@@ -255,6 +255,14 @@ the XInput personality (`set_pad_present`), so they do not change over Bluetooth
 GATT service `00010203-0405-0607-0809-0a0b0c0d1912` may be the vendor's config channel over BLE:
 nothing has read it (UNKNOWN), and reading it stays a static-analysis job first.
 
+## The 8BitDo Ultimate 2 with no saved profile (#1089)
+
+A pad can answer every chunk of the profile read with erased flash (`0xFF`), but for its mode (byte 16) and
+its profile slot (byte 18), which names no slot (seen on a cable: mode 1, DInput, slot 3; the slots are 0
+to 2). The adapter then decodes nothing and writes nothing. The Peripherals page says why in place of the
+settings, and the Devices page says it in the stick rings' details. The idle background read leaves such a
+pad alone; **Read again** and a new connection ask it again.
+
 ## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 
 Researched for #311, then checked on Luke's keyboard on 2026-11-13 ("Checked on the device", below). **Only the lines tagged `checked on the device` were run on it.** Every line is tagged

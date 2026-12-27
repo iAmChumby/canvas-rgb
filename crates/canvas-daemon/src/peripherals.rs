@@ -265,6 +265,12 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         None
     }
 
+    /// True when the reason above comes from the device's last read and not its connection, so
+    /// **Read again** asks the device once more (#1089).
+    fn settings_recheckable(&self) -> bool {
+        false
+    }
+
     /// Where this adapter reports the stage of a read, for the adapters whose read takes long
     /// enough to be worth reporting. An adapter that reports nothing keeps this default, and its
     /// read shows as one stage.
@@ -366,9 +372,20 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
         self.set_writes_enabled(on);
     }
 
-    /// Bluetooth, and DInput with no vendor channel, carry no settings.
+    /// Bluetooth, and DInput with no vendor channel, carry no settings; nor does a pad with no
+    /// saved profile.
     fn settings_unavailable(&self) -> Option<&'static str> {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
+    }
+
+    fn settings_recheckable(&self) -> bool {
+        self.no_saved_profile().is_some()
+    }
+
+    /// A pad found with no saved profile is not asked again while the person is away: only
+    /// **Read again** or a new connection can find one (#1089).
+    fn background_reads(&self) -> bool {
+        self.no_saved_profile().is_none()
     }
 
     /// It sleeps after a few idle minutes, and it may be off when the app starts.
@@ -950,14 +967,17 @@ impl PeripheralHub {
 
     /// What the device has, as [`PeripheralHub::describe`] answers, and why its settings cannot
     /// be reached over its connection when they cannot ([`Peripheral::settings_unavailable`]).
-    /// Both come from one hold of the adapters, so they agree. No device is opened.
+    /// The last answer is true when a fresh read may end that reason
+    /// ([`Peripheral::settings_recheckable`]). All come from one hold of the adapters, so they
+    /// agree. No device is opened.
     pub async fn describe_reach(
         &self,
         device: &DeviceId,
-    ) -> Result<(PeripheralSchema, Option<&'static str>), AdapterError> {
+    ) -> Result<(PeripheralSchema, Option<&'static str>, bool), AdapterError> {
         let mut adapters = self.adapters.lock().await;
         let (index, schema) = owner_of(&mut adapters, device).await?;
-        Ok((schema, adapters[index].settings_unavailable()))
+        let adapter = &adapters[index];
+        Ok((schema, adapter.settings_unavailable(), adapter.settings_recheckable()))
     }
 
     /// The device's settings, read from the device now. This is the only path that touches a
@@ -1168,7 +1188,13 @@ impl PeripheralHub {
                 Ok(_) => read += 1,
                 // A device that is not here is not a failure: it is read when it comes back.
                 Err(AdapterError::UnknownDevice(_) | AdapterError::NotConnected) => {}
-                Err(error) => self.note_background_failure(&device, &error),
+                Err(error) => {
+                    // A read that ends its own background reads (#1089) is an answer, not a
+                    // failure to warn about and try again.
+                    if !self.background_readable(vec![device.clone()]).await.is_empty() {
+                        self.note_background_failure(&device, &error);
+                    }
+                }
             }
         }
         read

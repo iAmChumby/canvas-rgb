@@ -2403,3 +2403,107 @@ async fn a_dropped_pad_with_reads_off_is_never_opened_by_the_list_1088() {
     }
     assert_eq!(pad.gamepad_opens(), 1);
 }
+
+/// #1089: a pad with no saved profile. The page's plain GET and Read again both say so with no
+/// controls, nothing is kept in the file, and a profile saved later is found by Read again.
+#[tokio::test]
+async fn a_pad_with_no_saved_profile_says_so_until_read_again_finds_one_1089() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad::{blank_profile_image, real_profile_capture};
+
+    let pad = FakePad::with_image(blank_profile_image(), Personality::XInput);
+    let (router, home, id) = build_pad(pad.clone());
+    let access = r#"{"reads":true,"writes":true}"#;
+    let put = call_with_body(&router, "PUT", &access_path_of(&id), access).await;
+    assert_eq!(put.status(), StatusCode::OK);
+    let words = "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+    for path in [format!("{}?fresh=true", path_of(&id)), path_of(&id), format!("{}?fresh=true", path_of(&id))] {
+        let body = json(call(&router, "GET", &path).await).await;
+        assert_eq!(body["problem"], words, "{path}");
+        assert_eq!(body["schema"]["sections"], serde_json::json!([]), "{path}");
+        assert_eq!(body["values"], serde_json::json!({}), "{path}");
+    }
+    let file = std::fs::read_to_string(home.path.join("peripheral-values.json")).unwrap_or_default();
+    assert!(!file.contains("active-profile"), "{file}");
+    assert_eq!(pad.non_read_reports(), 0, "nothing is written");
+
+    // Silent when asked again: the answer is that, and not the old one.
+    pad.go_silent_after(0);
+    let body = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
+    let problem = body["problem"].as_str().unwrap();
+    assert!(!problem.contains("no saved profile"), "{problem}");
+    pad.go_silent_after(usize::MAX);
+
+    pad.set_image(real_profile_capture().image);
+    let body = json(call(&router, "GET", &format!("{}?fresh=true", path_of(&id))).await).await;
+    assert_eq!(body["problem"], serde_json::Value::Null);
+    assert_eq!(body["values"]["active-profile"]["value"], "1");
+    assert_ne!(body["schema"]["sections"], serde_json::json!([]));
+}
+
+/// A person who has been away long enough for a background read.
+struct Away;
+
+impl canvas_daemon::peripherals::InputIdle for Away {
+    fn idle_for(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(3600)
+    }
+}
+
+/// #1089: the background read finds the blank profile once, warns about nothing and does not
+/// come back for it.
+#[tokio::test]
+async fn the_background_read_of_a_blank_pad_is_quiet_and_not_repeated_1089() {
+    use canvas_adapters::eightbitdo_ultimate2::{EightBitDoUltimate2, Personality};
+    use canvas_adapters::fake_pad::blank_profile_image;
+
+    let pad = FakePad::with_image(blank_profile_image(), Personality::XInput);
+    let adapter = EightBitDoUltimate2::with_opener(Arc::new(pad.clone()));
+    let id = adapter.device_id();
+    let hub = canvas_daemon::peripherals::PeripheralHub::with_idle(vec![Box::new(adapter)], Arc::new(Away))
+        .with_backoff_base(std::time::Duration::ZERO);
+    hub.apply(&id, read_access()).await.unwrap();
+    let logs = Logs::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(logs.clone())
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let ids = [id.clone()];
+    hub.refresh_idle(&ids).await;
+    let first = pad.sent_reports().len();
+    for _ in 0..3 {
+        hub.refresh_idle(&ids).await;
+    }
+    assert_eq!(first, 36, "one read finds it");
+    assert!(hub.kept(&id).is_none(), "nothing of a blank image is kept");
+    assert_eq!(pad.sent_reports().len(), first, "a blank pad is not read again and again");
+    assert_eq!(logs.text(), "");
+    assert!(!hub.backed_off(&id));
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Logs {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
+    type Writer = Logs;
+    fn make_writer(&'a self) -> Logs {
+        self.clone()
+    }
+}

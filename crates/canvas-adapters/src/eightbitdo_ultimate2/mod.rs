@@ -250,6 +250,30 @@ Its profiles, button map and stick ranges can be read and changed through the 2.
 pub const DINPUT_NO_SETTINGS: &str = "In DInput mode the pad sends its buttons, sticks, triggers and battery only. \
 To read and change its profiles, button map and stick ranges, switch it to XInput mode and connect it through the 2.4G receiver or a USB cable.";
 
+/// What the pad answers when the slot its image names does not exist: it holds no saved profile
+/// for the mode it is in, and everything else in the image is erased flash (#1089).
+macro_rules! no_profile {
+    ($mode:expr) => {
+        concat!(
+            "This controller has no saved profile for the mode it is in",
+            $mode,
+            ", so there are no settings to show and its ring lights cannot be set."
+        )
+    };
+}
+
+/// [`no_profile!`] with the mode the image stores, named only when [`codec::mode_name`] knows it.
+fn no_profile_words(img: &[u8]) -> &'static str {
+    match codec::stored_mode(img) {
+        Some("Switch Pro") => no_profile!(" (Switch Pro)"),
+        Some("DInput") => no_profile!(" (DInput)"),
+        Some("Mac") => no_profile!(" (Mac)"),
+        Some("XInput") => no_profile!(" (XInput)"),
+        Some("Extend") => no_profile!(" (Extend)"),
+        _ => no_profile!(""),
+    }
+}
+
 /// What a read of an idle receiver answers.
 const RECEIVER_IDLE: &str = "The 2.4G receiver is plugged in, but no controller is linked to it. \
 Turn the controller on in 2.4G mode, then press Read again.";
@@ -1086,7 +1110,7 @@ fn write_session(
 /// for all three. The button map is the active profile's: the research's writer covers the range
 /// records only, so the map of the other profiles is not shown.
 fn props_from_image(img: &[u8]) -> Result<Props, String> {
-    let active = codec::active_profile(img).unwrap_or(0);
+    let active = codec::active_profile(img).ok_or("the image names no active profile")?;
     let mut props = Props::new();
     props.insert(KEY_ACTIVE_PROFILE.into(), PropValue::Choice((active + 1).to_string()));
     for profile in 0..codec::PROFILES {
@@ -1160,6 +1184,15 @@ struct HandleInner {
     /// An open or a close that found the slot locked by a session. The next `with` takes it
     /// before it runs, and a session that was running when it arrived takes it as it ends.
     pending: std::sync::Mutex<Option<Pending>>,
+    /// Set while the pad on this connection was last seen with no saved profile (#1089).
+    no_profile: std::sync::Mutex<Option<NoProfile>>,
+}
+
+#[derive(Clone, Copy)]
+struct NoProfile {
+    words: &'static str,
+    /// The rings have said so in the log.
+    logged: bool,
 }
 
 /// A change of the channel that waited for the session in flight.
@@ -1194,6 +1227,7 @@ impl Default for VendorHandle {
                 idle: std::sync::Mutex::new(None),
                 open: std::sync::atomic::AtomicBool::new(false),
                 pending: std::sync::Mutex::new(None),
+                no_profile: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -1220,6 +1254,7 @@ impl VendorHandle {
     /// slot and the session in flight takes it as it ends.
     pub fn open_with(&self, transport: Box<dyn VendorTransport>) {
         self.inner.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.set_no_profile(None);
         self.change(Pending::Open(transport));
     }
 
@@ -1227,7 +1262,33 @@ impl VendorHandle {
     /// channel it has and then lets go of it.
     pub fn close(&self) {
         self.inner.open.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.set_no_profile(None);
         self.change(Pending::Close);
+    }
+
+    fn blank(&self) -> std::sync::MutexGuard<'_, Option<NoProfile>> {
+        self.inner.no_profile.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the last image on this connection said about having no saved profile. A repeat
+    /// keeps the note that it was logged.
+    fn set_no_profile(&self, words: Option<&'static str>) {
+        let mut blank = self.blank();
+        let logged = words.is_some() && blank.is_some_and(|b| b.logged);
+        *blank = words.map(|words| NoProfile { words, logged });
+    }
+
+    /// Why nothing can be read from or written to the profile, when the pad has none saved.
+    fn no_profile(&self) -> Option<&'static str> {
+        self.blank().map(|b| b.words)
+    }
+
+    /// The words to log, once per connection.
+    fn take_no_profile_log(&self) -> Option<&'static str> {
+        let mut blank = self.blank();
+        let b = blank.as_mut().filter(|b| !b.logged)?;
+        b.logged = true;
+        Some(b.words)
     }
 
     /// Leaves `change` for the slot's next holder, then takes the slot itself if it is free.
@@ -1253,15 +1314,17 @@ impl VendorHandle {
         };
         let mut slot = slot;
         let change = self.pending().take();
-        Self::apply(&mut slot, change);
+        self.apply(&mut slot, change);
     }
 
-    fn apply(slot: &mut Option<Box<dyn VendorTransport>>, change: Option<Pending>) {
-        match change {
-            Some(Pending::Open(transport)) => *slot = Some(transport),
-            Some(Pending::Close) => *slot = None,
-            None => {}
-        }
+    fn apply(&self, slot: &mut Option<Box<dyn VendorTransport>>, change: Option<Pending>) {
+        *slot = match change {
+            Some(Pending::Open(transport)) => Some(transport),
+            Some(Pending::Close) => None,
+            None => return,
+        };
+        // Again here: the session this change waited for may have said it of the old channel.
+        self.set_no_profile(None);
     }
 
     /// Runs `f` with the channel to itself and returns what it returns; `None` when the channel is
@@ -1271,7 +1334,7 @@ impl VendorHandle {
         let mut slot = self.slot();
         // An open or a close that came while the last session ran lands before this one starts.
         let pending = self.pending().take();
-        Self::apply(&mut slot, pending);
+        self.apply(&mut slot, pending);
         let out = slot.as_mut().map(|transport| f(transport.as_mut()));
         drop(slot);
         // One that came during `f` lands now, so the channel does not stay as it was.
@@ -1401,7 +1464,16 @@ impl EightBitDoUltimate2 {
     /// Why the pad's settings cannot be read or changed over its current connection, in words
     /// for the person. `None` when they can, or when no pad has been seen.
     pub fn settings_unavailable(&self) -> Option<&'static str> {
-        self.unavailable
+        self.unavailable.or_else(|| self.no_saved_profile())
+    }
+
+    /// Why there are no settings when the connection carries them and the pad has no saved
+    /// profile (#1089). Unlike a connection's reason, a later read can end it.
+    pub fn no_saved_profile(&self) -> Option<&'static str> {
+        match self.unavailable {
+            Some(_) => None,
+            None => self.vendor.no_profile(),
+        }
     }
 
     /// Asks the opener which personality comes first, and keeps it together with why it carries
@@ -1551,7 +1623,7 @@ impl EightBitDoUltimate2 {
         }
 
         // A connection with no settings offers none: there is nothing to draw or to change.
-        let (sections, read_only, unreported) = match self.unavailable {
+        let (sections, read_only, unreported) = match self.settings_unavailable() {
             Some(_) => (Vec::new(), Vec::new(), Vec::new()),
             None => (sections, read_only(), unreported()),
         };
@@ -1602,14 +1674,24 @@ impl EightBitDoUltimate2 {
                     self.bound = None;
                     return Err(e);
                 }
-                // The chunk and the reply go to the log; the person gets what to do.
+                // The chunk and the reply go to the log; the person gets what to do, and not
+                // what an earlier read said of the profile.
                 tracing::warn!("the profile read failed: {e}");
+                self.vendor.set_no_profile(None);
                 return Err(refuse(match self.bound {
                     Some(Personality::Idle) => RECEIVER_IDLE,
                     _ => PAD_SILENT,
                 }));
             }
         };
+        // Nothing in a blank image is a setting: none of it is decoded or kept.
+        if codec::active_profile(&image).is_none() {
+            let why = no_profile_words(&image);
+            self.image = None;
+            self.vendor.set_no_profile(Some(why));
+            return Err(refuse(why));
+        }
+        self.vendor.set_no_profile(None);
         let props = props_from_image(&image).map_err(|why| {
             tracing::warn!("the profile image could not be decoded: {why}");
             refuse("The controller sent settings canvas-rgb could not understand. Press Read again.")
@@ -1670,7 +1752,7 @@ impl EightBitDoUltimate2 {
         // that image nor sent on a channel the pad left (#566). A connection with no settings is
         // refused in words, before anything else.
         self.rebind_if_personality_changed().await?;
-        if let Some(why) = self.unavailable {
+        if let Some(why) = self.settings_unavailable() {
             return Err(refuse(why));
         }
         let schema = self.schema();
@@ -1998,7 +2080,12 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
     }
 
     async fn discover(&mut self) -> Result<Vec<PeripheralInfo>, AdapterError> {
-        let Some(present) = self.look().await? else {
+        let present = self.look().await?;
+        // A pad with no saved profile that went away: only a new connection asks it again (#1089).
+        if self.vendor.no_profile().is_some() && present != self.bound {
+            self.disconnect().await?;
+        }
+        let Some(present) = present else {
             return Ok(Vec::new());
         };
         // The pad moved between Bluetooth and its cable or receiver: the old handle hears
@@ -2446,6 +2533,125 @@ mod tests {
         }
         let warned = logs.text().matches("WARN").count();
         assert_eq!(warned, 1, "{}", logs.text());
+    }
+
+    // ------------------------------------------------------------------------- no saved profile
+
+    const BLANK_WORDS: &str = "This controller has no saved profile for the mode it is in (DInput), \
+so there are no settings to show and its ring lights cannot be set.";
+
+    #[tokio::test]
+    async fn a_pad_with_no_saved_profile_says_so_and_takes_no_write_1089() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().image = crate::fake_pad::blank_profile_image();
+        let id = a.device_id();
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let read = a.read_settings(&id).await;
+        assert!(matches!(&read, Err(AdapterError::Protocol(m)) if m == BLANK_WORDS), "{read:?}");
+        assert_eq!(a.settings_unavailable(), Some(BLANK_WORDS));
+        assert!(a.describe(&id).await.unwrap().sections.is_empty(), "no made-up controls");
+        assert!(a.image().is_none(), "nothing from the blank image is kept");
+        assert!(a.is_connected());
+        let before = s.lock().unwrap().sent.len();
+        let write = a.write_settings(&id, &number(&[("profile-1-stick-left-start", 10.0)])).await;
+        assert!(matches!(&write, Err(AdapterError::Protocol(m)) if m == BLANK_WORDS), "{write:?}");
+        assert_eq!(s.lock().unwrap().sent.len(), before, "nothing was sent");
+    }
+
+    #[tokio::test]
+    async fn a_mode_the_research_does_not_name_is_left_out_of_the_words_1089() {
+        let (mut a, s) = rig();
+        let mut image = crate::fake_pad::blank_profile_image();
+        image[codec::MODE] = 9;
+        s.lock().unwrap().image = image;
+        let id = a.device_id();
+        a.connect().await.unwrap();
+        assert!(a.read_settings(&id).await.is_err());
+        assert_eq!(
+            a.settings_unavailable(),
+            Some("This controller has no saved profile for the mode it is in, so there are no settings to show and its ring lights cannot be set.")
+        );
+    }
+
+    /// A profile saved in 8BitDo's app is found by the next read, and the real image takes a write.
+    #[tokio::test]
+    async fn a_profile_saved_later_is_read_and_takes_a_write_1089() {
+        let (mut a, s) = rig();
+        s.lock().unwrap().image = crate::fake_pad::blank_profile_image();
+        let id = a.device_id();
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        assert!(a.read_settings(&id).await.is_err());
+        s.lock().unwrap().image = crate::fake_pad::real_profile_capture().image;
+        let props = a.read_settings(&id).await.unwrap();
+        assert_eq!(props["active-profile"], PropValue::Choice("1".into()));
+        assert_eq!(a.settings_unavailable(), None);
+        assert!(!a.describe(&id).await.unwrap().sections.is_empty());
+        a.write_settings(&id, &number(&[("profile-1-stick-left-start", 10.0)])).await.unwrap();
+        let after = a.read_settings(&id).await.unwrap();
+        assert_eq!(after["profile-1-stick-left-start"], PropValue::Number(10.0));
+    }
+
+    /// An open pad that was read and has no saved profile.
+    async fn read_as_blank() -> (EightBitDoUltimate2, Arc<Mutex<Shared>>) {
+        let (mut a, s) = rig();
+        s.lock().unwrap().image = crate::fake_pad::blank_profile_image();
+        let id = a.device_id();
+        a.connect().await.unwrap();
+        assert!(a.read_settings(&id).await.is_err());
+        assert_eq!(a.no_saved_profile(), Some(BLANK_WORDS));
+        (a, s)
+    }
+
+    /// The pad is unplugged, or the receiver goes idle: what the last connection said is over.
+    #[tokio::test]
+    async fn a_new_connection_does_not_carry_the_blank_profile_over_1089() {
+        for away in [vec![], vec![Personality::Idle]] {
+            let (mut a, s) = read_as_blank().await;
+            assert_eq!(a.discover().await.unwrap().len(), 1);
+            assert!(a.is_connected(), "a pad that stays keeps its handle");
+            s.lock().unwrap().personalities = away.clone();
+            a.discover().await.unwrap();
+            assert!(!a.is_connected(), "{away:?}");
+            assert_eq!(a.no_saved_profile(), None, "{away:?}");
+            s.lock().unwrap().personalities = vec![Personality::XInput];
+            s.lock().unwrap().image = codec::synthetic_image();
+            a.connect().await.unwrap();
+            assert_eq!(a.settings_unavailable(), None, "{away:?}");
+            let id = a.device_id();
+            assert!(a.read_settings(&id).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_blank_pad_that_then_does_not_answer_says_that_instead_1089() {
+        let (mut a, s) = read_as_blank().await;
+        s.lock().unwrap().image.clear();
+        let id = a.device_id();
+        let read = a.read_settings(&id).await;
+        assert!(matches!(&read, Err(AdapterError::Protocol(m)) if m == PAD_SILENT), "{read:?}");
+        assert_eq!(a.settings_unavailable(), None);
+    }
+
+    /// The rings find the blank profile while the channel is being closed or replaced: that
+    /// answer belongs to the old connection.
+    #[tokio::test]
+    async fn a_blank_profile_found_on_a_replaced_channel_is_forgotten_1089() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        let handle = a.vendor_handle();
+        let opener = FakeOpener(s.clone());
+        handle.with(|_| {
+            handle.open_with(opener.open_vendor(Personality::XInput).unwrap().unwrap());
+            handle.set_no_profile(Some(BLANK_WORDS));
+        });
+        assert_eq!(handle.no_profile(), None, "the new channel starts clean");
+        handle.with(|_| {
+            handle.close();
+            handle.set_no_profile(Some(BLANK_WORDS));
+        });
+        assert_eq!(handle.no_profile(), None, "a closed channel says nothing");
     }
 
     // -------------------------------------------------------------------------------- describe
