@@ -480,9 +480,17 @@ impl HtmlEffect {
         let load_started = std::time::Instant::now();
         let defaults = effect.schema.defaults();
         effect.install_globals(&defaults)?;
+        if let Some(ref onload_attr) = parsed.body_onload {
+            effect.install_body_onload(onload_attr, load_started, load_budget_ms)?;
+        }
         effect.run_scripts(load_started, load_budget_ms)?;
         effect.install_globals(&defaults)?;
-        effect.run_load_events(load_started, load_budget_ms)?;
+        let mut all_code: Vec<&str> = effect.scripts.iter().map(String::as_str).collect();
+        if let Some(ref onload_attr) = parsed.body_onload {
+            all_code.push(onload_attr.as_str());
+        }
+        let call_on_ready = !js::script_calls_on_ready(&all_code);
+        effect.run_load_events(load_started, load_budget_ms, call_on_ready)?;
         effect.values = defaults;
         effect.loaded = true;
 
@@ -631,10 +639,51 @@ impl HtmlEffect {
         Ok(())
     }
 
-    /// Runs queued `DOMContentLoaded` and `load` listeners once after the scripts finish,
-    /// sharing the same load budget. Skipped when no listener was registered so an effect
-    /// without load listeners behaves identically to before.
-    fn run_load_events(&mut self, load_started: std::time::Instant, load_budget_ms: u64) -> Result<(), HtmlError> {
+    /// Installs an inline `<body onload="...">` attribute as `window.onload` before scripts
+    /// run so a script assigning `window.onload` replaces it, as in a browser.
+    fn install_body_onload(
+        &mut self,
+        code: &str,
+        load_started: std::time::Instant,
+        load_budget_ms: u64,
+    ) -> Result<(), HtmlError> {
+        let remaining = match remaining_budget(load_budget_ms, load_started.elapsed().as_millis() as u64) {
+            Some(left) => left,
+            None => {
+                return Err(HtmlError::Timeout(format!(
+                    "the effect's scripts ran longer than {load_budget_ms} ms together"
+                )))
+            }
+        };
+        let wrapped = format!("window.onload = function (event) {{\n{code}\n}};");
+        self.runtime.deadline.start(remaining);
+        let result = self.runtime.context.with(|ctx| {
+            let mut options = rquickjs::context::EvalOptions::default();
+            options.strict = false;
+            options.filename = Some("body_onload".to_string());
+            ctx.eval_with_options::<(), _>(wrapped.as_bytes(), options)
+                .map_err(|e| thrown_message(&ctx, &e))
+        });
+        let timed_out = self.runtime.deadline.timed_out();
+        self.runtime.deadline.clear();
+        if timed_out {
+            return Err(HtmlError::Timeout(format!(
+                "the effect's script ran longer than {load_budget_ms} ms"
+            )));
+        }
+        result.map_err(|message| HtmlError::Script(format!("body onload: {message}")))
+    }
+
+    /// Runs queued `DOMContentLoaded` and `load` listeners, `window.onload`
+    /// (`document.body.onload`), and optionally `onReady()` once after the scripts finish,
+    /// sharing the same load budget. Skipped when none are present so an effect without
+    /// load hooks behaves identically to before.
+    fn run_load_events(
+        &mut self,
+        load_started: std::time::Instant,
+        load_budget_ms: u64,
+        call_on_ready: bool,
+    ) -> Result<(), HtmlError> {
         self.runtime.deadline.start(QUEUE_READ_MS);
         let has_any = self.runtime.context.with(|ctx| js::has_load_events(&ctx));
         self.runtime.deadline.clear();
@@ -653,7 +702,7 @@ impl HtmlEffect {
         let result = self
             .runtime
             .context
-            .with(|ctx| js::fire_load_events(&ctx).map_err(|e| thrown_message(&ctx, &e)));
+            .with(|ctx| js::fire_load_events(&ctx, call_on_ready).map_err(|e| thrown_message(&ctx, &e)));
         let timed_out = self.runtime.deadline.timed_out();
         self.runtime.deadline.clear();
 
