@@ -104,6 +104,19 @@ function Remove-IssComments([string]$Text) {
     return $sb.ToString()
 }
 
+# The script as a released Setup compiles it: without what is inside "#ifdef TestFailures" (#1100).
+function Get-IssReleased([string]$Text) {
+    $keep = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Generic.List[bool]
+    foreach ($line in $Text -split "`n") {
+        if ($line -match '^\s*#if') { $stack.Add($line -notmatch '^\s*#ifdef\s+TestFailures\b') }
+        elseif ($line -match '^\s*#else' -and -not $stack[$stack.Count - 1]) { $stack[$stack.Count - 1] = $true; continue }
+        elseif ($line -match '^\s*#endif') { $stack.RemoveAt($stack.Count - 1) }
+        if ($stack -notcontains $false) { $keep.Add($line) }
+    }
+    return ($keep -join "`n")
+}
+
 # Source of one Pascal routine of the Inno script: from its header to the next top-level routine,
 # with every comment removed.
 function Get-IssFunction([string]$Header, [string]$Text = '') {

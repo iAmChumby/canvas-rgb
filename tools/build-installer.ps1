@@ -4,6 +4,8 @@
   build (web + cargo, through the build lock), stages the payload in dist\payload, runs Inno Setup 6.
 .PARAMETER SkipBuild
   Reuse the existing web build and target\release binaries (still checks all four exes exist).
+.PARAMETER TestFailures
+  A test build of Setup that can be told to fail (/FAIL=...). Its file name ends in -test-failures.
 .PARAMETER IsccPath
   Path to ISCC.exe. Default: the standard Inno Setup 6 folder, then PATH.
 .EXAMPLE
@@ -11,6 +13,7 @@
 #>
 param(
     [switch]$SkipBuild,
+    [switch]$TestFailures,
     [string]$IsccPath = ''
 )
 
@@ -95,10 +98,14 @@ Remove-Item -LiteralPath $check -Recurse -Force
 
 $iss = Join-Path $repo 'installer\inno\canvas-rgb.iss'
 Write-Host "iscc: $IsccPath"
-& $IsccPath "/DAppVersion=$version" "/DPayloadDir=$payload" "/DOutDir=$dist" $iss
+$defines = @("/DAppVersion=$version", "/DPayloadDir=$payload", "/DOutDir=$dist")
+$suffix = ''
+# A test build only (#1100): Setup takes /FAIL=prepare|copy|elevated|user. Never released.
+if ($TestFailures) { $defines += '/DTestFailures'; $suffix = '-test-failures' }
+& $IsccPath @defines $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
 
-$out = Join-Path $dist "canvas-rgb-setup-$version.exe"
+$out = Join-Path $dist "canvas-rgb-setup-$version$suffix.exe"
 if (-not (Test-Path -LiteralPath $out)) { throw "ISCC did not produce $out" }
 $size = (Get-Item -LiteralPath $out).Length
 Write-Host ''
