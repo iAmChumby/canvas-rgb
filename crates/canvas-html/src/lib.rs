@@ -12,6 +12,7 @@
 //! after its top-level code has run, because SignalRGB effects re-declare them with
 //! `var` (`var speed = 0;`) and SignalRGB applies the user's values after loading.
 
+mod audio;
 mod color;
 mod js;
 mod parse;
@@ -292,6 +293,9 @@ pub struct HtmlEffect {
     blit_cols: Vec<usize>,
     /// The source row for each destination row, built once per size pair.
     blit_rows: Vec<usize>,
+    /// Last audio spectrum pushed into QuickJS (`None` while showing silence or when
+    /// `schema.needs.audio` is false). Held only so `Arc::ptr_eq` cannot suffer ABA reuse.
+    last_audio: Option<std::sync::Arc<canvas_proto::AudioSpectrum>>,
 }
 
 impl HtmlEffect {
@@ -399,13 +403,16 @@ impl HtmlEffect {
         let name = parsed.title.clone().unwrap_or_else(|| id.to_string());
         let description = parsed.description.clone().unwrap_or_default();
 
+        let needs_audio = parsed.needs_audio || audio::script_uses_audio(&parsed.scripts);
+
         // The defaults are the file's, with the overrides applied on top.
         let mut schema = PropertySchema {
             id: id.to_string(),
             name,
             description,
-            // Screen and audio capture are out of scope for HTML effects in v1.
-            needs: InputNeeds::default(),
+            // Screen capture is out of scope for HTML effects; audio capture turns on
+            // only when the file declares `<meta needs="audio">` or reads `engine.audio`.
+            needs: InputNeeds { screen: false, audio: needs_audio },
             properties: properties.clone(),
             presets: Vec::new(),
             // A tile recipe that does not parse is ignored with a warning: the tile only
@@ -464,6 +471,7 @@ impl HtmlEffect {
             blit_key: (0, 0, 0, 0),
             blit_cols: Vec::new(),
             blit_rows: Vec::new(),
+            last_audio: None,
         };
 
         // Run the script now so a broken script is reported at load time, as the brief
@@ -920,6 +928,24 @@ impl HtmlEffect {
         &self.warning_lines
     }
 
+    /// Pushes the latest audio spectrum into the JS runtime when this effect needs
+    /// audio and the spectrum pointer changed (or switched between sound and silence).
+    fn sync_audio(&mut self, incoming: Option<&std::sync::Arc<canvas_proto::AudioSpectrum>>) {
+        let unchanged = match (&self.last_audio, incoming) {
+            (None, None) => true,
+            (Some(prev), Some(next)) => std::sync::Arc::ptr_eq(prev, next),
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.last_audio = incoming.cloned();
+        let frame = audio::AudioFrame::from_spectrum(incoming.map(std::sync::Arc::as_ref));
+        self.runtime.deadline.start(QUEUE_READ_MS);
+        self.runtime.context.with(|ctx| js::set_audio(&ctx, &frame));
+        self.runtime.deadline.clear();
+    }
+
     /// Copies the rendered pixels into the engine's canvas, resampling if the render
     /// target is a different size than the effect's canvas.
     ///
@@ -1292,9 +1318,11 @@ impl Effect for HtmlEffect {
     }
 
     fn update(&mut self, dt: f32, canvas: &mut Canvas, inputs: &Inputs) {
-        let _ = inputs;
         if !self.loaded {
             return;
+        }
+        if self.schema.needs.audio {
+            self.sync_audio(inputs.audio.as_ref());
         }
         self.time += dt as f64;
         if let Ok(mut host) = self.runtime.host.lock() {

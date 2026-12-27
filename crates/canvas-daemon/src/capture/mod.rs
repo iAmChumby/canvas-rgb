@@ -950,4 +950,53 @@ mod tests {
             quiet.magnitudes
         );
     }
+
+    /// #1153: only an HTML effect that reads `engine.audio` starts capture; comments
+    /// and plain effects never do, and capture stops when the last sound effect stops.
+    #[test]
+    fn html_audio_effect_starts_and_stops_capture_and_comment_never_starts_it() {
+        use canvas_proto::Effect;
+        let (inputs, fake) = fake_with(vec![speakers()]);
+        fake.set_samples(loud_samples());
+        let plain = canvas_html::HtmlEffect::from_source_seeded(
+            "plain",
+            r#"<canvas id="c" width="4" height="4"></canvas><script>var x = 1;</script>"#,
+            &canvas_proto::Props::new(),
+            1,
+        )
+        .expect("plain loads");
+        let comment = canvas_html::HtmlEffect::from_source_seeded(
+            "comment",
+            r#"<canvas id="c" width="4" height="4"></canvas><script>// engine.audio.level
+var x = 1;</script>"#,
+            &canvas_proto::Props::new(),
+            1,
+        )
+        .expect("comment loads");
+        let sound = canvas_html::HtmlEffect::from_source_seeded(
+            "sound",
+            r#"<canvas id="c" width="4" height="4"></canvas><script>var x = engine.audio.level;</script>"#,
+            &canvas_proto::Props::new(),
+            1,
+        )
+        .expect("sound loads");
+
+        assert!(!plain.schema().needs.audio, "plain effect must not need audio");
+        inputs.apply_needs(plain.schema().needs);
+        assert!(inputs.idle(), "plain effect leaves capture off");
+
+        assert!(!comment.schema().needs.audio, "comment mention must not need audio");
+        inputs.apply_needs(comment.schema().needs);
+        assert!(inputs.idle(), "comment mention leaves capture off");
+
+        assert!(sound.schema().needs.audio, "sound effect must set needs.audio");
+        inputs.apply_needs(sound.schema().needs);
+        assert!(!inputs.idle(), "sound effect starts capture");
+        assert!(inputs.audio().is_some(), "sound effect receives a spectrum");
+
+        // When the last sound effect stops, capture stops completely.
+        inputs.apply_needs(plain.schema().needs);
+        assert!(inputs.idle(), "capture stops when the last sound effect stops");
+        assert!(inputs.audio().is_none(), "no spectrum remains after capture stops");
+    }
 }
