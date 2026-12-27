@@ -9,6 +9,14 @@
 // timeout is above the async limit, so the finder reports "element not found" before vitest
 // reports "test timed out".
 import { configure } from "@testing-library/dom";
+import { vi } from "vitest";
 import { ASYNC_UTIL_TIMEOUT_MS } from "./vitest.limits";
 
 configure({ asyncUtilTimeout: ASYNC_UTIL_TIMEOUT_MS });
+
+// An error card links to Help (#1119), and a link needs a router. The app always has one; a test
+// that renders a view alone gets this one, and a test that cares mocks its own over it.
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined }),
+}));

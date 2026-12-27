@@ -395,7 +395,7 @@ async fn a_failed_peripheral_access_save_leaves_the_access_as_it_was() {
     assert_eq!(failed.0, StatusCode::INTERNAL_SERVER_ERROR, "{}", failed.1);
     assert!(
         failed.1["message"].as_str()
-            == Some("The change could not be saved. In Settings, choose Open logs folder to see why."),
+            == Some("The change could not be saved. Save diagnostics in Help and About to report why."),
         "{}",
         failed.1
     );

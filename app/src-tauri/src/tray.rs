@@ -19,7 +19,7 @@ use canvas_proto::api::{
 use canvas_proto::fans::{FansStatus, PIPE_LOST_WARN_MS};
 use canvas_proto::pipe::{PIPE_NAME, PROTOCOL_VERSION, PipeRequest, PipeResponse, decode_body, decode_len, encode};
 
-use crate::{api, close, commands, editor, log, onboard, update};
+use crate::{api, close, editor, log, onboard, update};
 
 pub const TRAY_ID: &str = "main";
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -875,7 +875,6 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>, snap: &Snapshot) -> tauri::Result<
         Box::new(PredefinedMenuItem::separator(app)?),
     ]);
     items.push(Box::new(MenuItem::with_id(app, "editor", "Open editor", true, None::<&str>)?));
-    items.push(Box::new(MenuItem::with_id(app, "logs", "Open logs folder", true, None::<&str>)?));
     // The check's own row: what it is doing, or how it ended. An offered update has its row
     // above instead, so the two never show at once.
     if snap.update.is_none() {
@@ -1022,27 +1021,6 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 });
             }
             "update-check" => update::check_in_background(app),
-            "logs" => {
-                let outcome = commands::open_logs(app);
-                if let Err(ref e) = outcome {
-                    log::append(e);
-                }
-                let changed = {
-                    let state = app.state::<TrayState>();
-                    let mut slot = state.action_error.lock().unwrap_or_else(|p| p.into_inner());
-                    let status = match &outcome {
-                        Ok(()) => Ok(()),
-                        Err(e) => Err(e.as_str()),
-                    };
-                    apply_action_outcome(&mut slot, "open logs folder", status)
-                };
-                if changed {
-                    let handle = app.clone();
-                    std::thread::spawn(move || {
-                        refresh(&handle);
-                    });
-                }
-            }
             "quit" => close::request(app, close::Then::Quit),
             _ => {}
         }
@@ -1284,9 +1262,11 @@ mod tests {
         let offered = menu_ids(&Snapshot { update: Some("0.1.1".into()), ..snap() });
         assert_eq!(offered.first().map(String::as_str), Some("update"), "the row sits on top: {offered:?}");
         assert!(offered.contains(&"update-check".to_string()));
-        for id in ["editor", "logs", "quit"] {
+        for id in ["editor", "quit"] {
             assert!(offered.contains(&id.to_string()), "{id} in {offered:?}");
         }
+        // The raw logs are in Help only: they are not scrubbed (#1119).
+        assert!(!offered.contains(&"logs".to_string()), "{offered:?}");
     }
 
     #[test]

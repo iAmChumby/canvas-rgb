@@ -1,16 +1,17 @@
 "use client";
+import { SaveDiagnosticsLink } from "@/components/SaveDiagnosticsLink";
 import { ErrorLine } from "@/components/ErrorState";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowCircleUp, CloudSlash, Copy, FolderOpen, Pulse, WarningCircle, FilmSlate, Lightning, Warning, WarningOctagon } from "@phosphor-icons/react";
+import { ArrowCircleUp, CloudSlash, Copy, Pulse, WarningCircle, FilmSlate, Lightning, Warning, WarningOctagon } from "@phosphor-icons/react";
 import { Banner } from "@/components/Banner";
 import { ReportIssue } from "@/components/ReportIssue";
 import { Button, ButtonLink } from "@/components/Button";
 import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
 import { api } from "@/lib/endpoints";
-import { canUpdate, openLogsFolder, openServiceLogsFolder, tauriHost, updateInstall, updateLater, updateSkip } from "@/lib/host";
+import { canUpdate, updateInstall, updateLater, updateSkip } from "@/lib/host";
 import { sendUpdate } from "@/lib/updateActions";
 import { installFailedSentence, isInstalling, isSkipped } from "@/lib/updateWords";
 import { messageOf } from "@/lib/errors";
@@ -286,15 +287,7 @@ export function GlobalBanners() {
               >
                 Try again
               </Button>
-              <Button
-                size="sm"
-                icon={<FolderOpen size={16} />}
-                disabled={tauriHost() === null}
-                onClick={() => void openLogsFolder().catch(() => undefined)}
-              >
-                Open logs folder
-              </Button>
-              {tauriHost() === null && <span className="mute upd-note">Tray app only</span>}
+              <SaveDiagnosticsLink />
             </div>
           </Banner>
         )}
@@ -303,11 +296,7 @@ export function GlobalBanners() {
   );
 }
 
-/**
- * The service banner's keys (#576 item 4): the daemon answers here, so its report is available.
- * Opening the service log folder is a fixed-path tray command that never writes to the machine
- * tree; if it is refused the row says so and names the folder to open by hand.
- */
+/** The service banner's keys (#576 item 4): the daemon answers here, so its report is available. */
 function ServiceBannerKeys() {
   const [report, setReport] = useState<AboutReport | null>(null);
   const [showReport, setShowReport] = useState(false);
@@ -343,20 +332,7 @@ function ServiceBannerKeys() {
       <Button size="sm" variant="ghost" onClick={reportKey}>
         Report issue
       </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        icon={<FolderOpen size={15} />}
-        disabled={tauriHost() === null}
-        onClick={() =>
-          void openServiceLogsFolder().catch(() =>
-            setRefused("The service log folder could not be opened. Open %ProgramData%\\canvas-rgb\\logs by hand."),
-          )
-        }
-      >
-        Open service logs
-      </Button>
-      {tauriHost() === null ? <span className="mute upd-note">Tray app only</span> : null}
+      <SaveDiagnosticsLink />
       {refusal ? <span className="mute upd-note">{refusal}</span> : null}
       {showReport ? <ReportIssue report={report} compact /> : null}
     </div>

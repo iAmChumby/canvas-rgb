@@ -55,7 +55,7 @@ export function DiagnosticsPanel({ compact = false }: { compact?: boolean }) {
         <p className={s.reason}>Save diagnostics is available in the tray app only.</p>
       ) : error !== null ? (
         <>
-          <ErrorState error={error} onRetry={load} />
+          <ErrorState error={error} onRetry={load} diagnosticsKey={false} />
         </>
       ) : (
         <>

@@ -4,7 +4,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { DownloadSimple, FolderOpen, Info, Lifebuoy, UploadSimple } from "@phosphor-icons/react";
+import { DownloadSimple, Info, Lifebuoy, UploadSimple } from "@phosphor-icons/react";
 import { Button, ButtonLink, FileButton } from "@/components/Button";
 import { ColorField } from "@/components/ColorField";
 import { LeavePrompt } from "@/components/LeavePrompt";
@@ -21,7 +21,7 @@ import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { exportConfig, importConfigFile } from "@/lib/config-transfer";
-import { openLogsFolder, tauriHost } from "@/lib/host";
+import { tauriHost } from "@/lib/host";
 import { SLOW_POLL_MS, getSnap, patchSnap, refreshAll, refreshSettings, retrySettings, useSnap } from "@/lib/store";
 import { fmt1 } from "@/lib/format";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
@@ -410,17 +410,6 @@ export function SettingsView() {
               <ButtonLink href="/help/" icon={<Lifebuoy size={16} />}>
                 {"Help and About"}
               </ButtonLink>
-              <Button
-                icon={<FolderOpen size={16} />}
-                disabled={!inTray}
-                onClick={() => {
-                  setVersionErr(null);
-                  openLogsFolder().catch((e: unknown) => setVersionErr(caught(e)));
-                }}
-              >
-                Open logs folder
-              </Button>
-              {!inTray && <span className="mute" style={{ fontSize: "var(--t14)" }}>Tray app only</span>}
             </div>
             {versionErr && <ErrorState compact error={versionErr} style={{ marginTop: "var(--s2)" }} />}
           </Panel>
