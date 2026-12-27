@@ -1327,6 +1327,8 @@ pub struct EightBitDoUltimate2 {
     bound: Option<Personality>,
     vendor: VendorHandle,
     gamepad: Option<Box<dyn InputTransport>>,
+    /// The failing gamepad read was warned about; a report that arrives ends the outage.
+    read_warned: bool,
     /// False until a caller turns config writes on. Nothing is written to the hardware while it
     /// is false.
     writes_enabled: bool,
@@ -1354,6 +1356,7 @@ impl EightBitDoUltimate2 {
             bound: None,
             vendor: VendorHandle::new(),
             gamepad: None,
+            read_warned: false,
             writes_enabled: false,
             pace: Pace::default(),
             image: None,
@@ -1807,12 +1810,13 @@ impl EightBitDoUltimate2 {
             });
         }
         if let Some(mut gamepad) = self.gamepad.take() {
-            let (gamepad, events) = tokio::task::spawn_blocking(move || {
+            let (gamepad, events, read) = tokio::task::spawn_blocking(move || {
                 let mut buf = [0u8; 64];
                 let mut out = Vec::new();
-                match gamepad.read_input(&mut buf, timeout_ms) {
+                let read = gamepad.read_input(&mut buf, timeout_ms);
+                match &read {
                     Ok(0) => {}
-                    Ok(n) => match codec::decode_dinput(&buf[..n]) {
+                    Ok(n) => match codec::decode_dinput(&buf[..*n]) {
                         Ok(report) => {
                             if let Some(level) = report.battery {
                                 out.push(PeripheralEvent::Battery {
@@ -1839,13 +1843,33 @@ impl EightBitDoUltimate2 {
                         }
                         Err(why) => tracing::warn!("the pad sent a malformed gamepad report: {why}"),
                     },
-                    Err(e) => tracing::warn!("the pad gamepad read failed: {e}"),
+                    Err(_) => {}
                 }
-                (gamepad, out)
+                (gamepad, out, read)
             })
             .await
             .map_err(join_error)?;
-            self.gamepad = Some(gamepad);
+            match read {
+                // Silence is an asleep pad: the handle stays.
+                Ok(n) => {
+                    if n > 0 {
+                        self.read_warned = false;
+                    }
+                    self.gamepad = Some(gamepad);
+                }
+                // An error is a dead handle, which never reads again: close it (#1088).
+                Err(e) => {
+                    if self.read_warned {
+                        tracing::debug!("the pad gamepad read failed again: {e}");
+                    } else {
+                        tracing::warn!("the pad gamepad read failed: {e}");
+                        self.read_warned = true;
+                    }
+                    self.vendor.close();
+                    self.image = None;
+                    self.bound = None;
+                }
+            }
             out.extend(events);
         }
         Ok(out)
@@ -1965,6 +1989,7 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
         self.bound = None;
         self.image = None;
         self.last_xinput = None;
+        self.read_warned = false;
         Ok(())
     }
 
@@ -1973,8 +1998,16 @@ impl PeripheralAdapter for EightBitDoUltimate2 {
     }
 
     async fn discover(&mut self) -> Result<Vec<PeripheralInfo>, AdapterError> {
-        if self.look().await?.is_none() {
+        let Some(present) = self.look().await? else {
             return Ok(Vec::new());
+        };
+        // The pad moved between Bluetooth and its cable or receiver: the old handle hears
+        // nothing there and may never say so, so it is closed (#1088). A receiver that goes
+        // between idle and linked keeps its handle until the next read, which binds it again.
+        if self.bound.is_some_and(|bound| {
+            bound != present && (bound.reads_gamepad_collection() || present.reads_gamepad_collection())
+        }) {
+            self.disconnect().await?;
         }
         Ok(vec![self.info()])
     }
@@ -2012,6 +2045,7 @@ impl crate::resume::ResumeBehavior for EightBitDoUltimate2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake_pad::ble_capture;
     use std::collections::{BTreeSet, VecDeque};
     use std::sync::Mutex;
 
@@ -2033,6 +2067,10 @@ mod tests {
         opens: u32,
         /// Makes every vendor read fail with an I/O error, as an unplugged pad does.
         fail_io: bool,
+        /// Counts the times the link dropped: a handle from an earlier link only errors.
+        link: u32,
+        /// Makes every gamepad read fail, on a new handle too.
+        fail_gamepad: bool,
         /// How the fake answers a write chunk (request word 1).
         write_ack: Ack,
         /// How the fake answers the commit (request word 6).
@@ -2055,7 +2093,7 @@ mod tests {
     /// A vendor handle bound to the collection of one personality; it only hears the pad while
     /// that personality is the one present.
     struct FakeVendor(Arc<Mutex<Shared>>, Personality);
-    struct FakeGamepad(Arc<Mutex<Shared>>);
+    struct FakeGamepad(Arc<Mutex<Shared>>, u32);
 
     /// An XInput API that has nothing in it, so a test never depends on what is plugged in.
     struct FakeXInput;
@@ -2154,6 +2192,10 @@ mod tests {
     impl InputTransport for FakeGamepad {
         fn read_input(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
             let mut s = self.0.lock().unwrap();
+            // Measured 2026-12-26: the device stays listed while the old handle errors.
+            if s.fail_gamepad || s.link != self.1 {
+                return Err("The device is not connected. (os error 1167)".into());
+            }
             match s.gamepad.pop_front() {
                 None => Ok(0),
                 Some(report) => {
@@ -2191,7 +2233,7 @@ mod tests {
             if s.personalities.is_empty() || !personality.reads_gamepad_collection() {
                 return Ok(None);
             }
-            Ok(Some(Box::new(FakeGamepad(self.0.clone()))))
+            Ok(Some(Box::new(FakeGamepad(self.0.clone(), s.link))))
         }
 
         fn open_collections(&self) -> Result<Vec<(String, Box<dyn InputTransport>)>, String> {
@@ -2199,7 +2241,7 @@ mod tests {
             Ok(s
                 .collections
                 .iter()
-                .map(|label| (label.clone(), Box::new(FakeGamepad(self.0.clone())) as Box<dyn InputTransport>))
+                .map(|label| (label.clone(), Box::new(FakeGamepad(self.0.clone(), s.link)) as Box<dyn InputTransport>))
                 .collect())
         }
     }
@@ -2336,6 +2378,74 @@ mod tests {
         a.connect().await.unwrap();
         assert!(a.read_settings(&id).await.is_ok());
         assert_eq!(s.lock().unwrap().opens, 2);
+    }
+
+    /// The pad over Bluetooth with its gamepad collection open.
+    async fn open_over_bluetooth() -> (EightBitDoUltimate2, Arc<Mutex<Shared>>) {
+        let (mut a, s) = rig();
+        s.lock().unwrap().personalities = vec![Personality::Bluetooth];
+        a.connect().await.unwrap();
+        (a, s)
+    }
+
+    #[tokio::test]
+    async fn a_failed_gamepad_read_drops_the_connection_1088() {
+        let (mut a, s) = open_over_bluetooth().await;
+        s.lock().unwrap().link += 1;
+        a.read_events(10).await.unwrap();
+        assert_eq!(a.discover().await.unwrap().len(), 1, "Windows still lists the pad");
+        assert!(!a.is_connected(), "the dead handle must not stay open");
+        a.connect().await.unwrap();
+        s.lock().unwrap().gamepad.push_back(ble_capture::REST.to_vec());
+        let events = a.read_events(10).await.unwrap();
+        assert!(events.contains(&PeripheralEvent::Battery { level: Some(90), charging: false }), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn a_pad_that_moves_to_or_from_bluetooth_lets_go_of_the_old_handle_1088() {
+        for (from, to) in [
+            (Personality::XInput, Personality::Bluetooth),
+            (Personality::Idle, Personality::Bluetooth),
+            (Personality::Bluetooth, Personality::XInput),
+        ] {
+            let (mut a, s) = rig();
+            s.lock().unwrap().personalities = vec![from];
+            a.connect().await.unwrap();
+            s.lock().unwrap().personalities = vec![to];
+            let found = a.discover().await.unwrap();
+            assert!(!found[0].connected, "{from:?} to {to:?}: the old handle hears nothing");
+            a.connect().await.unwrap();
+            assert_eq!(a.bound, Some(to));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receiver_that_goes_idle_keeps_its_handle_1088() {
+        let (mut a, s) = rig();
+        a.connect().await.unwrap();
+        s.lock().unwrap().personalities = vec![Personality::Idle];
+        assert!(a.discover().await.unwrap()[0].connected);
+    }
+
+    #[tokio::test]
+    async fn a_silent_gamepad_is_an_asleep_pad_and_keeps_its_handle_1088() {
+        let (mut a, _s) = open_over_bluetooth().await;
+        a.read_events(10).await.unwrap();
+        assert!(a.is_connected());
+    }
+
+    #[tokio::test]
+    async fn a_pad_whose_reads_keep_failing_is_warned_about_once_1088() {
+        let logs = crate::test_logs::LogBuf::default();
+        let _guard = logs.install();
+        let (mut a, s) = open_over_bluetooth().await;
+        s.lock().unwrap().fail_gamepad = true;
+        for _ in 0..3 {
+            a.connect().await.unwrap();
+            a.read_events(10).await.unwrap();
+        }
+        let warned = logs.text().matches("WARN").count();
+        assert_eq!(warned, 1, "{}", logs.text());
     }
 
     // -------------------------------------------------------------------------------- describe
@@ -2561,7 +2671,6 @@ mod tests {
 
     #[tokio::test]
     async fn over_bluetooth_the_pad_reports_its_battery_and_says_why_settings_are_unavailable_566() {
-        use crate::fake_pad::ble_capture;
         let (mut a, s) = rig();
         s.lock().unwrap().personalities = vec![Personality::Bluetooth];
         s.lock().unwrap().gamepad.push_back(ble_capture::REST.to_vec());

@@ -2284,3 +2284,122 @@ async fn a_dropped_write_keeps_the_kept_values_and_the_next_write_waits() {
         "the second write's value is remembered too: {kept:?}"
     );
 }
+
+/// A fake pad over Bluetooth in a hub, not opened yet.
+fn unopened_bluetooth_pad() -> (FakePad, canvas_daemon::peripherals::PeripheralHub, DeviceId) {
+    use canvas_adapters::eightbitdo_ultimate2::{EightBitDoUltimate2, Personality};
+    use canvas_adapters::fake_pad::{ble_capture, ring_fixture_image};
+
+    let pad = FakePad::with_image(ring_fixture_image(), Personality::Bluetooth);
+    pad.send_gamepad(&ble_capture::REST);
+    let adapter = EightBitDoUltimate2::with_opener(Arc::new(pad.clone()));
+    let id = adapter.device_id();
+    (pad, canvas_daemon::peripherals::PeripheralHub::new(vec![Box::new(adapter)]), id)
+}
+
+fn read_access() -> PeripheralAccess {
+    PeripheralAccess { reads: true, writes: false, extra: Default::default() }
+}
+
+/// A fake pad over Bluetooth in a hub, open and showing its battery.
+async fn bluetooth_pad_in_a_hub() -> (FakePad, canvas_daemon::peripherals::PeripheralHub, DeviceId) {
+    let (pad, hub, id) = unopened_bluetooth_pad();
+    hub.apply(&id, read_access()).await.unwrap();
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), Some(90));
+    (pad, hub, id)
+}
+
+async fn list(hub: &canvas_daemon::peripherals::PeripheralHub) -> Option<canvas_proto::peripheral::PeripheralInfo> {
+    let found = hub.discover_now().await;
+    hub.with_batteries(found).await.into_iter().next()
+}
+
+/// #1088: the pad sleeps and wakes. The list finds it again with its battery.
+#[tokio::test]
+async fn a_pad_that_drops_over_bluetooth_is_listed_with_its_battery_when_it_returns_1088() {
+    let (pad, hub, _id) = bluetooth_pad_in_a_hub().await;
+    pad.drop_link();
+    list(&hub).await;
+    pad.set_listed(false);
+    for _ in 0..3 {
+        assert!(list(&hub).await.is_none());
+    }
+    assert_eq!(pad.gamepad_opens(), 1, "an absent pad is not opened");
+    pad.set_listed(true);
+    let back = list(&hub).await.expect("the pad is listed");
+    assert_eq!(back.battery, Some(90));
+    assert!(back.connected);
+    assert_eq!(pad.gamepad_opens(), 2);
+}
+
+/// #1088: a list taken while the pad stays listed but dead recovers on a later list.
+#[tokio::test]
+async fn a_pad_still_listed_after_its_handle_died_is_opened_again_1088() {
+    let (pad, hub, _id) = bluetooth_pad_in_a_hub().await;
+    pad.drop_link();
+    let dead = list(&hub).await.expect("the pad is listed");
+    assert!(!dead.connected, "the list that finds the handle dead says so");
+    let again = list(&hub).await.expect("the pad is listed");
+    assert_eq!(again.battery, Some(90));
+}
+
+/// #1088: the pad is off when the app starts and turned on later.
+#[tokio::test]
+async fn a_pad_that_was_off_at_the_start_is_opened_when_it_appears_1088() {
+    let (pad, hub, id) = unopened_bluetooth_pad();
+    pad.set_listed(false);
+    assert!(hub.apply(&id, read_access()).await.is_err(), "an absent pad does not open");
+    assert!(list(&hub).await.is_none());
+    pad.set_listed(true);
+    let on = list(&hub).await.expect("the pad is listed");
+    assert_eq!(on.battery, Some(90));
+    assert!(on.connected);
+}
+
+/// #1088: reads turned off and on again while the pad is off still count when it appears.
+#[tokio::test]
+async fn a_pad_allowed_again_while_it_is_off_is_opened_when_it_appears_1088() {
+    let (pad, hub, id) = unopened_bluetooth_pad();
+    pad.set_listed(false);
+    assert!(hub.apply(&id, read_access()).await.is_err());
+    hub.apply(&id, PeripheralAccess::default()).await.unwrap();
+    assert!(hub.apply(&id, read_access()).await.is_err());
+    pad.set_listed(true);
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), Some(90));
+}
+
+/// #1088: a pad that does not open is not tried again on every list.
+#[tokio::test]
+async fn a_pad_that_does_not_open_is_left_alone_for_a_while_1088() {
+    let (pad, hub, id) = unopened_bluetooth_pad();
+    pad.refuse_open("held by another program");
+    assert!(hub.apply(&id, read_access()).await.is_err());
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), None);
+    pad.allow_open();
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), None, "too soon for another try");
+    assert_eq!(pad.gamepad_opens(), 0);
+
+    let hub = hub.with_reopen_after(std::time::Duration::ZERO);
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), Some(90), "the wait is over");
+}
+
+/// #1088: a device nobody allowed is never opened by the list.
+#[tokio::test]
+async fn a_pad_nobody_allowed_is_never_opened_by_the_list_1088() {
+    let (pad, hub, _id) = unopened_bluetooth_pad();
+    list(&hub).await;
+    assert_eq!(pad.gamepad_opens(), 0);
+}
+
+/// #1088: with reads turned off the list never opens the pad, also after a drop.
+#[tokio::test]
+async fn a_dropped_pad_with_reads_off_is_never_opened_by_the_list_1088() {
+    let (pad, hub, id) = bluetooth_pad_in_a_hub().await;
+    pad.drop_link();
+    list(&hub).await;
+    hub.apply(&id, PeripheralAccess::default()).await.unwrap();
+    for _ in 0..3 {
+        assert_eq!(list(&hub).await.and_then(|p| p.battery), None);
+    }
+    assert_eq!(pad.gamepad_opens(), 1);
+}
