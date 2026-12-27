@@ -44,6 +44,8 @@ const VIEWS = [
   { name: "effects-preset", url: "/effects/", steps: [{ clickIn: ".preset-chips" }, { key: "ArrowRight", on: ".rd-eff-inspector [role=slider]", still: ".rd-eff-inspector [role=slider]" }] },
   { name: "effects-stack", url: "/effects/?stack=Sunset%20glow&state=complete,stack" },
   { name: "effects-import-taken", url: "/effects/?state=import-name-taken", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },
+  { name: "effects-export", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: null }, { click: "Sample HTML" }, { click: "Export" }] },
+  { name: "effects-export-unsaved", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: JSON.stringify({ source: "newer", at: 0 }) }, { click: "Sample HTML" }, { click: "Export" }] },
   { name: "devices", url: "/devices/?state=complete,chains" },
   { name: "devices-untested-off", url: "/devices/?state=complete,chains,untested-off" },
   { name: "devices-untested-on", url: "/devices/?state=complete,chains,untested-on" },
@@ -387,6 +389,11 @@ async function run() {
       await s("Page.navigate", { url: base + view.url });
       await settle("the page");
       for (const step of view.steps ?? []) {
+        // What an earlier visit left in the browser's storage; null takes it away.
+        if (step.store) {
+          await js(`(() => { const [k, v] = ${JSON.stringify([step.store, step.value])}; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); })()`);
+          continue;
+        }
         // A file dropped on the page, which no pointer step can do.
         if (step.drop) {
           await js(`(() => { const data = new DataTransfer(); data.items.add(new File(["<title>Ink Drop</title><script></script>"], ${JSON.stringify(step.drop)}, { type: "text/html" })); document.querySelector(${JSON.stringify(step.on)}).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data })); })()`);
