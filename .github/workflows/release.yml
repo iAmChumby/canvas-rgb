@@ -74,6 +74,14 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File installer/tests/run-all.ps1
 
+      - name: Scrub leak tests (Rust)
+        shell: pwsh
+        run: cargo test --locked -p canvas-diag
+
+      - name: Scrub tests (editor)
+        shell: pwsh
+        run: npm --prefix app/web test -- src/lib/__tests__/scrubDeviceIds.test.ts
+
       # No Inno Setup action is used: the Chocolatey package is installed directly (see the report: not hash-pinned).
       - name: Install Inno Setup 6
         shell: pwsh
