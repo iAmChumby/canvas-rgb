@@ -13,6 +13,17 @@ use tracing_subscriber::EnvFilter;
 /// The single line written when a day's cap is reached.
 pub const CAP_NOTE: &str = "log cap reached for today; further lines are dropped until the next day\n";
 
+/// The tracing target of the service's panic lines. The cap lets them through: a full day must not
+/// swallow the line that says why the service ended. The same rule as the daemon's log.
+pub const PANIC_TARGET: &str = "canvas_svc::panic";
+
+/// Whether `line`, as the fmt layer writes it (`<time> <level> <target>: ...`), has the target
+/// `target`. Only that field is read, so the same words inside a message do not count.
+fn has_target(line: &[u8], target: &str) -> bool {
+    let field = line.split(|b| *b == b' ').filter(|part| !part.is_empty()).nth(2);
+    field.and_then(|field| field.strip_suffix(b":")) == Some(target.as_bytes())
+}
+
 /// The day number (UTC) used to decide when a new day's allowance starts.
 pub fn utc_day() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0)
@@ -48,6 +59,11 @@ impl<W: Write> Write for CappedWriter<W> {
             self.day = today;
             self.written = 0;
             self.capped = false;
+        }
+        if has_target(buf, PANIC_TARGET) {
+            self.inner.write_all(buf)?;
+            self.written += buf.len() as u64;
+            return Ok(buf.len());
         }
         if self.capped {
             return Ok(buf.len());
@@ -132,6 +148,32 @@ mod tests {
         w.write_all(b"new day\n").unwrap();
         assert!(!w.is_capped());
         assert!(w.inner.ends_with(b"new day\n"));
+    }
+
+    /// The panic line is written on a full day; a line that only mentions the target is not. The
+    /// lines come from the real fmt layer, set up as [`init`] does.
+    #[test]
+    fn a_panic_line_passes_the_cap() {
+        #[derive(Clone)]
+        struct Shared(Arc<std::sync::Mutex<CappedWriter<Vec<u8>>>>);
+        impl Write for Shared {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(buf)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let shared = Shared(Arc::new(std::sync::Mutex::new(CappedWriter::new(Vec::new(), 10, Box::new(|| 1)))));
+        let writer = shared.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).with_ansi(false).finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!("an ordinary line that names {PANIC_TARGET}: in its text");
+            tracing::error!(target: PANIC_TARGET, "service panicked; restoring BIOS control");
+        });
+        let text = String::from_utf8(shared.0.lock().unwrap().inner.clone()).unwrap();
+        assert_eq!(text.matches("service panicked").count(), 1, "{text}");
+        assert!(!text.contains("an ordinary line"), "an ordinary line passed the cap: {text}");
     }
 
     #[test]

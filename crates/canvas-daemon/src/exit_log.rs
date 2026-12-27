@@ -100,7 +100,7 @@ pub fn log_stop_requested(reason: StopReason) {
         reason.as_str()
     );
     write_ending_line(line, || {
-        tracing::info!(reason = reason.as_str(), "the daemon was asked to stop: {}", reason.describe());
+        tracing::info!(target: crate::logging::ENDING_TARGET, reason = reason.as_str(), "the daemon was asked to stop: {}", reason.describe());
     });
 }
 
@@ -116,9 +116,9 @@ pub fn log_exit(reason: &str, code: i32) {
     );
     write_ending_line(line, || {
         if code == 0 {
-            tracing::info!(reason, code, "canvas-rgbd is exiting");
+            tracing::info!(target: crate::logging::ENDING_TARGET, reason, code, "canvas-rgbd is exiting");
         } else {
-            tracing::error!(reason, code, "canvas-rgbd is exiting");
+            tracing::error!(target: crate::logging::ENDING_TARGET, reason, code, "canvas-rgbd is exiting");
         }
     });
 }
@@ -141,6 +141,7 @@ pub fn end_session_exit(logoff: bool) {
     );
     write_ending_line(line, || {
         tracing::info!(
+            target: crate::logging::ENDING_TARGET,
             reason = StopReason::SessionEnding.as_str(),
             logoff,
             "the daemon was asked to stop: {}",
@@ -165,6 +166,12 @@ pub fn panic_message(info: &PanicHookInfo<'_>) -> String {
 
 /// The longest the panic line waits to be written straight into the log file.
 const PANIC_WRITE_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The longest a panic that ends the process waits for its own line. The process has nothing left
+/// to do, so this is a hang guard and not a budget: the wait ends when the write does, in
+/// milliseconds on a healthy disk. With [`PANIC_WRITE_LIMIT`] here, a busy PC ended the process
+/// before the line was in the file.
+const FATAL_WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How the panic hook handles one panic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,13 +211,14 @@ pub fn panic_handling(in_guarded_call: bool, is_main_thread: bool) -> PanicHandl
 /// there, because closing it would silence every later line for everyone, and the
 /// writer thread drains the line by itself.
 pub fn install_panic_hook() {
-    install_hook(std::sync::Arc::new(|line| crate::logging::write_line_direct_within(PANIC_WRITE_LIMIT, line)));
+    install_hook(std::sync::Arc::new(crate::logging::write_line_direct_within));
 }
 
-/// How the hook writes the panic line straight into the log file: gets the line, returns `true`
+/// How the hook writes the panic line straight into the log file: gets the longest it may wait and
+/// the line, returns `true`
 /// when the line is in the file or is the writer's to finish (see `logging::write_once_within`),
 /// `false` when the hook must log it through tracing instead. A test passes its own.
-type DirectWrite = std::sync::Arc<dyn Fn(String) -> bool + Send + Sync>;
+type DirectWrite = std::sync::Arc<dyn Fn(std::time::Duration, String) -> bool + Send + Sync>;
 
 fn install_hook(write_direct: DirectWrite) {
     let main_thread = std::thread::current().id();
@@ -234,13 +242,13 @@ fn install_hook(write_direct: DirectWrite) {
             // (#36). At most once: the tracing copy is the fallback, used only when the direct
             // write failed or had not begun when the limit passed. A write that has begun and is
             // slow owns the line, so the fallback is skipped and the line is never in the file
-            // twice. A disk that stalls the write can still lose the line.
+            // twice. Only a disk that stalls past FATAL_WRITE_LIMIT can still lose the line.
             let line = format!(
                 "{} ERROR canvas_daemon::exit_log: the daemon panicked message=\"{message}\" location={location} thread={thread_name}",
                 crate::storage::export_timestamp()
             );
-            if !write_direct(line) {
-                tracing::error!(message = %message, location = %location, thread = thread_name, "the daemon panicked");
+            if !write_direct(FATAL_WRITE_LIMIT, line) {
+                tracing::error!(target: crate::logging::ENDING_TARGET, message = %message, location = %location, thread = thread_name, "the daemon panicked");
             }
             crate::logging::close_within_limit();
             }
@@ -252,8 +260,8 @@ fn install_hook(write_direct: DirectWrite) {
                 "{} ERROR canvas_daemon::exit_log: the daemon panicked message=\"{message}\" location={location} thread={thread_name}",
                 crate::storage::export_timestamp()
             );
-            if !write_direct(line) {
-                tracing::error!(message = %message, location = %location, thread = thread_name, "the daemon panicked");
+            if !write_direct(PANIC_WRITE_LIMIT, line) {
+                tracing::error!(target: crate::logging::ENDING_TARGET, message = %message, location = %location, thread = thread_name, "the daemon panicked");
             }
             }
         }
@@ -359,7 +367,7 @@ pub(crate) mod tests {
         // not answer `never` for a callsite another thread reached (class `cause:timing-test`).
         crate::test_logs::keep_the_interest_cache_permissive();
         let caught = tracing::subscriber::with_default(subscriber, || {
-            install_hook(std::sync::Arc::new(move |line| {
+            install_hook(std::sync::Arc::new(move |_limit, line| {
                 let (d, n) = (d.clone(), n.clone());
                 crate::logging::write_once_waiting(
                     |finished| crate::logging::helper_finished(&finished, crate::logging::HANG_GUARD),
@@ -433,6 +441,24 @@ pub(crate) mod tests {
             "the production hook put the panic line in today's file once: {text:?}"
         );
         assert!(!text.contains("queued behind the backlog"), "the stuck queue never reached the file: {text}");
+    }
+
+    /// A panic that ends the process waits for its line far longer than one the daemon survives:
+    /// the short limit ended the process on a busy PC with the write still under way. The writer
+    /// records the limit it is given, so no clock decides the verdict (class `cause:timing-test`).
+    #[test]
+    fn only_a_fatal_panic_waits_long_for_its_line() {
+        let _serial = real_hook_lock();
+        let limits = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&limits);
+        install_hook(Arc::new(move |limit, _line| {
+            seen.lock().unwrap().push(limit);
+            true
+        }));
+        let _ = std::panic::catch_unwind(|| panic!("the main thread ends"));
+        let _ = std::thread::spawn(|| panic!("a task ends")).join();
+        assert_eq!(*limits.lock().unwrap(), [FATAL_WRITE_LIMIT, PANIC_WRITE_LIMIT]);
+        assert!(FATAL_WRITE_LIMIT >= std::time::Duration::from_secs(5), "a hang guard, not a budget");
     }
 
     /// #941 review: today's file is already at its cap. The closing line, the
