@@ -71,6 +71,8 @@
   width: 100%;
   height: 100%;
   overflow: visible;
+  /* The press belongs to what it sits in: the dots are redrawn when the pattern arrives (#1095). */
+  pointer-events: none;
 }
 
 /* ---------- the device step ---------- */

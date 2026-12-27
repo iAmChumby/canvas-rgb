@@ -1148,6 +1148,11 @@
   color: var(--mute);
 }
 
+/* The mark that stands in for a pattern is replaced when the pattern arrives (#1095). */
+.pickStrip > svg {
+  pointer-events: none;
+}
+
 .pickStrip :global(.thumb) {
   display: flex;
   align-items: center;

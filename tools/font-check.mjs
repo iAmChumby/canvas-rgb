@@ -181,8 +181,9 @@ async function main() {
   catch { browser = await chromium.launch({ headless: true, channel: "chrome" }); }
   // Only the states that open something of their own: "regrow" and the bar's own variants add no
   // text, and "complete" is Scenes as the flags below already leave it.
+  // "late-picture" ends as the builder and the Effects page do after any click.
   const only = flag("--only");
-  let rows = [...STATES.filter((s) => !["regrow", "sticky", "overflow", "long-name", "long-scene", "loading", "complete"].includes(s.state)), ...EXTRA];
+  let rows = [...STATES.filter((s) => !["regrow", "sticky", "overflow", "long-name", "long-scene", "loading", "complete", "late-picture"].includes(s.state)), ...EXTRA];
   if (only) rows = rows.filter((r) => r.name.startsWith(only));
   const failures = [];
   let states = 0;
