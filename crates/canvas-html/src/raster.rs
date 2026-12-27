@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tiny_skia::{
     BlendMode, ColorSpace, FillRule, FilterQuality, GradientStop, IntRect, LineCap, LineJoin,
-    LinearGradient, Mask, Paint, PathBuilder, Pattern, Pixmap, PixmapPaint, Point,
+    LinearGradient, Mask, Paint, PathBuilder, PathSegment, Pattern, Pixmap, PixmapPaint, Point,
     PremultipliedColorU8, RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,
 };
 
@@ -279,8 +279,10 @@ pub struct Context {
     clip_budget: ClipBudget,
     state: State,
     stack: Vec<State>,
-    /// The current path, in user space.
+    /// The current path, in the space of `path_space`.
     path: PathBuilder,
+    /// The transform the points of `path` were given under. See [`Self::place_path`].
+    path_space: Transform,
     /// The current path's "is empty" flag, tracked separately because `PathBuilder` has
     /// no way to ask.
     path_has_content: bool,
@@ -375,6 +377,7 @@ impl Context {
             state: State::default(),
             stack: Vec::new(),
             path: PathBuilder::new(),
+            path_space: Transform::identity(),
             path_has_content: false,
             circle: None,
             fast_annulus: true,
@@ -648,6 +651,7 @@ impl Context {
         if self.empty {
             return Ok(());
         }
+        self.place_path();
         if self.state.clip_depth >= MAX_CLIP_DEPTH {
             return Err(format!("clip depth limit reached ({MAX_CLIP_DEPTH})"));
         }
@@ -741,8 +745,69 @@ impl Context {
         self.circle = None;
     }
 
-    fn path_is_full(&self) -> bool {
-        self.path.len() >= MAX_PATH_SEGMENTS
+    /// Whether the path takes no more points: it is as long as it may get, or the script has
+    /// scaled the canvas to nothing since it began the path.
+    fn path_is_full(&mut self) -> bool {
+        self.path.len() >= MAX_PATH_SEGMENTS || !self.place_path()
+    }
+
+    /// A browser fixes a point where the transform puts it when the script adds it, so moving,
+    /// turning or scaling afterward leaves the path where it is. The path here is in user space,
+    /// so after such a change its points are written again in the new space. False when the
+    /// canvas is scaled to nothing: no point of the path can be written in that space.
+    ///
+    /// This walks the whole path, so every script call that can reach it checks the deadline first.
+    fn place_path(&mut self) -> bool {
+        let now = self.state.transform;
+        if !self.path_has_content || self.path_space == now {
+            self.path_space = now;
+            return true;
+        }
+        let moved = now.invert().map(|back| self.path_space.post_concat(back));
+        let Some(moved) = moved.filter(Transform::is_finite) else {
+            return false;
+        };
+        let at = |mut p: Point| {
+            moved.map_point(&mut p);
+            p
+        };
+        let mut next = PathBuilder::new();
+        match self.path.clone().finish() {
+            Some(path) => {
+                for segment in path.segments() {
+                    match segment {
+                        PathSegment::MoveTo(p) => {
+                            let p = at(p);
+                            next.move_to(p.x, p.y);
+                        }
+                        PathSegment::LineTo(p) => {
+                            let p = at(p);
+                            next.line_to(p.x, p.y);
+                        }
+                        PathSegment::QuadTo(c, p) => {
+                            let (c, p) = (at(c), at(p));
+                            next.quad_to(c.x, c.y, p.x, p.y);
+                        }
+                        PathSegment::CubicTo(c1, c2, p) => {
+                            let (c1, c2, p) = (at(c1), at(c2), at(p));
+                            next.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y);
+                        }
+                        PathSegment::Close => next.close(),
+                    }
+                }
+            }
+            // A path of one `moveTo` is no path yet, but the next line starts there.
+            None => {
+                if let Some(p) = self.path.last_point().map(at) {
+                    next.move_to(p.x, p.y);
+                }
+            }
+        }
+        self.path = next;
+        self.path_space = now;
+        // The fast stroke of a circle needs it round in the space it is stroked in.
+        self.circle = self.circle.filter(|_| moved.is_translate()).map(|(x, y, r)| (x + moved.tx, y + moved.ty, r));
+        true
     }
 
     pub fn close_path(&mut self) {
@@ -1323,6 +1388,9 @@ impl Context {
 
     /// Fills the current path.
     pub fn fill(&mut self) {
+        if !self.place_path() {
+            return;
+        }
         if self.empty {
             return;
         }
@@ -1338,6 +1406,9 @@ impl Context {
 
     /// Strokes the current path.
     pub fn stroke(&mut self) {
+        if !self.place_path() {
+            return;
+        }
         if self.empty {
             return;
         }

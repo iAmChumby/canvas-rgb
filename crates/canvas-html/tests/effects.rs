@@ -1037,6 +1037,29 @@ fn moving_turning_and_scaling_stack_as_in_a_browser_1158() {
     assert_eq!(lit_box(nothing), (50, 50, 60, 60), "a number that is none is ignored");
 }
 
+/// A point stays where the transform put it when the script added it; moving, turning or scaling
+/// afterward changes only what comes next, and the pen of a stroke. The boxes are what Edge draws.
+#[test]
+fn a_path_stays_where_it_was_built_1150() {
+    let white = |draw: &str| lit_box(&format!("ctx.strokeStyle = '#ffffff'; {draw}"));
+    let cases = [
+        ("ctx.beginPath(); ctx.rect(0, 0, 10, 10); ctx.translate(40, 20); ctx.fill();", (0, 0, 10, 10)),
+        ("ctx.beginPath(); ctx.moveTo(50, 50); ctx.translate(50, 50); ctx.lineTo(20, 0); ctx.lineTo(20, 20); ctx.fill();", (51, 50, 70, 69)),
+        ("ctx.translate(50, 50); ctx.beginPath(); for (var i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); ctx.lineTo(30, 0); } ctx.fill();", (21, 21, 79, 79)),
+        ("ctx.beginPath(); ctx.arc(20, 20, 10, 0, Math.PI * 2); ctx.translate(40, 40); ctx.lineWidth = 4; ctx.stroke();", (8, 8, 32, 32)),
+        ("ctx.beginPath(); ctx.arc(20, 20, 10, 0, Math.PI * 2); ctx.scale(2, 1); ctx.lineWidth = 4; ctx.stroke();", (6, 8, 34, 32)),
+        ("ctx.save(); ctx.scale(4, 4); ctx.beginPath(); ctx.rect(5, 5, 10, 10); ctx.restore(); ctx.lineWidth = 2; ctx.stroke();", (19, 19, 61, 61)),
+        ("ctx.beginPath(); ctx.rect(0, 0, 20, 20); ctx.translate(10, 10); ctx.clip(); ctx.fillRect(0, 0, 50, 50);", (10, 10, 20, 20)),
+        ("ctx.beginPath(); ctx.rect(10, 10, 10, 10); ctx.save(); ctx.scale(0, 0); ctx.lineTo(90, 90); ctx.fill(); ctx.restore(); ctx.fill();", (10, 10, 20, 20)),
+        ("ctx.beginPath(); ctx.rect(10, 10, 10, 10); ctx.closePath(); ctx.setTransform(2, 0, 0, 2, 0, 0); ctx.rect(30, 30, 10, 10); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fill();", (10, 10, 80, 80)),
+    ];
+    // Edge and tiny-skia round the last pixel of a slanted edge differently, so one pixel is allowed.
+    let near = |a: usize, b: usize| a.abs_diff(b) <= 1;
+    let same = |a: (usize, usize, usize, usize), b: (usize, usize, usize, usize)| near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3);
+    let wrong: Vec<_> = cases.iter().filter(|(draw, edge)| !same(white(draw), *edge)).map(|(draw, edge)| (white(draw), *edge, *draw)).collect();
+    assert!(wrong.is_empty(), "(drawn, Edge, code): {wrong:#?}");
+}
+
 // ---------------------------------------------------------------- compute
 
 /// Times Lumen at a canvas of `width` x `height` (the script still sees 320x200; the
@@ -1523,6 +1546,41 @@ fn one_paint_of_a_huge_path_is_left_out() {
          ctx.resetTransform(); path(20000); ctx.lineWidth = 1; ctx.stroke(); \
          if (ctx.getImageData(4, 4, 1, 1).data[3] === 0) { throw new Error('a long path of short lines is painted'); }";
     load_or_give_up("a huge path", script).expect("loads");
+}
+
+/// Turning the canvas between the points of a long path makes each point a long call in Rust, which
+/// the script engine's own clock does not see. Every path call checks the time itself (#1150).
+#[test]
+fn a_long_path_on_a_turning_canvas_is_stopped_at_the_budget() {
+    let calls = [
+        "ctx.moveTo(1, 1)",
+        "ctx.lineTo(1, 1)",
+        "ctx.quadraticCurveTo(1, 1, 2, 2)",
+        "ctx.bezierCurveTo(1, 1, 2, 2, 3, 3)",
+        "ctx.arc(1, 1, 1, 0, 1)",
+        "ctx.ellipse(1, 1, 1, 1, 0, 0, 1)",
+        "ctx.rect(1, 1, 1, 1)",
+        "ctx.closePath()",
+    ];
+    std::thread::scope(|scope| {
+        for call in calls {
+            scope.spawn(move || {
+                let html = format!(
+                    r##"<head><title>T</title></head><body><canvas id="c" width="8" height="8"></canvas></body>
+<script>
+  var ctx = document.getElementById("c").getContext("2d");
+  for (var i = 0; i < 60000; i++) {{ ctx.lineTo(i % 8, i % 5); }}
+  while (true) {{ ctx.rotate(0.001); {call}; }}
+</script>"##
+                );
+                let started = std::time::Instant::now();
+                let result = HtmlEffect::from_source("t", &html, &Props::new());
+                let elapsed = started.elapsed();
+                assert!(matches!(result, Err(canvas_html::HtmlError::Timeout(_))), "{call}: not stopped by the clock");
+                assert!(elapsed.as_millis() as u64 <= canvas_html::LOAD_BUDGET_MS + 3_000, "{call}: ran for {elapsed:?}");
+            });
+        }
+    });
 }
 
 #[test]
