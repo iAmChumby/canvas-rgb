@@ -38,6 +38,8 @@ const data = await response.json();
 | `file_name` | `string` | The file name to save it as: letters, digits, space, `-`, `_` and `.`, ending in `.html`. No folders. The name is refused when it holds `..`, when it starts or ends with a space or a dot, when the part before the first dot is a name Windows reserves, or when it would carry a built-in effect's id. |
 | `html` | `string` | The file's contents, at most 1 MiB of bytes. |
 | `replace` | `boolean` | True overwrites a user effect of the same name; without it a file of that name is refused with a conflict. |
+| `name` | `string` | A name of your own for the effect. It becomes the title and the file's name. An import with a name never replaces a file; a name in use is refused as `name_taken`. Optional. |
+| `over_shipped` | `boolean` | True writes a file under a shipped effect's name when there is none yet, which saves your changes to that effect. Without it the name is refused as `name_taken`. Optional. |
 
 **Answer body**: `ImportEffectResponse`.
 

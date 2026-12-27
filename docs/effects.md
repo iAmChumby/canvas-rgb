@@ -285,7 +285,7 @@ Methods:
 | `clearRect(x, y, w, h)` | Clears the rectangle to transparent. |
 | `fillRect(x, y, w, h)` | Fills the rectangle. |
 | `strokeRect(x, y, w, h)` | Strokes the rectangle. |
-| `beginPath()` | Starts a new path. Call it before each shape: one path holds a million segments, and more are left out. |
+| `beginPath()` | Starts a new path. Call it before each shape: one path holds 200,000 segments, and more are left out. |
 | `closePath()` | Closes the path. |
 | `moveTo(x, y)` | Moves the pen. |
 | `lineTo(x, y)` | Draws a line to the point. |
@@ -306,7 +306,7 @@ Methods:
 | `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
-| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 67 million pixels throws a `RangeError`, as does `createImageData`. |
+| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 16.7 million pixels (4096 x 4096) throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 

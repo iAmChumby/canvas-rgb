@@ -3200,7 +3200,7 @@ fn effect_delete_args(run: &str, keep_presets: bool, dry_run: bool) -> EffectDel
 }
 
 fn import_args(file: &str, replace: bool, run: Option<&str>) -> ImportArgs {
-    ImportArgs { file: file.into(), replace, run: run.map(str::to_string) }
+    ImportArgs { file: file.into(), replace, name: None, run: run.map(str::to_string) }
 }
 
 /// The names of the files in a folder, sorted; empty when the folder is not there.
@@ -4660,4 +4660,106 @@ fn an_ignored_part_and_an_oversized_canvas_name_their_lines() {
     let huge = "<title>H</title>\n\n<canvas width=\"9000\" height=\"10\"></canvas>\n<script></script>";
     let error = check_source(huge, None).expect_err("it does not load");
     assert!(error.starts_with("line 3: parse:"), "{error}");
+}
+
+/// #1137: `effects import --name ... --run ...` records the fingerprint of the source the daemon
+/// actually saved (with the rewritten title), so the run can delete and replace its own effect,
+/// while a file edited by someone else afterwards is still refused.
+#[test]
+fn an_import_with_a_name_and_run_records_the_saved_fingerprint() {
+    let home = TempHome::new("fx-name-run");
+    let original = "<title>Ink Drop</title><script>var a = 1;</script>";
+    let saved = "<title>My Ink</title><script>var a = 1;</script>";
+    let tampered = "<title>My Ink</title><script>var a = 2;</script>";
+    let file = home.write("ink-drop.html", original);
+    let my_ink_id = "html:my-ink";
+    let my_ink_route = effect_route(canvas_proto::api::routes::EFFECT, my_ink_id);
+    let my_ink_source_route = effect_route(canvas_proto::api::routes::EFFECT_SOURCE, my_ink_id);
+    let listed = serde_json::json!({ "effects": [{ "id": my_ink_id, "name": "My Ink" }], "active": null, "failed": [] });
+    let mut detail = ink_detail();
+    detail["schema"]["id"] = serde_json::json!(my_ink_id);
+    detail["schema"]["name"] = serde_json::json!("My Ink");
+    detail["user_presets"] = serde_json::json!([]);
+    detail["props"] = serde_json::json!({
+        "speed": { "type": "number", "value": 5.0 },
+        "tint": { "type": "color", "value": "#112233" }
+    });
+
+    let api = FxApi::new(run_scenes())
+        .route(
+            "POST",
+            canvas_proto::api::routes::EFFECTS_IMPORT,
+            serde_json::json!({ "effect": { "id": my_ink_id, "name": "My Ink" }, "replaced": false }),
+        )
+        .route(
+            "GET",
+            &my_ink_source_route,
+            serde_json::json!({ "source": saved, "file_name": "my-ink.html" }),
+        );
+    let args = ImportArgs {
+        file: file.clone(),
+        replace: false,
+        name: Some("My Ink".into()),
+        run: Some("agent-1".into()),
+    };
+    effects_import(&api, &args, false).unwrap();
+
+    assert_eq!(
+        record_json(&home)["effects"],
+        serde_json::json!([{ "id": my_ink_id, "fingerprint": crate::agent_run::fingerprint_text(saved) }]),
+        "must fingerprint what the daemon saved, not the original input"
+    );
+
+    // The run can delete its own imported effect.
+    let del_api = FxApi::new(run_scenes())
+        .route(
+            "GET",
+            &my_ink_source_route,
+            serde_json::json!({ "source": saved, "file_name": "my-ink.html" }),
+        )
+        .route("GET", &my_ink_route, detail.clone())
+        .route("DELETE", &my_ink_route, serde_json::json!({ "ok": true, "id": my_ink_id, "presets_removed": 0 }));
+    let del_args = EffectDeleteArgs { effect: my_ink_id.into(), keep_presets: false, run: "agent-1".into(), dry_run: false };
+    assert_eq!(text_of(effects_delete(&del_api, &del_args, false).unwrap()), "deleted html:my-ink\n");
+
+    // Re-import with --name, then replace it by its saved file name under the same run.
+    effects_import(&api, &args, false).unwrap();
+    let replacement = home.write("my-ink.html", "<title>My Ink</title><script>var a = 9;</script>");
+    let rep_api = FxApi::new(run_scenes())
+        .route("GET", canvas_proto::api::routes::EFFECTS, listed.clone())
+        .route(
+            "GET",
+            &my_ink_source_route,
+            serde_json::json!({ "source": saved, "file_name": "my-ink.html" }),
+        )
+        .route(
+            "POST",
+            canvas_proto::api::routes::EFFECTS_IMPORT,
+            serde_json::json!({ "effect": { "id": my_ink_id, "name": "My Ink" }, "replaced": true }),
+        );
+    effects_import(&rep_api, &import_args(&replacement, true, Some("agent-1")), false).unwrap();
+
+    // If someone else edits the file afterwards, both delete and replace are refused.
+    home.write("agent-runs/agent-1.json", &run_record_with(serde_json::json!({
+        "effects": [{ "id": my_ink_id, "fingerprint": crate::agent_run::fingerprint_text(saved) }]
+    })));
+    let tampered_api = FxApi::new(run_scenes())
+        .route("GET", canvas_proto::api::routes::EFFECTS, listed)
+        .route(
+            "GET",
+            &my_ink_source_route,
+            serde_json::json!({ "source": tampered, "file_name": "my-ink.html" }),
+        )
+        .route("GET", &my_ink_route, detail)
+        .route("DELETE", &my_ink_route, serde_json::json!({ "ok": true, "id": my_ink_id, "presets_removed": 0 }))
+        .route(
+            "POST",
+            canvas_proto::api::routes::EFFECTS_IMPORT,
+            serde_json::json!({ "effect": { "id": my_ink_id, "name": "My Ink" }, "replaced": true }),
+        );
+    let del_err = effects_delete(&tampered_api, &del_args, false).unwrap_err();
+    assert!(del_err.to_string().contains("changed since run agent-1 saved it"), "{del_err}");
+    let rep_err = effects_import(&tampered_api, &import_args(&replacement, true, Some("agent-1")), false).unwrap_err();
+    assert!(rep_err.to_string().contains("changed since run agent-1 saved it"), "{rep_err}");
+    assert!(tampered_api.writes().is_empty());
 }

@@ -40,6 +40,8 @@ pub struct ParsedEffect {
     pub thumbnail: Option<MetaTag>,
     /// The canvas element's attributes (`id`, `width`, `height`).
     pub canvas: Option<MetaTag>,
+    /// The bytes of the text `title` was read from.
+    pub title_span: Option<std::ops::Range<usize>>,
     /// Where each entry of `scripts` starts in the file.
     pub script_starts: Vec<Position>,
     /// The file line of each entry of `metas`.
@@ -158,6 +160,10 @@ fn parse_with(html: &str, scanner: &dyn TextScanner) -> ParsedEffect {
                         // The editor writes a typed name into the title escaped (#731), so
                         // the text is unescaped once, as attribute values already are.
                         out.title = Some(unescape(text.trim()));
+                        // An unclosed title runs to the end of the file; its name ends at the
+                        // next tag.
+                        let end = text.find('<').unwrap_or(text.len());
+                        out.title_span = Some(i..i + end);
                     }
                 }
             }

@@ -351,6 +351,8 @@ pub mod error_codes {
     pub const SERVICE_UNAVAILABLE: &str = "service_unavailable";
     /// 409, e.g. deleting the active fan profile
     pub const CONFLICT: &str = "conflict";
+    /// 409: an import would take a name another effect has; import it under another one.
+    pub const NAME_TAKEN: &str = "name_taken";
     /// 409: a write named an `expected_rev` that is no longer the saved one, or the document was
     /// removed (#473; [`crate::rev`]). The body is a [`crate::rev::StaleWrite`].
     pub const STALE: &str = "stale";
@@ -881,6 +883,16 @@ pub struct ImportEffect {
     pub html: String,
     /// Overwrite a user effect of the same name. Without it, a clash is a conflict.
     pub replace: bool,
+    /// Import it under this name instead of the file's: it becomes the effect's title, and the
+    /// file's name is made from it. It never replaces: a name in use is `name_taken`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// True writes a file under a shipped effect's name when there is none yet: saving changes
+    /// to that effect. Without it, the name is `name_taken`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub over_shipped: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

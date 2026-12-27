@@ -144,6 +144,21 @@ pub fn error_position(html: &str, message: &str) -> Option<Position> {
     })
 }
 
+/// The effect's `<title>` text, if the file declares one.
+pub fn title(html: &str) -> Option<String> {
+    parse::parse(html).title
+}
+
+/// The file with `title` as its `<title>`: the one the loader reads is replaced, and a file
+/// with none gets one at the top.
+pub fn with_title(html: &str, title: &str) -> String {
+    let escaped = title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    match parse::parse(html).title_span {
+        Some(span) => format!("{}{escaped}{}", &html[..span.start], &html[span.end..]),
+        None => format!("<title>{escaped}</title>\n{html}"),
+    }
+}
+
 /// The file line of the canvas tag, for the error that refuses its size.
 pub fn canvas_line(html: &str) -> Option<u32> {
     parse::parse(html).canvas_line

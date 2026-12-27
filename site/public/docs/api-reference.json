@@ -2862,6 +2862,18 @@
               "name": "replace",
               "type": "boolean",
               "meaning": "True overwrites a user effect of the same name; without it a file of that name is refused with a conflict."
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "meaning": "A name of your own for the effect. It becomes the title and the file's name. An import with a name never replaces a file; a name in use is refused as `name_taken`.",
+              "optional": true
+            },
+            {
+              "name": "over_shipped",
+              "type": "boolean",
+              "meaning": "True writes a file under a shipped effect's name when there is none yet, which saves your changes to that effect. Without it the name is refused as `name_taken`.",
+              "optional": true
             }
           ]
         }
@@ -7356,6 +7368,18 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True overwrites a user effect of the same name; without it a file of that name is refused with a conflict."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": true,
+          "meaning": "A name of your own for the effect. It becomes the title and the file's name. An import with a name never replaces a file; a name in use is refused as `name_taken`."
+        },
+        {
+          "name": "over_shipped",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True writes a file under a shipped effect's name when there is none yet, which saves your changes to that effect. Without it the name is refused as `name_taken`."
         }
       ]
     },

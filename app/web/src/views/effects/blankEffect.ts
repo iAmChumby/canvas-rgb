@@ -136,3 +136,14 @@ export function blankFileName(takenIds: string[]): string {
   }
   return candidate;
 }
+
+/** A name no effect in the library has, to offer for one whose name is taken. */
+export function freeName(name: string, taken: { id: string; name: string }[]): string {
+  const names = new Set(taken.map((e) => e.name.toLowerCase()));
+  const ids = new Set(taken.map((e) => e.id.toLowerCase()));
+  // Room for the number inside the field's 40 characters.
+  const base = name.slice(0, 36).trim();
+  let n = 2;
+  while (names.has(`${base} ${n}`.toLowerCase()) || ids.has(idOfFile(`${slugOf(`${base} ${n}`)}.html`).toLowerCase())) n += 1;
+  return `${base} ${n}`;
+}

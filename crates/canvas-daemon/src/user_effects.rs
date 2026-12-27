@@ -381,6 +381,71 @@ pub const STOCK_EFFECTS: &[(&str, &str)] = &[
     ("palette-knife", include_str!("../stock-effects/palette-knife.html")),
 ];
 
+/// True when `stem` is the file name of a shipped effect, ignoring ASCII case.
+pub fn is_stock_stem(stem: &str) -> bool {
+    STOCK_EFFECTS.iter().any(|(shipped, _)| shipped.eq_ignore_ascii_case(stem))
+}
+
+/// Reduces an effect name or stem for comparing against ours: lowercased with spaces, `-` and `_`
+/// removed.
+pub fn normalize_effect_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The id of the built-in or shipped effect whose id, file stem or shown name matches `text`
+/// ignoring case, spaces, dashes and underscores.
+pub fn our_effect_named(text: &str) -> Option<String> {
+    static OURS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let needle = normalize_effect_name(text);
+    if needle.is_empty() {
+        return None;
+    }
+    let ours = OURS.get_or_init(|| {
+        let mut names = Vec::new();
+        for factory in canvas_effects::registry() {
+            let schema = factory().schema();
+            names.push((normalize_effect_name(&schema.id), schema.id.clone()));
+            names.push((normalize_effect_name(&schema.name), schema.id));
+        }
+        for (stem, source) in STOCK_EFFECTS {
+            let id = format!("{USER_EFFECT_PREFIX}{stem}");
+            names.push((normalize_effect_name(stem), id.clone()));
+            if let Some(title) = canvas_html::title(source) {
+                names.push((normalize_effect_name(&title), id));
+            }
+        }
+        names
+    });
+    ours.iter().find(|(name, _)| name == &needle).map(|(_, id)| id.clone())
+}
+
+/// The most effect files the folder is read for.
+pub const MAX_EFFECT_FILES: usize = 500;
+
+/// The longest name an import takes for an effect, in characters.
+const MAX_EFFECT_NAME_CHARS: usize = 80;
+
+/// The file name a typed effect name makes: `My Ink` is `my-ink.html`, as the editor names a
+/// new effect.
+pub fn file_name_for_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.chars().count() > MAX_EFFECT_NAME_CHARS {
+        return Err(format!("the name is longer than {MAX_EFFECT_NAME_CHARS} characters"));
+    }
+    let lower = name.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Err("the name needs at least one English letter or digit".to_string());
+    }
+    Ok(format!("{}.html", words.join("-")))
+}
+
 /// A file's identity for change detection: modified time, size and a hash of its content.
 ///
 /// The hash is what catches a same-length edit that lands inside one tick of the file
@@ -991,12 +1056,47 @@ fn listing(dir: &Path) -> Result<BTreeMap<PathBuf, Stamp>, String> {
         Err(e) => return Err(e.to_string()),
     };
     let mut out = BTreeMap::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let is_html = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html"));
-        if !is_html || !path.is_file() {
-            continue;
+    let mut files: Vec<std::fs::DirEntry> = entries
+        .flatten()
+        .filter(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html")) && path.is_file()
+        })
+        .collect();
+    // By name, so the files past the cap are the same ones on every scan.
+    files.sort_by_key(std::fs::DirEntry::file_name);
+    if files.len() > MAX_EFFECT_FILES {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(
+                "More than {MAX_EFFECT_FILES} HTML effect files are in the effects folder; extra files were skipped."
+            )
+        });
+        // A personal copy of a shipped effect past the cap is still read, so the person keeps
+        // their own effect instead of silently getting the shipped one.
+        let mut seen_stock: Vec<&str> = Vec::new();
+        let mut kept: Vec<std::fs::DirEntry> = Vec::with_capacity(MAX_EFFECT_FILES + STOCK_EFFECTS.len());
+        let mut others = 0usize;
+        for entry in files {
+            let stock = entry
+                .path()
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| STOCK_EFFECTS.iter().find(|(k, _)| k.eq_ignore_ascii_case(s)).map(|(k, _)| *k));
+            if let Some(stem) = stock {
+                if !seen_stock.contains(&stem) {
+                    seen_stock.push(stem);
+                    kept.push(entry);
+                }
+            } else if others < MAX_EFFECT_FILES {
+                kept.push(entry);
+                others += 1;
+            }
         }
+        files = kept;
+    }
+    for entry in files {
+        let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
         // The length is checked before the bytes are read, so an over-cap file is never
         // opened here; the rescan's load names it as failed with the size and the limit.
@@ -1151,6 +1251,18 @@ pub fn check_new_file_name(file_name: &str) -> Result<String, String> {
         ));
     }
     check_file_name(file_name)
+}
+
+/// How many effect files `dir` holds.
+pub fn effect_file_count(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html")) && path.is_file()
+        })
+        .count()
 }
 
 /// The file in `dir` whose name is `file_name`, compared without regard to case.

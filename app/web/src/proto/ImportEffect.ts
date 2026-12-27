@@ -16,4 +16,14 @@ html: string,
 /**
  * Overwrite a user effect of the same name. Without it, a clash is a conflict.
  */
-replace: boolean, };
+replace: boolean, 
+/**
+ * Import it under this name instead of the file's: it becomes the effect's title, and the
+ * file's name is made from it. It never replaces: a name in use is `name_taken`.
+ */
+name?: string, 
+/**
+ * True writes a file under a shipped effect's name when there is none yet: saving changes
+ * to that effect. Without it, the name is `name_taken`.
+ */
+over_shipped?: boolean, };
