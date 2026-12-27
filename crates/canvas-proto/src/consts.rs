@@ -205,11 +205,6 @@ pub fn host_allowed_with(host: &str, test_port: Option<u16>) -> bool {
     }
 }
 
-/// The experimental update channel's feed (#203).
-pub const EXPERIMENTAL_FEED_URL: &str =
-    "https://github.com/iAmChumby/canvas-rgb/releases/download/experimental/latest.json";
-
-
 /// The 12 native effects, by stable id (spec, effects line 1; White from #50).
 pub const EFFECT_IDS: [&str; 12] = [
     "solid",

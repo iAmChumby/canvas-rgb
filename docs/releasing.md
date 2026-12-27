@@ -285,28 +285,10 @@ made later is a newer version whichever workflow made it. It was the run number 
 each workflow on its own: a manual test build at `-dev.50` was newer than a publish at `-dev.3`, so a PC on the
 first ignored the second.
 
-**Experimental builds (#203).** Settings has an **Experimental builds** switch (the Version panel). With it on,
-the tray reads a second feed beside the stable one, `releases/download/experimental/latest.json`
-(`consts::EXPERIMENTAL_FEED_URL`): a rolling GitHub pre-release tagged `experimental`, not `v*`, so it never runs
-`release.yml`. The tray offers the newest release from either feed that is strictly newer than the running one.
-A pre-release is accepted only from the experimental feed; the stable feed refuses one on both settings. Both feeds
-go through everything above: the same signature key, the same download hosts, the same redirect refusal, the same
-two signature checks and the same install through the service. Turning the switch off withdraws any experimental
-offer at once and never downgrades: a dev build stays until a stable release newer than it comes out.
-
-On the experimental channel both feeds are read and their answers combine in `fetch_manifest`: an offer from
-either feed wins (the newer one, stable on a tie). With no offer, a failure on either feed is the check's
-failure (the stable feed's reason when both fail), and a failed check does not count as a check. Only two
-feeds that both answered with nothing newer read as up to date. A 404 from the experimental feed is an empty
-feed, because no experimental release may exist yet; a 404 from the stable feed is a failure, because its
-release may still be attaching. An offer found before the tray restarts is looked for again
-once soon after the restart, on the channel chosen now. That look leaves a failed install's message alone,
-keeps Later for the same version, and when it fails it neither forgets the offer nor counts as the day's
-check. People who are up to date are checked on the daily schedule alone, and a failed daily check counts for
-the day. Turning the switch during a check ends the check
-on the channel chosen now: the feeds are read again. Turning it during a download cancels the download and
-drops the offer, and the check that follows the switch reads the new channel. An install that has reached
-verifying or beyond is never disturbed.
+**After a restart.** The tray reads one feed, the stable one. An offer found before the tray restarts is looked
+for again once soon after the restart. That look leaves a failed install's message alone, keeps Later for the same
+version, and when it fails it neither forgets the offer nor counts as the day's check. People who are up to date
+are checked on the daily schedule alone, and a failed daily check counts for the day.
 
 Who may publish: experimental builds are signed with the release key and install as SYSTEM with no prompt on every
 PC that turned the switch on, so the trust boundary of test builds applies to every publish. A build is published

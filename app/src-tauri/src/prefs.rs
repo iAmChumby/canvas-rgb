@@ -1,6 +1,7 @@
 //! `%LOCALAPPDATA%\canvas-rgb\tray\prefs.json`: what the tray remembers between runs about
-//! which editor to open and which update feed to read (#202, #203). The file sits beside
-//! `update.json`; the tray is its only writer.
+//! which editor to open (#202). The file sits beside
+//! `update.json`. The tray reads it at start and writes nothing to it: the last choice it saved
+//! was the Experimental builds switch (#1101).
 //!
 //! A missing file is the defaults. A damaged one is copied aside (`prefs.json.corrupt`) and the
 //! defaults are used, so it never stops the tray and the bytes stay for the person who has to
@@ -30,6 +31,7 @@ pub fn load_guarded(root: &Path, path: &Path) -> Loaded<TrayPrefs> {
 
 /// Writes next to the file, then renames over it, so a crash never leaves half a file. Refused
 /// when the file could not be read: its bytes stay.
+#[cfg(test)]
 pub fn save(path: &Path, prefs: &Loaded<TrayPrefs>) -> std::io::Result<()> {
     let prefs = prefs.writable(path)?;
     if let Some(dir) = path.parent() {
@@ -53,7 +55,7 @@ mod tests {
         assert_eq!(load(&path).value, TrayPrefs::default());
         assert_eq!(
             load(&path).value,
-            TrayPrefs { editor: canvas_proto::tauri::EditorChoice::React, channel: canvas_proto::tauri::UpdateChannel::Stable }
+            TrayPrefs { editor: canvas_proto::tauri::EditorChoice::React }
         );
     }
 
@@ -65,25 +67,29 @@ mod tests {
         let path = dir.join("prefs.json");
         std::fs::write(&path, "{ not json").unwrap();
         let mut loaded = load(&path);
-        assert_eq!(loaded.channel, canvas_proto::tauri::UpdateChannel::Stable, "the defaults");
+        assert_eq!(loaded.editor, canvas_proto::tauri::EditorChoice::React, "the defaults");
         assert_eq!(std::fs::read_to_string(dir.join("prefs.json.corrupt")).unwrap(), "{ not json");
         assert!(path.exists(), "the damaged file is not moved: its copy keeps the bytes");
         // The file is usable again: the person's next choice is saved and read back.
-        loaded.channel = canvas_proto::tauri::UpdateChannel::Experimental;
+        loaded.editor = canvas_proto::tauri::EditorChoice::Gpui;
         save(&path, &loaded).unwrap();
-        assert_eq!(load(&path).channel, canvas_proto::tauri::UpdateChannel::Experimental);
+        assert_eq!(load(&path).editor, canvas_proto::tauri::EditorChoice::Gpui);
     }
 
+    /// #1101: a file from a version with the Experimental builds switch loads as it is: the
+    /// other choice stays, and nothing is copied aside as damaged.
     #[test]
-    fn a_file_without_a_field_takes_the_default_of_that_field() {
-        let dir = std::env::temp_dir().join(format!("canvas-rgb-prefs-part-{}", std::process::id()));
+    fn a_file_with_the_old_channel_loads_with_nothing_lost_1101() {
+        let dir = std::env::temp_dir().join(format!("canvas-rgb-prefs-old-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("prefs.json");
-        std::fs::write(&path, r#"{"channel":"experimental"}"#).unwrap();
+        std::fs::write(&path, r#"{"editor":"gpui","channel":"experimental"}"#).unwrap();
         let loaded = load(&path);
-        assert_eq!(loaded.channel, canvas_proto::tauri::UpdateChannel::Experimental);
-        assert_eq!(loaded.editor, canvas_proto::tauri::EditorChoice::React);
+        assert!(!loaded.blocked);
+        assert_eq!(loaded.editor, canvas_proto::tauri::EditorChoice::Gpui);
+        assert!(!dir.join("prefs.json.corrupt").exists(), "not damaged");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #638: a file that exists but cannot be read is not a missing one. The load keeps the
@@ -96,7 +102,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("prefs.json");
-        let original = r#"{"channel":"experimental"}"#;
+        let original = r#"{"editor":"gpui"}"#;
         std::fs::write(&path, original).unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
         let loaded = load(&path);
@@ -111,10 +117,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("canvas-rgb-prefs-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("tray").join("prefs.json");
-        let prefs = TrayPrefs {
-            editor: canvas_proto::tauri::EditorChoice::React,
-            channel: canvas_proto::tauri::UpdateChannel::Experimental,
-        };
+        let prefs = TrayPrefs { editor: canvas_proto::tauri::EditorChoice::Gpui };
         save(&path, &Loaded::new(prefs.clone())).unwrap();
         assert_eq!(load(&path).value, prefs);
         assert!(!path.with_extension("json.tmp").exists(), "no temp file left behind");

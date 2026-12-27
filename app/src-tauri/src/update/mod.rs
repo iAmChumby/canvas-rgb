@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use canvas_proto::tauri::{
-    CheckFailReason, TrayPrefs, UpdateChannel, UpdateInfo, UpdatePhase, UpdateState,
+    CheckFailReason, TrayPrefs, UpdateInfo, UpdatePhase, UpdateState,
     AFTER_UPDATE_ARG, EVT_UPDATE_STATE,
 };
 use semver::Version;
@@ -62,8 +62,6 @@ pub fn has_after_update_arg<S: AsRef<str>>(args: &[S]) -> bool {
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub endpoint: Url,
-    /// The experimental feed (#203). Read only when the channel is experimental.
-    pub experimental_endpoint: Url,
     pub pubkey: String,
     pub policy: DownloadPolicy,
     pub updates_dir: PathBuf,
@@ -92,9 +90,6 @@ impl Settings {
             .unwrap_or_default();
         Settings {
             endpoint: rules::ENDPOINT.parse().expect("the endpoint constant is a URL"),
-            experimental_endpoint: rules::EXPERIMENTAL_ENDPOINT
-                .parse()
-                .expect("the experimental endpoint constant is a URL"),
             pubkey: rules::PUBKEY.to_string(),
             policy: DownloadPolicy::production(),
             updates_dir: tray.join("updates"),
@@ -356,61 +351,6 @@ impl Controller {
     /// What the tray remembers between runs.
     pub fn prefs(&self) -> TrayPrefs {
         self.lock().prefs.value.clone()
-    }
-
-    /// The feed the tray reads: stable, or experimental with the dev feed beside it.
-    pub fn channel(&self) -> UpdateChannel {
-        self.lock().prefs.channel
-    }
-
-    /// Sets the update channel, keeps it in the prefs file and returns the new prefs. The
-    /// channel is not a version rule of its own: it decides which feed is read, and the feed
-    /// decides what may be offered.
-    pub fn set_channel(&self, channel: UpdateChannel) -> TrayPrefs {
-        let prefs = TrayPrefs { channel, ..self.lock().prefs.value.clone() };
-        self.write_prefs(&prefs, "the channel");
-        let mut task = None;
-        self.change(|i| {
-            let changed = i.prefs.channel != prefs.channel;
-            i.prefs.value = prefs.clone();
-            // An offer found on the other channel is stale: it is withdrawn at once, so a dev build
-            // offered before the switch can never be installed after it. A download already running
-            // is cancelled the way Cancel download cancels it, and the offer dropped with it; the
-            // check that follows the switch then reads the new channel. A check in flight settles
-            // its own flip in `run_check`, and an install at Verifying or beyond is left alone.
-            if changed && !in_flight(&i.phase) {
-                i.available = None;
-                i.update = None;
-                if i.phase == UpdatePhase::Available {
-                    i.phase = UpdatePhase::Idle;
-                }
-            } else if changed && matches!(i.phase, UpdatePhase::Downloading { .. }) {
-                i.install_gen += 1;
-                i.cancel_requested = true;
-                task = i.install_task.take().map(|(_, task)| task);
-                i.available = None;
-                i.update = None;
-                i.phase = UpdatePhase::Idle;
-            }
-        });
-        if let Some(task) = task {
-            task.abort();
-        }
-        prefs
-    }
-
-    /// Writes the prefs file. Never through a junction or a symlink, and never over a file the
-    /// tray cannot replace. A refusal leaves the change in memory only; it is logged.
-    fn write_prefs(&self, prefs: &TrayPrefs, what: &str) {
-        match state::refuse_reparse(&self.settings.guard_root, &self.settings.prefs_path) {
-            Ok(()) => {
-                let loaded = crate::prefs::Loaded { value: prefs.clone(), blocked: self.lock().prefs.blocked };
-                if let Err(e) = crate::prefs::save(&self.settings.prefs_path, &loaded) {
-                    log::append(&format!("prefs: could not save {}: {e}", self.settings.prefs_path.display()));
-                }
-            }
-            Err(why) => log::append(&format!("prefs: not saving {what}: {why}")),
-        }
     }
 
     /// Runs `f` on the inner state, saves the stored part, and tells the listeners.
@@ -791,8 +731,7 @@ impl Controller {
     // ---- the schedule ----
 
     /// True when the automatic check should run now: the daily schedule, or once per run when
-    /// the last check before this run found an offer that is still an offer on the current
-    /// channel. The offer itself is in-memory only, so without this it would stay invisible
+    /// the last check before this run found an offer that is still an offer. The offer itself is in-memory only, so without this it would stay invisible
     /// until the daily check (A-004). Only from Idle: a start that settled an update shows how
     /// it ended, and that stays until the daily check or the person's own.
     pub fn auto_due(&self, now: OffsetDateTime) -> bool {
@@ -809,15 +748,11 @@ impl Controller {
         }
         match &inner.stored.last_result {
             Some(state::LastResult::Available { version }) => {
-                // Still an offer on this channel: strictly newer there, or the repair of the
+                // Still an offer: strictly newer, or the repair of the
                 // running version setup reported as not finished. An equal remembered version
                 // on its own is neither.
                 let Ok(release) = version.parse::<Version>() else { return false };
-                let newer = match inner.prefs.channel {
-                    UpdateChannel::Stable => rules::is_update(&self.current, &release),
-                    UpdateChannel::Experimental => rules::is_update_experimental(&self.current, &release),
-                };
-                newer || rules::is_repair(&self.current, &release, failed.as_ref())
+                rules::is_update(&self.current, &release) || rules::is_repair(&self.current, &release, failed.as_ref())
             }
             _ => false,
         }
@@ -837,22 +772,16 @@ impl Controller {
         &self,
         app: &AppHandle<R>,
         endpoint: Url,
-        allow_pre: bool,
     ) -> tauri_plugin_updater::Result<Updater> {
         let policy = self.settings.policy.clone();
         let failed = self.failed_report();
         app.updater_builder()
             .pubkey(self.settings.pubkey.clone())
             .target(rules::TARGET)
-            // The stable feed never offers a pre-release; the experimental one may. Which feed
-            // a release came from decides this, not which channel the tray is on.
+            // A pre-release is never offered.
             .version_comparator(move |current, release| {
-                let newer = if allow_pre {
-                    rules::is_update_experimental(&current, &release.version)
-                } else {
-                    rules::is_update(&current, &release.version)
-                };
-                newer || ((allow_pre || release.version.pre.is_empty()) && rules::is_repair(&current, &release.version, failed.as_ref()))
+                rules::is_update(&current, &release.version)
+                    || (release.version.pre.is_empty() && rules::is_repair(&current, &release.version, failed.as_ref()))
             })
             .timeout(CHECK_TIMEOUT)
             // A redirect may only go to a host the download itself could have come from.
@@ -870,15 +799,13 @@ impl Controller {
         read_result(&self.settings.result_path).filter(|r| !r.ok).and_then(|r| r.version.parse().ok())
     }
 
-    /// Reads one feed. `experimental` says whether this is the experimental feed: only that one
-    /// may offer a pre-release, and only its 404 reads as an empty feed (below).
+    /// Reads the feed and offers the release that is strictly newer than the running one.
     async fn fetch_feed<R: Runtime>(
         &self,
         app: &AppHandle<R>,
-        endpoint: &Url,
-        experimental: bool,
     ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        let updater = self.build_updater(app, endpoint.clone(), experimental).map_err(|e| {
+        let endpoint = &self.settings.endpoint;
+        let updater = self.build_updater(app, endpoint.clone()).map_err(|e| {
             log::append(&format!("update: could not build the updater: {e}"));
             CheckFailReason::Other
         })?;
@@ -895,65 +822,8 @@ impl Controller {
             }
             Err(e) => {
                 log::append(&format!("update: check failed: {e}"));
-                // A 404 from the experimental feed means no experimental release has been
-                // published yet: an empty feed, not a failed check. The plugin reports every
-                // non-success status as `ReleaseNotFound`, so the status is asked again here;
-                // anything but 404 (a 500, a rate limit, no answer) stays a failure. The stable
-                // feed's 404 stays a failure too (its release may still be attaching).
-                if experimental && matches!(e, tauri_plugin_updater::Error::ReleaseNotFound) {
-                    let endpoint = endpoint.clone();
-                    let status = tauri::async_runtime::spawn_blocking(move || probe_status(&endpoint, PROBE_TIMEOUT))
-                        .await
-                        .unwrap_or(None);
-                    if status == Some(404) {
-                        log::append("update: the experimental feed has no release yet; it reads as empty");
-                        return Ok(None);
-                    }
-                }
                 Err(classify(&e, endpoint).await)
             }
-        }
-    }
-
-    /// Reads the feeds the channel asks for and offers the newest release that is strictly newer
-    /// than the running one.
-    ///
-    /// The stable channel reads the stable feed and nothing else: no pre-release is ever offered
-    /// there. The experimental channel reads both feeds and takes the newer of what they offer;
-    /// a pre-release is acceptable only from the experimental feed.
-    async fn fetch_manifest<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        channel: UpdateChannel,
-    ) -> Result<Option<(Update, UpdateInfo)>, CheckFailReason> {
-        let stable = self.fetch_feed(app, &self.settings.endpoint, false).await;
-        if channel != UpdateChannel::Experimental {
-            return stable;
-        }
-        let experimental = self.fetch_feed(app, &self.settings.experimental_endpoint, true).await;
-        // A flip during the read is settled by `run_check` re-reading on the new channel (A-164).
-        // Any offer wins. With no offer, a failure on either feed is the check's failure (the
-        // stable feed's reason when both fail): "could not look" is never "nothing there", so a
-        // check that could not read a feed never says "up to date" (A-163).
-        match (stable, experimental) {
-            (Ok(stable), Ok(experimental)) => Ok(newest(stable, experimental)),
-            (Ok(Some(offer)), Err(why)) => {
-                log::append(&format!("update: the experimental feed could not be read: {why:?}"));
-                Ok(Some(offer))
-            }
-            (Err(why), Ok(Some(offer))) => {
-                log::append(&format!("update: the stable feed could not be read: {why:?}"));
-                Ok(Some(offer))
-            }
-            (Err(why), Ok(None)) => {
-                log::append(&format!("update: the stable feed could not be read: {why:?}"));
-                Err(why)
-            }
-            (Ok(None), Err(why)) => {
-                log::append(&format!("update: the experimental feed could not be read: {why:?}"));
-                Err(why)
-            }
-            (Err(why), Err(_)) => Err(why),
         }
     }
 
@@ -968,70 +838,55 @@ impl Controller {
 
     /// The check itself, once `begin` has moved to `Checking`.
     async fn run_check<R: Runtime>(&self, app: &AppHandle<R>, manual: bool) -> UpdateState {
-        // A channel flip while the feeds are read discards the whole outcome and reads again
-        // on the new channel: the check ends on the channel chosen now, whichever way the
-        // switch went (A-164).
-        loop {
-            let started_on = self.channel();
-            let mut outcome = Some(self.fetch_manifest(app, started_on).await);
-            let checked_at = OffsetDateTime::now_utc();
-            let now = state::rfc3339(checked_at);
-            let state = self.change(|i| {
-                // Looked at under the same lock the switch takes, so none slips in between.
-                if i.prefs.channel != started_on {
-                    return;
+        let outcome = self.fetch_feed(app).await;
+        let checked_at = OffsetDateTime::now_utc();
+        let now = state::rfc3339(checked_at);
+        self.change(|i| {
+            // The look for a remembered offer after a restart, before the day's check is due. The
+            // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
+            // forgets nothing and leaves the day's check where it was.
+            let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
+            i.checked_this_run = true;
+            match outcome {
+                Ok(None) => {
+                    i.stored.last_check = Some(now.clone());
+                    i.stored.last_result = Some(state::LastResult::UpToDate);
+                    if !manual {
+                        i.stored.snoozed_at = None;
+                    }
+                    i.available = None;
+                    i.update = None;
+                    i.phase = UpdatePhase::UpToDate;
                 }
-                let Some(outcome) = outcome.take() else { return };
-                // The look for a remembered offer after a restart, before the day's check is due. The
-                // person has seen that offer, so Later holds; a failure (no network yet at sign-in)
-                // forgets nothing and leaves the day's check where it was.
-                let early = !manual && !i.checked_this_run && !state::auto_check_due(&i.stored, checked_at);
-                i.checked_this_run = true;
-                match outcome {
-                    Ok(None) => {
-                        i.stored.last_check = Some(now.clone());
-                        i.stored.last_result = Some(state::LastResult::UpToDate);
-                        if !manual {
-                            i.stored.snoozed_at = None;
-                        }
-                        i.available = None;
-                        i.update = None;
-                        i.phase = UpdatePhase::UpToDate;
+                Ok(Some((update, info))) => {
+                    let found = state::LastResult::Available { version: info.version.clone() };
+                    let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
+                    i.stored.last_check = Some(now.clone());
+                    i.stored.last_result = Some(found);
+                    // The next automatic check ends Later; so does a Check now that finds a version.
+                    // A Later pressed while this check ran stands.
+                    if !i.put_off && !seen_before {
+                        i.stored.snoozed_at = None;
                     }
-                    Ok(Some((update, info))) => {
-                        let found = state::LastResult::Available { version: info.version.clone() };
-                        let seen_before = early && i.stored.last_result.as_ref() == Some(&found);
-                        i.stored.last_check = Some(now.clone());
-                        i.stored.last_result = Some(found);
-                        // The next automatic check ends Later; so does a Check now that finds a version.
-                        // A Later pressed while this check ran stands.
-                        if !i.put_off && !seen_before {
-                            i.stored.snoozed_at = None;
-                        }
-                        i.available = Some(info);
-                        i.update = Some(update);
-                        i.phase = UpdatePhase::Available;
-                    }
-                    Err(reason) => {
-                        // A failed check withdraws the offer: nothing stale stays installable.
-                        i.available = None;
-                        i.update = None;
-                        if !early {
-                            i.stored.last_result = Some(state::LastResult::Failed { reason });
-                        }
-                        // An automatic check that failed still counts for the day; Check now is not held back.
-                        if !manual && !early {
-                            i.stored.last_attempt = Some(now.clone());
-                        }
-                        i.phase = UpdatePhase::CheckFailed { reason };
-                    }
+                    i.available = Some(info);
+                    i.update = Some(update);
+                    i.phase = UpdatePhase::Available;
                 }
-            });
-            if outcome.is_none() {
-                return state;
+                Err(reason) => {
+                    // A failed check withdraws the offer: nothing stale stays installable.
+                    i.available = None;
+                    i.update = None;
+                    if !early {
+                        i.stored.last_result = Some(state::LastResult::Failed { reason });
+                    }
+                    // An automatic check that failed still counts for the day; Check now is not held back.
+                    if !manual && !early {
+                        i.stored.last_attempt = Some(now.clone());
+                    }
+                    i.phase = UpdatePhase::CheckFailed { reason };
+                }
             }
-            log::append("update: the channel changed during the check; the feeds are read again");
-        }
+        })
     }
 
     // ---- the install ----
@@ -1398,28 +1253,6 @@ fn info_of(update: &Update) -> UpdateInfo {
     }
 }
 
-/// The newer of what two feeds offered, by the version order. The stable release wins a tie: it
-/// is a release, and its signature is a release signature.
-fn newest(
-    stable: Option<(Update, UpdateInfo)>,
-    experimental: Option<(Update, UpdateInfo)>,
-) -> Option<(Update, UpdateInfo)> {
-    match (stable, experimental) {
-        (None, None) => None,
-        (Some(stable), None) => Some(stable),
-        (None, Some(experimental)) => Some(experimental),
-        (Some(stable), Some(experimental)) => {
-            match (
-                stable.1.version.parse::<Version>(),
-                experimental.1.version.parse::<Version>(),
-            ) {
-                (Ok(s), Ok(e)) if rules::is_newer(&e, &s) => Some(experimental),
-                _ => Some(stable),
-            }
-        }
-    }
-}
-
 fn clear_dir(dir: &Path) {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -1496,13 +1329,6 @@ fn probe_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-/// The status one plain GET of the feed answers, when it answers at all. The plugin reports
-/// every non-success status alike (`ReleaseNotFound`), so telling a 404 from a 500 takes this
-/// second look.
-fn probe_status(endpoint: &Url, timeout: Duration) -> Option<u16> {
-    probe_agent(timeout).get(endpoint.as_str()).call().ok().map(|resp| resp.status().as_u16())
-}
-
 /// One plain GET of the feed after the plugin found no manifest: 403/429 with
 /// `x-ratelimit-remaining: 0` is the rate limit, no connection is offline, the rest is other.
 fn probe(endpoint: &Url, timeout: Duration) -> CheckFailReason {
@@ -1557,13 +1383,6 @@ pub fn init<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
         Controller::new(Settings::production(), current, launcher, on_change).with_service(Arc::new(service::ask_daemon)),
     );
     app.manage(controller.clone());
-    log::append(&format!(
-        "update: reading the {} feed",
-        match controller.channel() {
-            UpdateChannel::Stable => "stable",
-            UpdateChannel::Experimental => "stable and experimental",
-        }
-    ));
     if has_after_update_arg(args) {
         log::append("update: started by the installer (--after-update)");
         controller.settle_unrecorded_update();
@@ -1671,22 +1490,4 @@ pub fn update_set_auto<R: Runtime>(app: AppHandle<R>, enabled: bool) -> UpdateSt
 #[tauri::command]
 pub fn update_dismiss_updated<R: Runtime>(app: AppHandle<R>) -> UpdateState {
     controller(&app).dismiss_updated()
-}
-
-/// `tray_prefs`: what the tray remembers between runs.
-#[tauri::command]
-pub fn tray_prefs<R: Runtime>(app: AppHandle<R>) -> TrayPrefs {
-    controller(&app).prefs()
-}
-
-/// `set_channel`: chooses the feed, keeps it, and checks the feeds again.
-#[tauri::command]
-pub fn set_channel<R: Runtime>(app: AppHandle<R>, channel: UpdateChannel) -> TrayPrefs {
-    let ctl = controller(&app);
-    let prefs = ctl.set_channel(channel);
-    // The channel decides which feed is read, so the offer on screen is stale: check again.
-    tauri::async_runtime::spawn(async move {
-        ctl.check(&app, true).await;
-    });
-    prefs
 }

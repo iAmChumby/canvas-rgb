@@ -439,11 +439,6 @@ function tauriInit({ daemonBase, token, theme, suppressChain, fault, update }) {
       case "update_set_auto":
         updateState = { ...updateState, auto_check: args?.enabled === true };
         return { ...updateState };
-      case "tray_prefs":
-        return { editor: "react", channel: "stable" };
-      case "set_editor":
-      case "set_channel":
-        return undefined;
       default:
         return undefined;
     }

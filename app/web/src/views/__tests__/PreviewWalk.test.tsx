@@ -33,11 +33,9 @@ import { requestBinary } from "@/lib/api";
 import { api } from "@/lib/endpoints";
 import {
   fetchApiConfig,
-  getTrayPrefs,
   getUpdateState,
   isDemo,
   openLogsFolder,
-  setUpdateChannel,
   updateCheckNow,
   updateInstall,
   updateLater,
@@ -177,8 +175,6 @@ describe("a preview inside the tray", () => {
         await call();
       }
       await updateSetAuto(false);
-      await getTrayPrefs();
-      await setUpdateChannel("experimental" as Parameters<typeof setUpdateChannel>[0]);
       await openLogsFolder();
     });
 
