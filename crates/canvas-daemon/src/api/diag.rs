@@ -1,9 +1,10 @@
 //! The diagnostic routes: the readback and the sensor-failure switch.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
 use crate::api::ObjectJson;
-use canvas_proto::api::{DiagBundle, ReadbackDevice, ReadbackResponse};
+use canvas_proto::api::{DiagBundle, DiagReport, LinkState, ProblemKind, ReadbackDevice, ReadbackResponse};
+use canvas_diag::diagnose::{self, DaemonFacts, FanFacts};
 use canvas_proto::fans::TempSource;
 use serde::Deserialize;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -114,6 +115,88 @@ impl BundleGate {
 fn pass_bundle_gate() {
     if let Some(gate) = BUNDLE_GATE.get() {
         gate.pass();
+    }
+}
+
+/// The query of `GET /api/v1/diag/check`.
+#[derive(Debug, Deserialize)]
+pub struct CheckQuery {
+    #[serde(default)]
+    problem: Option<String>,
+}
+
+/// `GET /api/v1/diag/check?problem=`: the troubleshooting checks (#1126), with what only the
+/// running program knows. Without `problem`, every check runs. The reads block, so they run on
+/// the blocking pool; each has its own deadline.
+pub async fn check(
+    State(app): State<Arc<App>>,
+    Query(query): Query<CheckQuery>,
+) -> ApiResult<Json<DiagReport>> {
+    let problem = match query.problem.as_deref() {
+        None => ProblemKind::Other,
+        Some(name) => diagnose::parse_problem(name)
+            .ok_or_else(|| ApiFailure::validation(format!("unknown problem {name}")))?,
+    };
+    let facts = facts(&app).await;
+    let scrubber = app.scrubber.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let machine = Arc::clone(&app.diag_machine);
+    let report = tokio::task::spawn_blocking(move || {
+        diagnose::run_checks(problem, Some(facts), machine, &scrubber, diagnose::CHECK_LIMIT)
+    })
+    .await
+    .map_err(|e| ApiFailure::internal(format!("the check task ended: {e}")))?;
+    Ok(Json(report))
+}
+
+/// What the checks cannot read from outside: the OpenRGB link, the devices, the saved files that
+/// were not loaded and the fan service's answer.
+async fn facts(app: &Arc<App>) -> DaemonFacts {
+    let openrgb = match *app.openrgb.read().await {
+        // A retry after a failed attempt is still a failure.
+        LinkState::Connecting if app.openrgb_failed.load(std::sync::atomic::Ordering::SeqCst) => LinkState::Down,
+        link => link,
+    };
+    let (devices_connected, devices_total) = {
+        let devices = app.devices.read().await;
+        (devices.iter().filter(|d| d.connected).count() as u32, devices.len() as u32)
+    };
+    let home = app.store.read().await.home.clone();
+    let mut reset_files = Vec::new();
+    let mut newer_files = Vec::new();
+    for entry in crate::storage::set_aside_in(&home) {
+        // No copy: the file is from a newer version and was left where it is (#1103).
+        if entry.copy.is_empty() { &mut newer_files } else { &mut reset_files }.push(entry.file);
+    }
+    let service_up = app.service_down_ms.load(std::sync::atomic::Ordering::SeqCst) == 0;
+    let fans = app.fans.read().await;
+    if let Some(fans) = fans.as_ref() {
+        newer_files.extend(fans.newer_files.keys().cloned());
+    }
+    DaemonFacts {
+        openrgb: Some(openrgb),
+        devices_connected,
+        devices_total,
+        reset_files,
+        newer_files,
+        service_files_checked: service_up && fans.is_some(),
+        fans: fans.as_ref().filter(|_| service_up).map(fan_facts),
+    }
+}
+
+/// The fan service's answer, as the checks read it.
+fn fan_facts(fans: &canvas_proto::fans::FansStatus) -> FanFacts {
+    FanFacts {
+        chip_checked: fans.chip_checked,
+        has_chip: fans.chip.is_some(),
+        chip_problem: fans.chip_problem.filter(|_| fans.chip_checked),
+        read_only: fans.read_only,
+        handed_back: fans
+            .headers
+            .iter()
+            .filter(|h| h.available && h.on_bios && h.mode != canvas_proto::fans::FanMode::Bios)
+            .count(),
+        graphics_fans: fans.headers.iter().any(|h| h.id.starts_with(canvas_proto::fans::GPU_FAN_HEADER_PREFIX)),
+        gpu_fans_without_board: fans.gpu_fans_without_board,
     }
 }
 

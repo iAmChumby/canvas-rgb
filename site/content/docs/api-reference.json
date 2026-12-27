@@ -1321,6 +1321,51 @@
       "queryType": {}
     },
     {
+      "path": "/api/v1/diag/check",
+      "title": "Problem checks",
+      "area": "Diagnostics",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Runs the troubleshooting checks and answers each one as found, ok or unknown, in plain words. `problem` is `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other` (the default, every check); any other value answers 422. Nothing on the PC is changed and no administrator is needed."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/diag/check\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "DiagReport"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "DiagReport",
+          "fields": [
+            {
+              "name": "problem",
+              "type": "ProblemKind",
+              "meaning": "Which problem the checks were run for."
+            },
+            {
+              "name": "checks",
+              "type": "array of CheckResult",
+              "meaning": "One answer per check, in the order to show them."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {
+        "GET": "CheckQuery"
+      }
+    },
+    {
       "path": "/api/v1/diag/fail-sensor",
       "title": "Fail sensor",
       "area": "Diagnostics",
@@ -6472,6 +6517,22 @@
         }
       ]
     },
+    "DiagReport": {
+      "fields": [
+        {
+          "name": "problem",
+          "type": "ProblemKind",
+          "optional": false,
+          "meaning": "Which problem the checks were run for."
+        },
+        {
+          "name": "checks",
+          "type": "array of CheckResult",
+          "optional": false,
+          "meaning": "One answer per check, in the order to show them."
+        }
+      ]
+    },
     "FailSensorRequest": {
       "fields": [
         {
@@ -8125,6 +8186,9 @@
         }
       ]
     },
+    "CheckQuery": {
+      "fields": []
+    },
     "DeleteEffectQuery": {
       "fields": [
         {
@@ -8743,6 +8807,72 @@
           "type": "number",
           "optional": false,
           "meaning": "Its size on disk before scrubbing"
+        }
+      ]
+    },
+    "ProblemKind": {
+      "fields": [],
+      "note": "One of: \"service_down\", \"lights_not_working\", \"device_missing\", \"fans_not_working\", \"other\".",
+      "values": [
+        {
+          "value": "service_down",
+          "meaning": "canvas-rgb does not start or keeps stopping."
+        },
+        {
+          "value": "lights_not_working",
+          "meaning": "The lights are not working."
+        },
+        {
+          "value": "device_missing",
+          "meaning": "A device is not showing up."
+        },
+        {
+          "value": "fans_not_working",
+          "meaning": "The fans are not working."
+        },
+        {
+          "value": "other",
+          "meaning": "Something else: every check runs."
+        }
+      ]
+    },
+    "CheckResult": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "CheckId",
+          "optional": false,
+          "meaning": "The check that gave this answer."
+        },
+        {
+          "name": "verdict",
+          "type": "CheckVerdict",
+          "optional": false,
+          "meaning": "Whether a problem was found."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "optional": false,
+          "meaning": "The short name of the check."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "optional": false,
+          "meaning": "What the check saw, in plain words."
+        },
+        {
+          "name": "next",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "What to do next, when there is something to do."
+        },
+        {
+          "name": "fixes",
+          "type": "array of FixAction",
+          "optional": false,
+          "meaning": "Actions a page can offer, none needing an administrator."
         }
       ]
     },
@@ -10319,6 +10449,76 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True when the LED count can be changed, such as on MSI JARGB headers."
+        }
+      ]
+    },
+    "CheckId": {
+      "fields": [],
+      "note": "One of: \"service\", \"other_rgb_app\", \"openrgb\", \"pawnio\", \"device_missing\", \"saved_files\".",
+      "values": [
+        {
+          "value": "service",
+          "meaning": "The background service and how canvas-rgb last ran."
+        },
+        {
+          "value": "other_rgb_app",
+          "meaning": "Other RGB programs that are running."
+        },
+        {
+          "value": "openrgb",
+          "meaning": "Whether OpenRGB is up."
+        },
+        {
+          "value": "pawnio",
+          "meaning": "The PawnIO driver and the fan chip."
+        },
+        {
+          "value": "device_missing",
+          "meaning": "The devices canvas-rgb sees."
+        },
+        {
+          "value": "saved_files",
+          "meaning": "Saved settings files that were not loaded."
+        }
+      ]
+    },
+    "CheckVerdict": {
+      "fields": [],
+      "note": "One of: \"found\", \"ok\", \"unknown\".",
+      "values": [
+        {
+          "value": "found",
+          "meaning": "A problem was found."
+        },
+        {
+          "value": "ok",
+          "meaning": "This looks fine."
+        },
+        {
+          "value": "unknown",
+          "meaning": "It could not be told: a read failed or nothing could be asked."
+        }
+      ]
+    },
+    "FixAction": {
+      "fields": [],
+      "note": "One of: \"retry\", \"rescan_devices\", \"open_pawn_io_page\", \"open_open_rgb_devices\".",
+      "values": [
+        {
+          "value": "retry",
+          "meaning": "Run the checks again."
+        },
+        {
+          "value": "rescan_devices",
+          "meaning": "Look for devices again."
+        },
+        {
+          "value": "open_pawn_io_page",
+          "meaning": "Open the PawnIO download page."
+        },
+        {
+          "value": "open_open_rgb_devices",
+          "meaning": "Open OpenRGB's list of supported devices."
         }
       ]
     },

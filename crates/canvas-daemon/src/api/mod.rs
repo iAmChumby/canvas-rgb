@@ -172,6 +172,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::QUIT, post(status::quit))
         .route(routes::UPDATE_INSTALL, post(update::install))
         .route(routes::DIAG_READBACK, get(diag::readback))
+        .route(routes::DIAG_CHECK, get(diag::check))
         .route(routes::DIAG_BUNDLE, get(diag::bundle_list).post(diag::bundle_write))
         .route("/api/v1/diag/fail-sensor", post(diag::fail_sensor))
         .route(routes::PREVIEW, get(preview::preview))

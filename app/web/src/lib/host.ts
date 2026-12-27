@@ -23,6 +23,8 @@ import type { ApiConfig } from "@/proto/ApiConfig";
 import { previewActive } from "@/lib/previewMode";
 import type { DiagBundle } from "@/proto/DiagBundle";
 import type { RollbackSettings } from "@/proto/RollbackSettings";
+import type { DiagReport } from "@/proto/DiagReport";
+import type { ProblemKind } from "@/proto/ProblemKind";
 import type { UpdateState } from "@/proto/UpdateState";
 import { demoUpdateActive, demoUpdateCommand } from "@/lib/demoUpdate";
 
@@ -97,6 +99,13 @@ export async function reportPrefill(): Promise<ReportPrefill> {
   const host = trayHost();
   if (!host) throw new Error("The report needs the tray app.");
   return (await host.core.invoke(CMD_REPORT_PREFILL)) as ReportPrefill;
+}
+
+/** The troubleshooting checks. No background service needed: the tray checks by itself then. */
+export async function diagCheck(problem: ProblemKind): Promise<DiagReport> {
+  const host = trayHost();
+  if (!host) throw new Error("Fix a problem is available in the tray app only.");
+  return (await host.core.invoke("diag_check", { problem })) as DiagReport;
 }
 
 /** What a diagnostics zip would hold. No daemon needed: the tray reads the files itself. */
