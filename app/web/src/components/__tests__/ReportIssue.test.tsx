@@ -17,7 +17,11 @@ vi.mock("@/lib/host", async (original) => ({
   reportPrefill: vi.fn(),
 }));
 vi.mock("@/lib/endpoints", () => ({
-  api: { about: vi.fn(async () => Promise.reject(new Error("down"))), aboutReport: vi.fn(async () => Promise.reject(new Error("down"))) },
+  api: {
+    about: vi.fn(async () => Promise.reject(new Error("down"))),
+    aboutReport: vi.fn(async () => Promise.reject(new Error("down"))),
+    unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
+  },
 }));
 
 const observer = (globalThis.ResizeObserver = class {

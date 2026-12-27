@@ -9,6 +9,7 @@ import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { ErrorState } from "@/components/ErrorState";
 import { Figure } from "@/components/Readout";
+import { UnknownDevicesPanel } from "@/components/UnknownDevicesPanel";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
@@ -164,6 +165,7 @@ export function SetupChecklist({
           <SetupCount rows={rows} />
         </span>
       </div>
+      <UnknownDevicesPanel embedded compact />
       <ol className={s.rows}>
         {rows.map((row) => (
           <Row key={row.id} row={row} onTroubleshoot={onTroubleshoot} signalConflict={signalConflict} />

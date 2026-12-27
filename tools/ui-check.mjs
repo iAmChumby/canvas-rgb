@@ -71,6 +71,10 @@ const VIEWS = [
   { name: "updates-go-back-no-copy", url: "/updates/?update=go-back-no-copy", steps: [{ click: "Go back to 0.1.0", still: ".rd-updates-grid" }] },
   { name: "updates-go-back-down", url: "/updates/?state=daemon-down&update=go-back" },
   { name: "help", url: "/help/" },
+  { name: "help-unknown-one", url: "/help/?state=unknown-one#checklist" },
+  { name: "help-unknown-eight", url: "/help/?state=unknown-eight#checklist" },
+  { name: "help-unknown-preview", url: "/help/?state=unknown-one#checklist", steps: [{ click: "Send a request" }] },
+  { name: "help-unknown-bt-preview", url: "/help/?state=unknown-bt#checklist", steps: [{ click: "Send a request" }] },
 ];
 
 // Room that is held on purpose, each with its reason. A line that no longer matches anything fails,

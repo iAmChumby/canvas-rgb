@@ -39,6 +39,7 @@ import {
   onboardingDone,
   openRgbConnecting,
   saveError,
+  unknownDevicesScenario,
   wakingMs,
 } from "@/lib/demoScenarios";
 import {
@@ -2022,6 +2023,9 @@ export async function demoRequest(method: string, path: string, body: unknown): 
 
 
   if (head === "devices") {
+    if (seg.length === 2 && seg[1] === "unknown" && method === "GET") {
+      return unknownDevicesScenario();
+    }
     if (seg.length === 1 && method === "GET") {
       // A rescan (the onboarding's "Rescan" asks with ?rescan=1) finds what was held back.
       if (url.searchParams.get("rescan") === "1" && s.held.length > 0) {

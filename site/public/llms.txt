@@ -17,6 +17,7 @@ Markdown twin at the same URL with `.md` appended.
 - [Identify device](https://iamchumby.github.io/canvas-rgb/docs/api/devices-id-identify.md): Flashes one target LED so the device holding it can be found in the room. An unknown zone or an LED past the end of the zone answers 422.
 - [Device white balance](https://iamchumby.github.io/canvas-rgb/docs/api/devices-id-white-balance.md): Sets the red, green and blue gains of one device. Every gain must be a number from 0 to 1; any gain outside that range answers 422.
 - [Device zone](https://iamchumby.github.io/canvas-rgb/docs/api/devices-id-zones-zone.md): Changes the LED count of one zone on a device. An LED count outside the zone's range or a zone that cannot be resized answers 422.
+- [Unsupported devices](https://iamchumby.github.io/canvas-rgb/docs/api/devices-unknown.md): Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports).
 - [Lights](https://iamchumby.github.io/canvas-rgb/docs/api/lights.md): Lists every light with its id, LED count and connection state.
 - [Light](https://iamchumby.github.io/canvas-rgb/docs/api/lights-id.md): Changes one light's name, arrangement or other saved settings. A name that is empty or longer than the group name limit answers 422; clear a name with null instead.
 - [Flash lights](https://iamchumby.github.io/canvas-rgb/docs/api/lights-flash.md): Flashes the named lights white and leaves every other LED dark.
@@ -89,6 +90,8 @@ Markdown twin at the same URL with `.md` appended.
 - [List white balances](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-list.md): Lists every device that carries a white balance, with its red, green and blue gains. A device not listed is neutral.
 - [Set a white balance](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-set.md): Sets one device's white-balance gains, each a number from 0 to 1. The id must be one `devices list` knows, one with a saved light, or one that already carries a white balance (a device that is away counts); any other id is refused and nothing is changed. While the daemon is still starting and the device list is empty, the write goes through. Neutral gains (1, 1, 1) store no entry.
 - [Clear a white balance](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-white-balance-clear.md): Clears one device's white balance, back to neutral.
+- [List unsupported devices](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-unknown.md): Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports). RGB candidates appear under "Not supported yet"; ambiguous devices appear under "Other devices". Supported devices and devices OpenRGB already controls are left out.
+- [Request device support](https://iamchumby.github.io/canvas-rgb/docs/cli/devices-request.md): Builds a pre-filled GitHub device support request for the numbered entry from `devices unknown`, prints the exact fields and address, and opens it in your browser unless `--print` is given. Nothing is posted until you submit it on GitHub.
 - [List lights](https://iamchumby.github.io/canvas-rgb/docs/cli/lights-list.md): Lists every light with its id, LED count and whether it is connected.
 - [Edit a light](https://iamchumby.github.io/canvas-rgb/docs/cli/lights-edit.md): Changes a light: its name, what it is, how its LEDs read the group's canvas, whether it runs backwards, or which LED is first (0 puts it back to the start). `--clear-name` clears the name, back to the device and zone name. `--kind` sets the arrangement that goes with it, a ring for a fan and a strip for the others, unless `--arrangement` is given too. With no flag the command refuses and sends nothing.
 - [Delete a light](https://iamchumby.github.io/canvas-rgb/docs/cli/lights-delete.md): Removes a light the daemon does not drive, and prints every group the delete left empty. A light on a driven device is refused: those go through chain setup.
@@ -192,7 +195,7 @@ Markdown twin at the same URL with `.md` appended.
 
 ## Machine-readable data
 
-- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 73 routes, their methods, bodies, answers, parameters and tested examples.
+- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 74 routes, their methods, bodies, answers, parameters and tested examples.
 - [Search index](https://iamchumby.github.io/canvas-rgb/docs/search-index.json): titles and URLs for the docs search.
 
 ## Full text

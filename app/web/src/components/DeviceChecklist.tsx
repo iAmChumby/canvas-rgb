@@ -5,6 +5,7 @@ import { ArrowClockwise, Check, Question, Warning } from "@phosphor-icons/react"
 import { Button, ButtonLink } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
+import { UnknownDevicesPanel } from "@/components/UnknownDevicesPanel";
 import { openExternal } from "@/lib/host";
 import { getSnap, refreshAll, rescanForDevices, useSnap } from "@/lib/store";
 import { signalRgbNames, signalRgbStep } from "@/lib/setup";
@@ -261,6 +262,7 @@ export function DeviceChecklist() {
 
   return (
     <Panel id="checklist" title="Why isn't my device here?" className="help-checklist">
+      <UnknownDevicesPanel embedded />
       <ol className="help-check">
         {rows.map((row) => (
           <li key={row.label} data-verdict={row.verdict}>

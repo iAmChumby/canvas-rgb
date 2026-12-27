@@ -14,6 +14,7 @@ import type { SafeStartMode } from "@/proto/SafeStartMode";
 import type { OutputState } from "@/proto/OutputState";
 import type { PatchOutput } from "@/proto/PatchOutput";
 import type { DevicesResponse } from "@/proto/DevicesResponse";
+import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
 import type { PatchZone } from "@/proto/PatchZone";
 import type { IdentifyRequest } from "@/proto/IdentifyRequest";
 import type { EffectsResponse } from "@/proto/EffectsResponse";
@@ -160,6 +161,8 @@ export const api = {
 
 
   devices: () => request<DevicesResponse>("GET", routes.devices),
+  /** Unsupported HID devices Windows already lists, without opening them (#1162). */
+  unknownDevices: () => request<UnknownDevicesResponse>("GET", routes.devicesUnknown),
   /** The same list, asked for again on purpose (the onboarding's "Rescan"). */
   rescanDevices: () => request<DevicesResponse>("GET", `${routes.devices}?rescan=1`),
   patchZone: (id: string, zone: number, body: PatchZone) =>

@@ -169,6 +169,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | PUT | `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE | `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH | `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET | `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET | `/api/v1/lights` | none | LightsResponse |
 | PATCH | `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE | `/api/v1/lights/{id}` | none | LightDeleted |
@@ -772,6 +773,7 @@ No field list is published for this body.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -853,6 +855,7 @@ The fields the daemon sends: the flash was started or stopped.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -968,6 +971,7 @@ No field list is published for this body.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -1062,6 +1066,7 @@ The fields the daemon sends: the zone was resized, with the device and the zone 
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -1079,6 +1084,76 @@ Changes the LED count of one zone on a device. An LED count outside the zone's r
   "led_count": 512
 }
 ```
+
+## Unsupported devices
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/devices-unknown.md
+
+# Unsupported devices
+
+Method and path: GET /api/v1/devices/unknown.
+
+Area: Devices and lights.
+
+## Request
+
+**GET /api/v1/devices/unknown**
+
+Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports).
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X GET -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/devices/unknown"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/devices/unknown", {
+  method: "GET",
+  headers: {
+    Authorization: `Bearer ${token}`,
+  },
+});
+const data = await response.json();
+```
+
+## Types
+
+**GET**
+
+**Request body**: `none`.
+
+No field list is published for this body.
+
+**Answer body**: `UnknownDevicesResponse`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `devices` | `array of UnknownDevice` | Unsupported HID devices that look like RGB candidates. |
+| `other` | `array of UnknownDevice` | Ambiguous unsupported HID devices shown under Other devices. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/devices` | none | DevicesResponse |
+| POST `/api/v1/devices/{id}/identify` | IdentifyRequest | JSON object |
+| PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
+| DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
+| PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
+| GET `/api/v1/lights` | none | LightsResponse |
+| PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
+| DELETE `/api/v1/lights/{id}` | none | LightDeleted |
+| POST `/api/v1/lights/flash` | FlashRequest | JSON object |
+| GET `/api/v1/white-balance` | none | WhiteBalances |
+
+## Example
+
+**GET**
+
+Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports).
+
+This route takes no request body.
 
 ## Lights
 
@@ -1134,6 +1209,7 @@ No field list is published for this body.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -1250,6 +1326,7 @@ No field list is published for this body.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -1336,6 +1413,7 @@ The fields the daemon sends: the flash was started or stopped.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -1411,6 +1489,7 @@ No field list is published for this body.
 | PUT `/api/v1/devices/{id}/white-balance` | WhiteBalance | WhiteBalances |
 | DELETE `/api/v1/devices/{id}/white-balance` | none | WhiteBalances |
 | PATCH `/api/v1/devices/{id}/zones/{zone}` | PatchZone | JSON object |
+| GET `/api/v1/devices/unknown` | none | UnknownDevicesResponse |
 | GET `/api/v1/lights` | none | LightsResponse |
 | PATCH `/api/v1/lights/{id}` | LightPatch | LightView |
 | DELETE `/api/v1/lights/{id}` | none | LightDeleted |
@@ -7651,6 +7730,8 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb devices white-balance list`](/docs/cli/devices-white-balance-list)
 - [`canvas-rgb devices white-balance set <id> --red <f> --green <f> --blue <f>`](/docs/cli/devices-white-balance-set)
 - [`canvas-rgb devices white-balance clear <id>`](/docs/cli/devices-white-balance-clear)
+- [`canvas-rgb devices unknown`](/docs/cli/devices-unknown)
+- [`canvas-rgb devices request <n> [--print]`](/docs/cli/devices-request)
 
 ### lights
 
@@ -8057,6 +8138,78 @@ Clears one device's white balance, back to neutral.
 ## Flags
 
 No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## List unsupported devices
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-unknown.md
+
+# List unsupported devices
+
+## Syntax
+
+```sh
+canvas-rgb devices unknown
+```
+
+Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports). RGB candidates appear under "Not supported yet"; ambiguous devices appear under "Other devices". Supported devices and devices OpenRGB already controls are left out.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Request device support
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/devices-request.md
+
+# Request device support
+
+## Syntax
+
+```sh
+canvas-rgb devices request <n> [--print]
+```
+
+Builds a pre-filled GitHub device support request for the numbered entry from `devices unknown`, prints the exact fields and address, and opens it in your browser unless `--print` is given. Nothing is posted until you submit it on GitHub.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--print` | `—` | Print the preview and request address without opening a browser. |
 
 ## Exit codes
 

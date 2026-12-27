@@ -27,6 +27,9 @@ pub mod routes {
     pub const SAFE_START: &str = "/api/v1/safe-start";
     pub const OUTPUT: &str = "/api/v1/output";
     pub const DEVICES: &str = "/api/v1/devices";
+    /// `GET` [`super::super::device::UnknownDevicesResponse`]: unsupported HID devices Windows
+    /// already lists, with serials, paths and container ids excluded (#1162).
+    pub const DEVICES_UNKNOWN: &str = "/api/v1/devices/unknown";
     /// `PATCH` with [`super::PatchZone`].
     pub const DEVICE_ZONE: &str = "/api/v1/devices/{id}/zones/{zone}";
     /// `POST` with [`super::IdentifyRequest`].

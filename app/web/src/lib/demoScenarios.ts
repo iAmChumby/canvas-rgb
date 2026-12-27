@@ -33,6 +33,7 @@ import type { LightView } from "@/proto/LightView";
 import type { Scene } from "@/proto/Scene";
 import type { ScenesResponse } from "@/proto/ScenesResponse";
 import type { Status } from "@/proto/Status";
+import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
 import { SEEN_LIGHTS_KEY } from "@/lib/seenLights";
 
 /** Why a header was handed back: the chip's own safety, not a request. */
@@ -636,4 +637,96 @@ export function applyPatternScenarios(
   const scenes = structuredClone(base.scenes);
   scenes.push({ id: "patterns", name: "Patterns", rev: 1, groups });
   return { scenes, active: "patterns" };
+}
+
+/**
+ * Unsupported HID device scenarios (#1162) for screenshots and manual review:
+ * default is empty; `?state=unknown-one` returns one device; `?state=unknown-eight`
+ * returns eight devices with long names plus two uncertain entries under "Other devices".
+ */
+export function unknownDevicesScenario(): UnknownDevicesResponse {
+  if (has("unknown-eight")) {
+    const products = [
+      "Glorious GMMK Pro 75% Modular Mechanical Keyboard with Side Diffusers",
+      "Corsair iCUE Commander Core XT Smart RGB Lighting & Fan Speed Controller",
+      "Razer Huntsman V3 Pro Analog Optical Esports Gaming Keyboard",
+      "SteelSeries Apex Pro TKL Wireless Mechanical Gaming Keyboard (2024)",
+      "HyperX QuadCast S RGB Condenser USB Streaming Microphone",
+      "Lian Li Uni Fan SL-Infinity Wireless Controller Hub (4-Channel ARGB)",
+      "Wooting 60HE+ Rapid Trigger Hall-Effect Mechanical Gaming Keyboard",
+      "NZXT RGB & Fan Controller V2 Six-Channel Internal USB Lighting Hub",
+    ];
+    return {
+      devices: products.map((product, i) => ({
+        vid: 0x1000 + i,
+        pid: 0x2000 + i * 17,
+        release: 0x0100 + i,
+        interfaces: [
+          { interface: 0, usage_page: 0x0001, usage: i % 2 === 0 ? 0x0006 : 0x0002 },
+          { interface: 1, usage_page: 0xff00, usage: 0x0001 },
+        ],
+        product,
+        bus: i === 3 ? "bluetooth" : "usb",
+        in_openrgb: i === 1 ? true : null,
+      })),
+      other: [
+        {
+          vid: 0x4321,
+          pid: 0x0011,
+          release: 0x0100,
+          interfaces: [{ interface: 0, usage_page: 0x000c, usage: 0x0001 }],
+          product: "Programmable USB Rotary Volume Dial & Macro Control Surface",
+          bus: "usb",
+          in_openrgb: null,
+        },
+        {
+          vid: 0x4321,
+          pid: 0x0022,
+          release: 0x0210,
+          interfaces: [{ interface: 0, usage_page: 0x0001, usage: 0x0001 }],
+          product: "Generic USB HID Pointer Interface Adapter",
+          bus: "bluetooth",
+          in_openrgb: false,
+        },
+      ],
+    };
+  }
+  if (has("unknown-bt")) {
+    return {
+      devices: [
+        {
+          vid: 0x3434,
+          pid: 0x0211,
+          release: 0x0104,
+          interfaces: [
+            { interface: 0, usage_page: 0x0001, usage: 0x0006 },
+          ],
+          product: "Anna's Wireless Keyboard",
+          bus: "bluetooth",
+          in_openrgb: null,
+        },
+      ],
+      other: [],
+    };
+  }
+  if (has("unknown-one")) {
+    return {
+      devices: [
+        {
+          vid: 0x3434,
+          pid: 0x0211,
+          release: 0x0104,
+          interfaces: [
+            { interface: 0, usage_page: 0x0001, usage: 0x0006 },
+            { interface: 1, usage_page: 0xff60, usage: 0x0061 },
+          ],
+          product: "Keychron Q1 Pro RGB Keyboard",
+          bus: "usb",
+          in_openrgb: null,
+        },
+      ],
+      other: [],
+    };
+  }
+  return { devices: [], other: [] };
 }

@@ -44,6 +44,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::SAFE_START, put(safe_start::put_safe_start))
         .route(routes::OUTPUT, get(output::get_output).patch(output::patch_output))
         .route(routes::DEVICES, get(devices::list_devices))
+        .route(routes::DEVICES_UNKNOWN, get(devices::list_unknown_devices))
         .route(
             routes::DEVICE_ZONE,
             patch(devices::patch_zone),

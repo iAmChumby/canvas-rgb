@@ -245,6 +245,7 @@ async fn daemon_main(fakes: bool) -> Exit {
         // applied, so re-apply it to the disabled inputs after the swap.
         let persisted_pick = app_inner.inputs.requested();
         app_inner.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::disabled());
+        app_inner.hid_listing = Arc::new(canvas_adapters::inventory::FakeHidListing::default());
         app_inner.inputs.set_requested(persisted_pick);
         app_inner.fakes = true;
         app_inner.diag_machine = Arc::new(canvas_diag::diagnose::NoPc);

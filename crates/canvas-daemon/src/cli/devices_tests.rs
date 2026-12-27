@@ -474,3 +474,87 @@ fn lights_flash_sends_the_ids_or_the_stop() {
         assert!(api.calls().is_empty(), "nothing is sent: {error}");
     }
 }
+
+#[test]
+fn devices_unknown_and_request_parse_and_format_without_serials_or_paths() {
+    let cli = Cli::try_parse_from(["canvas-rgb", "devices", "unknown"]).unwrap();
+    assert!(matches!(cli.command, Command::Devices(DevicesCommand::Unknown)));
+
+    let cli = Cli::try_parse_from(["canvas-rgb", "devices", "request", "2", "--print"]).unwrap();
+    assert!(matches!(cli.command, Command::Devices(DevicesCommand::Request { index: 2, print: true })));
+
+    let answer = serde_json::json!({
+        "devices": [{
+            "vid": 0x1234,
+            "pid": 0x5678,
+            "release": 0x0201,
+            "interfaces": [{"interface": 0, "usage_page": 1, "usage": 6}],
+            "product": "Glow Board Pro",
+            "bus": "usb",
+            "in_openrgb": null
+        }],
+        "other": [{
+            "vid": 0x4321,
+            "pid": 0x8765,
+            "release": 0x0100,
+            "interfaces": [{"interface": 0, "usage_page": 12, "usage": 1}],
+            "product": "Desk Media Dial",
+            "bus": "bluetooth",
+            "in_openrgb": false
+        }]
+    });
+    let api = DevicesRecordingApi::new(answer);
+    let text = text_of(devices_unknown(&api, false).unwrap());
+    assert!(text.contains("Not supported yet\n1. Glow Board Pro (USB, 1234:5678)\n"), "{text}");
+    assert!(text.contains("Other devices\n2. Desk Media Dial (Bluetooth, 4321:8765)\n"), "{text}");
+    assert!(!text.contains("interface"), "{text}");
+    assert_eq!(api.calls()[0].1, canvas_proto::api::routes::DEVICES_UNKNOWN);
+
+    // --print never calls the browser opener.
+    let opened = std::cell::RefCell::new(Vec::<String>::new());
+    let text = text_of(devices_request(&api, 1, true, false, &|url| {
+        opened.borrow_mut().push(url.to_string());
+        Ok(())
+    }).unwrap());
+    assert!(opened.borrow().is_empty());
+    assert!(text.contains("This is what goes into the public request. Edit anything, then post it on GitHub."), "{text}");
+    assert!(text.contains("device: Glow Board Pro"), "{text}");
+    assert!(text.contains("vid-pid: VID_1234&PID_5678"), "{text}");
+    assert!(text.contains("leds-zones: unknown"), "{text}");
+    assert!(text.contains("openrgb: I have not checked"), "{text}");
+    assert!(text.contains("template=device_support.yml"), "{text}");
+    assert!(text.contains("Not opened (--print)."), "{text}");
+
+    // Without --print, it hands the exact capped URL to the opener.
+    let text = text_of(devices_request(&api, 2, false, false, &|url| {
+        opened.borrow_mut().push(url.to_string());
+        Ok(())
+    }).unwrap());
+    assert_eq!(opened.borrow().len(), 1);
+    assert!(opened.borrow()[0].len() <= REPORT_URL_MAX);
+    assert!(opened.borrow()[0].contains("VID_4321%26PID_8765"));
+    assert!(text.contains("Opened in your browser."), "{text}");
+
+    // Out-of-range and 0 refuse without opening anything.
+    assert!(devices_request(&api, 0, false, false, &|_| panic!("must not open")).is_err());
+    assert!(devices_request(&api, 3, false, false, &|_| panic!("must not open")).is_err());
+}
+
+#[test]
+fn devices_unknown_empty_message_and_url_cap() {
+    let api = DevicesRecordingApi::new(serde_json::json!({"devices": [], "other": []}));
+    assert_eq!(text_of(devices_unknown(&api, false).unwrap()), "No other unsupported devices found.\n");
+
+    let huge = canvas_proto::device::UnknownDevice {
+        vid: 0x1111,
+        pid: 0x2222,
+        release: 0x0100,
+        interfaces: (0..400).map(|i| canvas_proto::device::HidInterface { interface: i, usage_page: 0xFF00, usage: i as u16 }).collect(),
+        product: format!("openrgb:SECRET-99 {}", "A".repeat(4000)),
+        bus: canvas_proto::device::DeviceBus::Usb,
+        in_openrgb: None,
+    };
+    let (url, _) = build_device_request_url(&huge);
+    assert!(url.len() <= REPORT_URL_MAX, "url len {} > {}", url.len(), REPORT_URL_MAX);
+    assert!(!url.contains("SECRET-99"));
+}

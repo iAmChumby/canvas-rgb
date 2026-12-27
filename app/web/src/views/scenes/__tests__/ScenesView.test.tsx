@@ -23,6 +23,7 @@ const { api } = vi.hoisted(() => ({
     status: vi.fn(),
     stacks: vi.fn(),
     lights: { flash: vi.fn(), list: vi.fn(), patch: vi.fn() },
+    unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
   },
 }));
 vi.mock("@/lib/endpoints", () => ({ api }));

@@ -72,6 +72,12 @@
     "keywords": "device zone devices and lights changes the led count of one zone on a device. an led count outside the zone's range or a zone that cannot be resized answers 422. /docs/api/devices-id-zones-zone"
   },
   {
+    "title": "Unsupported devices",
+    "hint": "Devices and lights",
+    "href": "/docs/api/devices-unknown",
+    "keywords": "unsupported devices devices and lights lists unsupported hid devices via windows hid enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports). /docs/api/devices-unknown"
+  },
+  {
     "title": "Lights",
     "hint": "Devices and lights",
     "href": "/docs/api/lights",
@@ -502,6 +508,18 @@
     "hint": "devices",
     "href": "/docs/cli/devices-white-balance-clear",
     "keywords": "clear a white balance devices clears one device's white balance, back to neutral. /docs/cli/devices-white-balance-clear"
+  },
+  {
+    "title": "List unsupported devices",
+    "hint": "devices",
+    "href": "/docs/cli/devices-unknown",
+    "keywords": "list unsupported devices devices lists unsupported hid devices via windows hid enumeration (`hidapi` opens each interface with zero desired access — metadata only — queries attributes, caps and strings, and closes it; canvas-rgb drops serial numbers, device paths and manufacturer strings unread and sends no reports). rgb candidates appear under \"not supported yet\"; ambiguous devices appear under \"other devices\". supported devices and devices openrgb already controls are left out. /docs/cli/devices-unknown"
+  },
+  {
+    "title": "Request device support",
+    "hint": "devices",
+    "href": "/docs/cli/devices-request",
+    "keywords": "request device support devices builds a pre-filled github device support request for the numbered entry from `devices unknown`, prints the exact fields and address, and opens it in your browser unless `--print` is given. nothing is posted until you submit it on github. /docs/cli/devices-request"
   },
   {
     "title": "List lights",
