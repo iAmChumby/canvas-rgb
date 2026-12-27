@@ -209,13 +209,11 @@ pub struct MixFormat {
 
 /// The line the daemon logs when it opens the audio endpoint.
 ///
-/// The endpoint's name and its mix format are the two things a reader needs to know
-/// which device the audio comes from and how its samples are shaped (#1).
-pub fn mix_format_line(endpoint: &EndpointInfo, format: &MixFormat) -> String {
+/// The mix format is what a reader needs to know how the samples are shaped (#1). The device's
+/// name and id stay out: a name often holds a person's, and the log goes into reports (#1118).
+pub fn mix_format_line(format: &MixFormat) -> String {
     format!(
-        "the audio capture opened {name} ({id}): {rate} Hz, {channels} channels, {bits} bits ({valid} valid), {kind} (format tag {tag})",
-        name = endpoint.name,
-        id = endpoint.id,
+        "the audio capture opened <audio-device>: {rate} Hz, {channels} channels, {bits} bits ({valid} valid), {kind} (format tag {tag})",
         rate = format.sample_rate,
         channels = format.channels,
         bits = format.bits_per_sample,
@@ -1430,7 +1428,7 @@ pub mod wasapi {
                     snap.format_tag = Some(mix.format_tag);
                     snap.status = canvas_proto::audio::AudioTestStatus::Waiting;
                 }
-                tracing::info!("{}", mix_format_line(&EndpointInfo { name: current_resolved.name.clone().unwrap_or_default(), id: current_id.clone() }, &mix));
+                tracing::info!("{}", mix_format_line(&mix));
                 let capture: IAudioCaptureClient = unsafe { audio_client.GetService().map_err(|e| OpenError::OpenFailed { message: e.to_string() })? };
                 let mut samples: Vec<f32> = Vec::with_capacity(FFT_SIZE);
                 let mut last_publish = std::time::Instant::now();
@@ -1801,11 +1799,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mix_format_line_names_the_endpoint_and_its_format() {
-        let endpoint = EndpointInfo {
-            name: "Speakers (Realtek Audio)".into(),
-            id: "{0.0.0.00000000}.{4d1e55b2}".into(),
-        };
+    fn the_mix_format_line_gives_the_format_and_hides_the_device() {
         let format = MixFormat {
             sample_rate: 48000,
             channels: 2,
@@ -1815,8 +1809,8 @@ mod tests {
             sample_format: SampleFormat::Float,
         };
         assert_eq!(
-            mix_format_line(&endpoint, &format),
-            "the audio capture opened Speakers (Realtek Audio) ({0.0.0.00000000}.{4d1e55b2}): \
+            mix_format_line(&format),
+            "the audio capture opened <audio-device>: \
              48000 Hz, 2 channels, 32 bits (32 valid), IEEE float (format tag 3)"
         );
     }
@@ -1841,10 +1835,6 @@ mod tests {
 
     #[test]
     fn an_extensible_float_mix_is_named_by_its_sub_format() {
-        let endpoint = EndpointInfo {
-            name: "the default render endpoint".into(),
-            id: String::new(),
-        };
         let format = MixFormat {
             sample_rate: 48000,
             channels: 2,
@@ -1854,8 +1844,8 @@ mod tests {
             sample_format: SampleFormat::Float,
         };
         assert_eq!(
-            mix_format_line(&endpoint, &format),
-            "the audio capture opened the default render endpoint (): 48000 Hz, \
+            mix_format_line(&format),
+            "the audio capture opened <audio-device>: 48000 Hz, \
              2 channels, 32 bits (32 valid), IEEE float (format tag 65534)"
         );
     }
