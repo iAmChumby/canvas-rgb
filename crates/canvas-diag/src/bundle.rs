@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use canvas_proto::api::{DiagBundle, DiagFile};
 
@@ -40,18 +41,60 @@ pub fn output_path(dir: &Path) -> Result<PathBuf, BundleError> {
 /// The same rule with an injected stamp so two writers can be made to want one name (H4).
 fn output_path_with_stamp(dir: &Path, stamp: &str) -> Result<PathBuf, BundleError> {
     let first = dir.join(format!("canvas-rgb-diag-{stamp}.zip"));
-    if !first.exists() {
+    let free = |path: &Path| !path.exists() && !part_path(path).exists();
+    if free(&first) {
         return Ok(first);
     }
     for n in 2..=99 {
         let candidate = dir.join(format!("canvas-rgb-diag-{stamp}-{n}.zip"));
-        if !candidate.exists() {
+        if free(&candidate) {
             return Ok(candidate);
         }
     }
     Err(BundleError::Io(std::io::Error::other(
         "no free diagnostics zip name in the folder",
     )))
+}
+
+/// The name a zip has while it is being written.
+fn part_path(out: &Path) -> PathBuf {
+    out.with_extension("zip.part")
+}
+
+/// Removes what a crash or a Quit in the middle of a save left behind: our own temporary zips
+/// that have not been written to for an hour. A save that is still running is far younger.
+/// A file that cannot be removed waits for the next save or list.
+fn remove_stale_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let stale = entry.file_name().to_str().is_some_and(is_part_name)
+            && entry.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.modified()
+                        .ok()
+                        .and_then(|at| at.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(3600))
+            });
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `canvas-rgb-diag-YYYYMMDD-HHMMSS[-N].zip.part`, and nothing else.
+fn is_part_name(name: &str) -> bool {
+    let Some(stamp) = name.strip_prefix("canvas-rgb-diag-").and_then(|n| n.strip_suffix(".zip.part")) else {
+        return false;
+    };
+    let digits = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
+    let mut pieces = stamp.split('-');
+    let (day, time, nth) = (pieces.next(), pieces.next(), pieces.next());
+    pieces.next().is_none()
+        && day.is_some_and(|d| digits(d, 8))
+        && time.is_some_and(|t| digits(t, 6))
+        && nth.is_none_or(|n| digits(n, 1) || digits(n, 2))
 }
 
 /// One piece of a bundle while it is being made. `bytes` are the original on-disk bytes; the
@@ -80,6 +123,11 @@ pub struct Bundle {
     /// immediately before the create, so the race is real rather than a reimplementation (H4).
     stamp: Option<String>,
     race_gate: Option<std::sync::Arc<std::sync::Barrier>>,
+    /// Where `list` clears a crashed save's leftovers.
+    out_dir: PathBuf,
+    /// Test seam: the write fails after the files have gone into the zip, as a full disk would.
+    #[cfg(test)]
+    fail_write: bool,
 }
 
 impl Default for Bundle {
@@ -95,20 +143,26 @@ impl Bundle {
             logs: crate::paths::log_dir(),
             machine_logs: crate::paths::machine_log_dir(),
             fs: Box::new(RealLogFs::default()),
+            out_dir: crate::paths::diagnostics_dir(),
             stamp: None,
             race_gate: None,
+            #[cfg(test)]
+            fail_write: false,
         }
     }
 
     /// Test seam: user files on disk, machine logs behind `fs`.
     pub fn with_dirs(home: PathBuf, logs: PathBuf, machine_logs: PathBuf, fs: Box<dyn LogFs>) -> Self {
         Self {
+            out_dir: home.join("diagnostics"),
             home,
             logs,
             machine_logs,
             fs,
             stamp: None,
             race_gate: None,
+            #[cfg(test)]
+            fail_write: false,
         }
     }
 
@@ -168,6 +222,7 @@ impl Bundle {
 
     /// `GET`: the list of files with their on-disk sizes, before anything is written.
     pub fn list(&self) -> DiagBundle {
+        remove_stale_parts(&self.out_dir);
         let sources = self.sources();
         let files = sources
             .notices
@@ -189,10 +244,13 @@ impl Bundle {
     /// The real write path, with the destination and stamp injected for the race test (H4).
     fn write_to(&self, dir: &Path, scrubber: &Scrubber) -> Result<DiagBundle, BundleError> {
         std::fs::create_dir_all(dir)?;
+        remove_stale_parts(dir);
         // Two writers in the same second can pick the same name; create-new is the arbiter and
         // the loser picks the next free suffix (F5).
+        // The zip is written under a temporary name and renamed when it is whole, so a failed
+        // write leaves no zip that looks like a report.
         let mut first_try = true;
-        let (out, file) = loop {
+        let (out, part, file) = loop {
             let candidate = match &self.stamp {
                 Some(stamp) => output_path_with_stamp(dir, stamp)?,
                 None => output_path(dir)?,
@@ -203,12 +261,33 @@ impl Bundle {
                 gate.wait();
             }
             first_try = false;
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
-                Ok(file) => break (candidate, file),
+            let part = part_path(&candidate);
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+                // Another writer may have finished this name since it was found free, and a
+                // rename would replace that zip.
+                Ok(file) if candidate.exists() => {
+                    drop(file);
+                    std::fs::remove_file(&part)?;
+                }
+                Ok(file) => break (candidate, part, file),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e.into()),
             }
         };
+        let written = self.fill(file, scrubber).and_then(|mut bundle| {
+            std::fs::rename(&part, &out)?;
+            bundle.path = Some(out.to_string_lossy().into_owned());
+            Ok(bundle)
+        });
+        if written.is_err() {
+            // The write's own error is the one to report.
+            let _ = std::fs::remove_file(&part);
+        }
+        written
+    }
+
+    /// The zip's contents, into `file`, which is closed on return.
+    fn fill(&self, file: std::fs::File, scrubber: &Scrubber) -> Result<DiagBundle, BundleError> {
         let sources = self.sources();
         let texts: Vec<String> = sources.files.iter().map(|s| String::from_utf8_lossy(&s.bytes).into_owned()).collect();
         let aliases = aliases_for(&texts);
@@ -228,9 +307,13 @@ impl Bundle {
             zip.write_all(scrubbed.as_bytes())?;
             files.push(DiagFile { name: source.name.clone(), bytes: source.bytes.len() as u64 });
         }
-        zip.finish()?;
+        #[cfg(test)]
+        if self.fail_write {
+            return Err(std::io::Error::other("disk full").into());
+        }
+        zip.finish()?.flush()?;
         Ok(DiagBundle {
-            path: Some(out.to_string_lossy().into_owned()),
+            path: None,
             files,
             replaced,
             service_logs: sources.service_logs,
@@ -527,6 +610,71 @@ mod tests {
         assert!(second.file_name().and_then(|n| n.to_str()).unwrap().ends_with("-2.zip"), "{:?}", second.file_name());
         assert_eq!(std::fs::read(&first).unwrap(), b"keep me");
         assert!(!second.exists());
+    }
+
+    #[test]
+    fn only_old_leftovers_of_our_own_are_removed_by_a_list_and_by_a_save() {
+        let (home, logs, _) = tree();
+        let dir = home.join("diagnostics");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours = ["canvas-rgb-diag-20260101-101500.zip.part", "canvas-rgb-diag-20260101-101500-12.zip.part"];
+        let kept = [
+            "canvas-rgb-diag-20260101-101500.zip",
+            "canvas-rgb-diag-mine.zip.part",
+            "canvas-rgb-diag-20260101-101500-old.zip.part",
+            "photos.zip.part",
+        ];
+        let lay = || {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+            for name in ours.iter().chain(&kept) {
+                std::fs::File::create(dir.join(name)).unwrap().set_modified(old).unwrap();
+            }
+            std::fs::write(dir.join("canvas-rgb-diag-20260101-111500.zip.part"), b"").unwrap();
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let bundle = Bundle::with_dirs(
+            home.clone(),
+            logs,
+            PathBuf::from("machine/logs"),
+            Box::new(FakeMachine { owner: "S-1-5-18".into(), reparse: HashSet::new(), reads: Cell::new(0) }),
+        );
+        let mut expected: Vec<String> =
+            kept.iter().chain(&["canvas-rgb-diag-20260101-111500.zip.part"]).map(|n| n.to_string()).collect();
+        expected.sort();
+
+        lay();
+        bundle.list();
+        assert_eq!(left(), expected, "after a list");
+
+        lay();
+        let saved = bundle.write_to(&dir, &scrubber()).unwrap().path.unwrap();
+        expected.push(Path::new(&saved).file_name().unwrap().to_str().unwrap().to_string());
+        expected.sort();
+        assert_eq!(left(), expected, "after a save");
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_in_the_folder() {
+        let (home, logs, root) = tree();
+        let mut bundle = Bundle::with_dirs(
+            home.clone(),
+            logs,
+            PathBuf::from("machine/logs"),
+            Box::new(FakeMachine { owner: "S-1-5-18".into(), reparse: HashSet::new(), reads: Cell::new(0) }),
+        );
+        bundle.fail_write = true;
+        let _ = root;
+        let dir = home.join("out");
+        assert!(bundle.write_to(&dir, &scrubber()).is_err());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
     }
 
     #[test]

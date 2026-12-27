@@ -336,7 +336,7 @@ function ServiceBannerKeys() {
       <SaveDiagnosticsLink />
       <FixLink problem="fans_not_working" />
       {refusal ? <span className="mute upd-note">{refusal}</span> : null}
-      {showReport ? <ReportIssue report={report} compact /> : null}
+      {showReport ? <ReportIssue report={report} zip="none" compact /> : null}
     </div>
   );
 }

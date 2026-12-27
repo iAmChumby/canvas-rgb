@@ -126,7 +126,7 @@ describe("bug_report.yml matches the report URL (#1120)", () => {
 
   it("defines every query parameter emitted by buildReportUrl", () => {
     const ids = new Set(fields.map((f) => f.id));
-    const params = [...new URL(buildReportUrl(report(), "Something broke.").url).searchParams.keys()].filter(
+    const params = [...new URL(buildReportUrl(report(), "Something broke.", "[Problem] a: b").url).searchParams.keys()].filter(
       (key) => key !== "template",
     );
     expect(params.length).toBeGreaterThan(0);
