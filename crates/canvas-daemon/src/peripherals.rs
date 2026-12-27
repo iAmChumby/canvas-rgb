@@ -428,6 +428,9 @@ pub struct PeripheralHub {
     backoff: std::sync::Mutex<BTreeMap<DeviceId, Backoff>>,
     /// The first wait after a failed background read ([`BACKOFF_BASE`]; a test shortens it).
     backoff_base: Duration,
+    /// The `reads` last asked for on each device, also when the device could not be opened then:
+    /// what the list goes by when it appears (#1088).
+    reads_wanted: std::sync::Mutex<BTreeMap<DeviceId, bool>>,
     /// When the list last tried to open each device (#1088).
     reopen_tried: std::sync::Mutex<BTreeMap<DeviceId, Instant>>,
     /// The wait between those tries ([`REOPEN_AFTER`]; a test shortens it).
@@ -691,6 +694,7 @@ impl PeripheralHub {
             read_seq: std::sync::atomic::AtomicU64::new(0),
             backoff: std::sync::Mutex::new(BTreeMap::new()),
             backoff_base: BACKOFF_BASE,
+            reads_wanted: std::sync::Mutex::new(BTreeMap::new()),
             reopen_tried: std::sync::Mutex::new(BTreeMap::new()),
             reopen_after: REOPEN_AFTER,
             reads_applied: std::sync::Mutex::new(BTreeMap::new()),
@@ -921,10 +925,10 @@ impl PeripheralHub {
         found
     }
 
-    /// True when the access last applied to this device has its reads on and the list has not
+    /// True when the access last asked for on this device has its reads on and the list has not
     /// tried to open it within the wait. Asking counts as the try.
     fn may_reopen(&self, device: &DeviceId) -> bool {
-        if self.reads_applied.lock().unwrap_or_else(|e| e.into_inner()).get(device) != Some(&true) {
+        if self.reads_wanted.lock().unwrap_or_else(|e| e.into_inner()).get(device) != Some(&true) {
             return false;
         }
         let mut tried = self.reopen_tried.lock().unwrap_or_else(|e| e.into_inner());
@@ -1327,6 +1331,7 @@ impl PeripheralHub {
         // could not be opened now is opened by a later read or write. Writes need reads, so an
         // access that says otherwise keeps the writes off.
         adapter.set_config_writes(access.writes && access.reads);
+        self.reads_wanted.lock().unwrap_or_else(|e| e.into_inner()).insert(device.clone(), access.reads);
         // A read may have opened the device since, so closing one always counts as a change.
         let closing = !access.reads && adapter.is_connected();
         let moved = match (access.reads, adapter.is_connected()) {

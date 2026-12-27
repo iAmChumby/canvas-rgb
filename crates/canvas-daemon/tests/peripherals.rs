@@ -2356,6 +2356,18 @@ async fn a_pad_that_was_off_at_the_start_is_opened_when_it_appears_1088() {
     assert!(on.connected);
 }
 
+/// #1088: reads turned off and on again while the pad is off still count when it appears.
+#[tokio::test]
+async fn a_pad_allowed_again_while_it_is_off_is_opened_when_it_appears_1088() {
+    let (pad, hub, id) = unopened_bluetooth_pad();
+    pad.set_listed(false);
+    assert!(hub.apply(&id, read_access()).await.is_err());
+    hub.apply(&id, PeripheralAccess::default()).await.unwrap();
+    assert!(hub.apply(&id, read_access()).await.is_err());
+    pad.set_listed(true);
+    assert_eq!(list(&hub).await.and_then(|p| p.battery), Some(90));
+}
+
 /// #1088: a pad that does not open is not tried again on every list.
 #[tokio::test]
 async fn a_pad_that_does_not_open_is_left_alone_for_a_while_1088() {
