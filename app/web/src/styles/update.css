@@ -87,8 +87,29 @@
   min-height: 28px;
 }
 
+/* With the offered version skipped there may be no key and no note: the row takes no room. */
+.upd-more:empty {
+  display: none;
+}
+
 .upd-note {
   font-size: var(--t14);
+}
+
+/* Going back (#1109): why it failed takes its own line under the keys. */
+.upd-back-line {
+  flex-basis: 100%;
+  order: 2;
+}
+
+.upd-back-key {
+  margin-top: var(--s4);
+}
+
+/* The two settings keys and Cancel on one row. */
+.rd-picker.upd-back {
+  width: 520px;
+  max-width: 100%;
 }
 
 /* The Skip note takes a line of its own under the keys, at every width. */

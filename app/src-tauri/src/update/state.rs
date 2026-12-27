@@ -57,6 +57,23 @@ pub struct Stored {
     /// `update-result.json` is not news on every `--after-update` start. A state file from
     /// before this field existed simply has none.
     pub last_failed_settled: Option<FailedReport>,
+    /// A rollback whose Setup was started and has not been settled yet (#1109).
+    pub rollback: Option<PendingRollback>,
+    /// The version of the tray that last started here.
+    pub ran_version: Option<String>,
+    /// Set after going back until the page has shown it.
+    pub went_back_to: Option<String>,
+}
+
+/// A started rollback: the next start reads it to say how it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRollback {
+    pub from: String,
+    pub to: String,
+    /// When Setup was started, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+    /// The skipped version before, put back if nothing was installed.
+    pub skipped_before: Option<String>,
 }
 
 /// One failed installer report this tray showed, named by the version it was for and when setup
@@ -83,6 +100,9 @@ impl Default for Stored {
             updated_to: None,
             last_settled: None,
             last_failed_settled: None,
+            rollback: None,
+            ran_version: None,
+            went_back_to: None,
         }
     }
 }

@@ -4,17 +4,21 @@
 //
 // Names: idle, checking, up-to-date, available, snoozed, skipped, downloading, downloading-unknown,
 // verifying, verify-failed, uac, declined, installing, offline, rate-limited, check-failed,
-// install-failed, install-failed-text, updated, dev. With a fixture the controls work on this in-memory state, so the
+// install-failed, install-failed-text, updated, dev. Going back (#1109): go-back, go-back-offer,
+// go-back-no-copy, back-downloading, back-checking, back-starting, back-declined, back-offline,
+// back-signature, back-failed, went-back. With a fixture the controls work on this in-memory state, so the
 // flow can be clicked through: Update now walks the install phases.
 
 import type { UpdateState } from "@/proto/UpdateState";
 import type { UpdatePhase } from "@/proto/UpdatePhase";
+import type { GoBackStep } from "@/proto/GoBackStep";
 import {
   CMD_UPDATE_CHECK_NOW,
   CMD_UPDATE_CANCEL,
   CMD_UPDATE_DISMISS_UPDATED,
   CMD_UPDATE_INSTALL,
   CMD_UPDATE_LATER,
+  CMD_UPDATE_ROLLBACK,
   CMD_UPDATE_SET_AUTO,
   CMD_UPDATE_SKIP,
   CMD_UPDATE_STATE,
@@ -51,6 +55,9 @@ function base(): UpdateState {
     skipped_version: null,
     snoozed: false,
     updated_to: null,
+    previous: null,
+    went_back_to: null,
+    go_back_error: null,
   };
 }
 
@@ -62,7 +69,45 @@ function info() {
 export function fixtureState(name: string): UpdateState | null {
   const s = base();
   const avail = (phase: UpdatePhase): UpdateState => ({ ...s, available: info(), phase });
+  // After an update to NEXT, with the version before it to go back to.
+  const updated: UpdateState = {
+    ...s,
+    current_version: NEXT,
+    phase: { kind: "up_to_date" },
+    previous: { version: CURRENT, has_settings: true },
+  };
+  const going = (step: GoBackStep): UpdateState => ({
+    ...updated,
+    phase: { kind: "going_back", version: CURRENT, step },
+  });
+  const failed = (why: string): UpdateState => ({ ...updated, go_back_error: why });
   switch (name) {
+    case "go-back":
+      return updated;
+    case "go-back-no-copy":
+      return { ...updated, previous: { version: CURRENT, has_settings: false } };
+    case "go-back-offer":
+      return {
+        ...updated,
+        phase: { kind: "available" },
+        available: { ...info(), version: "0.1.2" },
+      };
+    case "back-downloading":
+      return going({ kind: "downloading", downloaded: Math.round(4.2 * MB), total: Math.round(11.8 * MB) });
+    case "back-checking":
+      return going({ kind: "checking" });
+    case "back-starting":
+      return going({ kind: "starting" });
+    case "back-declined":
+      return failed("Permission was declined. Nothing changed.");
+    case "back-offline":
+      return failed("There is no internet connection, which going back needs.");
+    case "back-signature":
+      return failed("The download failed its signature check: the signature does not match.");
+    case "back-failed":
+      return failed("Setup stopped before changing anything. Its own message says why.");
+    case "went-back":
+      return { ...avail({ kind: "available" }), skipped_version: NEXT, went_back_to: CURRENT };
     case "idle":
       return s;
     case "checking":
@@ -182,13 +227,27 @@ export function demoUpdateCommand(cmd: string, args?: Record<string, unknown>): 
     case CMD_UPDATE_INSTALL:
       walkInstall();
       return current();
+    case CMD_UPDATE_ROLLBACK: {
+      if (!s.previous) return s;
+      const version = s.previous.version;
+      const total = Math.round(11.8 * MB);
+      const step = (next: GoBackStep) => put({ ...current(), phase: { kind: "going_back", version, step: next } });
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+      for (let i = 1; i <= 8; i++) after(i * 350, () => step({ kind: "downloading", downloaded: (total * i) / 8, total }));
+      after(3200, () => step({ kind: "checking" }));
+      after(4400, () => step({ kind: "starting" }));
+      put({ ...s, go_back_error: null });
+      return step({ kind: "downloading", downloaded: 0, total });
+    }
     case CMD_UPDATE_CANCEL:
       // Like the tray: only a download in progress is stopped, and the version stays on offer.
       // The walk's timers go too, so a later step cannot move the phase on after the stop.
-      if (s.phase.kind !== "downloading") return s;
+      if (s.phase.kind !== "downloading" && !(s.phase.kind === "going_back" && s.phase.step.kind === "downloading"))
+        return s;
       for (const t of timers) clearTimeout(t);
       timers = [];
-      return put({ ...s, phase: { kind: "available" } });
+      return put({ ...s, phase: { kind: s.available ? "available" : "up_to_date" } });
     case CMD_UPDATE_LATER:
       return put({ ...s, snoozed: true });
     case CMD_UPDATE_SKIP:
@@ -198,7 +257,7 @@ export function demoUpdateCommand(cmd: string, args?: Record<string, unknown>): 
     case CMD_UPDATE_SET_AUTO:
       return put({ ...s, auto_check: args?.enabled === true });
     case CMD_UPDATE_DISMISS_UPDATED:
-      return put({ ...s, updated_to: null });
+      return put({ ...s, updated_to: null, went_back_to: null });
     default:
       return s;
   }

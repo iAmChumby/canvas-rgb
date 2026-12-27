@@ -41,6 +41,8 @@ ureq::Agent::config_builder = crates/canvas-daemon/src/cli/client.rs
 # `fetch(` is the function's name.
 ureq::Agent::config_builder = crates/canvas-client/src/rollback.rs
 fetch( = crates/canvas-client/src/rollback.rs
+# The tray's side of going back calls that library; its `fetch(` is a method name.
+fetch( = app/src-tauri/src/update/go_back.rs
 # Tauri updater: feed and signed installer. reqwest only sets its redirect policy.
 tauri_plugin_updater = app/src-tauri/src/main.rs
 tauri_plugin_updater = app/src-tauri/src/update/mod.rs

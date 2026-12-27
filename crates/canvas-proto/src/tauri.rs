@@ -137,6 +137,10 @@ pub const CMD_UPDATE_UNSKIP: &str = "update_unskip";
 pub const CMD_UPDATE_SET_AUTO: &str = "update_set_auto";
 /// Command: dismisses the "Updated to X.Y.Z" banner.
 pub const CMD_UPDATE_DISMISS_UPDATED: &str = "update_dismiss_updated";
+/// Command: downloads the Setup of the version in `previous`, checks it and starts it. Payload
+/// [`UpdateRollback`]. Returns [`UpdateState`] at once; Setup ends the tray when it gets going.
+/// [`CMD_UPDATE_CANCEL`] stops the download.
+pub const CMD_UPDATE_ROLLBACK: &str = "update_rollback";
 /// Event to the editor: the update state changed, payload [`UpdateState`].
 pub const EVT_UPDATE_STATE: &str = "canvas://update-state";
 /// Tray argument passed by the installer's `/UPDATE` relaunch: start quietly, no window.
@@ -146,6 +150,49 @@ pub const AFTER_UPDATE_ARG: &str = "--after-update";
 #[ts(export)]
 pub struct UpdateSetAuto {
     pub enabled: bool,
+}
+
+/// Which settings the earlier version should start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RollbackSettings {
+    /// The settings from before the update.
+    Before,
+    /// The settings as they are now.
+    Keep,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UpdateRollback {
+    pub settings: RollbackSettings,
+}
+
+/// How far going back is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+#[ts(export)]
+pub enum GoBackStep {
+    Downloading {
+        #[ts(type = "number")]
+        downloaded: u64,
+        #[ts(type = "number | null")]
+        total: Option<u64>,
+    },
+    /// Checking the download against the release key.
+    Checking,
+    /// Setup is being started or is running.
+    Starting,
+}
+
+/// The version there is to go back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PreviousVersion {
+    pub version: String,
+    /// Whether the settings it wrote were copied before the update.
+    pub has_settings: bool,
 }
 
 /// A newer stable release than the running one.
@@ -192,6 +239,8 @@ pub enum UpdatePhase {
     },
     /// Checking the download against the release key.
     Verifying,
+    /// Going back to an earlier version (#1109).
+    GoingBack { version: String, step: GoBackStep },
     /// The download failed its check and was deleted. Nothing ran.
     VerifyFailed,
     /// The installer was started; Windows is asking for permission.
@@ -226,4 +275,10 @@ pub struct UpdateState {
     /// Set after an update until the person dismisses "Updated to X.Y.Z". Carries the installed
     /// release's notes so What's new has something to show once `available` is gone.
     pub updated_to: Option<UpdateInfo>,
+    /// What the person can go back to; `None` hides the control.
+    pub previous: Option<PreviousVersion>,
+    /// Set after going back until the page dismisses it: the version now running.
+    pub went_back_to: Option<String>,
+    /// Why going back did not work, in Setup's words. Cleared by the next attempt.
+    pub go_back_error: Option<String>,
 }
