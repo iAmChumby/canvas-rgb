@@ -377,16 +377,26 @@ impl Context {
         self.state.composite = composite;
     }
 
+    /// Puts `next` in front of the transform: what is drawn goes through `next` first, so each
+    /// call works in the space the calls before it made, as in a browser (#1158). A value that is
+    /// no number is ignored.
+    fn stack(&mut self, next: Transform) {
+        if next.is_finite() {
+            self.state.transform = self.state.transform.pre_concat(next);
+        }
+    }
+
     pub fn translate(&mut self, x: f32, y: f32) {
-        self.state.transform = self.state.transform.post_translate(x, y);
+        self.stack(Transform::from_translate(x, y));
     }
 
     pub fn scale(&mut self, x: f32, y: f32) {
-        self.state.transform = self.state.transform.post_scale(x, y);
+        self.stack(Transform::from_scale(x, y));
     }
 
     pub fn rotate(&mut self, radians: f32) {
-        self.state.transform = self.state.transform.post_rotate(radians);
+        let (sin, cos) = radians.sin_cos();
+        self.stack(Transform::from_row(cos, sin, -sin, cos, 0.0, 0.0));
     }
 
     /// `setTransform(a, b, c, d, e, f)` replaces the matrix outright.
