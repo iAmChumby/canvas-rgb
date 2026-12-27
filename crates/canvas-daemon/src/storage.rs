@@ -1197,7 +1197,9 @@ pub fn snapshot_required(
 
 /// The best-effort snapshot the daemon takes at start: copies every readable file on
 /// [`SNAPSHOT_KEEP`], skips and records any that cannot be read, and refuses nothing but a
-/// folder it could not create (#909 A-198).
+/// folder it could not create (#909 A-198). When no file was skipped and the newest existing
+/// startup backup holds the exact same files and bytes, the new folder is removed and that
+/// existing folder's path is returned (#1086).
 pub fn snapshot(home: &Path, label: &str) -> std::io::Result<PathBuf> {
     snapshot_at(home, label, &timestamp(), &[])
 }
@@ -1266,8 +1268,156 @@ fn snapshot_at(
             ));
         }
     }
-    prune_snapshots_in(&paths::backups_dir_in(home));
+    let backups = paths::backups_dir_in(home);
+    if label == "startup" && skipped.is_empty() {
+        let previous = sorted_snapshot_dirs(&backups).into_iter().find(|path| {
+            path != &dir
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(is_startup_snapshot)
+        });
+        if let Some(previous) = previous {
+            if snapshots_match(&dir, &previous) {
+                match std::fs::remove_dir_all(&dir) {
+                    Ok(()) => {
+                        prune_snapshots_in(&backups);
+                        return Ok(previous);
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            path = %dir.display(),
+                            error = %e,
+                            "could not remove the duplicate startup backup; keeping both"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    prune_snapshots_in(&backups);
     Ok(dir)
+}
+
+/// Parses a startup backup folder name into `((date, time), attempt)`.
+/// Accepts `<stamp>-startup` (attempt 0) and `<stamp>-startup-<n>` (attempt `n`),
+/// where `<stamp>` is `YYYYMMDD-HHMMSS` or `YYYYMMDDTHHMMSS` and `<n>` is ASCII digits.
+fn parse_startup_snapshot(folder_name: &str) -> Option<((&str, &str), u64)> {
+    let (stamp, rest) = folder_name.split_at_checked(15)?;
+    let b = stamp.as_bytes();
+    let valid_stamp = b[..8].iter().all(u8::is_ascii_digit)
+        && matches!(b[8], b'-' | b'T')
+        && b[9..15].iter().all(u8::is_ascii_digit);
+    if !valid_stamp {
+        return None;
+    }
+    let suffix = rest.strip_prefix("-startup")?;
+    if suffix.is_empty() {
+        return Some(((&stamp[..8], &stamp[9..15]), 0));
+    }
+    let digits = suffix.strip_prefix('-')?;
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let attempt = digits.parse::<u64>().ok()?;
+    Some(((&stamp[..8], &stamp[9..15]), attempt))
+}
+
+/// True when `folder_name` is a startup backup (`<stamp>-startup` or `<stamp>-startup-<n>`).
+/// Every other label returns `false`.
+fn is_startup_snapshot(folder_name: &str) -> bool {
+    parse_startup_snapshot(folder_name).is_some()
+}
+
+/// Lists a snapshot folder's regular files by name. Returns `None` if the folder cannot be read,
+/// contains anything other than a regular file (a subfolder or a link), or carries
+/// [`SNAPSHOT_SKIPS_FILE`] (a skipped file means its contents are unknown).
+fn snapshot_file_names(dir: &Path) -> Option<std::collections::BTreeSet<std::ffi::OsString>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut names = std::collections::BTreeSet::new();
+    for entry in entries {
+        let entry = entry.ok()?;
+        let file_type = entry.file_type().ok()?;
+        if !file_type.is_file() {
+            return None;
+        }
+        let name = entry.file_name();
+        if name == SNAPSHOT_SKIPS_FILE {
+            return None;
+        }
+        if !names.insert(name) {
+            return None;
+        }
+    }
+    Some(names)
+}
+
+/// True only when both snapshot folders hold the exact same set of regular files with identical
+/// bytes, and neither carries [`SNAPSHOT_SKIPS_FILE`]. Any doubt (a read error, a missing or extra
+/// file, a subfolder or link, a file over the read cap) returns `false`.
+fn snapshots_match(first: &Path, second: &Path) -> bool {
+    let (Some(first_names), Some(second_names)) =
+        (snapshot_file_names(first), snapshot_file_names(second))
+    else {
+        return false;
+    };
+    if first_names != second_names {
+        return false;
+    }
+    for name in first_names {
+        let first_path = first.join(&name);
+        let second_path = second.join(&name);
+        let (Ok(Some(first_bytes)), Ok(Some(second_bytes))) =
+            (paths::read_checked(&first_path), paths::read_checked(&second_path))
+        else {
+            return false;
+        };
+        if first_bytes != second_bytes {
+            return false;
+        }
+    }
+    true
+}
+
+/// Snapshot folders under `backups`, newest first. Ties on modification time break by parsed
+/// `(date, time, attempt)` for startup backups and then by folder name, so two snapshots written
+/// in the same clock tick still have a stable order.
+fn sorted_snapshot_dirs(backups: &Path) -> Vec<PathBuf> {
+    struct SnapshotDir {
+        path: PathBuf,
+        modified: std::time::SystemTime,
+        startup_key: Option<((String, String), u64)>,
+        name: std::ffi::OsString,
+    }
+    let Ok(entries) = std::fs::read_dir(backups) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<SnapshotDir> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let path = e.path();
+            let modified = e.metadata().ok()?.modified().ok()?;
+            let name = e.file_name();
+            let startup_key = name
+                .to_str()
+                .and_then(parse_startup_snapshot)
+                .map(|((date, time), attempt)| ((date.to_string(), time.to_string()), attempt));
+            Some(SnapshotDir {
+                path,
+                modified,
+                startup_key,
+                name,
+            })
+        })
+        .collect();
+    dirs.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| b.startup_key.cmp(&a.startup_key))
+            .then_with(|| b.name.cmp(&a.name))
+    });
+    dirs.into_iter().map(|entry| entry.path).collect()
 }
 
 /// Creates a snapshot folder that is new to this call. `<stamp>-<label>` is used when it is free;
@@ -1294,26 +1444,26 @@ fn create_snapshot_dir(home: &Path, label: &str, stamp: &str) -> std::io::Result
     )))
 }
 
-/// Keeps the newest [`paths::SNAPSHOTS_KEPT`] snapshot folders.
+/// Keeps the newest [`paths::SNAPSHOTS_KEPT`] startup snapshot folders, and separately the newest
+/// [`paths::SNAPSHOTS_KEPT`] of all other snapshot folders.
 pub fn prune_snapshots_in(backups: &Path) {
-    let Ok(entries) = std::fs::read_dir(backups) else {
-        return;
-    };
-    let mut dirs: Vec<(PathBuf, std::time::SystemTime)> = entries
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let modified = e.metadata().ok()?.modified().ok()?;
-            Some((e.path(), modified))
-        })
-        .collect();
-    dirs.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
-    for (path, _) in dirs.into_iter().skip(paths::SNAPSHOTS_KEPT) {
+    let (startup, other): (Vec<PathBuf>, Vec<PathBuf>) =
+        sorted_snapshot_dirs(backups).into_iter().partition(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_startup_snapshot)
+        });
+    for path in startup
+        .into_iter()
+        .skip(paths::SNAPSHOTS_KEPT)
+        .chain(other.into_iter().skip(paths::SNAPSHOTS_KEPT))
+    {
         let _ = std::fs::remove_dir_all(path);
     }
 }
 
-/// Keeps the newest [`paths::SNAPSHOTS_KEPT`] snapshot folders.
+/// Keeps the newest [`paths::SNAPSHOTS_KEPT`] startup snapshot folders and separately the newest
+/// [`paths::SNAPSHOTS_KEPT`] of all other snapshot folders.
 pub fn prune_snapshots() {
     prune_snapshots_in(&paths::backups_dir());
 }
@@ -5373,5 +5523,173 @@ power = "running"
             "the second folder holds its own copy"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: unchanged restarts reuse the latest startup backup instead of filling the folder.
+    #[test]
+    fn a_restart_loop_adds_no_backup_and_keeps_the_older_ones() {
+        let dir = temp_home("restart-loop");
+        std::fs::write(dir.join(CONFIG_FILE), b"before the update").unwrap();
+        let old = snapshot_at(&dir, "startup", "20260101-120000", &[]).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), b"after the update").unwrap();
+        let first = snapshot_at(&dir, "startup", "20260101-120100", &[]).unwrap();
+        for n in 0..30 {
+            let again = snapshot_at(&dir, "startup", &format!("20260101-13{n:02}00"), &[]).unwrap();
+            assert_eq!(again, first, "an unchanged restart reuses the last backup");
+        }
+        assert_eq!(std::fs::read(old.join(CONFIG_FILE)).unwrap(), b"before the update");
+        assert_eq!(snapshot_folders(&dir).len(), 2, "only the two distinct startup backups remain");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: startup backups are counted separately, so they never push out other backups.
+    #[test]
+    fn startup_backups_never_push_out_the_others() {
+        let dir = temp_home("startup-keeps-others");
+        std::fs::write(dir.join(CONFIG_FILE), b"before setup").unwrap();
+        let chain = snapshot_at(&dir, "before-chain-setup", "20260101-120000", &[]).unwrap();
+        let import = snapshot_at(&dir, "pre-import", "20260101-120001", &[]).unwrap();
+        for n in 0..15 {
+            std::fs::write(dir.join(CONFIG_FILE), format!("start {n}")).unwrap();
+            snapshot_at(&dir, "startup", &format!("20260101-13{n:02}00"), &[]).unwrap();
+        }
+        assert!(chain.is_dir(), "the before-chain-setup backup survives");
+        assert!(import.is_dir(), "the pre-import backup survives");
+        let folders = snapshot_folders(&dir);
+        let startup_count = folders
+            .iter()
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains("-startup")))
+            .count();
+        assert_eq!(startup_count, paths::SNAPSHOTS_KEPT, "exactly the newest 10 startup backups stay");
+        assert_eq!(folders.len(), paths::SNAPSHOTS_KEPT + 2, "both other backups stay beside them");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: non-startup backups keep their own newest 10 and leave startup backups alone.
+    #[test]
+    fn other_backups_keep_their_own_newest_ten() {
+        let dir = temp_home("other-keeps-ten");
+        std::fs::write(dir.join(CONFIG_FILE), b"startup state").unwrap();
+        let startup = snapshot_at(&dir, "startup", "20260101-120000", &[]).unwrap();
+        let mut imports = Vec::new();
+        for n in 0..12 {
+            std::fs::write(dir.join(CONFIG_FILE), format!("import {n}")).unwrap();
+            imports.push(snapshot_at(&dir, "pre-import", &format!("20260101-13{n:02}00"), &[]).unwrap());
+        }
+        assert!(startup.is_dir(), "the older startup backup survives");
+        let kept_imports = imports.iter().filter(|p| p.is_dir()).count();
+        assert_eq!(kept_imports, paths::SNAPSHOTS_KEPT, "only the newest 10 pre-import backups stay");
+        assert!(imports[0].is_dir().eq(&false), "the oldest pre-import backup is pruned");
+        assert!(imports[1].is_dir().eq(&false), "the second oldest pre-import backup is pruned");
+        assert!(imports[2].is_dir(), "the tenth newest pre-import backup stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: a startup backup where a file was skipped is kept, even if repeated with the same
+    /// file locked, because the skipped file's contents are unknown.
+    #[cfg(windows)]
+    #[test]
+    fn a_startup_backup_with_a_locked_file_is_kept() {
+        let dir = temp_home("startup-locked");
+        std::fs::write(dir.join(CONFIG_FILE), b"config").unwrap();
+        std::fs::write(dir.join("layouts.json"), br#"{"schema_version":1}"#).unwrap();
+        let clean = snapshot_at(&dir, "startup", "20260101-120000", &[]).unwrap();
+
+        let layouts = hold_exclusively(&dir.join("layouts.json"));
+        let locked_first = snapshot_at(&dir, "startup", "20260101-120100", &[]).unwrap();
+        let locked_second = snapshot_at(&dir, "startup", "20260101-120200", &[]).unwrap();
+        drop(layouts);
+
+        assert!(clean.is_dir());
+        assert_ne!(locked_first, clean, "a backup with a skipped file differs from the clean one");
+        assert!(locked_first.is_dir());
+        assert!(locked_first.join(SNAPSHOT_SKIPS_FILE).is_file());
+        assert_ne!(
+            locked_second, locked_first,
+            "a second backup with a skipped file is kept because the skipped bytes are unknown"
+        );
+        assert!(locked_second.is_dir());
+        assert!(locked_second.join(SNAPSHOT_SKIPS_FILE).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: deduplication applies only to startup backups; repeated pre-import backups stay.
+    #[test]
+    fn a_repeated_pre_import_backup_is_still_taken() {
+        let dir = temp_home("repeated-import");
+        std::fs::write(dir.join(CONFIG_FILE), b"same config").unwrap();
+        let first = snapshot_at(&dir, "pre-import", "20260101-120000", &[]).unwrap();
+        let second = snapshot_at(&dir, "pre-import", "20260101-120100", &[]).unwrap();
+        assert_ne!(first, second);
+        assert!(first.is_dir() && second.is_dir());
+        assert_eq!(snapshot_folders(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: changing A -> B -> A keeps all three startup backups (we only compare against the
+    /// newest other startup backup).
+    #[test]
+    fn a_startup_backup_change_then_revert_keeps_all_three() {
+        let dir = temp_home("startup-revert");
+        std::fs::write(dir.join(CONFIG_FILE), b"A").unwrap();
+        let first = snapshot_at(&dir, "startup", "20260101-120000", &[]).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), b"B").unwrap();
+        let second = snapshot_at(&dir, "startup", "20260101-120100", &[]).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), b"A").unwrap();
+        let third = snapshot_at(&dir, "startup", "20260101-120200", &[]).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_ne!(first, third);
+        assert_eq!(snapshot_folders(&dir).len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: any doubt while comparing (extra file, subfolder, read error) means "different, keep both".
+    #[cfg(windows)]
+    #[test]
+    fn a_startup_backup_keeps_both_on_extra_file_subfolder_or_read_error() {
+        let dir = temp_home("startup-doubt");
+        std::fs::write(dir.join(CONFIG_FILE), b"config").unwrap();
+
+        let with_extra = snapshot_at(&dir, "startup", "20260101-120000", &[]).unwrap();
+        std::fs::write(with_extra.join("notes.txt"), b"keep me").unwrap();
+        let after_extra = snapshot_at(&dir, "startup", "20260101-120100", &[]).unwrap();
+        assert_ne!(after_extra, with_extra, "an extra file in the previous folder means different");
+        assert!(with_extra.is_dir() && after_extra.is_dir());
+
+        std::fs::create_dir(after_extra.join("nested")).unwrap();
+        let after_dir = snapshot_at(&dir, "startup", "20260101-120200", &[]).unwrap();
+        assert_ne!(after_dir, after_extra, "a subfolder in the previous folder means different");
+        assert!(after_extra.is_dir() && after_dir.is_dir());
+
+        let locked = hold_exclusively(&after_dir.join(CONFIG_FILE));
+        let after_lock = snapshot_at(&dir, "startup", "20260101-120300", &[]).unwrap();
+        drop(locked);
+        assert_ne!(after_lock, after_dir, "a read error in the previous folder means different");
+        assert!(after_dir.is_dir() && after_lock.is_dir());
+
+        std::fs::remove_file(after_lock.join(CONFIG_FILE)).unwrap();
+        let after_missing = snapshot_at(&dir, "startup", "20260101-120400", &[]).unwrap();
+        assert_ne!(after_missing, after_lock, "a missing file in the previous folder means different");
+        assert!(after_lock.is_dir() && after_missing.is_dir());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1086: only `<stamp>-startup` and `<stamp>-startup-<n>` count as startup backups.
+    #[test]
+    fn is_startup_snapshot_matches_only_startup_labels() {
+        assert!(is_startup_snapshot("20260101-120000-startup"));
+        assert!(is_startup_snapshot("20260101-120000-startup-1"));
+        assert!(is_startup_snapshot("20260101-120000-startup-12"));
+        assert!(is_startup_snapshot("20260101T120000-startup"));
+        assert!(is_startup_snapshot("20260101T120000-startup-2"));
+
+        assert!(!is_startup_snapshot("20260101-120000-before-chain-setup"));
+        assert!(!is_startup_snapshot("20260101-120000-pre-import"));
+        assert!(!is_startup_snapshot("20260101-120000-startup-custom"));
+        assert!(!is_startup_snapshot("20260101-120000-pre-import-startup"));
+        assert!(!is_startup_snapshot("20260101-120000-startup-"));
+        assert!(!is_startup_snapshot("not-a-stamp-startup"));
     }
 }
