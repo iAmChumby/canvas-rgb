@@ -152,7 +152,6 @@ jobs:
               - 'tools/*.ps1'
               - '.github/workflows/release.yml'
               - '.github/workflows/test-build.yml'
-              - '.github/workflows/experimental.yml'
               # installer/tests/PagesWorkflow.Tests.ps1 guards this workflow's shape, so a change to
               # it alone has to run that suite too.
               - '.github/workflows/pages.yml'

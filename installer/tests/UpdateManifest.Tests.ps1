@@ -2032,46 +2032,9 @@ try {
         Assert-Equal $r.Exit 0 "valid labels at the end: $($r.Err)"
     }
 
-    # ---- #203: the experimental publisher ----
-
-    # The script in its experimental mode: a dev version, the Unreleased notes and the experimental
-    # address. The same script, so the same tests run against an older copy of it
-    # (CANVAS_RGB_MANIFEST_SCRIPT).
-    function Invoke-Experimental {
-        param([string]$Version = '0.9.1-dev.42', [string]$ChangelogPath = '', [string]$Url = '', [string]$Out = '', [string]$Name = 'exp')
-        $ErrorActionPreference = 'Continue'
-        if (-not $ChangelogPath) { $ChangelogPath = $changelog }
-        if (-not $Out) { $Out = Join-Path $dir "$Name.json" }
-        Remove-Item -LiteralPath $Out -ErrorAction SilentlyContinue
-        $cmd = @('-NoProfile', '-File', "`"$script`"", '-Version', $Version, '-SigFile', "`"$sig`"", '-ChangelogFile', "`"$ChangelogPath`"", '-OutFile', "`"$Out`"", '-Experimental')
-        if ($Url) { $cmd += @('-Url', $Url) }
-        $p = Start-Process -FilePath $ps -ArgumentList $cmd -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $dir "$Name.out") -RedirectStandardError (Join-Path $dir "$Name.err")
-        $m = $null
-        if (Test-Path -LiteralPath $Out) { $m = Get-Content -LiteralPath $Out -Raw | ConvertFrom-Json }
-        return @{ Exit = $p.ExitCode; Err = (Get-Content -LiteralPath (Join-Path $dir "$Name.err") -Raw); Manifest = $m }
-    }
-
-    # The publisher and the test build it calls.
-    # CANVAS_RGB_EXPERIMENTAL_WORKFLOW and CANVAS_RGB_TEST_BUILD_WORKFLOW point the suite at other
-    # copies of the two workflows, so a broken copy can be run through the same checks without
-    # touching the real files.
-    $experimentalPath = if ($env:CANVAS_RGB_EXPERIMENTAL_WORKFLOW) { $env:CANVAS_RGB_EXPERIMENTAL_WORKFLOW } else { Join-Path $PSScriptRoot '..\..\.github\workflows\experimental.yml' }
+    # CANVAS_RGB_TEST_BUILD_WORKFLOW points the suite at another copy of the workflow, so a broken
+    # copy can be run through the same checks without touching the real file.
     $testBuildPath = if ($env:CANVAS_RGB_TEST_BUILD_WORKFLOW) { $env:CANVAS_RGB_TEST_BUILD_WORKFLOW } else { Join-Path $PSScriptRoot '..\..\.github\workflows\test-build.yml' }
-
-    # One scope's permissions block: the block under its own "permissions:" key, or nothing when the
-    # scope has none. The keys of the block are the lines under it, so a job that holds another map
-    # at the same indent (the caller's secrets: mapping) is not mistaken for a permission key.
-    function Get-PermissionsBlock {
-        param([string]$Text, [int]$KeyIndent, [int]$EntryIndent)
-        $lines = @($Text -split "`n")
-        $keys = @()
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match ('^ {' + $KeyIndent + '}["'']?permissions["'']?\s*:')) { $keys += $i }
-        }
-        if ($keys.Count -eq 0) { return @() }
-        if ($keys.Count -gt 1) { return @(@{ Kind = 'duplicate'; Style = ''; Entries = @(); Value = ''; Used = 0; Line = $lines[$keys[1]] }) }
-        return @(Get-PermissionBlock -Lines $lines -Index $keys[0] -KeyIndent $KeyIndent -EntryIndent $EntryIndent)
-    }
 
     # ---- #203 review: the four findings ----
 
@@ -2087,126 +2050,12 @@ try {
         return (Unquote-Value $v)
     }
 
-    # The block of a trigger key (workflow_dispatch, workflow_call): the lines under it, up to the
-    # next key at two spaces or fewer (the next trigger of the same on: block).
-    function Get-TriggerBlock {
-        param([string]$Text, [string]$Key)
-        $lines = @($Text -split "`n")
-        $start = -1
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match ('^ {2}' + [regex]::Escape($Key) + ':\s*$')) { $start = $i; break }
-        }
-        if ($start -lt 0) { return '' }
-        $block = @()
-        for ($i = $start + 1; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^\s{0,2}\S') { break }
-            $block += $lines[$i]
-        }
-        return ($block -join "`n")
-    }
-
-    # A step's own key: the value of the key, read before the step's run: block (the block's text
-    # is shell, and a line in it is not a key of the step).
-    function Get-StepKeyValue {
-        param([string]$Step, [string]$Key)
-        foreach ($line in ($Step -split "`n")) {
-            if ($line -match '^\s*(?:-\s+)?(run|files):\s*[|>]?\s*$') { return '' }
-            if ($line -match ('^\s*(?:-\s+)?' + [regex]::Escape($Key) + ':\s*(.+)$')) { return (Get-ScalarValue $line) }
-        }
-        return ''
-    }
-
-    # Finding 1: the job that holds the write token is behind the `experimental` environment, whose
-    # deployment branch policy allows main alone. GitHub refuses the deployment itself, so the
-    # workflow file cannot widen it.
-    function Get-EnvironmentViolations {
-        param([string]$Text)
-        $found = @()
-        $info = Get-WorkflowJobsFromText $Text
-        foreach ($name in $info.Jobs.Keys) {
-            $own = @(Get-PermissionsBlock -Text $info.Jobs[$name] -KeyIndent 4 -EntryIndent 6)
-            $writes = $false
-            foreach ($blk in $own) {
-                if ($blk.Kind -ne 'map') { continue }
-                foreach ($e in $blk.Entries) {
-                    if ($e.Key -ceq 'contents' -and $e.Value -ceq 'write') { $writes = $true }
-                }
-            }
-            if (-not $writes) { continue }
-            $envs = @()
-            foreach ($line in ($info.Jobs[$name] -split "`n")) {
-                if ($line -match '^ {4}environment:\s*(.+)$') { $envs += (Get-ScalarValue $line) }
-            }
-            if ($envs.Count -ne 1) {
-                $found += "job [$name] holds [contents: write] and declares $($envs.Count) environments: it needs one, experimental"
-            } elseif ($envs[0] -cne 'experimental') {
-                $found += "job [$name] holds [contents: write] and runs in the environment [$($envs[0])], not [experimental]"
-            }
-        }
-        return $found
-    }
-
-    # Finding 2: the job that holds the write token runs no project code: no checkout, no project
-    # script, no build command. It reads the artifact the signing job made, and nothing else.
-    function Get-PublishCodeViolations {
-        param([string]$Text)
-        $found = @()
-        $info = Get-WorkflowJobsFromText $Text
-        if (-not $info.Jobs.ContainsKey('publish')) { return @('the workflow has no publish job') }
-        $publish = $info.Jobs['publish']
-        $checkouts = @(Get-WorkflowSteps $publish | Where-Object { $_ -match 'uses:\s*actions/checkout' })
-        if ($checkouts.Count -ne 0) {
-            $found += "the publish job has $($checkouts.Count) checkout steps: the job that holds the write token runs no project code"
-        }
-        foreach ($step in @(Get-WorkflowSteps $publish)) {
-            $run = Get-StepRunAll $step
-            if ($run -match '(?i)tools[/\\]') {
-                $found += 'the publish job names a project script: it reads the artifact it downloaded and nothing else'
-            }
-            if ($run -match '(?m)^\s*(npm|npx|cargo|node|yarn|pnpm|python)\b') {
-                $found += "the publish job runs project code: [$($Matches[1])]"
-            }
-        }
-        return $found
-    }
-
-    # The lines of a job's own secrets: block: the names it passes to the reusable workflow it calls.
-    # A job key sits at four spaces, so a step's env: (six or deeper) is not this block; the caller's
-    # block is returned whole, the expression in it included.
-    function Get-JobPassedSecrets {
-        param([string]$Job)
-        $lines = @($Job -split "`n")
-        $out = @()
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -notmatch '^ {4}secrets:\s*$') { continue }
-            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
-                if ($lines[$j].Trim() -eq '') { continue }
-                $indent = $lines[$j].Length - $lines[$j].TrimStart(' ').Length
-                if ($indent -le 4) { break }
-                $out += $lines[$j]
-            }
-            break
-        }
-        return ($out -join "`n")
-    }
-
-    # Finding 2b: the feed is written by the signing job, and only when the caller asked for an
-    # experimental publish. A manual test build writes no feed, and its artifact is the three files
-    # it has always been.
+    # The test build's signing rules: the sign job names the `test-build` environment and is the only
+    # job that names the key.
     function Get-TestBuildViolations {
         param([string]$Text)
         $found = @()
         $info = Get-WorkflowJobsFromText $Text
-        # The called workflow declares the input the publisher sets.
-        $call = Get-TriggerBlock -Text $Text -Key 'workflow_call'
-        if ($call -notmatch '(?m)^ {6}experimental:\s*$') {
-            $found += 'the called workflow declares no experimental input: the publisher has no way to ask for the feed'
-        }
-        # A manual dispatch never sets it.
-        $dispatch = Get-TriggerBlock -Text $Text -Key 'workflow_dispatch'
-        if ($dispatch -match '(?m)^ {4,6}experimental:\s*$') {
-            $found += 'the manual dispatch declares an experimental input: a manual test build must not write the feed'
-        }
         if (-not $info.Jobs.ContainsKey('sign')) { return ($found + 'the workflow has no sign job') }
         $sign = $info.Jobs['sign']
         # The key is an environment secret of the `test-build` environment (#234), whose deployment
@@ -2220,40 +2069,6 @@ try {
             $found += "the sign job declares $($envs.Count) environments: the signing key is an environment secret, so the job names one, test-build"
         } elseif ($envs[0] -cne 'test-build') {
             $found += "the sign job runs in the environment [$($envs[0])], not [test-build]"
-        }
-        # The step that writes the feed: exactly one, and it runs only when the input is set.
-        $writers = @()
-        foreach ($step in @(Get-WorkflowSteps $sign)) {
-            if ((Get-StepRunAll $step) -match 'make-update-manifest\.ps1') { $writers += $step }
-        }
-        if ($writers.Count -ne 1) {
-            $found += "the sign job has $($writers.Count) steps that write the feed, it has one"
-        } else {
-            $guard = Get-StepKeyValue -Step $writers[0] -Key 'if'
-            if ($guard -notmatch 'inputs\.experimental') {
-                $found += "the step that writes the feed is not guarded by the experimental input: [$guard]"
-            }
-            if ($guard -notmatch '==\s*true') {
-                $found += "the step that writes the feed is not guarded by the experimental input being true: [$guard]"
-            }
-        }
-        # The signed artifact carries the feed.
-        $paths = @()
-        foreach ($u in @(Get-WorkflowSteps $sign | Where-Object { $_ -match 'uses:\s*actions/upload-artifact' })) {
-            $paths += @((Get-StepBlock -Step $u -Key 'path') -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-        }
-        if ($paths -cnotcontains 'dist/latest.json') {
-            $found += 'the signed artifact does not carry dist/latest.json: the publisher downloads the feed from it'
-        }
-        # The sign job reads the manifest script and the changelog the script needs.
-        $checkouts = @(Get-WorkflowSteps $sign | Where-Object { $_ -match 'uses:\s*actions/checkout' })
-        if ($checkouts.Count -ne 1) {
-            $found += "the sign job has $($checkouts.Count) checkouts, it has one"
-        } else {
-            $sparse = @((Get-StepBlock -Step $checkouts[0] -Key 'sparse-checkout') -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-            foreach ($p in @('tools/make-update-manifest.ps1', 'tools/changelog.ps1', 'CHANGELOG.md', 'changelog.d')) {
-                if ($sparse -cnotcontains $p) { $found += "the sign job does not check out [$p]: the manifest script needs it" }
-            }
         }
         # The only job that names the key is the sign job (#432): the job that names the `test-build`
         # environment, and no other. A count over the whole file cannot say which job reads it: a read
@@ -2378,392 +2193,15 @@ try {
         return 0
     }
 
-    # The rules of experimental.yml, each one a reason a publish would be unsafe, or would not be the
-    # publish it says it is:
-    #   - it runs by hand only (workflow_dispatch): no push, no schedule, no pull request;
-    #   - every job checks that the run is from main, so nothing is signed or published from a branch;
-    #   - every third-party action is pinned to a full commit SHA;
-    #   - the token is read-only everywhere but the publish job, which is the only one that writes;
-    #   - the publish job runs no project code, and checks out only the manifest script and the changelog;
-    #   - the release is the rolling `experimental` pre-release: never a v* tag, never the latest one;
-    #   - the installer and its signature are uploaded before latest.json, so the feed never names a
-    #     file that is not up yet.
-    function Get-ExperimentalViolations {
-        param([string]$Text)
-        $found = @()
-        $info = Get-WorkflowJobsFromText $Text
-        $lines = @($info.Text -split "`n")
-
-        # The triggers: the on: block, at column 0, exactly once.
-        $onAt = @()
-        for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^on:\s*(#.*)?$') { $onAt += $i } }
-        if ($onAt.Count -ne 1) {
-            $found += "the on: block was found $($onAt.Count) times at column 0, not exactly once: the guard does not know what triggers the workflow"
-            return $found
-        }
-        $triggers = @()
-        for ($i = $onAt[0] + 1; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^\S') { break }
-            if ($lines[$i] -match '^ {2}([A-Za-z_-]+):') { $triggers += $Matches[1] }
-        }
-        if ($triggers.Count -ne 1 -or $triggers[0] -cne 'workflow_dispatch') {
-            $found += "the workflow triggers on [$($triggers -join ', ')], not on [workflow_dispatch] alone: a push, a schedule or a pull request would publish without a person"
-        }
-
-        # Every job is main only.
-        foreach ($name in $info.Jobs.Keys) {
-            $job = $info.Jobs[$name]
-            if ($job -notmatch '(?m)^ {4}if:.*github\.ref\s*==\s*[''"]refs/heads/main[''"]') {
-                $found += "job [$name] does not check that the run is from main: it needs the guard github.ref == 'refs/heads/main'"
-            }
-        }
-
-        # Every third-party action is pinned to a full commit SHA. A workflow of this repository is
-        # not an action: it names no ref and is read from the commit that runs.
-        foreach ($line in $lines) {
-            if ($line -match '^\s*(?:-\s+)?uses:\s*(\S+)') {
-                $u = $Matches[1]
-                if ($u -like './*') { continue }
-                if ($u -notmatch '^[^@\s]+@[0-9a-f]{40}$') {
-                    $found += "the action [$u] is not pinned to a full commit SHA"
-                }
-            }
-        }
-
-        # The permissions: the top level is read-only, the build job is read-only, and only the
-        # publish job writes the release. A job with no block of its own inherits the top level one.
-        $top = @(Get-PermissionsBlock -Text $info.Text -KeyIndent 0 -EntryIndent 2)
-        if ($top.Count -eq 0) {
-            $found += 'the workflow holds no top-level permissions block'
-        } else {
-            foreach ($blk in $top) {
-                if ($blk.Kind -ne 'map') { $found += 'the top-level permissions block is not a map of keys'; continue }
-                foreach ($e in $blk.Entries) {
-                    if ($e.Key -cne 'contents' -or $e.Value -cne 'read') {
-                        $found += "the top level holds [$($e.Key): $($e.Value)], not [contents: read]: every job may hold the token's write"
-                    }
-                }
-            }
-        }
-        foreach ($name in $info.Jobs.Keys) {
-            $want = if ($name -ceq 'publish') { 'write' } else { 'read' }
-            $own = @(Get-PermissionsBlock -Text $info.Jobs[$name] -KeyIndent 4 -EntryIndent 6)
-            if ($own.Count -eq 0) {
-                if ($name -ceq 'publish') {
-                    $found += 'the publish job holds no permissions block of its own: it could not write the release'
-                } elseif ($top.Count -eq 0) {
-                    $found += "job [$name] holds no permissions block of its own, and there is no top-level block to inherit"
-                }
-                continue
-            }
-            foreach ($blk in $own) {
-                if ($blk.Kind -ne 'map') { $found += "the permissions block of job [$name] is not a map of keys"; continue }
-                foreach ($e in $blk.Entries) {
-                    if ($e.Key -cne 'contents') {
-                        $found += "job [$name] holds the permission [$($e.Key)]: only contents may be held"
-                        continue
-                    }
-                    if ($want -ceq 'write') {
-                        if ($e.Value -cne 'write') { $found += "job [$name] holds [contents: $($e.Value)], not [contents: write]" }
-                    } elseif ($e.Value -cne 'read') {
-                        $found += "job [$name] holds [contents: $($e.Value)], not [contents: read]"
-                    }
-                }
-            }
-        }
-
-        # The release: the rolling `experimental` pre-release, and never a v* tag.
-        foreach ($line in $lines) {
-            if ($line -match 'gh\s+release\s+([a-z-]+)\s+(\S+)') {
-                $tag = $Matches[2].Trim('"', "'")
-                if ($tag -cne 'experimental') {
-                    $found += "the release command names the tag [$tag], not [experimental]: a v* tag would fire release.yml"
-                }
-            }
-        }
-        if ($info.Text -match 'releases/download/v') {
-            $found += 'the workflow points at a v* release: the experimental feed is the `experimental` pre-release'
-        }
-
-        # The publish job: no project code and no checkout at all. It holds the write token, so it
-        # reads the artifact the signing job made and nothing else.
-        if (-not $info.Jobs.ContainsKey('publish')) {
-            $found += 'the workflow has no publish job'
-            return $found
-        }
-        $publish = $info.Jobs['publish']
-        foreach ($step in @(Get-WorkflowSteps $publish)) {
-            $run = Get-StepRunAll $step
-            if ($run -match '(?m)^\s*(npm|npx|cargo|node|yarn|pnpm|python)\b') {
-                $found += "the publish job runs project code: [$($Matches[1])]"
-            }
-            if ($run -match '(?i)tools[/\\]') {
-                $found += 'the publish job names a project script: it reads the artifact it downloaded and nothing else'
-            }
-        }
-        $checkouts = @(Get-WorkflowSteps $publish | Where-Object { $_ -match 'uses:\s*actions/checkout' })
-        if ($checkouts.Count -ne 0) {
-            $found += "the publish job has $($checkouts.Count) checkouts, it has none: the job that holds the write token runs no project code"
-        }
-        # The environment: the write token is behind a door only main may open.
-        foreach ($v in @(Get-EnvironmentViolations $Text)) { $found += $v }
-
-        # The release is a pre-release, and never the latest one: GitHub's `latest` is the stable
-        # feed, and a dev build there would be offered to every PC.
-        if ($publish -notmatch 'gh release create[^\r\n]*--prerelease') { $found += 'the release is not created as a pre-release' }
-        if ($publish -notmatch 'gh release edit[^\r\n]*--prerelease') { $found += 'the release is not kept a pre-release' }
-        foreach ($line in ($publish -split "`n")) {
-            if ($line -match '--latest(?!=false)') {
-                $found += "the publish job marks the release as the latest one: [$($line.Trim())]"
-            }
-        }
-
-        # The uploads, in the order they run: the installer and its signature first, the feed last.
-        $uploads = @()
-        foreach ($step in @(Get-WorkflowSteps $publish)) {
-            foreach ($line in ((Get-StepRunAll $step) -split "`n")) {
-                if ($line -match 'gh\s+release\s+upload\s+\S+\s+(\S+)') { $uploads += $Matches[1].Trim('"', "'") }
-            }
-        }
-        $installerAt = -1
-        $sigAt = -1
-        $feedAt = -1
-        for ($i = 0; $i -lt $uploads.Count; $i++) {
-            $u = $uploads[$i]
-            if ($u -match '\.exe$') { if ($installerAt -ge 0) { $found += 'the installer is uploaded twice' }; $installerAt = $i }
-            elseif ($u -match '\.exe\.sig$') { if ($sigAt -ge 0) { $found += 'the signature is uploaded twice' }; $sigAt = $i }
-            elseif ($u -match 'latest\.json$') { if ($feedAt -ge 0) { $found += 'latest.json is uploaded twice' }; $feedAt = $i }
-        }
-        if ($installerAt -lt 0) { $found += 'the installer is not uploaded' }
-        if ($sigAt -lt 0) { $found += 'the signature is not uploaded' }
-        if ($feedAt -lt 0) { $found += 'latest.json is not uploaded' }
-        if ($installerAt -ge 0 -and $feedAt -ge 0 -and $installerAt -gt $feedAt) {
-            $found += 'the installer is uploaded after latest.json: the feed would name a file that is not up yet'
-        }
-        if ($sigAt -ge 0 -and $feedAt -ge 0 -and $sigAt -gt $feedAt) {
-            $found += 'the signature is uploaded after latest.json: the feed would name a file that is not up yet'
-        }
-        if ($feedAt -ge 0 -and $feedAt -ne ($uploads.Count - 1)) {
-            $found += 'latest.json is not the last upload: the feed must be written after the files it names'
-        }
-
-        # The publisher never reads the key itself (#432). Its one mention is the name it passes to the
-        # called workflow, in that job's secrets: block: a reusable workflow receives a secret only when
-        # its caller names it. A read anywhere else in the file (a job's env:, a step's env:, a run:)
-        # is a violation, so the job that holds the write token can never read the key.
-        foreach ($name in $info.Jobs.Keys) {
-            $job = $info.Jobs[$name]
-            if ($job -notmatch 'secrets\.UPDATE_SIGNING_KEY') { continue }
-            $passed = Get-JobPassedSecrets $job
-            $rest = if ($passed) { $job.Replace($passed, '') } else { $job }
-            if ($rest -match 'secrets\.UPDATE_SIGNING_KEY') {
-                $found += "job [$name] reads secrets.UPDATE_SIGNING_KEY outside the secrets: block it passes to the reusable workflow: only the called sign job, in its environment, may read the key"
-            }
-        }
-        return $found
-    }
-
-    Test-Case 'experimental workflow: the real experimental.yml passes every rule' {
-        $raw = (Get-Content -LiteralPath $experimentalPath -Raw) -replace "`r`n", "`n"
-        $v = @(Get-ExperimentalViolations $raw)
-        Assert-Equal $v.Count 0 "the real experimental.yml has no violation:`n$($v -join "`n")"
-        # The guard is not passing because it reads nothing: the workflow it reads is the one that is
-        # there.
-        Assert-True ($raw.Contains('name: Experimental build')) 'the file is the experimental workflow'
-        Assert-True ($raw.Contains('uses: ./.github/workflows/test-build.yml')) 'the build is test-build.yml''s'
-    }
-    # The broken copies: the real workflow with one thing broken each. Every one of them must be a
-    # violation: a rule that reads nothing would pass them all.
-    function Get-ExperimentalBreakages {
-        $cases = [ordered]@{
-            'a push trigger'                = { param($t) $t.Replace("on:`n  workflow_dispatch:", "on:`n  push:`n    branches:`n      - main`n  workflow_dispatch:") }
-            'a schedule trigger'            = { param($t) $t.Replace("on:`n  workflow_dispatch:", "on:`n  schedule:`n    - cron: '0 3 * * *'`n  workflow_dispatch:") }
-            'a pull_request trigger'        = { param($t) $t.Replace("on:`n  workflow_dispatch:", "on:`n  pull_request:`n  workflow_dispatch:") }
-            'no main guard on the publish job' = { param($t) $t.Replace("    needs: build`n    if: github.ref == 'refs/heads/main'`n", "    needs: build`n") }
-            'no main guard on the build job' = { param($t) $t.Replace("    if: github.ref == 'refs/heads/main'`n    permissions:`n      contents: read`n", "    permissions:`n      contents: read`n") }
-            'an action that is not pinned'  = { param($t) $t.Replace('actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'actions/download-artifact@v4') }
-            'a write in the build job'      = { param($t) $t.Replace("    if: github.ref == 'refs/heads/main'`n    permissions:`n      contents: read`n", "    if: github.ref == 'refs/heads/main'`n    permissions:`n      contents: write`n") }
-            'a write at the top level'      = { param($t) $t.Replace("permissions:`n  contents: read`n", "permissions:`n  contents: write`n") }
-            'no write in the publish job'   = { param($t) $t.Replace("      contents: write # the only job that can write to the release", "      contents: read") }
-            'no environment on the publish job' = { param($t) $t.Replace("    environment: experimental`n", '') }
-            'another environment on the publish job' = { param($t) $t.Replace("    environment: experimental`n", "    environment: release`n") }
-            'the key read in the publish job' = { param($t) $t.Replace("  publish:`n    needs: build`n", "  publish:`n    needs: build`n    env:`n      UPDATE_SIGNING_KEY: `${{ secrets.UPDATE_SIGNING_KEY }}`n") }
-            'a v* tag'                      = { param($t) $t.Replace('gh release upload experimental', 'gh release upload v0.9.1') }
-            'no --prerelease on the create' = { param($t) $t.Replace('gh release create experimental --prerelease --latest=false', 'gh release create experimental --latest=false') }
-            'no --prerelease on the edit'   = { param($t) $t.Replace('gh release edit experimental --prerelease --latest=false', 'gh release edit experimental --latest=false') }
-            'the release marked as the latest' = { param($t) $t.Replace('--latest=false', '--latest') }
-            'npm in the publish job'        = { param($t) $t.Replace("      - name: The four files are there`n", "      - name: Install the app`n        shell: pwsh`n        run: npm ci`n`n      - name: The four files are there`n") }
-            'a checkout in the publish job' = { param($t) $t.Replace("      - name: The four files are there`n", "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`n`n      - name: The four files are there`n") }
-            'the manifest script in the publish job' = { param($t) $t.Replace("      - name: The four files are there`n", "      - name: Write latest.json`n        shell: pwsh`n        run: pwsh -NoProfile -File tools/make-update-manifest.ps1 -Version 0.9.1-dev.1 -SigFile dist/setup.sig -OutFile dist/latest.json`n`n      - name: The four files are there`n") }
-            'latest.json uploaded first'    = { param($t) $t.Replace("          gh release upload experimental dist/latest.json --clobber`n          if (`$LASTEXITCODE -ne 0) { throw 'latest.json could not be uploaded' }`n", '').Replace("          gh release upload experimental `"dist/canvas-rgb-setup-`$env:VERSION.exe`" --clobber`n", "          gh release upload experimental dist/latest.json --clobber`n          gh release upload experimental `"dist/canvas-rgb-setup-`$env:VERSION.exe`" --clobber`n") }
-            'the signature uploaded last'   = { param($t) $t.Replace("          gh release upload experimental `"dist/canvas-rgb-setup-`$env:VERSION.exe.sig`" --clobber`n          if (`$LASTEXITCODE -ne 0) { throw 'the signature could not be uploaded' }`n", '').Replace("          gh release upload experimental dist/latest.json --clobber`n", "          gh release upload experimental dist/latest.json --clobber`n          gh release upload experimental `"dist/canvas-rgb-setup-`$env:VERSION.exe.sig`" --clobber`n") }
-        }
-        return $cases
-    }
-
-    Test-Case 'experimental workflow: every rule catches a broken copy' {
-        $base = (Get-WorkflowJobsFromText (Get-Content -LiteralPath $experimentalPath -Raw)).Text
-        $cases = Get-ExperimentalBreakages
-        foreach ($k in $cases.Keys) {
-            $mutated = & $cases[$k] $base
-            Assert-True ($mutated -ne $base) "case [$k] changed the workflow text"
-            $v = @(Get-ExperimentalViolations $mutated)
-            Assert-True ($v.Count -gt 0) "case [$k] is a violation:`n$($v -join "`n")"
-        }
-        Assert-Equal @(Get-ExperimentalViolations $base).Count 0 "the unmutated workflow has none:`n$(@(Get-ExperimentalViolations $base) -join "`n")"
-    }
-    Test-Case 'experimental workflow: the build is test-build.yml''s, and the two agree' {
-        $experimental = Get-Content -LiteralPath $experimentalPath -Raw
-        $testBuild = Get-Content -LiteralPath $testBuildPath -Raw
-        # The publisher calls the test build, and passes the key to it.
-        Assert-True ($experimental.Contains('uses: ./.github/workflows/test-build.yml')) 'the publisher calls the test build'
-        Assert-True ($experimental.Contains('UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}')) 'the key is passed to the called workflow'
-        Assert-True ($experimental.Contains('canvas-rgb-test-build-${{ needs.build.outputs.version }}')) 'the signed build is fetched by name'
-        # The test build is callable, and says what the caller may pass and what the caller gets.
-        Assert-True ($testBuild -match '(?m)^on:\s*$') 'the test build has an on: block'
-        Assert-True ($testBuild -match '(?m)^ {2}workflow_dispatch:\s*$') 'the test build still runs by hand'
-        Assert-True ($testBuild -match '(?m)^ {2}workflow_call:\s*$') 'the test build is callable'
-        # The key is an environment secret: the job names the environment, and the caller only names
-        # the secret a reusable workflow must be given (#234).
-        Assert-True ($testBuild -match '(?m)^ {4}environment: test-build\s*$') 'the sign job runs in the test-build environment'
-        $call = Get-TriggerBlock -Text $testBuild -Key 'workflow_call'
-        Assert-True ($call -match '(?m)^ {6}UPDATE_SIGNING_KEY:\s*$') 'the called workflow names the secret the caller passes'
-        Assert-True ($call -match '(?m)^ {8}required: true\s*$') 'a caller that forgets it fails the run'
-        Assert-True ($testBuild -match '(?ms)^ {4}outputs:\s*\r?\n {6}version:.*?\r?\n {8}value: \$\{\{ jobs\.build\.outputs\.version \}\}') 'the called workflow gives the caller the version it signed'
-        Assert-True ($testBuild -match '(?m)^ {6}version: \$\{\{ steps\.version\.outputs\.version \}\}') 'the build job outputs the version'
-        # The key is named by the sign job alone: the job that names the test-build environment (#432).
-        # The job names are read one at a time, because a count over the whole file cannot tell a second
-        # read in another job from the one in the sign job.
-        $jobs = (Get-WorkflowJobsFromText $testBuild).Jobs
-        $readers = @($jobs.Keys | Where-Object { $jobs[$_] -match 'secrets\.UPDATE_SIGNING_KEY' })
-        Assert-Equal ($readers -join ',') 'sign' 'only the sign job names the key'
-        Assert-True ($jobs['sign'] -match '(?m)^ {4}environment: test-build\s*$') 'the job that names the key is the one in the test-build environment'
-        # The publisher names the key only to pass it to the called workflow, in that job's secrets: block.
-        $pubJobs = (Get-WorkflowJobsFromText $experimental).Jobs
-        Assert-True ((Get-JobPassedSecrets $pubJobs['build']) -match 'UPDATE_SIGNING_KEY: \$\{\{ secrets\.UPDATE_SIGNING_KEY \}\}') 'the build job passes the key name to the called workflow'
-        Assert-Equal (Get-JobPassedSecrets $pubJobs['publish']) '' 'the publish job passes no secret'
-        # The two workflows never cancel each other: the called workflow's group names the calling
-        # workflow, and a manual test build and a publish are two different names.
-        Assert-True ($testBuild -match '(?m)^ {2}group: \$\{\{ github\.workflow \}\}-test-build\s*$') 'the test build''s concurrency group names the calling workflow'
-        Assert-True ($experimental -match '(?m)^ {2}group: experimental\s*$') 'the publisher''s own group is experimental'
-        Assert-True ($experimental -match '(?m)^ {2}cancel-in-progress: false\s*$') 'a newer publish waits for the older one'
-    }
-    Test-Case 'manifest: the experimental mode writes the dev version, the Unreleased notes and the experimental address' {
-        $r = Invoke-Experimental
-        Assert-Equal $r.Exit 0 "exit: $($r.Err)"
-        Assert-Equal $r.Manifest.version '0.9.1-dev.42' 'the manifest carries the dev version'
-        Assert-Equal $r.Manifest.platforms.'windows-x86_64'.url 'https://github.com/iAmChumby/canvas-rgb/releases/download/experimental/canvas-rgb-setup-0.9.1-dev.42.exe' 'the address is the asset of the experimental release'
-        Assert-Equal $r.Manifest.platforms.'windows-x86_64'.signature 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZw==' 'the signature is the .sig contents'
-        # The notes are the changelog's Unreleased section: what has not been released yet.
-        Assert-Equal $r.Manifest.notes "### Added`n`n- Not released yet." 'the notes are the Unreleased section'
-        Assert-True (-not $r.Manifest.notes.Contains('Updates install themselves')) 'no other version''s notes'
-    }
-    Test-Case 'manifest: the experimental mode takes the address it is given' {
-        $r = Invoke-Experimental -Url 'https://github.com/iAmChumby/canvas-rgb/releases/download/experimental/canvas-rgb-setup-0.9.1-dev.42.exe' -Name 'expurl'
-        Assert-Equal $r.Exit 0 "exit: $($r.Err)"
-        Assert-Equal $r.Manifest.platforms.'windows-x86_64'.url 'https://github.com/iAmChumby/canvas-rgb/releases/download/experimental/canvas-rgb-setup-0.9.1-dev.42.exe' 'the address is the one it was given'
-    }
-    Test-Case 'manifest: the experimental mode refuses a version that is not a dev version' {
-        $r = Invoke-Experimental -Version '0.9.1' -Name 'expstable'
-        Assert-True ($r.Exit -ne 0) 'a stable version is refused in the experimental mode'
-        Assert-True ($r.Err -match 'dev version') "the message says why: $($r.Err)"
-    }
-    Test-Case 'manifest: the stable mode still refuses a dev version' {
-        # The stable feed never carries a pre-release: the two modes are separate, and the stable one
-        # is unchanged.
-        $ErrorActionPreference = 'Continue'
-        $out = Join-Path $dir 'dev-stable.json'
-        & $ps -NoProfile -File $script -Version 0.9.1-dev.42 -SigFile $sig -ChangelogFile $changelog -OutFile $out 2>&1 | Out-Null
-        Assert-True ($LASTEXITCODE -ne 0) 'a dev version is refused without -Experimental'
-        Assert-True (-not (Test-Path -LiteralPath $out)) 'no file'
-    }
-    Test-Case 'manifest: the experimental mode says what it is when the changelog has nothing new' {
-        # An empty Unreleased section (right after a release) is not an error: the feed still says
-        # what the build is.
-        $empty = Join-Path $dir 'EMPTYUNRELEASED-CHANGELOG.md'
-        [System.IO.File]::WriteAllText($empty, (@('# Changelog', '', '## [Unreleased]', '', '## [0.1.1] - 2026-11-02', '', '- Released.', '', '[0.1.1]: https://example.invalid/tag') -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
-        $r = Invoke-Experimental -ChangelogPath $empty -Name 'expempty'
-        Assert-Equal $r.Exit 0 "exit: $($r.Err)"
-        Assert-Equal $r.Manifest.notes 'Experimental build 0.9.1-dev.42.' 'the notes say what the build is'
-    }
-    Test-Case 'manifest: the experimental notes hold the waiting changelog fragments (#694)' {
-        $fragRoot = Join-Path $dir 'exp-fragments'
-        New-Item -ItemType Directory -Path (Join-Path $fragRoot 'changelog.d') -Force | Out-Null
-        $utf8 = New-Object System.Text.UTF8Encoding($false)
-        $log = Join-Path $fragRoot 'CHANGELOG.md'
-        [System.IO.File]::WriteAllText($log, (@('# Changelog', '', '## [Unreleased]', '', '## [0.1.1] - 2026-11-02', '', '- Released.', '', '[0.1.1]: https://example.invalid/tag') -join "`n"), $utf8)
-        [System.IO.File]::WriteAllText((Join-Path $fragRoot 'changelog.d\694.fixed.md'), "- A waiting fix. (#694)`n", $utf8)
-        $r = Invoke-Experimental -ChangelogPath $log -Name 'expfragments'
-        Assert-Equal $r.Exit 0 "exit: $($r.Err)"
-        Assert-Equal $r.Manifest.notes "### Fixed`n`n- A waiting fix. (#694)" 'the fragment is in the notes'
-        [System.IO.File]::WriteAllText((Join-Path $fragRoot 'changelog.d\bad.md'), "- Bad name.`n", $utf8)
-        $r = Invoke-Experimental -ChangelogPath $log -Name 'expbadfragment'
-        Assert-True ($r.Exit -ne 0) 'a misnamed fragment is refused, never dropped'
-    }
-    Test-Case 'manifest: the experimental mode refuses a changelog with no Unreleased section' {
-        $noUnreleased = Join-Path $dir 'NOUNRELEASED-CHANGELOG.md'
-        [System.IO.File]::WriteAllText($noUnreleased, (@('# Changelog', '', '## [0.1.1] - 2026-11-02', '', '- Released.', '', '[0.1.1]: https://example.invalid/tag') -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
-        $r = Invoke-Experimental -ChangelogPath $noUnreleased -Name 'expnounreleased'
-        Assert-True ($r.Exit -ne 0) 'a changelog with no Unreleased section is refused'
-        Assert-True ($r.Err -match 'Unreleased') "the message says why: $($r.Err)"
-    }
-
-    Test-Case 'experimental workflow: the job that writes the release is behind the experimental environment' {
-        $raw = (Get-Content -LiteralPath $experimentalPath -Raw) -replace "`r`n", "`n"
-        $v = @(Get-EnvironmentViolations $raw)
-        Assert-Equal $v.Count 0 "the real experimental.yml has no violation:`n$($v -join "`n")"
-        $base = (Get-WorkflowJobsFromText (Get-Content -LiteralPath $experimentalPath -Raw)).Text
-        $cases = [ordered]@{
-            'no environment on the publish job'     = { param($t) $t.Replace("    environment: experimental`n", '') }
-            'another environment on the publish job' = { param($t) $t.Replace("    environment: experimental`n", "    environment: release`n") }
-            'the environment on the build job'       = { param($t) $t.Replace("    environment: experimental`n", '').Replace("  build:`n", "  build:`n    environment: experimental`n") }
-        }
-        foreach ($k in $cases.Keys) {
-            $mutated = & $cases[$k] $base
-            Assert-True ($mutated -ne $base) "case [$k] changed the workflow text"
-            $v = @(Get-EnvironmentViolations $mutated)
-            Assert-True ($v.Count -gt 0) "case [$k] is a violation:`n$($v -join "`n")"
-        }
-        Assert-Equal @(Get-EnvironmentViolations $base).Count 0 "the unmutated workflow has none:`n$(@(Get-EnvironmentViolations $base) -join "`n")"
-    }
-
-    Test-Case 'experimental workflow: the job that holds the write token runs no project code' {
-        $raw = (Get-Content -LiteralPath $experimentalPath -Raw) -replace "`r`n", "`n"
-        $v = @(Get-PublishCodeViolations $raw)
-        Assert-Equal $v.Count 0 "the real experimental.yml has no violation:`n$($v -join "`n")"
-        $base = (Get-WorkflowJobsFromText (Get-Content -LiteralPath $experimentalPath -Raw)).Text
-        $cases = [ordered]@{
-            'a checkout in the publish job'         = { param($t) $t.Replace("      - name: The four files are there`n", "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`n`n      - name: The four files are there`n") }
-            'the manifest script in the publish job' = { param($t) $t.Replace("      - name: The four files are there`n", "      - name: Write latest.json`n        shell: pwsh`n        run: pwsh -NoProfile -File tools/make-update-manifest.ps1 -Version 0.9.1-dev.1 -SigFile dist/setup.sig -OutFile dist/latest.json`n`n      - name: The four files are there`n") }
-            'npm in the publish job'                = { param($t) $t.Replace("      - name: The four files are there`n", "      - name: Install the app`n        shell: pwsh`n        run: npm ci`n`n      - name: The four files are there`n") }
-        }
-        foreach ($k in $cases.Keys) {
-            $mutated = & $cases[$k] $base
-            Assert-True ($mutated -ne $base) "case [$k] changed the workflow text"
-            $v = @(Get-PublishCodeViolations $mutated)
-            Assert-True ($v.Count -gt 0) "case [$k] is a violation:`n$($v -join "`n")"
-        }
-        Assert-Equal @(Get-PublishCodeViolations $base).Count 0 "the unmutated workflow has none:`n$(@(Get-PublishCodeViolations $base) -join "`n")"
-    }
-
-    Test-Case 'test build: the feed is written by the sign job, and only for an experimental publish' {
+    Test-Case 'test build: the key is named by the sign job alone, in the test-build environment' {
         $raw = (Get-Content -LiteralPath $testBuildPath -Raw) -replace "`r`n", "`n"
         $v = @(Get-TestBuildViolations $raw)
         Assert-Equal $v.Count 0 "the real test-build.yml has no violation:`n$($v -join "`n")"
-        # The publisher asks for the feed, and it runs no project script of its own.
-        $experimental = (Get-Content -LiteralPath $experimentalPath -Raw) -replace "`r`n", "`n"
-        Assert-True ($experimental -match '(?ms)^ {4}with:\s*\r?\n {6}experimental:\s*true\s*$') 'the publisher passes the experimental input'
-        Assert-True (-not $experimental.Contains('make-update-manifest.ps1')) 'the publisher runs no project script'
         $base = (Get-WorkflowJobsFromText (Get-Content -LiteralPath $testBuildPath -Raw)).Text
         $cases = [ordered]@{
-            'the feed is written by every test build' = { param($t) $t.Replace("        if: inputs.experimental == true`n", '') }
-            'the input is not declared'               = { param($t) $t.Replace("      experimental:`n", '') }
-            'a manual dispatch can set it'            = { param($t) $t.Replace("  workflow_dispatch:`n", "  workflow_dispatch:`n    inputs:`n      experimental:`n        type: boolean`n") }
-            'the feed is not in the artifact'         = { param($t) $t.Replace("            dist/latest.json`n", '') }
-            'the manifest script is not checked out'  = { param($t) $t.Replace("            tools/make-update-manifest.ps1`n", '') }
-            'no environment on the sign job'          = { param($t) $t.Replace("    environment: test-build`n", '') }
-            'another environment on the sign job'     = { param($t) $t.Replace("    environment: test-build`n", "    environment: release`n") }
-            'the key moved to the build job'          = { param($t) $t.Replace("        env:`n          TAURI_SIGNING_PRIVATE_KEY: `${{ secrets.UPDATE_SIGNING_KEY }}`n          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: `"`"`n", "        env:`n          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: `"`"`n").Replace("      - name: Set the dev version (this runner only)`n        id: version`n", "      - name: Set the dev version (this runner only)`n        id: version`n        env:`n          TAURI_SIGNING_PRIVATE_KEY: `${{ secrets.UPDATE_SIGNING_KEY }}`n") }
+            'no environment on the sign job'      = { param($t) $t.Replace("    environment: test-build`n", '') }
+            'another environment on the sign job' = { param($t) $t.Replace("    environment: test-build`n", "    environment: release`n") }
+            'the key moved to the build job'      = { param($t) $t.Replace("        env:`n          TAURI_SIGNING_PRIVATE_KEY: `${{ secrets.UPDATE_SIGNING_KEY }}`n          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: `"`"`n", "        env:`n          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: `"`"`n").Replace("      - name: Set the dev version (this runner only)`n        id: version`n", "      - name: Set the dev version (this runner only)`n        id: version`n        env:`n          TAURI_SIGNING_PRIVATE_KEY: `${{ secrets.UPDATE_SIGNING_KEY }}`n") }
         }
         foreach ($k in $cases.Keys) {
             $mutated = & $cases[$k] $base
@@ -2834,9 +2272,8 @@ try {
     }
 
     Test-Case 'no workflow downloads an artifact and then checks out into the same workspace' {
-        # The two workflows of this issue are read through the copies the suite was pointed at, the
-        # rest are the real files.
-        $paths = @($testBuildPath, $experimentalPath)
+        # The test build is read through the copy the suite was pointed at, the rest are the real files.
+        $paths = @($testBuildPath)
         $paths += @('release.yml', 'pages.yml', 'ci.yml') | ForEach-Object { Join-Path $PSScriptRoot "..\..\.github\workflows\$_" }
         foreach ($p in $paths) {
             $raw = (Get-Content -LiteralPath $p -Raw) -replace "`r`n", "`n"
@@ -2849,6 +2286,26 @@ try {
         Assert-True ($mutated -ne $base) 'the mutation changed the workflow text'
         $v = @(Get-WorkspaceViolations $mutated)
         Assert-True ($v.Count -gt 0) "a checkout after the download is a violation:`n$($v -join "`n")"
+    }
+
+    # ---- #1102: there is one feed, the stable one ----
+
+    Test-Case 'manifest: -Experimental and a -dev version are refused (#1102)' {
+        $ErrorActionPreference = 'Continue'
+        foreach ($extra in @(@('-Experimental'), @())) {
+            $out = Join-Path $dir 'dev-refused.json'
+            Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue
+            & $ps -NoProfile -File $script -Version 0.9.1-dev.42 -SigFile $sig -ChangelogFile $changelog -OutFile $out @extra 2>&1 | Out-Null
+            Assert-True ($LASTEXITCODE -ne 0) "a dev version is refused [$extra]"
+            Assert-True (-not (Test-Path -LiteralPath $out)) "no file [$extra]"
+        }
+    }
+
+    Test-Case 'test build: started by hand only, and it writes no update feed (#1102)' {
+        $raw = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\.github\workflows\test-build.yml') -Raw) -replace "`r`n", "`n"
+        Assert-True ($raw -notmatch '(?m)^ {2}workflow_call:') 'no other workflow can call it'
+        Assert-True (-not $raw.Contains('make-update-manifest.ps1')) 'it writes no feed'
+        Assert-True (-not (Test-Path (Join-Path $PSScriptRoot '..\..\.github\workflows\experimental.yml'))) 'no experimental publisher'
     }
 }
 finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
