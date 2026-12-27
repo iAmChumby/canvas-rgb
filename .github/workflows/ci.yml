@@ -191,6 +191,9 @@ jobs:
               - 'app/web/package.json'
               - 'app/web/package-lock.json'
               - 'crates/canvas-daemon/src/**'
+              # The front page plays two of these, and shows the workspace's version.
+              - 'crates/canvas-daemon/stock-effects/**'
+              - 'Cargo.toml'
               - 'crates/canvas-proto/src/**'
               - 'docs/**'
               - 'README.md'

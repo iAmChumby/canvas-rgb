@@ -1,23 +1,18 @@
 /*
- * The site's own layer. Everything else on this page comes from the editor: its tokens, its
- * component layer and its hardware skin. This file only lays the editor's parts out on a
- * page, and it adds no colour of its own: every value here is a token.
+ * The site's shared layer for /docs, /code-signing and /404. Everything else on those pages comes
+ * from the editor: its tokens, its component layer and its hardware skin. Every color value here
+ * is a token (plus the site's darker light-theme accents below).
  */
 
 :root {
-  /* The height of the header. The hero fills what is left of the window. */
   --header-h: 59px;
-  /* How far the hero's field of light reaches past the hero, above and below. The light's
-     fade at the frame is drawn over exactly this band, outside the hero. */
-  --reach: 24px;
 }
 
 /* The site's light accents (#935): the editor's light accents are tuned for its own surfaces
-   (its code sits on white), but the site's code wells and install box sit on the sunk well, and
-   its body links on the page, where the editor values fell under 4.5:1 (a1 3.72:1 and 4.21:1,
-   a3 3.82:1, a4 3.67:1, a5 3.49:1 and ok 3.71:1 on sunk; the mute 4.30:1). These darker steps
-   clear 4.5:1 on sunk and on the page in the same hues. Site-only: the editor imports tokens.css
-   without this sheet, so its light theme is unchanged. */
+   (its code sits on white), but the site's code wells and body links sit on the sunk well and
+   the page, where the editor values fell under 4.5:1. These darker steps clear 4.5:1 in the same
+   hues. Site-only: the editor imports tokens.css without this sheet, so its light theme is
+   unchanged. */
 :root[data-theme="light"] {
   --a1: #285ea2;
   --a3: #0e685e;
@@ -62,6 +57,15 @@
   margin-bottom: var(--s6);
 }
 
+.site-h1 {
+  max-width: 16em;
+  font-size: clamp(28px, 3.6vw, 44px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
 .site-h2 {
   font-size: var(--t28);
   font-weight: 650;
@@ -82,66 +86,15 @@
   text-wrap: pretty;
 }
 
-/* ---------- the hero's entrance ---------- */
-
-/* One movement, used for every part of the hero: a short rise and a fade. It is a
-   transform and an opacity, so nothing moves in the layout and nothing reflows. */
-@keyframes site-rise {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.site-readout-link {
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-2);
 }
 
-@keyframes site-fade {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
-/* The order: the mark, then the light, then the words, then the buttons. The whole
-   entrance is done in about 700 ms and then the page is still. Under reduced motion every
-   duration and delay is set to zero by the editor's own rule, so all of it shows at once. */
-.site-hero-wordmark,
-.site-h1,
-.site-lead,
-.site-hero-actions,
-.site-hero-note {
-  animation: site-rise var(--dur-slow) var(--ease) both;
-}
-
-.site-hero-wordmark {
-  animation-delay: 0ms;
-}
-
-.site-hero-field {
-  animation: site-fade var(--dur-slow) var(--ease) both;
-  animation-delay: 80ms;
-}
-
-.site-h1 {
-  animation-delay: 190ms;
-}
-
-.site-lead {
-  animation-delay: 270ms;
-}
-
-.site-hero-actions {
-  animation-delay: 350ms;
-}
-
-.site-hero-note {
-  animation-delay: 430ms;
+.site-readout-link:hover {
+  color: var(--ink);
 }
 
 /* ---------- the header ---------- */
@@ -155,7 +108,7 @@
 }
 
 /* The signature: a 2 px spectrum line across the top of the window, the same one the editor
-   draws over its own window. It is the only place the full RGB sweep appears. */
+   draws over its own window. */
 .site-header::before {
   content: "";
   position: absolute;
@@ -225,9 +178,6 @@
   text-decoration: none;
 }
 
-/* The header sits at the top of the window, so its labels open downwards, over the page.
-   The editor's own strip does the same: a label above the control would clip over the top
-   edge of the window. */
 .site-header .tip-bubble {
   bottom: auto;
   top: calc(100% + 6px);
@@ -236,8 +186,6 @@
   transform: none;
 }
 
-/* On a phone the header is two rows, so the label would land on the nav links. It opens
-   under the whole header instead: the header becomes the box the label is placed in. */
 @media (max-width: 720px) {
   .site-header .tip {
     position: static;
@@ -276,406 +224,7 @@
   }
 }
 
-/* ---------- the hero ---------- */
-
-.site-hero {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-height: calc(100vh - var(--header-h));
-  min-height: calc(100svh - var(--header-h));
-  /* No bottom border: the field of light extends past the hero and fades out below it, so a
-     1px rule here showed through the pool as a dip (issue #63). The light fading into the
-     empty band below the hero is the transition; any rule here would show through it. */
-}
-
-/* The field of light behind the mark. It covers the whole hero, so the light can follow the
-   pointer anywhere in it, and it fades to nothing before it reaches the frame, so there is no
-   box to see. It sits under the words and over the page's own background pattern. */
-.site-hero-field {
-  position: absolute;
-  /* The field reaches a little past the hero, up under the header and down into the empty
-     band above the next section, so the light is never cut by the hero's own frame. It is as
-     wide as the hero, so the light runs off the left and right of the screen, where the
-     screen is the edge and there is nothing to see. A canvas is a replaced element, so it
-     needs its size said outright. */
-  left: 0;
-  top: calc(-1 * var(--reach));
-  width: 100%;
-  height: calc(100% + 2 * var(--reach));
-  /* Over the page's background pattern and under the hero's own content, which is z-index 1. */
-  z-index: 0;
-  pointer-events: none;
-  /* The pool of light follows the pointer all the way to the frame, so the canvas would cut
-     it. The fade at the frame is drawn into the canvas itself (the script erases the light
-     towards the frame), so there is no CSS mask to fall back on and no box to see. */
-}
-
-.site-hero-inner {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 1160px;
-  margin: 0 auto;
-  /* A generous left margin: the hero is a page of its own. */
-  padding: var(--s8) 72px;
-}
-
-/* The mark: the canvas-rgb wordmark, the editor's own, at the size of a headline. The size is
-   capped so the word never runs past the column. */
-.site-hero-wordmark {
-  position: relative;
-  display: block;
-  margin-bottom: var(--s6);
-  font-size: clamp(42px, 12vw, 150px);
-  line-height: 1.05;
-}
-
-/* The easel in the wordmark is drawn for a 16 px rail. At this size its 2 unit strokes would
-   fill the shape in, so they are thinned. */
-.site-hero-wordmark .easel-legs,
-.site-hero-wordmark .easel-back {
-  stroke-width: 0.85;
-}
-
-/* The canvas inside the easel: the spectrum, small and crisp. */
-.site-hero-pane {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-}
-
-.site-h1 {
-  max-width: 16em;
-  font-size: clamp(28px, 3.6vw, 44px);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  text-wrap: balance;
-}
-
-.site-lead {
-  max-width: 46ch;
-  margin-top: var(--s4);
-  color: var(--dim);
-  font-size: var(--t16);
-  text-wrap: pretty;
-}
-
-.site-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s3);
-  margin-top: var(--s6);
-}
-
-.site-hero-note {
-  margin-top: var(--s3);
-  color: var(--mute);
-  font-size: var(--t14);
-}
-
-/* ---------- the proof: one row of readouts ---------- */
-
-.site-proof-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s2) var(--s4);
-  margin-bottom: var(--s4);
-}
-
-.site-readout {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-}
-
-.site-readout-cell {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-  min-width: 0;
-  padding: var(--s4);
-  border-left: 1px solid var(--line);
-}
-
-.site-readout-cell:first-child {
-  border-left: 0;
-}
-
-.site-readout-label {
-  color: var(--mute);
-  font-family: var(--fm);
-  font-size: 13px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.site-readout-values {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s2);
-  flex-wrap: wrap;
-}
-
-.site-readout-mine {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--s2);
-  color: var(--ink);
-}
-
-.site-readout-led {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--tone);
-}
-
-.site-readout-led[data-tone="mine"] {
-  --tone: var(--ok);
-}
-
-.site-readout-vs {
-  color: var(--mute);
-  font-size: var(--t14);
-}
-
-.site-readout-theirs {
-  color: var(--mute);
-}
-
-.site-proof > .site-note {
-  margin-top: var(--s3);
-}
-
-.site-readout-link {
-  color: var(--dim);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--line-2);
-}
-
-.site-readout-link:hover {
-  color: var(--ink);
-}
-
-/* ---------- what it does ---------- */
-
-.site-features {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s6) var(--s8);
-}
-
-.site-feature {
-  min-width: 0;
-  padding-top: var(--s3);
-  border-top: 1px solid var(--line);
-}
-
-.site-feature-title {
-  font-size: var(--t16);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.site-feature-text {
-  margin-top: var(--s2);
-  max-width: 52ch;
-  color: var(--dim);
-  font-size: var(--t15);
-  text-wrap: pretty;
-}
-
-/* ---------- the editor shot ---------- */
-
-.site-shot {
-  margin: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-lg);
-  background: var(--sunk);
-}
-
-.site-shot img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-/* The pair of screenshots: the one that matches the theme shows, the other one does not.
-   The selector has to be tighter than the one above, or the picture below wins. */
-.site-shot img.site-shot-light {
-  display: none;
-}
-
-:root[data-theme="light"] .site-shot img.site-shot-dark {
-  display: none;
-}
-
-:root[data-theme="light"] .site-shot img.site-shot-light {
-  display: block;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .site-shot img.site-shot-dark {
-    display: none;
-  }
-
-  :root:not([data-theme="dark"]) .site-shot img.site-shot-light {
-    display: block;
-  }
-}
-
-/* ---------- install ---------- */
-
-.site-install-download {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.site-install-file {
-  color: var(--mute);
-  font-size: var(--t14);
-}
-
-.site-install-warning {
-  max-width: 62ch;
-  margin-top: var(--s3);
-  color: var(--dim);
-  font-size: var(--t14);
-  text-wrap: pretty;
-}
-
-.site-install-sub {
-  margin: var(--s6) 0 var(--s3);
-  font-size: var(--t16);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.site-install {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: var(--s4);
-  align-items: start;
-}
-
-@media (max-width: 900px) {
-  .site-install {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.site-code {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-width: 0;
-  padding: var(--s4);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-lg);
-  background: var(--sunk);
-}
-
-.site-code pre {
-  margin: 0;
-  color: var(--ink);
-  font-family: var(--fm);
-  font-size: var(--t14);
-  line-height: 1.7;
-  /* A phone is narrower than the command, so the line wraps instead of running off. */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* 64 characters are wider than a phone: the hash wraps, so every character can be read. */
-.site-code pre.site-code-hash {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.site-code-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-/* The name of what the block under it holds: the command, then the hash it should print. */
-.site-code-label {
-  margin: 0;
-  color: var(--mute);
-  font-size: var(--t14);
-}
-
-.site-install-notes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-width: 0;
-}
-
-/* ---------- thanks ---------- */
-
-.site-thanks {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (max-width: 760px) {
-  .site-thanks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.site-thanks-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.site-thanks-name {
-  font-weight: 600;
-}
-
-.site-thanks-name a {
-  color: var(--ink);
-  text-decoration: none;
-  border-bottom: 1px solid var(--line-2);
-}
-
-.site-thanks-name a:hover {
-  border-bottom-color: var(--live);
-}
-
-.site-thanks-note {
-  color: var(--mute);
-  font-size: var(--t14);
-  text-wrap: pretty;
-}
-
-.site-thanks-more {
-  color: var(--mute);
-  font-size: var(--t14);
-}
-
-.site-thanks-more a {
-  color: var(--dim);
-}
+/* ---------- 404 ---------- */
 
 .site-not-found {
   min-height: calc(100vh - var(--header-h) - 65px);
@@ -690,7 +239,7 @@
   gap: var(--s3);
 }
 
-/* ---------- standalone editorial pages (code signing, anticheat) ---------- */
+/* ---------- standalone editorial pages (code signing) ---------- */
 
 .site-doc-main {
   min-height: calc(100vh - var(--header-h) - 65px);
@@ -888,28 +437,6 @@
     margin-top: var(--s1);
     padding-bottom: var(--s1);
     overflow-x: auto;
-  }
-
-  .site-hero-inner {
-    padding: var(--s6) var(--s4);
-  }
-
-  .site-hero-wordmark {
-    margin-bottom: var(--s5);
-  }
-
-  .site-readout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .site-readout-cell + .site-readout-cell {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .site-features {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s5);
   }
 
   .site-footer-inner {

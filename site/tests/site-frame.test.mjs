@@ -19,11 +19,11 @@ test("home sections offset anchor jumps by the header height variable (#957)", (
 });
 
 test("checksum wraps inside its box on a narrow screen, so all 64 characters show (#1097)", () => {
-  const install = read("src/components/Install.tsx");
-  const css = read("src/app/site.css");
-  assert.match(install, /<pre className="site-code-hash">/);
-  const hashRule = /\.site-code pre\.site-code-hash\s*\{([\s\S]*?)\}/.exec(css);
-  assert.ok(hashRule, ".site-code pre.site-code-hash rule is missing");
+  const check = read("src/components/front/CheckInstaller.tsx");
+  const css = read("src/app/front.css");
+  assert.match(check, /className="fp-check-hash"/);
+  const hashRule = /\.fp-check-hash pre\s*\{([\s\S]*?)\}/.exec(css);
+  assert.ok(hashRule, ".fp-check-hash pre rule is missing");
   assert.match(hashRule[1], /white-space:\s*pre-wrap/);
   assert.match(hashRule[1], /overflow-wrap:\s*anywhere/);
 });
