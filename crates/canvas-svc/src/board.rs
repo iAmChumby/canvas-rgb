@@ -17,6 +17,8 @@ pub trait BoardProbe: Send {
     /// The board product string (e.g. `PRO B850-P WIFI (MS-7E56)`), or `None` when it
     /// could not be read.
     fn base_board_product(&self) -> Option<String>;
+    /// The BIOS version string (e.g. `1.A70`), or `None` when it could not be read.
+    fn bios_version(&self) -> Option<String>;
 }
 
 /// The production probe: a read of the registry value, nothing else.
@@ -25,6 +27,10 @@ pub struct RealBoardProbe;
 impl BoardProbe for RealBoardProbe {
     fn base_board_product(&self) -> Option<String> {
         read_base_board_product()
+    }
+
+    fn bios_version(&self) -> Option<String> {
+        read_bios_value("BIOSVersion")
     }
 }
 
@@ -72,10 +78,15 @@ pub fn absent_headers_for(board_product: Option<&str>) -> BTreeSet<String> {
     absent
 }
 
-/// Reads `BaseBoardProduct` under `HKLM\HARDWARE\DESCRIPTION\System\BIOS`, read-only. Returns
-/// `None` on any failure. Called once at service startup (see `app.rs`).
-#[cfg(windows)]
+/// The `BaseBoardProduct` value (see [`read_bios_value`]).
 pub fn read_base_board_product() -> Option<String> {
+    read_bios_value("BaseBoardProduct")
+}
+
+/// Reads one string under `HKLM\HARDWARE\DESCRIPTION\System\BIOS`, read-only. Returns `None` on
+/// any failure. Called once at service startup (see `app.rs`).
+#[cfg(windows)]
+fn read_bios_value(name: &str) -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
@@ -93,7 +104,7 @@ pub fn read_base_board_product() -> Option<String> {
         {
             return None;
         }
-        let value = wide("BaseBoardProduct");
+        let value = wide(name);
         let mut size: u32 = 0;
         let rc = RegQueryValueExW(key, value.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut size);
         if rc != ERROR_SUCCESS || size == 0 {
@@ -121,7 +132,7 @@ pub fn read_base_board_product() -> Option<String> {
 
 /// Off Windows there is no registry to read.
 #[cfg(not(windows))]
-pub fn read_base_board_product() -> Option<String> {
+fn read_bios_value(_name: &str) -> Option<String> {
     None
 }
 

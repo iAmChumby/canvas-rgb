@@ -282,6 +282,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let mut newer_files = std::collections::BTreeMap::new();
     // #128, #1130: read the board name once, before the chip is opened: it picks the table.
     let product = deps.board.base_board_product();
+    let bios_version = deps.board.bios_version();
     tracing::info!(class = ?board_class(product.as_deref()), "motherboard checked against the fan board list");
     let (chip, chip_error, temps, file, gpu_rated_max_c, chip_problem, chip_checked) = if boot.secured() {
         sort_records(boot, product.as_deref());
@@ -360,6 +361,12 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     fans.correct_curve_temps();
     // Issue #128: the board's absent headers, and the per-header overrides from chip.toml.
     fans.set_board_product(product);
+    fans.set_bios_version(bios_version);
+    // The one hands-on run of the fan test on the checked board (#1146). Not in a release build.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("CANVAS_RGB_FAN_TEST_ON_OWNER_BOARD").is_some() {
+        fans.allow_fan_test_on_owner_board();
+    }
     if boot.secured() {
         let chip_path = paths::chip_path(home);
         if trusted_file(boot, &chip_path) {
@@ -639,8 +646,10 @@ pub(crate) fn restore_bios_with(boot: &Boot, chip: &mut dyn FanChip, product: Op
         .filter(|path| trusted_file(boot, path))
         .and_then(|path| store::load_chip_state(&path).map_err(|e| tracing::error!(error = %e, "chip.toml is unreadable; nothing the fan test saved is used")).ok())
         .unwrap_or_else(ChipState::unconfirmed);
+    // A handback ignores the BIOS version: handing back more is the safe direction.
+    let bios = state.tested.as_ref().map(|tested| tested.bios_version.as_str());
     let writable: Vec<bool> = (0..chip.channels().len())
-        .map(|ch| crate::fans::header_writable(&*chip, ch, product, state.tested.as_ref(), state.gpu_fans_without_board))
+        .map(|ch| crate::fans::header_writable(&*chip, ch, product, bios, state.tested.as_ref(), state.gpu_fans_without_board))
         .collect();
     let record = paths::bios_state_path(boot.home());
     let distrusted = !matches!(record.try_exists(), Ok(false)) && !trusted_file(boot, &record);

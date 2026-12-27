@@ -23,7 +23,7 @@ use crate::store::{self, BiosState, SavedHeader, StoreError, TestedBoard};
 use crate::temps::TempReader;
 use canvas_proto::api::SafeStartMode;
 use canvas_proto::config::{FansFile, FANS_SCHEMA};
-use canvas_proto::fan_boards::{board_class, normalize_board, BoardClass};
+use canvas_proto::fan_boards::{board_class, BoardClass};
 use canvas_proto::fans::{
     curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
     validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
@@ -35,6 +35,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
+
+#[path = "fan_test.rs"]
+mod fan_test;
+pub use fan_test::*;
 
 /// Readback tolerance for a written duty, in percentage points.
 pub const READBACK_TOLERANCE: u8 = 2;
@@ -533,6 +537,7 @@ pub(crate) fn header_writable(
     chip: &dyn FanChip,
     ch: usize,
     board: Option<&str>,
+    bios_version: Option<&str>,
     tested: Option<&TestedBoard>,
     gpu_fans_without_board: bool,
 ) -> bool {
@@ -545,15 +550,14 @@ pub(crate) fn header_writable(
     }
     if is_gpu_header(spec.id) {
         return chip.channels().iter().enumerate().any(|(other, c)| {
-            !is_gpu_header(c.id) && header_writable(chip, other, board, tested, gpu_fans_without_board)
+            !is_gpu_header(c.id) && header_writable(chip, other, board, bios_version, tested, gpu_fans_without_board)
         });
     }
     match board_class(board) {
         BoardClass::Owner => true,
-        BoardClass::Listed => tested.is_some_and(|tested| {
-            board.is_some_and(|board| normalize_board(&tested.board) == normalize_board(board))
-                && tested.headers.contains(spec.id)
-        }),
+        BoardClass::Listed => {
+            tested.is_some_and(|tested| tested.stands_for(board, bios_version) && tested.headers.contains(spec.id))
+        }
         BoardClass::Unlisted => false,
     }
 }
@@ -577,6 +581,16 @@ pub struct FanController {
     bios_state: BiosState,
     /// Issue #1145: what the fan test saved in `chip.toml`.
     tested: Option<TestedBoard>,
+    /// The BIOS version the registry reports; `None` when it could not be read.
+    bios_version: Option<String>,
+    /// #1146: the fan test that runs now, or the last one.
+    test: Option<fan_test::Session>,
+    /// Where the blind round goes; random when `None`.
+    test_seed: Option<u64>,
+    /// The background app's last heartbeat.
+    daemon_beat: Option<Instant>,
+    #[cfg(debug_assertions)]
+    test_on_owner_board: bool,
     /// Issue #1145: when the CPU temperature was last really read. Unlike `last_good` it is
     /// never moved without a reading.
     cpu_read_at: Option<Instant>,
@@ -651,6 +665,12 @@ impl FanController {
             busy_sources: BTreeSet::new(),
             bios_state: BiosState::default(),
             tested: None,
+            bios_version: None,
+            test: None,
+            test_seed: None,
+            daemon_beat: None,
+            #[cfg(debug_assertions)]
+            test_on_owner_board: false,
             cpu_read_at: None,
             gpu_fans_without_board: false,
             state_trusted: false,
@@ -750,6 +770,11 @@ impl FanController {
         self.board_product = product;
     }
 
+    /// Sets the BIOS version the service read at startup: a test result stands for one version.
+    pub fn set_bios_version(&mut self, version: Option<String>) {
+        self.bios_version = version;
+    }
+
     /// Loads what the fan test saved in `chip.toml` (#1145). Call it before
     /// [`FanController::startup`].
     pub fn set_tested_board(&mut self, tested: Option<TestedBoard>) {
@@ -759,7 +784,9 @@ impl FanController {
     /// Whether this controller may write header `ch` (see [`header_writable`]).
     pub fn may_write(&self, ch: usize) -> bool {
         self.chip.as_deref().is_some_and(|chip| {
-            header_writable(chip, ch, self.board_product.as_deref(), self.tested.as_ref(), self.gpu_fans_without_board)
+            let board = self.board_product.as_deref();
+            let bios = self.bios_version.as_deref();
+            header_writable(chip, ch, board, bios, self.tested.as_ref(), self.gpu_fans_without_board)
         })
     }
 
@@ -968,6 +995,7 @@ impl FanController {
         self.save_header_overrides_with(&next)?;
         self.header_overrides = next;
         tracing::info!(header, available, "header availability override saved");
+        self.test_stop("A fan header was changed.", Instant::now());
         if !available {
             if let Some(ch) = self.channel_of(header) {
                 self.release(ch, "header marked not on this board", Instant::now());
@@ -989,6 +1017,7 @@ impl FanController {
         self.save_header_overrides_with(&next)?;
         self.header_overrides = next;
         tracing::info!(header, "the header availability override was cleared");
+        self.test_stop("A fan header was changed.", now);
         if self.header_available(header) {
             if let Some(ch) = self.channel_of(header) {
                 self.apply_header(ch, now);
@@ -1150,6 +1179,7 @@ impl FanController {
         self.hold = true;
         self.hold_retries = 0;
         self.hold_retry_at = None;
+        self.test_stop("Safe start came on.", now);
         self.try_release(now);
     }
 
@@ -1247,6 +1277,9 @@ impl FanController {
     /// chip, a missing motherboard header, or after any failure, `bios-state.json` stays on disk
     /// and the result is false.
     pub fn restore_all(&mut self, reason: &str) -> bool {
+        // The service stops, or a restore was asked for: the header a test holds is in
+        // `bios_state`, so it goes back below with the rest.
+        self.test_abandon("The background service stopped the test.");
         let mut any_failed = self.chip.is_none();
         let held = self.headers_held();
         let mut released: Vec<(usize, &'static str)> = Vec::new();
@@ -1420,7 +1453,9 @@ impl FanController {
     }
 
     fn apply_header(&mut self, ch: usize, now: Instant) {
-        if ch >= self.slots.len() || !self.may_write(ch) {
+        // #1146: while the fan test runs, nothing else writes. A change is saved and applied when
+        // it ends.
+        if ch >= self.slots.len() || !self.may_write(ch) || self.test_active() {
             return;
         }
         self.slots[ch].apply_pending = false;
@@ -1729,6 +1764,7 @@ impl FanController {
         self.sleep.suspended = true;
         self.sleep.held_ticks = 0;
         self.sleep.grace_until = None;
+        self.test_stop("The PC went to sleep.", Instant::now());
         let held = self.controlled();
         tracing::info!(headers = ?held, "suspend: fan writes paused");
         // Issue #925: with no motherboard chip the graphics fans go back to automatic for the
@@ -1747,6 +1783,7 @@ impl FanController {
         self.sleep.suspended = false;
         self.sleep.grace_until = Some(now + RESUME_GRACE);
         self.sleep.resumed = true;
+        self.test_stop("The PC went to sleep.", now);
         // The resume is handled. The next tick's wall-clock gap spans the sleep and must not count
         // it a second time (that would restart the grace).
         self.sleep.last_wall = None;
@@ -1886,6 +1923,10 @@ impl FanController {
             return;
         }
         self.refresh_temps(now);
+        if self.test_active() {
+            self.test_tick(now);
+            return;
+        }
         if self.hold {
             // Retry a failed BIOS restore on the 1 s tick; a header that is still manual keeps
             // `manual_since` and is driven below, so it is never left at a fixed duty.
@@ -2506,7 +2547,7 @@ impl FanController {
             return UNLISTED_REASON.into();
         }
         let tested_here = self.tested.as_ref().is_some_and(|tested| {
-            self.board_product.as_deref().is_some_and(|board| normalize_board(&tested.board) == normalize_board(board))
+            tested.stands_for(self.board_product.as_deref(), self.bios_version.as_deref())
         });
         match (is_gpu_header(header), tested_here) {
             (true, _) => GPU_WAITS_REASON,

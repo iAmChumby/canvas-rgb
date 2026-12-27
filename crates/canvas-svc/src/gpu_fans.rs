@@ -462,4 +462,12 @@ impl FanChip for CompositeChip {
             None => Ok(None),
         }
     }
+
+    fn mode_registers(&mut self) -> io::Result<Vec<(u16, u8)>> {
+        self.nct.as_mut().map_or(Ok(Vec::new()), |nct| nct.mode_registers())
+    }
+
+    fn config_idle(&mut self) -> io::Result<bool> {
+        self.nct.as_mut().map_or(Ok(true), |nct| nct.config_idle())
+    }
 }

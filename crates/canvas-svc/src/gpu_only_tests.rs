@@ -452,6 +452,9 @@ fn a_mode_or_profile_picked_while_a_hand_back_is_pending_never_slows_a_hot_fan()
 struct NoBoard;
 
 impl crate::board::BoardProbe for NoBoard {
+    fn bios_version(&self) -> Option<String> {
+        None
+    }
     fn base_board_product(&self) -> Option<String> {
         None
     }

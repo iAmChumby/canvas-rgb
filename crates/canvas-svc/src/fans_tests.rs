@@ -815,6 +815,12 @@ struct FlakyHandback {
 }
 
 impl FanChip for FlakyHandback {
+    fn mode_registers(&mut self) -> std::io::Result<Vec<(u16, u8)>> {
+        self.inner.mode_registers()
+    }
+    fn config_idle(&mut self) -> std::io::Result<bool> {
+        self.inner.config_idle()
+    }
     fn chip_name(&self) -> String {
         self.inner.chip_name()
     }
@@ -1410,6 +1416,7 @@ const LISTED_BOARD: &str = "MAG X870 TOMAHAWK WIFI (MS-7E51)";
 
 fn passed(headers: &[&str]) -> Option<store::TestedBoard> {
     Some(store::TestedBoard {
+        bios_version: crate::fakes::FAKE_BIOS.into(),
         board: LISTED_BOARD.to_ascii_lowercase(),
         headers: headers.iter().map(|h| h.to_string()).collect(),
         app_version: "1".into(),
@@ -1445,6 +1452,7 @@ fn listed_unstarted(headers: &[&str], file: FansFile) -> Listed {
     let temps = BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
     let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, file);
     fans.set_board_product(Some(LISTED_BOARD.into()));
+    fans.set_bios_version(Some(crate::fakes::FAKE_BIOS.into()));
     fans.set_tested_board(passed(headers));
     fans.set_state_trusted(true);
     Listed { _dir: dir, chip, cpu, lock, fans }
@@ -1583,6 +1591,7 @@ fn graphics_fans_wait_until_a_motherboard_header_may_be_written() {
     );
     let mut fans = FanController::new(dir.path().to_path_buf(), Some(Box::new(chip)), None, BTreeMap::new(), FansFile::default());
     fans.set_board_product(Some(LISTED_BOARD.into()));
+    fans.set_bios_version(Some(crate::fakes::FAKE_BIOS.into()));
     let gpu_channel = 9;
     assert!(!fans.may_write(gpu_channel));
     assert_eq!(header_status(&mut fans, "gpu_fan1").override_reason.as_deref(), Some(crate::fans::GPU_WAITS_REASON));
@@ -1596,6 +1605,7 @@ fn board_controller(dir: &tempfile::TempDir, chip: &FakeChip, cpu: &FakeTemp, co
         BTreeMap::from([(TempSource::Cpu, Box::new(cpu.clone()) as Box<dyn TempReader>)]);
     let mut fans = FanController::new(dir.path().to_path_buf(), Some(chip_box), None, temps, config);
     fans.set_board_product(board.map(str::to_string));
+    fans.set_bios_version(Some(crate::fakes::FAKE_BIOS.into()));
     fans.startup(now);
     fans
 }
@@ -4428,6 +4438,12 @@ struct FailOneRestore {
 }
 
 impl FanChip for FailOneRestore {
+    fn mode_registers(&mut self) -> std::io::Result<Vec<(u16, u8)>> {
+        self.inner.mode_registers()
+    }
+    fn config_idle(&mut self) -> std::io::Result<bool> {
+        self.inner.config_idle()
+    }
     fn chip_name(&self) -> String { self.inner.chip_name() }
     fn map_name(&self) -> &'static str { self.inner.map_name() }
     fn channels(&self) -> &'static [crate::chip::Channel] { self.inner.channels() }

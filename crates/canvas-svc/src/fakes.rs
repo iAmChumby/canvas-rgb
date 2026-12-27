@@ -49,6 +49,18 @@ struct Sim {
     manual: [bool; CHANNELS],
     drop_duty_writes: bool,
     drop_commands: bool,
+    /// Every EC data read fails, as a port that stopped answering.
+    fail_reads: bool,
+    /// The duty the BIOS runs each fan at: what the duty read register shows off manual.
+    bios_duty: [u8; CHANNELS],
+    /// The speed each fan settles at under the BIOS, and at full duty.
+    bios_rpm: [f32; CHANNELS],
+    full_rpm: [f32; CHANNELS],
+    /// The fan keeps the speed it has, whatever the chip is told.
+    keeps_speed: [bool; CHANNELS],
+    /// A fan that runs at full speed whenever this other channel is manual: a write that reaches
+    /// the wrong fan too.
+    follows: [Option<usize>; CHANNELS],
     /// Fan-mode writes are ignored while this is set, so a restore to BIOS cannot be read
     /// back (the safe-start retry case).
     drop_mode_writes: bool,
@@ -128,6 +140,12 @@ impl FakeChip {
             manual: [false; CHANNELS],
             drop_duty_writes: false,
             drop_commands: false,
+            fail_reads: false,
+            bios_duty: [BIOS_RAW_DUTY; CHANNELS],
+            bios_rpm: [BIOS_RPM; CHANNELS],
+            full_rpm: [2000.0; CHANNELS],
+            keeps_speed: [false; CHANNELS],
+            follows: [None; CHANNELS],
             drop_mode_writes: false,
             stuck_duty: [false; CHANNELS],
             stuck_zero_duty: [false; CHANNELS],
@@ -222,15 +240,53 @@ impl FakeChip {
         sim.regs.insert(reg + 1, if celsius.fract() >= 0.5 { 0x80 } else { 0 });
     }
 
+    /// How fast fan `ch` turns under the BIOS and at full duty, from now on. It takes its BIOS
+    /// speed at once. Both zero is an empty header.
+    pub fn set_fan(&self, ch: usize, bios_rpm: f32, full_rpm: f32) {
+        let mut sim = lock(&self.sim);
+        sim.bios_rpm[ch] = bios_rpm;
+        sim.full_rpm[ch] = full_rpm;
+        sim.rpm[ch] = bios_rpm;
+    }
+
+    /// Fan `ch` holds its present speed, as one that does not come down after a handback.
+    pub fn set_keeps_speed(&self, ch: usize, keeps: bool) {
+        lock(&self.sim).keeps_speed[ch] = keeps;
+    }
+
+    /// Fan `ch` speeds up with `leader`, as one wired to the same control would.
+    pub fn set_follows(&self, ch: usize, leader: usize) {
+        lock(&self.sim).follows[ch] = Some(leader);
+    }
+
+    /// The raw duty the BIOS has channel `ch` at.
+    pub fn set_bios_duty(&self, ch: usize, raw: u8) {
+        lock(&self.sim).bios_duty[ch] = raw;
+    }
+
+    /// Makes every EC data read fail.
+    pub fn set_fail_reads(&self, fail: bool) {
+        lock(&self.sim).fail_reads = fail;
+    }
+
+    /// Another program has the configuration window open.
+    pub fn set_engine_open(&self, open: bool) {
+        lock(&self.sim).cfg_open = open;
+    }
+
     /// Advances the simulated fans by `dt`. RPM moves toward the target for the current mode.
     pub fn advance(&self, dt: Duration) {
         let mut sim = lock(&self.sim);
         let k = (dt.as_secs_f32() / RPM_TAU_SECS).min(1.0);
         for ch in 0..CHANNELS {
-            let target = if sim.manual[ch] {
-                f32::from(sim.duty_raw[ch]) / 255.0 * 2000.0
+            if sim.keeps_speed[ch] {
+                continue;
+            }
+            let driver = sim.follows[ch].filter(|&leader| sim.manual[leader]).or(sim.manual[ch].then_some(ch));
+            let target = if let Some(driver) = driver {
+                f32::from(sim.duty_raw[driver]) / 255.0 * sim.full_rpm[ch]
             } else {
-                BIOS_RPM
+                sim.bios_rpm[ch]
             };
             sim.rpm[ch] += (target - sim.rpm[ch]) * k;
         }
@@ -324,6 +380,8 @@ impl Sim {
         }
         if self.owned() || self.stuck_duty[ch] {
             BIOS_RAW_DUTY
+        } else if !self.manual[ch] {
+            self.bios_duty[ch]
         } else {
             self.duty_raw[ch]
         }
@@ -425,6 +483,9 @@ impl PortIo for FakeChip {
                 return Ok(0xFF);
             }
             let reg = (u16::from(sim.page) << 8) | u16::from(sim.index);
+            if sim.fail_reads {
+                return Err(io::Error::other("fake port read failure"));
+            }
             return Ok(sim.ec_read(reg));
         }
         Ok(0xFF)
@@ -1056,6 +1117,9 @@ pub fn board_sensor_names() -> &'static [&'static str] {
 }
 
 /// [`crate::board::BoardProbe`] over a fixed product string (issue #128 tests).
+/// The BIOS version a [`FakeBoardProbe`] with a board reports.
+pub const FAKE_BIOS: &str = "1.A70";
+
 #[derive(Clone)]
 pub struct FakeBoardProbe {
     product: Option<String>,
@@ -1070,5 +1134,9 @@ impl FakeBoardProbe {
 impl crate::board::BoardProbe for FakeBoardProbe {
     fn base_board_product(&self) -> Option<String> {
         self.product.clone()
+    }
+
+    fn bios_version(&self) -> Option<String> {
+        self.product.as_ref().map(|_| FAKE_BIOS.to_string())
     }
 }
