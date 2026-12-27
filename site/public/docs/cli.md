@@ -160,6 +160,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 
 ### diag
 
+- [`canvas-rgb diag check [--problem <kind>]`](/docs/cli/diag-check)
 - [`canvas-rgb diag readback`](/docs/cli/diag-readback)
 - [`canvas-rgb diag dump-frames --effect <id> --out <dir> [--frames <n>] [--fps <n>] [--width <n>] [--height <n>] [--prop <key=value>]...`](/docs/cli/diag-dump-frames)
 - [`canvas-rgb diag bundle [--out <zip>] [--list]`](/docs/cli/diag-bundle)

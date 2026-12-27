@@ -432,6 +432,12 @@
     "keywords": "diagnostics bundle diagnostics lists the files and sizes a diagnostics zip would hold, before anything is written. every file is scrubbed and every device id is given a per-bundle alias when the zip is written; `service_logs` says why the machine-wide logs are not included. nothing is saved by this request. /docs/api/diag-bundle"
   },
   {
+    "title": "Problem checks",
+    "hint": "Diagnostics",
+    "href": "/docs/api/diag-check",
+    "keywords": "problem checks diagnostics runs the troubleshooting checks and answers each one as found, ok or unknown, in plain words. `problem` is `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other` (the default, every check); any other value answers 422. nothing on the pc is changed and no administrator is needed. /docs/api/diag-check"
+  },
+  {
     "title": "Fail sensor",
     "hint": "Diagnostics",
     "href": "/docs/api/diag-fail-sensor",
@@ -982,6 +988,12 @@
     "hint": "preview",
     "href": "/docs/cli/preview-group",
     "keywords": "save group pictures preview saves pictures of one group of the active scene, named by its id or name. the daemon keeps one group preview open and the newest one wins, so this can interrupt the one open in the app. /docs/cli/preview-group"
+  },
+  {
+    "title": "Find the usual causes",
+    "hint": "diag",
+    "href": "/docs/cli/diag-check",
+    "keywords": "find the usual causes diag looks for the usual causes when something does not work: the background service, other rgb programs, openrgb, pawnio, the devices and the saved settings. each line says `problem`, `ok` or `could not tell`. it changes nothing, needs no administrator and works while canvas-rgb is not answering. `--problem` takes `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other`; without it every check runs. /docs/cli/diag-check"
   },
   {
     "title": "Read colors back",

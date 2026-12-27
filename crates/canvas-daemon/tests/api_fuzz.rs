@@ -438,6 +438,7 @@ const TABLE: &[Route] = &[
     r("DIAG_READBACK", "GET", routes::DIAG_READBACK, BodyKind::None, IdKind::None),
     r("DIAG_BUNDLE", "GET", routes::DIAG_BUNDLE, BodyKind::None, IdKind::None),
     r("DIAG_BUNDLE", "POST", routes::DIAG_BUNDLE, BodyKind::None, IdKind::None),
+    r("DIAG_CHECK", "GET", routes::DIAG_CHECK, BodyKind::None, IdKind::None),
     r("(literal)", "POST", "/api/v1/diag/fail-sensor", BodyKind::JsonStrict, IdKind::None),
     r("PREVIEW", "GET", routes::PREVIEW, BodyKind::None, IdKind::None),
     r("PREVIEW_LIGHTS", "GET", routes::PREVIEW_LIGHTS, BodyKind::None, IdKind::None),

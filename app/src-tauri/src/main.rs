@@ -53,6 +53,7 @@ fn main() {
             commands::get_api_config,
             commands::open_logs_folder,
             commands::open_service_logs_folder,
+            commands::diag_check,
             commands::diag_bundle_list,
             commands::diag_bundle_save,
             commands::reveal_diag_bundle,

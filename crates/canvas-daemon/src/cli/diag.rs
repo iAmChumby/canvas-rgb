@@ -1,10 +1,20 @@
 //! `canvas-rgb diag ...`
 
 use super::*;
+use canvas_diag::diagnose;
+use canvas_proto::api::{DiagReport, ProblemKind};
 
 /// `canvas-rgb diag ...`
 #[derive(Debug, Subcommand)]
 pub enum DiagCommand {
+    /// Look for the usual causes when something does not work. Changes nothing, needs no
+    /// administrator, and works while canvas-rgb is not answering.
+    Check {
+        /// `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or
+        /// `other`. Without it, every check runs.
+        #[arg(long)]
+        problem: Option<String>,
+    },
     /// Dump the colors as the hardware reports them.
     Readback,
     /// Render frames locally, without the daemon.
@@ -172,10 +182,43 @@ fn diag_bundle_written_text(answer: &serde_json::Value) -> String {
     }
 }
 
+/// `canvas-rgb diag check [--problem <kind>]`: the daemon's checks when it gives a report, the
+/// same checks run here (`local`) when it does not, as the tray does.
+pub fn diag_check(
+    api: &dyn Api,
+    problem: Option<&str>,
+    json: bool,
+    local: impl FnOnce(ProblemKind) -> DiagReport,
+) -> Result<Output, CliError> {
+    let problem = match problem {
+        None => ProblemKind::Other,
+        Some(name) => diagnose::parse_problem(name).ok_or_else(|| {
+            CliError::Other(format!(
+                "there is no problem called {name}; give service_down, lights_not_working, \
+                 device_missing, fans_not_working or other"
+            ))
+        })?,
+    };
+    let name = serde_json::to_value(problem).map_err(|e| CliError::Other(e.to_string()))?;
+    let path = format!("{}?problem={}", canvas_proto::api::routes::DIAG_CHECK, name.as_str().unwrap_or("other"));
+    let asked = api.call("GET", &path, None).and_then(|answer| {
+        serde_json::from_value(answer).map_err(|e| CliError::Other(format!("the answer was not a report: {e}")))
+    });
+    let report = diagnose::or_checked_here(asked, problem, local);
+    Ok(if json {
+        Output::Json(serde_json::to_value(&report).map_err(|e| CliError::Other(e.to_string()))?)
+    } else {
+        Output::Text(diagnose::to_text(&report))
+    })
+}
+
 /// Runs one `canvas-rgb diag` command.
 pub fn run_diag(api: &dyn Api, command: &DiagCommand, json: bool) -> Result<Output, CliError> {
     match command {
         DiagCommand::Readback => diag_readback(api, json),
+        DiagCommand::Check { problem } => {
+            diag_check(api, problem.as_deref(), json, |p| diagnose::run_checks_real(p, None))
+        }
         DiagCommand::FailSensor { source, clear } => diag_fail_sensor(api, source, *clear, json),
         DiagCommand::Bundle { out, list } => diag_bundle(api, out, *list, json),
         // The binary runs this itself: it needs no daemon.

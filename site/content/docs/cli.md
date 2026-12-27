@@ -440,6 +440,10 @@ Saves pictures of one group of the active scene, named by its id or name. The da
 
 ## diag
 
+`canvas-rgb diag check [--problem <kind>]`
+
+Looks for the usual causes when something does not work: the background service, other RGB programs, OpenRGB, PawnIO, the devices and the saved settings. Each line says `Problem`, `OK` or `Could not tell`. It changes nothing, needs no administrator and works while canvas-rgb is not answering. `--problem` takes `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other`; without it every check runs.
+
 `canvas-rgb diag readback`
 
 Dumps the colors as the hardware reports them.

@@ -177,6 +177,8 @@ pub mod routes {
     /// Diagnostics zip (#575): `GET` lists the files it would hold, `POST` writes the scrubbed zip
     /// and answers [`DiagBundle`]. Token.
     pub const DIAG_BUNDLE: &str = "/api/v1/diag/bundle";
+    /// `GET ?problem=`: the troubleshooting checks (#1126).
+    pub const DIAG_CHECK: &str = "/api/v1/diag/check";
     /// WebSocket. Binary messages: `u16 LE width, u16 LE height, width*height*3 RGB bytes`,
     /// at most [`crate::consts::PREVIEW_MAX_FPS`]. Without a query it streams the running
     /// effect; `?stack=1` streams the preview engine ([`STACK_PREVIEW`]) instead.

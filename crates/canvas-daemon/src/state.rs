@@ -607,6 +607,8 @@ pub struct App {
     /// The one scrubber for every string that leaves the app (#574). Tests replace it with a
     /// fake profile so no test depends on the account that runs it.
     pub scrubber: Mutex<crate::scrub::Scrubber>,
+    /// The reads `diag check` makes of this PC (#1126). A daemon on fakes and the tests replace it.
+    pub diag_machine: Arc<dyn canvas_diag::diagnose::Machine>,
     /// Milliseconds the service pipe has been down.
     pub service_down_ms: AtomicU64,
     /// The last fan status the service reported.
@@ -638,6 +640,9 @@ pub struct App {
     pub conflicts: tokio::sync::RwLock<Vec<canvas_proto::api::Conflict>>,
     /// Where OpenRGB is, as the daemon sees it.
     pub openrgb: tokio::sync::RwLock<LinkState>,
+    /// The last attempt to reach OpenRGB failed and none has succeeded since. Every retry shows
+    /// `Connecting` again, so `openrgb` alone cannot say that it is down.
+    pub openrgb_failed: std::sync::atomic::AtomicBool,
     /// Set when the daemon is quitting, so background tasks stop.
     pub shutting_down: AtomicU32,
     /// The channel the API sends on when the daemon should quit.
@@ -843,6 +848,7 @@ impl App {
             version,
             service_version: Mutex::new(None),
             scrubber: Mutex::new(crate::scrub::Scrubber::from_env()),
+            diag_machine: Arc::new(canvas_diag::diagnose::ThisPc),
             service_down_ms: AtomicU64::new(0),
             fans: tokio::sync::RwLock::new(None),
             fans_last: tokio::sync::RwLock::new(None),
@@ -856,6 +862,7 @@ impl App {
             safe_output: Mutex::new(SafeOutput::default()),
             conflicts: tokio::sync::RwLock::new(Vec::new()),
             openrgb: tokio::sync::RwLock::new(LinkState::Down),
+            openrgb_failed: std::sync::atomic::AtomicBool::new(false),
             shutting_down: AtomicU32::new(0),
             quit_tx,
             user_effects,
@@ -1197,6 +1204,17 @@ impl App {
             // has, and the API keeps serving.
             None => known,
         }
+    }
+
+    /// Records what the OpenRGB link is doing.
+    pub async fn set_openrgb_link(&self, link: LinkState) {
+        use std::sync::atomic::Ordering::SeqCst;
+        match link {
+            LinkState::Down => self.openrgb_failed.store(true, SeqCst),
+            LinkState::Connected => self.openrgb_failed.store(false, SeqCst),
+            LinkState::Connecting => {}
+        }
+        *self.openrgb.write().await = link;
     }
 
     /// The status snapshot the API and the CLI read.

@@ -157,6 +157,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | --- | --- | --- | --- |
 | GET | `/api/v1/diag/bundle` | none | DiagBundle |
 | POST | `/api/v1/diag/bundle` | none | DiagBundle |
+| GET | `/api/v1/diag/check` | none | DiagReport |
 | POST | `/api/v1/diag/fail-sensor` | FailSensorRequest | JSON object |
 | GET | `/api/v1/diag/readback` | none | ReadbackResponse |
 

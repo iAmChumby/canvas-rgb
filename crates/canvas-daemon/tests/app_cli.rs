@@ -375,3 +375,76 @@ async fn settings_set_and_displays_set_work_on_a_file_holding_an_unknown_field()
     assert_eq!(saved["displays"][0]["future_config"], 1, "kept through the CLI: {saved}");
     assert_eq!(saved["displays"][0]["decimals"], 0, "the change landed: {saved}");
 }
+
+/// An `Api` that fails every call the same way.
+struct FailingApi(fn() -> CliError);
+
+impl Api for FailingApi {
+    fn call(&self, _: &str, _: &str, _: Option<&str>) -> Result<serde_json::Value, CliError> {
+        Err((self.0)())
+    }
+}
+
+/// What the command line finds by itself, on a PC nothing can be read from.
+fn checked_here(problem: canvas_proto::api::ProblemKind) -> canvas_proto::api::DiagReport {
+    canvas_diag::diagnose::run_checks(
+        problem,
+        None,
+        Arc::new(canvas_diag::diagnose::NoPc),
+        &canvas_diag::scrub::Scrubber::new(None, None, None),
+        canvas_diag::diagnose::CHECK_LIMIT,
+    )
+}
+
+#[test]
+fn diag_check_uses_daemon_when_up() {
+    struct Up;
+    impl Api for Up {
+        fn call(&self, method: &str, path: &str, _: Option<&str>) -> Result<serde_json::Value, CliError> {
+            assert_eq!((method, path), ("GET", "/api/v1/diag/check?problem=device_missing"));
+            Ok(serde_json::json!({ "problem": "device_missing", "checks": [{
+                "id": "device_missing", "verdict": "found", "title": "Devices",
+                "summary": "No devices are showing up right now.", "next": "Check the cables, then rescan.", "fixes": []
+            }]}))
+        }
+    }
+    let local = |_| -> canvas_proto::api::DiagReport { panic!("the daemon answered") };
+    let Output::Text(text) = canvas_daemon::cli::diag_check(&Up, Some("device_missing"), false, local).expect("a report")
+    else {
+        panic!("text")
+    };
+    assert_eq!(
+        text,
+        "[Problem] Devices: No devices are showing up right now.\n  Next: Check the cables, then rescan.\n"
+    );
+}
+
+#[test]
+fn diag_check_falls_back_locally_when_daemon_is_down() {
+    let ways: [fn() -> CliError; 5] = [
+        || CliError::NotRunning("x".into()),
+        || CliError::NotTrusted("x".into()),
+        // Half up: the port is open and nothing comes back.
+        || CliError::NoAnswer("x".into()),
+        || CliError::Other("the connection was reset".into()),
+        // Finding 10: an older program still running (404), a refused token, a failure.
+        || CliError::Api { status: 404, message: "x".into(), body: None },
+    ];
+    for way in ways {
+        let Output::Json(answer) =
+            canvas_daemon::cli::diag_check(&FailingApi(way), None, true, checked_here).expect("a report")
+        else {
+            panic!("json")
+        };
+        assert_eq!(answer["problem"], "other");
+        assert_eq!(answer["checks"].as_array().map(Vec::len), Some(6), "{answer}");
+    }
+}
+
+#[test]
+fn diag_check_rejects_unknown_problem() {
+    let api = FailingApi(|| CliError::NotRunning("x".into()));
+    let error = canvas_daemon::cli::diag_check(&api, Some("toaster"), false, checked_here).expect_err("refused");
+    let text = error.to_string();
+    assert!(text.contains("toaster") && text.contains("service_down"), "{text}");
+}
