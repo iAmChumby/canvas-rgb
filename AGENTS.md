@@ -77,8 +77,9 @@ Every operation of the local API has a command.
 - Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
   `fans gpu-without-board` and a `fans profile-save` over the active profile need the person's yes for that exact change.
 - **Never start or answer the fan test.** Do not run `canvas-rgb fans test`, call `POST /api/v1/fans/test`
-  with `start`, `run_next` or `answer`, call the tray's `allow_fan_test`, or run
-  `canvas-rgb-svc.exe --allow-fan-test`. Only a person at the PC may start or answer it.
+  with `start`, `run_next` or `answer`, or give its permission in any other way: not through the
+  tray's `allow_fan_test`, and not by running the fan service's program yourself. Only a person at
+  the PC may start or answer it.
   `fans test status` is read-only and `fans test cancel` is safe.
 - `quit`, `safe-start`, `update` and `rollback` stop or restart the app. Never run them unless asked.
   `rollback --dry-run` starts nothing and may be run freely.
