@@ -47,6 +47,7 @@ const VIEWS = [
   { name: "displays", url: "/displays/" },
   { name: "peripherals", url: "/peripherals/" },
   { name: "peripherals-read", url: "/peripherals/?state=reads-on" },
+  { name: "peripherals-connections", url: "/peripherals/?state=reads-on", steps: [{ click: "Connected over 2.4G receiver", still: ".peripheral-detail" }] },
   { name: "peripherals-pad-receiver", url: "/peripherals/?state=reads-on,pad-receiver" },
   { name: "peripherals-pad-bluetooth", url: "/peripherals/?state=reads-on,pad-bluetooth" },
   { name: "peripherals-pad-offline", url: "/peripherals/?state=reads-on,pad-offline" },
@@ -255,6 +256,17 @@ function inPage() {
     if (step.clickIn) return document.querySelector(`${step.clickIn} button`);
     return [...document.querySelectorAll("button, [role=checkbox], [role=radio], a")].find((b) => drawn(b) && (b.getAttribute("aria-label") ?? b.textContent).trim() === step.click);
   };
+  // Every box above or beside `e`, up to the page, with where it is: what pushed `e` is one of them.
+  const boxesAbove = (e) => {
+    const all = new Map();
+    for (; e && e !== document.body; e = e.parentElement) {
+      for (let b = e.previousElementSibling; b; b = b.previousElementSibling) {
+        const r = b.getBoundingClientRect();
+        all.set(b, { height: Math.round(r.height), words: `${name(b)} "${b.textContent.trim().slice(0, 120)}"` });
+      }
+    }
+    return all;
+  };
   window.__ui = {
     waiting,
     count: () => cards().length,
@@ -270,9 +282,15 @@ function inPage() {
       window.__still = step.still ? document.querySelector(step.still) : null;
       window.__was = window.__still?.getBoundingClientRect().top;
       window.__worst = 0;
+      window.__pushed = "";
+      const before = window.__still ? boxesAbove(window.__still) : new Map();
       const watch = () => {
         if (!window.__still) return;
         window.__worst = Math.max(window.__worst, Math.abs(window.__still.getBoundingClientRect().top - window.__was));
+        if (window.__worst > 1 && !window.__pushed) {
+          const changed = [...boxesAbove(window.__still)].filter(([b, now]) => before.get(b)?.height !== now.height);
+          window.__pushed = changed.map(([b, now]) => `${before.get(b)?.height ?? "new"} -> ${now.height}px ${now.words}`).join("; ") || "no box above it changed height: it scrolled";
+        }
         window.__watching = requestAnimationFrame(watch);
       };
       watch();
@@ -345,7 +363,7 @@ async function run() {
         else for (const type of ["mousePressed", "mouseReleased"]) await s("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 });
         await sleep(600); // a write's answer, a refusal and the bar it opens all land inside this
         const moved = await js("window.__ui.moved()");
-        if (moved > 1) bad.push({ kind: "moved", el: step.still, px: moved, text: `while using "${label}"` });
+        if (moved > 1) bad.push({ kind: "moved", el: step.still, px: moved, text: `while using "${label}" (${await js("window.__pushed")})` });
         await settle(`the page after "${label}"`);
       }
       if (mutate) await js("window.__ui.plant()");

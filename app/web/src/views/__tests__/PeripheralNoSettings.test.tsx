@@ -236,7 +236,7 @@ describe("a connection with no settings", () => {
     ).toBeTruthy();
   });
 
-  it("places the connections table below settings when the connection can change them (#1155)", async () => {
+  it("keeps the connections table behind the connection in use when it can change settings (#1155)", async () => {
     const readAt = Date.now() - 2 * 60_000;
     const rxPad = pad(
       "eightbitdo-ultimate-2:2dc8",
@@ -269,11 +269,16 @@ describe("a connection with no settings", () => {
     api.peripherals.mockResolvedValue({ peripherals: [rxPad.info] });
     api.peripheral.mockResolvedValue(rxPad);
     render(<PeripheralsView />);
-    const profilesHeading = await screen.findByText("Profiles");
-    const tableHeading = screen.getByText("What each connection can do");
-    expect(
-      profilesHeading.compareDocumentPosition(tableHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(await screen.findByText("Profiles")).toBeTruthy();
+    expect(screen.queryByText("What each connection can do")).toBeNull();
+    const key = screen.getByRole("button", { name: /^Connected over/ });
+    expect(key.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      key.click();
+    });
+    expect(key.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("What each connection can do")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "RGB rings" })).toBeTruthy();
     expect(screen.queryByRole("cell", { name: "2.4G receiver" })).toBeNull();
   });
 

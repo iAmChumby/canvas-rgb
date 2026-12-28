@@ -1159,6 +1159,22 @@ impl canvas_daemon::peripherals::Peripheral for FakePeripheral {
         log.battery
     }
 
+    /// Only the check a dry run makes: this fake has no profile to write (#1172).
+    async fn create_profile(
+        &mut self,
+        device: &DeviceId,
+        _backup_path: &std::path::Path,
+        dry_run: bool,
+    ) -> Result<String, AdapterError> {
+        if &self.0.lock().unwrap().schema.device != device {
+            return Err(AdapterError::UnknownDevice(device.clone()));
+        }
+        if !dry_run {
+            return Err(AdapterError::Unsupported("the fake peripheral writes no profile"));
+        }
+        Ok("DInput".to_string())
+    }
+
     async fn write_effective(&mut self, device: &DeviceId, props: &Props) -> Result<Props, AdapterError> {
         let gate = self.0.lock().unwrap().write_gate.clone();
         let Some(gate) = gate else {

@@ -246,6 +246,12 @@ async function sourceList(page) {
   await page.waitForSelector(".listbox", { timeout: T });
 }
 
+/** Peripherals: the question before a first profile is created (#1172). */
+async function askProfile(page) {
+  await page.getByRole("button", { name: "Create a profile", exact: true }).click();
+  await page.getByRole("button", { name: "Create profile", exact: true }).waitFor({ timeout: T });
+}
+
 /** Settings: a microphone picked in Audio source (a Select, its list drawn into body), the Listen toggle drawn. */
 async function settingsMic(page) {
   await page.getByRole("combobox", { name: /^Audio source/ }).click();
@@ -328,6 +334,8 @@ const VIEWS = [
   { name: "displays", url: "/displays/" },
   { name: "peripherals", url: "/peripherals/" },
   { name: "peripherals-read", url: "/peripherals/?state=reads-on" },
+  { name: "peripherals-no-profile", url: "/peripherals/?state=writes-on,pad-no-profile" },
+  { name: "peripherals-no-profile-asking", url: "/peripherals/?state=writes-on,pad-no-profile", prep: askProfile },
   { name: "fans", url: "/fans/" },
   { name: "fans-limit", url: "/fans/", prep: fansWithLimit },
   { name: "fans-idle-limit", url: "/fans/", prep: fansIdleLimit },
