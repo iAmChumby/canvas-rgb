@@ -1188,6 +1188,8 @@ fn inspect_source_blocking(
         }
     };
 
+    // The person asks for this file again, as in `UserEffects::check_import` (#1150).
+    canvas_html::forget_given_up(&request.html);
     let props = canvas_proto::props::Props::new();
     let loaded = load_as_import(|budget_ms| {
         canvas_html::HtmlEffect::from_source_with_load_budget("inspect", &request.html, &props, budget_ms)
