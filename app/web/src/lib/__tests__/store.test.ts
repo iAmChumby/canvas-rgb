@@ -15,6 +15,7 @@ const { api } = vi.hoisted(() => ({
     patterns: vi.fn(),
     scenes: { list: vi.fn() },
     lights: { list: vi.fn() },
+    chains: { list: vi.fn() },
   },
 }));
 
@@ -23,6 +24,7 @@ vi.mock("@/lib/endpoints", () => ({ api }));
 import {
   getSnap,
   patchSnap,
+  refreshChains,
   refreshDevices,
   refreshDisplays,
   refreshEffects,
@@ -62,6 +64,7 @@ describe("the store's answers", () => {
     }
     api.scenes.list.mockReset();
     api.lights.list.mockReset();
+    api.chains.list.mockReset();
     patchSnap({
       status: null,
       statusError: null,
@@ -172,6 +175,29 @@ describe("the store's answers", () => {
     await refreshPatterns();
     expect(getSnap().patterns).toEqual([PATTERNS[0]]);
     expect(getSnap().patternsError).toMatch(/gone/);
+  });
+
+  it("says the same plain sentence as Displays when the daemon has no scene, light or chain routes", async () => {
+    // A fresh version clears the unsupported flags an earlier test set.
+    api.status.mockResolvedValue({ ...STATUS, version: "0.15.0" });
+    await refreshStatus();
+    api.scenes.list.mockRejectedValue(new ApiFailure(404, "not_found", "no route GET /api/v1/scenes"));
+    api.lights.list.mockRejectedValue(new ApiFailure(404, "not_found", "no route GET /api/v1/lights"));
+    api.chains.list.mockRejectedValue(new ApiFailure(404, "not_found", "no route GET /api/v1/chains"));
+
+    await refreshScenes();
+    await refreshLights();
+    await refreshChains();
+
+    expect(getSnap().scenesError).toBe(
+      "This service is older than the scene support: it has no scene routes. Update canvas-rgb and the tray app.",
+    );
+    expect(getSnap().lightsError).toBe(
+      "This service is older than the light support: it has no light routes. Update canvas-rgb and the tray app.",
+    );
+    expect(getSnap().chainsError).toBe(
+      "This service is older than the chain support: it has no chain routes. Update canvas-rgb and the tray app.",
+    );
   });
 
   it("stops asking a daemon without the scene routes until its version changes", async () => {
