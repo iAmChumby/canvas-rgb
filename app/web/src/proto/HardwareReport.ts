@@ -4,16 +4,16 @@ import type { HardwareRow } from "./HardwareRow";
 /**
  * `GET /api/v1/hardware` and `canvas-rgb hardware --json` (#1186).
  */
-export type HardwareReport = {
+export type HardwareReport = { 
 /**
  * Motherboard product name reported by Windows, when readable.
  */
-board?: string | null,
+board?: string | null, 
 /**
  * True when the command line fell back to reading Windows directly because the background
  * service was not answering.
  */
-offline?: boolean,
+offline?: boolean, 
 /**
  * A note qualifying the report (for example when only Windows' listing is shown).
  */
