@@ -143,16 +143,12 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         problems.push("the picture stays fully black".to_string());
     }
     if args.strict {
+        // The same facts as the default shows, and those of the full standard are problems.
         if !report.moves {
             problems.push(canvas_daemon::thumbnail::NO_MOVEMENT.to_string());
         }
         if report.flat {
             problems.push(canvas_daemon::thumbnail::FLAT_COLOUR.to_string());
-        }
-        match &tile {
-            Some(tile) => problems.extend(tile.problems.iter().map(|p| format!("tile: {p}"))),
-            // With no tile, nothing else would say what was ignored.
-            None => problems.extend(report.warnings.iter().cloned()),
         }
     } else {
         if !report.black && !report.moves {
@@ -161,20 +157,23 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
         if !report.black && report.flat {
             notes.push("The picture is one solid color.".to_string());
         }
-        match &tile {
-            Some(tile) => {
-                problems.extend(tile.errors.iter().map(|e| format!("tile: {e}")));
+    }
+    match &tile {
+        Some(tile) => {
+            // The tile's warnings and errors are among its problems.
+            let shown = if args.strict { &tile.problems } else { &tile.errors };
+            problems.extend(shown.iter().map(|p| format!("tile: {p}")));
+            if !args.strict {
                 notes.extend(tile.warnings.iter().cloned());
-                // Include static scanner and flashing findings that the tile check does not emit (#1182).
-                for warning in &report.warnings {
-                    if !tile.warnings.contains(warning) {
-                        notes.push(warning.clone());
-                    }
-                }
-                notes.extend(tile.notes.iter().cloned());
             }
-            None => notes.extend(report.warnings.iter().cloned()),
+            // The loader's warnings are the tile's too; the static scanner's and the flashing one
+            // are only the report's (#1182).
+            notes.extend(report.warnings.iter().filter(|w| !tile.warnings.contains(w)).cloned());
+            notes.extend(tile.notes.iter().cloned());
         }
+        // With no tile, nothing else would say what was ignored.
+        None if args.strict => problems.extend(report.warnings.iter().cloned()),
+        None => notes.extend(report.warnings.iter().cloned()),
     }
 
     let report_json = serde_json::json!({

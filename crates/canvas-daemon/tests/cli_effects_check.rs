@@ -415,3 +415,66 @@ fn text_from_the_file_is_printed_without_control_characters() {
         assert!(!text.lines().any(|line| line.starts_with("problem     fake")), "{text}");
     }
 }
+
+/// #1182: `--strict` shows everything the default shows.
+#[test]
+fn strict_shows_everything_the_default_shows() {
+    let file = TempHtml::new(
+        "strict-more",
+        "<head><title>Strobe</title></head><body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\
+         <script>var ctx = document.getElementById('c').getContext('2d'); var n = 0;\n\
+         if (n) { new WebSocket('a'); }\n\
+         function draw() { ctx.fillStyle = (n++ % 10) < 5 ? '#ffffff' : '#000000'; ctx.fillRect(0, 0, 320, 200);\
+         requestAnimationFrame(draw); } requestAnimationFrame(draw);</script>",
+    );
+    let (_, plain, _) = run_check(&[file.path()]);
+    let (_, strict, _) = run_check(&["--strict", file.path()]);
+    let said: Vec<&str> = plain
+        .lines()
+        .filter_map(|l| l.strip_prefix("note        ").or_else(|| l.strip_prefix("problem     ")))
+        .collect();
+    assert!(said.iter().any(|l| l.contains("flashes quickly")), "{plain}");
+    assert!(said.iter().any(|l| l.contains("WebSocket")), "{plain}");
+    for line in said {
+        assert!(strict.contains(line.trim_start_matches("tile: ")), "--strict lost {line:?}:\n{strict}");
+    }
+}
+
+/// #1182: every word of the file is cut and cleaned, in the text and in `--json`, and one
+/// warning is listed once.
+#[test]
+fn every_word_of_the_file_is_cut_and_one_warning_is_listed_once() {
+    let long = "x".repeat(4000);
+    let hidden = '\u{202e}';
+    let file = TempHtml::new(
+        "long-words",
+        &format!(
+            "<head><title>T{long}</title><meta name=\"description\" content=\"d{long}\">\
+             <meta property=\"k{long}\" type=\"nope\">\
+             <meta property=\"s\" label=\"s\" type=\"textfield\" default=\"v{hidden}{long}\">\
+             <meta thumbnail dark_on_purpose=\"r{long}\" loop_jump_on_purpose=\"j{long}\"></head>\
+             <body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body><script></script>"
+        ),
+    );
+    for args in [vec![], vec!["--strict"], vec!["--json"], vec!["--strict", "--json"]] {
+        let mut all = args.clone();
+        all.push(file.path());
+        let (_, stdout, stderr) = run_check(&all);
+        let out = format!("{stdout}{stderr}");
+        assert!(!out.contains(&"x".repeat(200)), "{args:?} shows a long word uncut:\n{out}");
+        assert!(!out.contains('\u{202e}'), "{args:?}: {out}");
+        if args.contains(&"--json") {
+            let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid json");
+            let said: Vec<&str> = ["problems", "notes"]
+                .iter()
+                .flat_map(|k| json[*k].as_array().expect("a list"))
+                .filter_map(|v| v.as_str())
+                .filter(|v| v.contains("<meta property=\"k"))
+                .collect();
+            assert_eq!(said.len(), 1, "{args:?}: {said:?}");
+        } else {
+            let listed = stdout.lines().filter(|l| l.contains("<meta property=\"k")).count();
+            assert_eq!(listed, 1, "{args:?}:\n{stdout}");
+        }
+    }
+}
