@@ -57,7 +57,7 @@ fn a_file_given_up_at_load_is_not_loaded_at_the_next_start_until_it_changes() {
 
     let started = Instant::now();
     effects_in(&home).rescan(&home.join("effects"));
-    assert!(started.elapsed() < Duration::from_secs(9), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
 
     // The next start is a new process: nothing is given up in memory.
     canvas_html::forget_given_up(&html);
@@ -82,7 +82,7 @@ fn the_tile_render_of_a_file_whose_frame_does_not_come_back_fails() {
     let started = Instant::now();
     let outcome = canvas_daemon::thumbnail::render_within(&mut *effect, &Props::new(), Duration::from_secs(1));
     assert!(outcome.is_err(), "the tile was drawn");
-    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
 }
 
 #[test]
@@ -91,12 +91,12 @@ fn effects_check_and_the_import_check_of_a_file_that_does_not_come_back_answer()
     let html = page(&long_work("check"));
     let started = Instant::now();
     let refused = canvas_daemon::cli::check_source(&html, None).map(|_| ()).expect_err("it was accepted");
-    assert!(started.elapsed() < Duration::from_secs(9), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
     assert!(refused.contains("stopped answering"), "{refused}");
 
     let effects = UserEffects::new(html_builder());
     let started = Instant::now();
     let check = effects.check_import("html:check", &page(&long_work("import")));
-    assert!(started.elapsed() < Duration::from_secs(9), "{:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
     assert!(matches!(check, ImportCheck::Failed(why) if why == canvas_html::GIVEN_UP_REASON));
 }

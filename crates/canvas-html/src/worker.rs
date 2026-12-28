@@ -2,8 +2,8 @@
 //!
 //! The deadline asks a script to stop only between the engine's own steps, so one long step can
 //! go on far past it. The caller therefore never runs a script itself: it hands each call to the
-//! effect's thread and waits for the existing limit plus [`MARGIN_MS`]. When that is over it
-//! gives the thread up: the effect is off for good, its last picture stays, and the thread runs
+//! effect's thread and waits for the existing limit, and then until the thread has used
+//! [`MARGIN_MS`] of processor time (see [`late_for`]). When that is over it gives the thread up: the effect is off for good, its last picture stays, and the thread runs
 //! at the lowest priority until the engine next asks whether to stop. A thread is never ended
 //! by force.
 
@@ -19,8 +19,10 @@ use canvas_proto::{Canvas, Effect, Inputs, PropertySchema, Props};
 
 use crate::{HtmlError, Script, TILE_FRAME_BUDGET_MS};
 
-/// How long past a call's deadline the caller still waits before it gives the thread up.
+/// The processor time past a call's deadline that the thread gets before the caller gives it up.
 const MARGIN_MS: u64 = 3_000;
+/// The step Windows counts a thread's time in, rounded up.
+const TIME_STEP: Duration = Duration::from_millis(16);
 /// How often a waiting caller looks at the deadline.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 /// The most threads given up and still running. At this number no other effect starts.
@@ -100,11 +102,57 @@ impl Watch {
     }
 }
 
-/// How long the call has been late, after one more look at it that came `gap` after the last.
-/// A look counts for at most two waits: the clock runs on while the PC sleeps, and an effect that
-/// slept through its deadline has had no time to answer.
-fn late_for(so_far: Duration, gap: Duration, late: bool) -> Duration {
-    if late { so_far + gap.min(LOOK_EVERY * 2) } else { Duration::ZERO }
+/// What counts against a late call, after one more look at it that came `gap` after the last and
+/// found the thread had `ran` that long on a processor in between.
+///
+/// A thread is given up for the time it used itself, not because the PC was busy or asleep. A
+/// gap counts for at most two waits. A thread that got no time still counts a tenth of the gap,
+/// so one that is blocked for good is given up too.
+fn late_for(so_far: Duration, gap: Duration, ran: Duration, late: bool) -> Duration {
+    if !late {
+        return Duration::ZERO;
+    }
+    let gap = gap.min(LOOK_EVERY * 2);
+    so_far + ran.min(gap + TIME_STEP).max(gap / 10)
+}
+
+/// The processor time a thread has used, where the system says.
+#[cfg(windows)]
+fn time_of(thread: std::os::windows::io::RawHandle) -> Option<Duration> {
+    unsafe extern "system" {
+        fn GetThreadTimes(thread: *mut std::ffi::c_void, created: *mut u64, exited: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    }
+    let (mut created, mut exited, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+    // SAFETY: the handle is a live thread's, and each pointer is to a writable FILETIME's 8 bytes.
+    let read = unsafe { GetThreadTimes(thread.cast(), &mut created, &mut exited, &mut kernel, &mut user) };
+    // FILETIMEs count in 100 ns.
+    (read != 0).then(|| Duration::from_nanos((kernel + user).saturating_mul(100)))
+}
+
+/// The processor time the calling thread has used; `None` where only the clock can say.
+#[cfg(windows)]
+pub(crate) fn own_time() -> Option<Duration> {
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut std::ffi::c_void;
+    }
+    // SAFETY: returns a constant for the calling thread; nothing to close.
+    time_of(unsafe { GetCurrentThread() }.cast())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn own_time() -> Option<Duration> {
+    None
+}
+
+#[cfg(windows)]
+fn thread_time(handle: &JoinHandle<()>) -> Option<Duration> {
+    use std::os::windows::io::AsRawHandle;
+    time_of(handle.as_raw_handle())
+}
+
+#[cfg(not(windows))]
+fn thread_time(_: &JoinHandle<()>) -> Option<Duration> {
+    None
 }
 
 const RUNNING: u8 = 0;
@@ -154,13 +202,18 @@ impl Thread {
     /// Waits for an answer until the deadline is well past. `None` means the thread is given up.
     fn wait<T>(&mut self, answer: &Receiver<T>, source: u64) -> Option<T> {
         let (mut late, mut looked) = (Duration::ZERO, Instant::now());
+        let mut used = self.handle.as_ref().and_then(thread_time);
         loop {
             match answer.recv_timeout(LOOK_EVERY) {
                 Ok(answer) => return Some(answer),
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
-                    late = late_for(late, now.saturating_duration_since(looked), self.watch.late());
-                    looked = now;
+                    let gap = now.saturating_duration_since(looked);
+                    let using = self.handle.as_ref().and_then(thread_time);
+                    // With no processor time to read, the clock stands in for it.
+                    let ran = using.zip(used).map_or(gap, |(using, used)| using.saturating_sub(used));
+                    late = late_for(late, gap, ran, self.watch.late());
+                    (looked, used) = (now, using);
                     if late < Duration::from_millis(MARGIN_MS) {
                         continue;
                     }
@@ -500,20 +553,66 @@ impl Effect for HtmlEffect {
 mod tests {
     use super::*;
 
-    /// A PC that sleeps in the middle of a frame wakes hours past the deadline. The effect gets
-    /// its whole margin from then on; one that really hangs is given up after that margin.
-    #[test]
-    fn a_sleep_in_the_middle_of_a_frame_does_not_turn_an_effect_off() {
-        let margin = Duration::from_millis(MARGIN_MS);
-        let woke = late_for(Duration::ZERO, Duration::from_secs(8 * 3600), true);
-        assert!(woke < margin / 10, "{woke:?} of the margin went to the sleep");
-        let mut late = woke;
-        let mut looks = 0;
-        while late < margin {
-            late = late_for(late, LOOK_EVERY, true);
+    /// How many looks, each `gap` after the last with `ran` of processor time in it, until the
+    /// thread is given up.
+    fn looks(gap: Duration, ran: Duration) -> u32 {
+        let (mut late, mut looks) = (Duration::ZERO, 0);
+        while late < Duration::from_millis(MARGIN_MS) {
+            late = late_for(late, gap, ran, true);
             looks += 1;
         }
-        assert_eq!(looks, (margin - woke).as_millis().div_ceil(LOOK_EVERY.as_millis()));
-        assert_eq!(late_for(late, LOOK_EVERY, false), Duration::ZERO, "the next call starts afresh");
+        looks
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// A PC that sleeps in the middle of a frame wakes hours past the deadline, with no time run.
+    #[test]
+    fn a_sleep_in_the_middle_of_a_frame_does_not_turn_an_effect_off() {
+        let woke = late_for(Duration::ZERO, Duration::from_secs(8 * 3600), Duration::ZERO, true);
+        assert_eq!(woke, 10 * MS);
+        assert_eq!(late_for(woke, LOOK_EVERY, LOOK_EVERY, false), Duration::ZERO, "the next call starts afresh");
+    }
+
+    /// A thread that spins is given up after the margin of its own time.
+    #[test]
+    fn a_thread_that_spins_is_given_up_after_the_margin() {
+        assert_eq!(looks(50 * MS, 50 * MS), 60);
+    }
+
+    /// A blocked or wholly starved thread gets no time: a tenth of each look counts, so it is
+    /// given up after ten margins.
+    #[test]
+    fn a_thread_that_gets_no_time_is_given_up_after_ten_margins() {
+        assert_eq!(looks(50 * MS, Duration::ZERO), 600);
+    }
+
+    /// A busy PC: the thread gets half of the time, so it gets twice as long.
+    #[test]
+    fn a_half_starved_thread_gets_twice_as_long() {
+        assert_eq!(looks(50 * MS, 25 * MS), 120);
+    }
+
+    /// Windows counts a thread's time in steps of about 16 ms, so a look may hold one step more
+    /// than its gap, and no more.
+    #[test]
+    fn a_look_counts_the_time_the_thread_ran_and_at_most_one_step_more() {
+        assert_eq!(late_for(Duration::ZERO, 50 * MS, 62 * MS, true), 62 * MS);
+        assert_eq!(late_for(Duration::ZERO, 50 * MS, 9000 * MS, true), 66 * MS);
+        assert_eq!(late_for(Duration::ZERO, 9000 * MS, 9000 * MS, true), 116 * MS);
+    }
+
+    /// The time read is this thread's and in the right unit: it moves while the thread works, and
+    /// is never ahead of the clock by more than a step.
+    #[cfg(windows)]
+    #[test]
+    fn the_time_read_is_the_threads_own() {
+        let (started, before) = (Instant::now(), own_time().expect("read"));
+        let mut used = Duration::ZERO;
+        while used < 100 * MS {
+            std::hint::black_box((0..10_000u64).sum::<u64>());
+            used = own_time().expect("read") - before;
+        }
+        assert!(started.elapsed() + 2 * TIME_STEP >= used, "{used:?} in {:?}", started.elapsed());
     }
 }
