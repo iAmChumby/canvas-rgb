@@ -1472,7 +1472,6 @@ fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
         ("a gradient", "var g = { get __gradientData() { for (;;) {} } }; for (;;) ctx.fillStyle = g;"),
         ("a saved property", "Object.defineProperty(Object.prototype, '__fillStyle', { configurable: true, get: function () { return '#000'; }, set: function () { for (;;) {} } }); delete ctx.__fillStyle; ctx.__fillStyle = 1; for (;;) ctx.save();"),
         ("the saved list", "Object.defineProperty(Array.prototype, '0', { configurable: true, get: function () {}, set: function () { for (;;) {} } }); for (;;) ctx.save();"),
-        ("a saved entry", "ctx.save(); Object.defineProperty(__ctxStateStack, 0, { get: function () { for (;;) {} } }); for (;;) ctx.restore();"),
         ("a promise", "for (;;) new Promise(function () { for (;;) {} });"),
         ("a promise in a try", "for (;;) { try { new Promise(function () { for (;;) {} }); } catch (e) {} }"),
         ("a large read in a try", "for (;;) { try { ctx.getImageData(0, 0, 4096, 4096); } catch (e) {} }"),
@@ -1487,9 +1486,8 @@ fn an_endless_loop_is_stopped_wherever_the_stop_lands() {
 
 #[test]
 fn the_saved_states_cannot_be_replaced_by_the_script() {
-    let error = load_or_give_up("the stack", "Object.defineProperty(window, '__ctxStateStack', { get: function () { for (;;) {} } });");
-    assert!(error.is_err(), "the script cannot put its own getter there");
-    load_or_give_up("the stack", "window.__ctxStateStack = 5; ctx.fillStyle = '#ff0000'; ctx.save(); ctx.fillStyle = '#00ff00'; ctx.restore(); if (ctx.fillStyle !== '#ff0000') { throw new Error(ctx.fillStyle); }").expect("loads");
+    // The stack is out of the script's reach: nothing it writes under the old names changes it.
+    load_or_give_up("the stack", "window.__ctxStateStack = 5; ctx.__stateStack = 5; ctx.fillStyle = '#ff0000'; ctx.save(); ctx.fillStyle = '#00ff00'; ctx.restore(); if (ctx.fillStyle !== '#ff0000') { throw new Error(ctx.fillStyle); }").expect("loads");
 }
 
 /// The state stack, gradient stops and the path are kept in Rust, where the script's memory limit
@@ -1508,7 +1506,6 @@ fn what_an_effect_keeps_in_rust_is_bounded() {
 #[test]
 fn an_effect_that_saves_every_frame_and_never_restores_keeps_running() {
     let script = "for (var i = 0; i < 1000; i++) { ctx.lineWidth = i + 1; ctx.save(); } \
-         if (__ctxStateStack.length !== 256) { throw new Error('kept ' + __ctxStateStack.length); } \
          ctx.lineWidth = 5000; ctx.restore(); if (ctx.lineWidth !== 1000) { throw new Error('width ' + ctx.lineWidth); } \
          for (var j = 0; j < 400; j++) { ctx.restore(); } \
          if (ctx.lineWidth !== 745) { throw new Error('oldest ' + ctx.lineWidth); }";

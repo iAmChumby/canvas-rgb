@@ -28,9 +28,10 @@
 //! their objects through it.
 
 use crate::color::CssColor;
+use crate::limits::{Held, CANVAS_BYTES, SEGMENT_BYTES};
 use crate::raster::{
     ClipBudget, ConicGradientSpec, Context as RasterContext, FillStyle, LinearGradientSpec,
-    RadialGradientSpec,
+    RadialGradientSpec, Stops, STOP_BYTES,
 };
 use rquickjs::function::Opt;
 use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
@@ -175,6 +176,7 @@ impl Host {
         let clip_budget = ClipBudget::default();
         let mut raster = raster;
         raster.set_clip_budget(clip_budget.clone());
+        raster.set_held(deadline.held.clone());
         Self {
             deadline,
             raster: std::sync::Arc::new(std::sync::Mutex::new(raster)),
@@ -194,13 +196,17 @@ impl Host {
 /// because `addColorStop` can arrive at any time, before or after fills.
 struct GradientData {
     geometry: GradientGeometry,
-    stops: Shared<Vec<(f32, CssColor)>>,
+    stops: Shared<Arc<Stops>>,
     /// The stops of every gradient the runtime holds, counted together.
     total: StopCount,
 }
 
 type StopCount = std::sync::Arc<std::sync::atomic::AtomicUsize>;
 
+/// The most one path operation adds to the held bytes.
+const PATH_OP_BYTES: usize = 16 * SEGMENT_BYTES;
+// `__wireCanvas` caps the script's half of the saved states with this number written out.
+const _: () = assert!(crate::raster::MAX_SAVED_STATES == 256);
 /// The most stops one gradient holds, and all gradients of one effect together. More are left
 /// out: stops are kept in Rust, where [`JS_MEMORY_LIMIT`] does not count.
 const MAX_GRADIENT_STOPS: usize = 16_384;
@@ -223,8 +229,16 @@ enum GradientGeometry {
 }
 
 impl GradientData {
-    fn new(geometry: GradientGeometry, total: StopCount) -> Self {
-        Self { geometry, total, stops: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())) }
+    fn new(geometry: GradientGeometry, total: StopCount, held: Held) -> Self {
+        Self { geometry, total, stops: Arc::new(std::sync::Mutex::new(Arc::new(Stops::new(held)))) }
+    }
+
+    /// What the next stop adds to the held bytes: a list a style still shares is copied first.
+    fn next_stop_bytes(&self) -> usize {
+        self.stops.lock().map_or(0, |stops| {
+            let copy = if Arc::strong_count(&stops) > 1 { stops.len() * STOP_BYTES } else { 0 };
+            copy + STOP_BYTES
+        })
     }
 
     fn fill_style(&self) -> FillStyle {
@@ -249,7 +263,7 @@ impl GradientData {
                 return;
             }
             self.total.fetch_add(1, Ordering::Relaxed);
-            stops.push((offset, color));
+            Arc::make_mut(&mut stops).push(offset, color);
         }
     }
 }
@@ -339,8 +353,6 @@ pub const INTERVAL_RUNNING_SLOT: &str = "__intervalsRunning";
 pub const MAX_TIMERS: usize = 128;
 /// Minimum effective interval in milliseconds (one frame at 60 Hz).
 pub const MIN_INTERVAL_MS: f64 = 16.0;
-/// The global holding the per-context save/restore snapshot stack name (#940).
-pub const STATE_STACK_SLOT: &str = "__stateStack";
 /// The global holding queued `DOMContentLoaded` and `load` listeners.
 pub const EVENT_LISTENERS_SLOT: &str = "__eventListeners";
 /// Private non-writable globals holding the original `engine.audio` object and its
@@ -381,25 +393,6 @@ pub fn set_audio(ctx: &Ctx<'_>, frame: &crate::audio::AudioFrame) {
         let _ = ctx.catch();
     }
 }
-
-/// The values behind the context's state accessors. `save` and `restore` copy them directly:
-/// what is in them was checked when the script assigned it.
-const STATE_FIELDS: [&str; 14] = [
-    "__fillStyle",
-    "__strokeStyle",
-    "__globalAlpha",
-    "__lineWidth",
-    "__lineCap",
-    "__lineJoin",
-    "__miterLimit",
-    "__lineDashOffset",
-    "__lineDash",
-    "__shadowBlur",
-    "__shadowColor",
-    "__shadowOffsetX",
-    "__shadowOffsetY",
-    "__globalCompositeOperation",
-];
 
 /// True when a `DOMContentLoaded` listener, a `load` listener, `window.onload`,
 /// or a global `onReady` property may need to run after the scripts finish.
@@ -552,9 +545,6 @@ pub fn setup<'js>(
     globals.set(TIMEOUT_RUNNING_SLOT, Array::new(ctx.clone()))?;
     globals.set(INTERVAL_SLOT, Array::new(ctx.clone()))?;
     globals.set(INTERVAL_RUNNING_SLOT, Array::new(ctx.clone()))?;
-    // `save` and `restore` on the main canvas find their stack here, so the script may not put
-    // another value in its place. Offscreen canvases each get their own private `__stateStack`.
-    ctx.eval::<(), _>("Object.defineProperty(this, '__ctxStateStack', { value: [] });")?;
     // The engine reads these two of its own while it builds an error, the stop of a script that ran
     // out of time included, and a browser effect has no use for them: setting them does nothing.
     ctx.eval::<(), _>(
@@ -655,11 +645,13 @@ pub fn setup<'js>(
     // `Math.random` is replaced with a seeded generator, so a run is reproducible.
     let math = globals.get::<_, Object<'js>>("Math")?;
     let random_host = host.clone();
-    let random_fn = Function::new(ctx.clone(), move || -> f64 {
-        random_host
+    let random_fn = Function::new(ctx.clone(), move |c: Ctx<'js>| -> rquickjs::Result<f64> {
+        let (value, deadline) = random_host
             .lock()
-            .map(|mut host| host.rng.next_unit())
-            .unwrap_or(0.0)
+            .map(|mut host| (host.rng.next_unit(), host.deadline.clone()))
+            .expect("host mutex poisoned");
+        in_time(&deadline, &c)?;
+        Ok(value)
     })?;
     math.set("random", random_fn)?;
 
@@ -667,7 +659,10 @@ pub fn setup<'js>(
     // JavaScript, so no function object has to be cloned (cloning one leaks a context
     // reference in rquickjs).
     let console = Object::new(ctx.clone())?;
-    let log_fn = Function::new(ctx.clone(), |args: rquickjs::function::Rest<Value<'js>>| {
+    let log_host = host.clone();
+    let log_fn = Function::new(ctx.clone(), move |c: Ctx<'js>, args: rquickjs::function::Rest<Value<'js>>| {
+        let deadline = log_host.lock().map(|h| h.deadline.clone()).expect("host mutex poisoned");
+        in_time(&deadline, &c)?;
         let mut text = String::new();
         for v in &args.0 {
             if text.len() >= MAX_MESSAGE {
@@ -699,7 +694,9 @@ pub fn setup<'js>(
     // by QuickJS with everything it owns (#941). It is exposed to the script through a
     // small JavaScript wrapper, so no JavaScript function object has to be cloned
     // (cloning one leaks a context reference in rquickjs).
+    let stop_deadline = host.lock().map(|h| h.deadline.clone()).expect("host mutex poisoned");
     let add_color_stop = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, object: Object<'js>, offset: f64, color: String| -> rquickjs::Result<()> {
+        in_time(&stop_deadline, object.ctx())?;
         // A colour that does not parse, or a non-finite offset, adds no stop (#940):
         // the gradient a browser builds keeps its other stops untouched.
         let Some(css) = crate::color::parse(&color) else {
@@ -711,6 +708,7 @@ pub fn setup<'js>(
         if let Some(value) = read::<Value<'js>>(&object, "__gradientData")? {
             if let Some(data) = gradient_data(&value) {
                 if let Ok(data) = data.try_borrow() {
+                    stop_deadline.room(object.ctx(), data.next_stop_bytes())?;
                     data.push_stop(offset as f32, css);
                 }
             }
@@ -725,14 +723,18 @@ pub fn setup<'js>(
     )?;
     // Whether a style value may be assigned to fillStyle/strokeStyle: a colour string
     // the parser accepts, or one of this runtime's gradient objects (#940).
-    let valid_color = Function::new(ctx.clone(), |value: Value<'js>| -> rquickjs::Result<bool> {
+    let dl = host.lock().map(|h| h.deadline.clone()).expect("host mutex poisoned");
+    let valid_color = Function::new(ctx.clone(), move |value: Value<'js>| -> rquickjs::Result<bool> {
+        in_time(&dl, value.ctx())?;
         let Some(text) = value.as_string() else {
             return Ok(false);
         };
         Ok(crate::color::parse(&text.to_string().unwrap_or_default()).is_some())
     })?;
     globals.set("__validColor", valid_color)?;
-    let valid_style = Function::new(ctx.clone(), |value: Value<'js>| -> rquickjs::Result<bool> {
+    let dl = host.lock().map(|h| h.deadline.clone()).expect("host mutex poisoned");
+    let valid_style = Function::new(ctx.clone(), move |value: Value<'js>| -> rquickjs::Result<bool> {
+        in_time(&dl, value.ctx())?;
         if let Some(text) = value.as_string() {
             let text = text.to_string().unwrap_or_default();
             return Ok(crate::color::parse(&text).is_some());
@@ -757,10 +759,12 @@ pub fn setup<'js>(
 
     // Shared JS helper to install accessors, defaults, state stack, and resize hooks
     // on every canvas element and its 2D context (main and offscreen).
+    let resize_deadline = deadline.clone();
     let resize_fn = Function::new(
         ctx.clone(),
         move |this: rquickjs::function::This<Value<'js>>, canvas_obj: Object<'js>, new_w_val: f64, new_h_val: f64| -> rquickjs::Result<()> {
             let c = this.0.ctx().clone();
+            in_time(&resize_deadline, &c)?;
             let Some(data_val) = read::<Value<'js>>(&canvas_obj, "__canvasData")? else {
                 return Ok(());
             };
@@ -786,15 +790,18 @@ pub fn setup<'js>(
             };
             if is_offscreen && !budget.try_replace(old_bytes, new_bytes) {
                 // Give unreferenced temporary canvases one chance to be collected before failing.
-                c.run_gc();
-                if !budget.try_replace(old_bytes, new_bytes) {
+                let fits = resize_deadline.may_collect() && {
+                    c.run_gc();
+                    budget.try_replace(old_bytes, new_bytes)
+                };
+                if !fits {
                     return Err(Exception::throw_range(
                         &c,
                         "offscreen canvas limit reached (32 MB per effect)",
                     ));
                 }
             }
-            let res = if let Ok(mut r) = raster.lock() {
+            let res = if let Some(mut r) = locked(&raster, &resize_deadline.held) {
                 r.reset_canvas(new_w, new_h)
             } else {
                 Ok(())
@@ -819,7 +826,7 @@ pub fn setup<'js>(
     )?;
     globals.set("__resizeCanvas", resize_fn)?;
     ctx.eval::<(), _>(
-        "function __wireCanvas(element, context, sharedStack) { \
+        "function __wireCanvas(element, context) { \
            var composites = ['source-over','lighter','copy','source','destination','destination-over',\
                              'source-in','destination-in','source-out','destination-out',\
                              'source-atop','destination-atop','xor']; \
@@ -834,15 +841,34 @@ pub fn setup<'js>(
              context.__lineJoin = 'miter'; \
              context.__miterLimit = 10; \
              context.__lineDashOffset = 0; \
-             context.__lineDash = []; \
              context.__shadowBlur = 0; \
              context.__shadowColor = 'rgba(0, 0, 0, 0)'; \
              context.__shadowOffsetX = 0; \
              context.__shadowOffsetY = 0; \
              context.__globalCompositeOperation = 'source-over'; \
-             context.__stateStack.length = 0; \
+             stack.length = 0; \
            } \
-           Object.defineProperty(context, '__stateStack', { value: sharedStack || [] }); \
+           var stack = []; \
+           var nativeSave = context.save; \
+           var nativeRestore = context.restore; \
+           context.save = function () { \
+             nativeSave.call(context); \
+             if (stack.length >= 256) { stack.shift(); } \
+             stack.push([context.__fillStyle, context.__strokeStyle, context.__globalAlpha, context.__lineWidth, \
+               context.__lineCap, context.__lineJoin, context.__miterLimit, context.__lineDashOffset, \
+               context.__shadowBlur, context.__shadowColor, context.__shadowOffsetX, context.__shadowOffsetY, \
+               context.__globalCompositeOperation]); \
+           }; \
+           context.restore = function () { \
+             if (!stack.length) { return; } \
+             var s = stack.pop(); \
+             nativeRestore.call(context); \
+             context.__fillStyle = s[0]; context.__strokeStyle = s[1]; context.__globalAlpha = s[2]; \
+             context.__lineWidth = s[3]; context.__lineCap = s[4]; context.__lineJoin = s[5]; \
+             context.__miterLimit = s[6]; context.__lineDashOffset = s[7]; context.__shadowBlur = s[8]; \
+             context.__shadowColor = s[9]; context.__shadowOffsetX = s[10]; context.__shadowOffsetY = s[11]; \
+             context.__globalCompositeOperation = s[12]; \
+           }; \
            Object.defineProperty(element, '__resetContextState', { value: resetState }); \
            resetState(); \
            Object.defineProperties(context, { \
@@ -918,7 +944,9 @@ pub fn setup<'js>(
 
     // `document.getElementById(id)` returns the main canvas element.
     let wanted_id = canvas_id.to_string();
+    let dl = deadline.clone();
     let get_element_by_id = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, id: String| -> rquickjs::Result<Object<'js>> {
+        in_time(&dl, _this.0.ctx())?;
         if id != wanted_id {
             return Object::new(_this.0.ctx().clone());
         }
@@ -926,10 +954,13 @@ pub fn setup<'js>(
         globals.get::<_, Object<'js>>("__canvasElement")
     })?;
 
+    let make_deadline = deadline.clone();
     let create_element = Function::new(
         ctx.clone(),
         move |this: rquickjs::function::This<Value<'js>>, tag: String| -> rquickjs::Result<Object<'js>> {
             let c = this.0.ctx().clone();
+            let deadline = &make_deadline;
+            in_time(deadline, &c)?;
             if !tag.eq_ignore_ascii_case("canvas") {
                 return Err(Exception::throw_message(
                     &c,
@@ -940,9 +971,13 @@ pub fn setup<'js>(
             let bytes = canvas_bytes(w, h).ok_or_else(|| {
                 Exception::throw_range(&c, "offscreen canvas limit reached (32 MB per effect)")
             })?;
+            deadline.room(&c, CANVAS_BYTES)?;
             if !offscreen_budget.try_replace(0, bytes) {
-                c.run_gc();
-                if !offscreen_budget.try_replace(0, bytes) {
+                let fits = deadline.may_collect() && {
+                    c.run_gc();
+                    offscreen_budget.try_replace(0, bytes)
+                };
+                if !fits {
                     return Err(Exception::throw_range(
                         &c,
                         "offscreen canvas limit reached (32 MB per effect)",
@@ -951,6 +986,7 @@ pub fn setup<'js>(
             }
             let mut off_raster = RasterContext::new(w, h);
             off_raster.set_clip_budget(clip_budget.clone());
+            off_raster.set_held(deadline.held.clone());
             let shared = std::sync::Arc::new(std::sync::Mutex::new(off_raster));
             let res = make_canvas_element(
                 c.clone(),
@@ -1045,8 +1081,10 @@ pub fn setup<'js>(
     // `performance.now()` returns the effect clock.
     let clock_host = host.clone();
     let performance = Object::new(ctx.clone())?;
-    let now_fn = Function::new(ctx.clone(), move || -> f64 {
-        clock_host.lock().map(|h| h.now_ms).unwrap_or(0.0)
+    let now_fn = Function::new(ctx.clone(), move |c: Ctx<'js>| -> rquickjs::Result<f64> {
+        let (now, deadline) = clock_host.lock().map(|h| (h.now_ms, h.deadline.clone())).expect("host mutex poisoned");
+        in_time(&deadline, &c)?;
+        Ok(now)
     })?;
     performance.set("now", now_fn)?;
     globals.set("performance", performance)?;
@@ -1055,8 +1093,10 @@ pub fn setup<'js>(
     // in step with `performance.now()`.
     let date_host = host.clone();
     let date = globals.get::<_, Object<'js>>("Date")?;
-    let date_now = Function::new(ctx.clone(), move || -> f64 {
-        date_host.lock().map(|h| h.now_ms).unwrap_or(0.0)
+    let date_now = Function::new(ctx.clone(), move |c: Ctx<'js>| -> rquickjs::Result<f64> {
+        let (now, deadline) = date_host.lock().map(|h| (h.now_ms, h.deadline.clone())).expect("host mutex poisoned");
+        in_time(&deadline, &c)?;
+        Ok(now)
     })?;
     date.set("now", date_now)?;
 
@@ -1065,8 +1105,10 @@ pub fn setup<'js>(
     let next_timer_id = Arc::new(AtomicU32::new(1));
     let timer_host = host.clone();
     let tid = next_timer_id.clone();
+    let dl = deadline.clone();
     let set_timeout = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<u32> {
         let c = this.0.ctx().clone();
+        in_time(&dl, &c)?;
         let globals = c.globals();
         let queue = globals.get::<_, Array<'js>>(TIMEOUT_SLOT)?;
         let intervals = globals.get::<_, Array<'js>>(INTERVAL_SLOT)?;
@@ -1090,8 +1132,10 @@ pub fn setup<'js>(
 
     let interval_host = host.clone();
     let tid = next_timer_id;
+    let dl = deadline.clone();
     let set_interval = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cb: Function<'js>, delay: Opt<f64>| -> rquickjs::Result<u32> {
         let c = this.0.ctx().clone();
+        in_time(&dl, &c)?;
         let globals = c.globals();
         let queue = globals.get::<_, Array<'js>>(TIMEOUT_SLOT)?;
         let intervals = globals.get::<_, Array<'js>>(INTERVAL_SLOT)?;
@@ -1263,6 +1307,27 @@ fn in_time(deadline: &Deadline, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     deadline.check(ctx)
 }
 
+/// A canvas' raster, locked. A panic while it was held leaves it unusable for good, which the
+/// effect then reports like any other failure.
+fn locked<'a>(
+    raster: &'a Shared<RasterContext>,
+    held: &Held,
+) -> Option<std::sync::MutexGuard<'a, RasterContext>> {
+    let guard = raster.lock().ok();
+    if guard.is_none() {
+        held.set_broken();
+    }
+    guard
+}
+
+/// The script's error for a paint the raster refused.
+fn refused(ctx: &Ctx<'_>, why: Option<String>) -> rquickjs::Result<()> {
+    match why {
+        Some(why) => Err(Exception::throw_range(ctx, &why)),
+        None => Ok(()),
+    }
+}
+
 /// Registers the 2D context's methods. Each one reads the object's style properties and
 /// calls into that canvas's Rust raster context.
 ///
@@ -1294,12 +1359,15 @@ fn define_context_methods<'js>(
         in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         if let Some(style) = style {
             state.set_fill_style(style);
         }
         state.fill_rect(x as f32, y as f32, w as f32, h as f32);
+        let why = state.take_refusal();
+        drop(state);
+        refused(this.ctx(), why)?;
         Ok::<(), rquickjs::Error>(())
     });
     method!("fillRect", f);
@@ -1312,7 +1380,7 @@ fn define_context_methods<'js>(
         };
         in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         state.clear_rect(x as f32, y as f32, w as f32, h as f32);
         Ok::<(), rquickjs::Error>(())
@@ -1328,19 +1396,24 @@ fn define_context_methods<'js>(
         in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         if let Some(style) = style {
             state.set_stroke_style(style);
         }
         state.stroke_rect(x as f32, y as f32, w as f32, h as f32);
+        let why = state.take_refusal();
+        drop(state);
+        refused(this.ctx(), why)?;
         Ok::<(), rquickjs::Error>(())
     });
     method!("strokeRect", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.begin_path();
         }
         Ok::<(), rquickjs::Error>(())
@@ -1351,7 +1424,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.close_path();
         }
         Ok::<(), rquickjs::Error>(())
@@ -1362,7 +1436,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.move_to(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1373,7 +1448,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.line_to(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1384,7 +1460,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, cx: f64, cy: f64, x: f64, y: f64| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.quadratic_curve_to(cx as f32, cy as f32, x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1395,7 +1472,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.bezier_curve_to(c1x as f32, c1y as f32, c2x as f32, c2y as f32, x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1406,8 +1484,9 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, r: f64, start: f64, end: f64, ccw: Opt<bool>| {
         in_time(&dl, this.0.ctx())?;
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
         let ccw = ccw.0.unwrap_or(false);
-        if let Ok(mut state) = state.lock() {
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.arc(x as f32, y as f32, r as f32, start as f32, end as f32, ccw);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1424,9 +1503,10 @@ fn define_context_methods<'js>(
             return Ok::<(), rquickjs::Error>(());
         };
         in_time(&dl, last.ctx())?;
+        dl.room(last.ctx(), PATH_OP_BYTES)?;
         let end = last.as_number().unwrap_or(0.0);
         let ccw = rest.0.get(1).and_then(|v| v.as_bool()).unwrap_or(false);
-        if let Ok(mut state) = state.lock() {
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.ellipse(x as f32, y as f32, rx as f32, ry as f32, rot as f32, start as f32, end as f32, ccw);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1437,7 +1517,8 @@ fn define_context_methods<'js>(
     let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| {
         in_time(&dl, this.0.ctx())?;
-        if let Ok(mut state) = state.lock() {
+        dl.room(this.0.ctx(), PATH_OP_BYTES)?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.rect(x as f32, y as f32, w as f32, h as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1453,12 +1534,15 @@ fn define_context_methods<'js>(
         in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "fillStyle")?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         if let Some(style) = style {
             state.set_fill_style(style);
         }
         state.fill();
+        let why = state.take_refusal();
+        drop(state);
+        refused(this.ctx(), why)?;
         Ok::<(), rquickjs::Error>(())
     });
     method!("fill", f);
@@ -1472,12 +1556,15 @@ fn define_context_methods<'js>(
         in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let style = style_of(this, "strokeStyle")?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         if let Some(style) = style {
             state.set_stroke_style(style);
         }
         state.stroke();
+        let why = state.take_refusal();
+        drop(state);
+        refused(this.ctx(), why)?;
         Ok::<(), rquickjs::Error>(())
     });
     method!("stroke", f);
@@ -1500,7 +1587,7 @@ fn define_context_methods<'js>(
                 ));
             }
         };
-        let res = if let Ok(mut state) = state.lock() {
+        let res = if let Some(mut state) = locked(&state, &dl.held) {
             state.clip(fill_rule)
         } else {
             Ok(())
@@ -1515,11 +1602,13 @@ fn define_context_methods<'js>(
     // --- dashes ---------------------------------------------------------
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, segments: Value<'js>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
         let c = this.ctx().clone();
+        in_time(&dl, &c)?;
         let Some(arr) = segments.as_array() else {
             return Err(Exception::throw_type(&c, "setLineDash requires an array"));
         };
@@ -1536,77 +1625,48 @@ fn define_context_methods<'js>(
             if !v.is_finite() || v < 0.0 {
                 return Ok::<(), rquickjs::Error>(());
             }
-            vals.push(v as f32);
+            vals.push(v);
         }
-        let accepted = match state.lock() {
-            Ok(mut r) => r.set_line_dash(&vals),
-            Err(_) => false,
-        };
-        if accepted {
-            let copy = Array::new(c)?;
-            let mut stored = vals;
-            if stored.len() % 2 == 1 {
-                stored.extend_from_within(..);
-            }
-            for (i, v) in stored.into_iter().enumerate() {
-                copy.set(i, v as f64)?;
-            }
-            this.set("__lineDash", copy)?;
+        dl.room(&c, vals.len() * 2 * std::mem::size_of::<f64>())?;
+        if let Some(mut r) = locked(&state, &dl.held) {
+            r.set_line_dash(&vals);
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("setLineDash", f);
 
+    let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| -> rquickjs::Result<Array<'js>> {
         let c = this.0.ctx().clone();
+        in_time(&dl, &c)?;
+        let dash = locked(&state, &dl.held).map(|r| r.line_dash().to_vec()).unwrap_or_default();
         let out = Array::new(c)?;
-        let Some(this) = this.0.as_object() else {
-            return Ok(out);
-        };
-        if let Some(stored) = read::<Array<'js>>(this, "__lineDash")? {
-            for i in 0..stored.len() {
-                let v: f64 = stored.get(i)?;
-                out.set(i, v)?;
-            }
+        for (i, v) in dash.into_iter().enumerate() {
+            out.set(i, v)?;
         }
         Ok(out)
     });
     method!("getLineDash", f);
 
     // --- state ----------------------------------------------------------
+    //
+    // These keep the raster's half of the state. `__wireCanvas` wraps them in the script's half:
+    // the values of the style properties, on a stack the script cannot reach.
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
         let Some(this) = this.0.as_object() else {
             return Ok::<(), rquickjs::Error>(());
         };
+        in_time(&dl, this.ctx())?;
         let script = ScriptState::read(this)?;
         let fill = style_of(this, "fillStyle")?;
         let stroke = style_of(this, "strokeStyle")?;
-        let ctx = this.ctx().clone();
-        let entry = Object::new(ctx.clone())?;
-        entry.set_prototype(None)?;
-        for name in STATE_FIELDS {
-            if let Some(value) = read::<Value<'js>>(this, name)? {
-                if name == "__lineDash" {
-                    let copy = Array::new(ctx.clone())?;
-                    if let Some(arr) = value.as_array() {
-                        for i in 0..arr.len() {
-                            copy.set(i, arr.get::<f64>(i)?)?;
-                        }
-                    }
-                    entry.set(name, copy)?;
-                } else {
-                    entry.set(name, value)?;
-                }
-            }
-        }
-        let stack: Array<'js> = this.get(STATE_STACK_SLOT)?;
-        if stack.len() >= crate::raster::MAX_SAVED_STATES {
-            stack.as_object().get::<_, Function<'js>>("shift")?.call::<_, Value<'js>>((rquickjs::function::This(stack.clone()),))?;
-        }
-        stack.set(stack.len(), entry)?;
-        let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        let bytes = locked(&state, &dl.held).map(|r| r.save_bytes()).unwrap_or(0);
+        dl.room(this.ctx(), bytes)?;
+        let Some(mut state) = locked(&state, &dl.held) else { return Ok::<(), rquickjs::Error>(()) };
         script.apply(&mut state);
         if let Some(fill) = fill {
             state.set_fill_style(fill);
@@ -1620,43 +1680,21 @@ fn define_context_methods<'js>(
     method!("save", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>| {
-        let Some(this) = this.0.as_object() else {
-            return Ok::<(), rquickjs::Error>(());
-        };
-        let stack: Array<'js> = this.get(STATE_STACK_SLOT)?;
-        let Some(top) = stack.len().checked_sub(1) else {
-            return Ok::<(), rquickjs::Error>(());
-        };
-        let entry: Object<'js> = stack.get(top)?;
-        stack.as_object().set("length", top)?;
-        {
-            let Ok(mut state) = state.lock() else { return Ok::<(), rquickjs::Error>(()) };
+        in_time(&dl, this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.restore();
-        }
-        let ctx = this.ctx().clone();
-        for name in STATE_FIELDS {
-            if let Some(value) = read::<Value<'js>>(&entry, name)? {
-                if name == "__lineDash" {
-                    let copy = Array::new(ctx.clone())?;
-                    if let Some(arr) = value.as_array() {
-                        for i in 0..arr.len() {
-                            copy.set(i, arr.get::<f64>(i)?)?;
-                        }
-                    }
-                    this.set(name, copy)?;
-                } else {
-                    this.set(name, value)?;
-                }
-            }
         }
         Ok::<(), rquickjs::Error>(())
     });
     method!("restore", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.translate(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1664,8 +1702,10 @@ fn define_context_methods<'js>(
     method!("translate", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, x: f64, y: f64| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.scale(x as f32, y as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1673,8 +1713,10 @@ fn define_context_methods<'js>(
     method!("scale", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, angle: f64| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.rotate(angle as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1682,8 +1724,10 @@ fn define_context_methods<'js>(
     method!("rotate", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.set_transform(a as f32, b as f32, c as f32, d as f32, e as f32, f as f32);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1691,8 +1735,10 @@ fn define_context_methods<'js>(
     method!("setTransform", f);
 
     let state = raster.clone();
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>| {
-        if let Ok(mut state) = state.lock() {
+        in_time(&dl, _this.0.ctx())?;
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.reset_transform();
         }
         Ok::<(), rquickjs::Error>(())
@@ -1731,9 +1777,9 @@ fn define_context_methods<'js>(
                     let (Some(dx), Some(dy)) = (num(0), num(1)) else {
                         return Ok(());
                     };
-                    let (w, h) = match src_raster.lock() {
-                        Ok(s) => (s.logical_width() as f64, s.logical_height() as f64),
-                        Err(_) => return Ok(()),
+                    let (w, h) = match locked(&src_raster, &dl.held) {
+                        Some(s) => (s.logical_width() as f64, s.logical_height() as f64),
+                        None => return Ok(()),
                     };
                     (0.0, 0.0, w, h, dx, dy, w, h)
                 }
@@ -1741,9 +1787,9 @@ fn define_context_methods<'js>(
                     let (Some(dx), Some(dy), Some(dw), Some(dh)) = (num(0), num(1), num(2), num(3)) else {
                         return Ok(());
                     };
-                    let (w, h) = match src_raster.lock() {
-                        Ok(s) => (s.logical_width() as f64, s.logical_height() as f64),
-                        Err(_) => return Ok(()),
+                    let (w, h) = match locked(&src_raster, &dl.held) {
+                        Some(s) => (s.logical_width() as f64, s.logical_height() as f64),
+                        None => return Ok(()),
                     };
                     (0.0, 0.0, w, h, dx, dy, dw, dh)
                 }
@@ -1764,7 +1810,7 @@ fn define_context_methods<'js>(
             };
             let script = ScriptState::read(this)?;
             if Arc::ptr_eq(&dst_raster, &src_raster) {
-                let Ok(mut dst) = dst_raster.lock() else { return Ok(()) };
+                let Some(mut dst) = locked(&dst_raster, &dl.held) else { return Ok(()) };
                 script.apply(&mut dst);
                 if let Some(snap) = dst.snapshot_for_draw(
                     sx as f32, sy as f32, sw as f32, sh as f32,
@@ -1773,15 +1819,15 @@ fn define_context_methods<'js>(
                     dst.paint_snapshot(snap);
                 }
             } else {
-                let snap = match src_raster.lock() {
-                    Ok(src) => src.snapshot_for_draw(
+                let snap = match locked(&src_raster, &dl.held) {
+                    Some(src) => src.snapshot_for_draw(
                         sx as f32, sy as f32, sw as f32, sh as f32,
                         dx as f32, dy as f32, dw as f32, dh as f32,
                     ),
-                    Err(_) => None,
+                    None => None,
                 };
                 if let Some(snap) = snap {
-                    let Ok(mut dst) = dst_raster.lock() else { return Ok(()) };
+                    let Some(mut dst) = locked(&dst_raster, &dl.held) else { return Ok(()) };
                     script.apply(&mut dst);
                     dst.paint_snapshot(snap);
                 }
@@ -1812,7 +1858,7 @@ fn define_context_methods<'js>(
             y0: y0 as f32,
             x1: x1 as f32,
             y1: y1 as f32,
-        }, all.clone());
+        }, all.clone(), dl.held.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
@@ -1832,7 +1878,7 @@ fn define_context_methods<'js>(
             x1: x1 as f32,
             y1: y1 as f32,
             r1: r1 as f32,
-        }, all.clone());
+        }, all.clone(), dl.held.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
@@ -1853,7 +1899,7 @@ fn define_context_methods<'js>(
             start_angle,
             x: x as f32,
             y: y as f32,
-        }, total.clone());
+        }, total.clone(), dl.held.clone());
         gradient.set("__gradientData", rquickjs::Class::instance(ctx, data)?)?;
         Ok(gradient)
     });
@@ -1882,9 +1928,9 @@ fn define_context_methods<'js>(
     let f = Function::new(ctx.clone(), move |this: rquickjs::function::This<Value<'js>>, x: f64, y: f64, w: f64, h: f64| -> rquickjs::Result<Object<'js>> {
         in_time(&dl, this.0.ctx())?;
         let (w, h) = image_size(this.0.ctx(), w, h)?;
-        let bytes = match state.lock() {
-            Ok(state) => state.get_image_data(x as i32, y as i32, w, h),
-            Err(_) => Vec::new(),
+        let bytes = match locked(&state, &dl.held) {
+            Some(state) => state.get_image_data(x as i32, y as i32, w, h),
+            None => Vec::new(),
         };
         let clamped: Vec<U8Clamped> = bytes.into_iter().map(U8Clamped).collect();
         let image = this.0.ctx().eval::<Object<'js>, _>("({})")?;
@@ -1896,7 +1942,7 @@ fn define_context_methods<'js>(
     method!("getImageData", f);
 
     let state = raster;
-    let dl = deadline;
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, image: Object<'js>, x: f64, y: f64| {
         in_time(&dl, image.ctx())?;
         let width = read::<u32>(&image, "width")?.unwrap_or(0);
@@ -1908,7 +1954,7 @@ fn define_context_methods<'js>(
             },
             None => Vec::new(),
         };
-        if let Ok(mut state) = state.lock() {
+        if let Some(mut state) = locked(&state, &dl.held) {
             state.put_image_data_with_width(&bytes, x as i32, y as i32, width);
         }
         Ok::<(), rquickjs::Error>(())
@@ -1917,7 +1963,9 @@ fn define_context_methods<'js>(
 
     // `fillText` is a no-op that logs: text rendering needs a font engine, which is out
     // of scope for v1.
+    let dl = deadline.clone();
     let f = Function::new(ctx.clone(), move |_this: rquickjs::function::This<Value<'js>>, _text: String| {
+        in_time(&dl, _this.0.ctx())?;
         tracing::debug!("[effect] fillText is not supported; the text was not drawn");
         Ok::<(), rquickjs::Error>(())
     });
@@ -1962,12 +2010,7 @@ fn make_canvas_element<'js>(
     };
     element.set("__canvasData", rquickjs::Class::instance(ctx.clone(), data)?)?;
     let wire: Function<'js> = ctx.globals().get("__wireCanvas")?;
-    if is_offscreen {
-        let _: Value<'js> = wire.call((element.clone(), context_2d))?;
-    } else {
-        let shared: Value<'js> = ctx.globals().get("__ctxStateStack")?;
-        let _: Value<'js> = wire.call((element.clone(), context_2d, shared))?;
-    }
+    let _: Value<'js> = wire.call((element.clone(), context_2d))?;
     Ok(element)
 }
 
@@ -2064,6 +2107,10 @@ pub struct Deadline {
     /// Set while the script may call no function; see [`Deadline::handler`].
     closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
     runtime: RawRuntime,
+    /// What the effect holds in Rust.
+    pub held: Held,
+    /// Set once the frame in progress has had its collection.
+    collected: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The runtime a [`Deadline`] belongs to.
@@ -2097,19 +2144,53 @@ const STOP_ROOM: usize = 1024 * 1024;
 /// How far past the deadline a drawing call that does long work in Rust still starts. The engine
 /// asks the handler only once in thousands of steps, so a loop of such calls would run for minutes;
 /// a frame that is only late is left to the handler, as before.
-const RUST_CALL_GRACE_MS: u64 = 1000;
+const RUST_CALL_GRACE_MS: u64 = 250;
 
 impl Deadline {
     /// A deadline with no call in progress.
     fn new(runtime: *mut qjs::JSRuntime) -> Self {
         Self {
             runtime: RawRuntime(runtime),
+            held: Held::default(),
+            collected: Arc::default(),
             closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             stops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             base: std::time::Instant::now(),
             at_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             timed_out: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    /// Starts a frame, or a script of the load: it may collect garbage once again.
+    pub fn new_frame(&self) {
+        self.collected.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// True the first time it is asked in a frame. A collection walks the whole heap, so a script
+    /// that is refused over and over may not ask for one each time.
+    fn may_collect(&self) -> bool {
+        !self.collected.swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the effect may hold `bytes` more, after collecting what it has dropped if that is
+    /// what it takes. A `RangeError` otherwise.
+    fn room(&self, ctx: &Ctx<'_>, bytes: usize) -> rquickjs::Result<()> {
+        if self.held.has_room(bytes) {
+            return Ok(());
+        }
+        if self.may_collect() {
+            ctx.run_gc();
+            if self.held.has_room(bytes) {
+                return Ok(());
+            }
+        }
+        Err(Exception::throw_range(
+            ctx,
+            &format!(
+                "this effect holds too much: {} MB of canvases, paths, saved states and gradient colors is the limit",
+                crate::limits::MAX_HELD_BYTES / (1024 * 1024)
+            ),
+        ))
     }
 
     /// Starts a call with this budget, in milliseconds.
@@ -2292,5 +2373,54 @@ mod tests {
         drop(raster);
         drop(host);
         drop(runtime);
+    }
+
+    /// #1150: every native entry a script can call in a loop asks the deadline.
+    #[test]
+    fn every_native_entry_refuses_once_the_time_is_well_past() {
+        const CALLS: &[&str] = &[
+            "x.fillRect(0,0,1,1)", "x.clearRect(0,0,1,1)", "x.strokeRect(0,0,1,1)", "x.beginPath()", "x.closePath()",
+            "x.moveTo(0,0)", "x.lineTo(1,1)", "x.quadraticCurveTo(0,0,1,1)", "x.bezierCurveTo(0,0,1,1,2,2)",
+            "x.arc(0,0,1,0,1)", "x.ellipse(0,0,1,1,0,0,1)", "x.rect(0,0,1,1)", "x.fill()", "x.stroke()", "x.clip()",
+            "x.setLineDash([1])", "x.getLineDash()", "x.save()", "x.restore()", "x.translate(1,1)", "x.scale(1,1)",
+            "x.rotate(1)", "x.setTransform(1,0,0,1,0,0)", "x.resetTransform()", "x.drawImage(c,0,0)",
+            "x.createLinearGradient(0,0,1,1)", "x.createRadialGradient(0,0,0,1,1,1)", "x.createConicGradient(0,0,0)",
+            "g.addColorStop(0,'red')", "x.createImageData(1,1)", "x.getImageData(0,0,1,1)", "x.putImageData(i,0,0)",
+            "x.fillText('a')", "x.fillStyle='red'", "x.strokeStyle='red'", "x.shadowColor='red'", "c.width=4",
+            "c.height=4", "document.getElementById('c')", "document.createElement('canvas')", "setTimeout(f,0)",
+            "setInterval(f,100)", "Math.random()", "performance.now()", "Date.now()", "console.log('a')",
+        ];
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = JsRuntime::new(8, 8).expect("a runtime");
+            let answered: Vec<&str> = runtime.context.with(|ctx| {
+                setup(ctx.clone(), runtime.host.clone(), "c", 8, 8, 1).expect("setup");
+                ctx.eval::<(), _>(
+                    "var c = document.getElementById('c'), x = c.getContext('2d'), f = function () {}; \
+                     var g = x.createLinearGradient(0, 0, 1, 1), i = x.createImageData(1, 1); x.save();",
+                )
+                .expect("the things to call");
+                runtime.deadline.start(0);
+                std::thread::sleep(std::time::Duration::from_millis(RUST_CALL_GRACE_MS + 50));
+                CALLS
+                    .iter()
+                    .copied()
+                    .filter(|call| {
+                        // Twice over, since the engine's own stop may land on the first try.
+                        let stopped = (0..2).any(|_| {
+                            let ran = ctx.eval::<(), _>(*call).is_ok();
+                            let thrown = ctx.catch();
+                            let text = thrown.as_exception().map(|e| e.to_string()).unwrap_or_default();
+                            !ran && text.contains("ran out of time")
+                        });
+                        !stopped
+                    })
+                    .collect()
+            });
+            runtime.deadline.clear();
+            let _ = tx.send(answered);
+        });
+        let answered = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("over in time");
+        assert!(answered.is_empty(), "these did not ask the deadline: {answered:?}");
     }
 }

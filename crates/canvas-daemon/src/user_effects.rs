@@ -386,11 +386,12 @@ pub fn is_stock_stem(stem: &str) -> bool {
     STOCK_EFFECTS.iter().any(|(shipped, _)| shipped.eq_ignore_ascii_case(stem))
 }
 
-/// Reduces an effect name or stem for comparing against ours: lowercased with spaces, `-` and `_`
-/// removed.
+/// Reduces an effect name or stem for comparing against ours: its letters and digits, lowercased.
+/// Spaces of every kind, punctuation and characters that show as nothing do not count.
 pub fn normalize_effect_name(name: &str) -> String {
+    // The Hangul fillers are letters to Unicode and blank on the screen.
     name.chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .filter(|c| c.is_alphanumeric() && !matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'))
         .flat_map(char::to_lowercase)
         .collect()
 }
@@ -1394,6 +1395,23 @@ fn write_lock(lock: &RwLock<State>) -> RwLockWriteGuard<'_, State> {
 
 #[cfg(test)]
 mod tests {
+    /// #1150: a shipped effect's name with other blanks or punctuation in it is still its name.
+    #[test]
+    fn a_look_alike_title_is_the_name_it_looks_like() {
+        for title in ["Ink\u{a0}Drop", "Ink\tDrop", "ink.drop!", "Ink\u{200b}Drop", "Ink\u{3164}Drop", "INK \u{fe0f}DROP"] {
+            assert_eq!(super::our_effect_named(title).as_deref(), Some("html:ink-drop"), "{title:?}");
+        }
+    }
+
+    #[test]
+    fn names_in_other_scripts_stay_different_and_emoji_alone_is_no_name() {
+        let (sea, sky) = (super::normalize_effect_name("深海の潮"), super::normalize_effect_name("夜空の星"));
+        assert!(!sea.is_empty() && !sky.is_empty() && sea != sky);
+        assert_eq!(super::our_effect_named("深海の潮"), None);
+        assert_eq!(super::normalize_effect_name("🔥✨"), "");
+        assert_eq!(super::our_effect_named("🔥✨"), None);
+    }
+
     use super::*;
     use canvas_proto::traits::{Canvas, Inputs};
     use std::sync::atomic::{AtomicUsize, Ordering};
