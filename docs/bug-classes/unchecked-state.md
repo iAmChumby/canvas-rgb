@@ -788,3 +788,10 @@ or acts as if a step worked without checking that it did.
   `a_draft_that_always_times_out_stops_being_rebuilt` (`crates/canvas-daemon/tests/stacks.rs`),
   `thumbsRetry.test.ts`, `effectMissingRetry.test.tsx`. **The rule:** a failure that may pass is
   never stored as a permanent one; only the answer that cannot change is kept.
+- [#1192](https://github.com/iAmChumby/canvas-rgb/issues/1192): "Fix a problem" said that the
+  background service was fine while it hung. Windows reports a hung service as running, and the
+  check did not ask canvas-rgb, whose heartbeats got no answer. Fixed: `DaemonFacts.service_down`
+  carries that to the check (`crates/canvas-diag/src/diagnose.rs`, `service`). Tests:
+  `a_service_that_stopped_answering_canvas_rgb_is_found` and
+  `get_diag_check_says_when_the_service_does_not_answer`. No other check reads the service's state
+  from Windows alone.

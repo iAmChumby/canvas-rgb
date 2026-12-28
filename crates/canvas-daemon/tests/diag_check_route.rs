@@ -15,6 +15,10 @@ use tower::ServiceExt;
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 async fn get(path: &str) -> (StatusCode, Vec<u8>) {
+    get_with(path, 0).await
+}
+
+async fn get_with(path: &str, service_down_ms: u64) -> (StatusCode, Vec<u8>) {
     let home = std::env::temp_dir().join(format!(
         "canvas-rgb-diag-check-{}-{:?}",
         std::process::id(),
@@ -34,6 +38,7 @@ async fn get(path: &str) -> (StatusCode, Vec<u8>) {
     app.diag_machine = Arc::new(canvas_diag::diagnose::NoPc);
     let app = Arc::new(app);
     app.set_openrgb_link(LinkState::Connected).await;
+    app.service_down_ms.store(service_down_ms, std::sync::atomic::Ordering::SeqCst);
     let request = Request::builder()
         .uri(path)
         .header("host", "127.0.0.1:9430")
@@ -60,6 +65,17 @@ async fn get_diag_check_returns_report_with_daemon_facts() {
     // No fan status from the service yet, and an unreadable PC: never "looks fine".
     assert_eq!(check(CheckId::SavedFiles).verdict, CheckVerdict::Unknown);
     assert_eq!(check(CheckId::Service).verdict, CheckVerdict::Unknown);
+}
+
+/// #1192: the route passes on that the background service stopped answering.
+#[tokio::test]
+async fn get_diag_check_says_when_the_service_does_not_answer() {
+    let (status, body) = get_with("/api/v1/diag/check?problem=service_down", 3000).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let report: DiagReport = serde_json::from_slice(&body).expect("a report");
+    let service = report.checks.iter().find(|c| c.id == CheckId::Service).expect("the check ran");
+    assert_eq!(service.verdict, CheckVerdict::Found, "{service:?}");
+    assert!(service.summary.contains("not answering"), "{service:?}");
 }
 
 #[tokio::test]

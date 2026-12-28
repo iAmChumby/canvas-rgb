@@ -246,7 +246,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let menu = build_menu(app, &Snapshot::offline())?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon_for(&Snapshot::offline())?)
-        .tooltip(TOOLTIP_OFFLINE)
+        // Windows 11 keeps the first tooltip as the icon's name for screen readers, so it says
+        // nothing about the lights before the first poll has.
+        .tooltip("canvas-rgb")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event: MenuEvent| on_menu_event(app, event.id.as_ref()))

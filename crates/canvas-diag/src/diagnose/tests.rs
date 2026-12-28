@@ -246,6 +246,16 @@ fn service_running_but_not_answering_is_found() {
     says(&check(CheckId::Service, None, pc), Unknown, "Could not check");
 }
 
+/// #1192: Windows says "running" of a service that hangs; only canvas-rgb knows that it does not answer.
+#[test]
+fn a_service_that_stopped_answering_canvas_rgb_is_found() {
+    let hung = || Some(DaemonFacts { service_down: true, service_files_checked: false, fans: None, ..facts() });
+    says(&check(CheckId::Service, hung(), Pc::default()), Found, "background service is not answering");
+    says(&check(CheckId::Service, hung(), Pc::default()), Found, "restart the PC");
+    says(&check(CheckId::Service, hung(), Pc::default().service(Err(Unreadable))), Found, "not answering");
+    says(&check(CheckId::Service, hung(), Pc::default().service(Ok(ServiceState::Stopped))), Found, "is stopped");
+}
+
 #[test]
 fn another_program_on_the_api_port_is_named_even_when_the_service_is_stopped() {
     for state in [ServiceState::Running, ServiceState::Stopped] {
