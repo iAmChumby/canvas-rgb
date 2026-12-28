@@ -1325,3 +1325,32 @@ fn text_from_a_stack_file_reaches_the_terminal_without_control_characters() {
     let error = stacks_import(&fake, &import_args(file, None), false).expect_err("refused").to_string();
     assert!(!error.contains('\u{1b}'), "{error:?}");
 }
+
+#[test]
+fn a_run_without_replace_effects_never_asks_to_replace_an_effect() {
+    let home = RunHome::new("stack-import-noflag");
+    let file = home.write("in.canvas-stack.json", PACK_FILE);
+    let stack = serde_json::json!({ "stack": { "id": "stack:Sunset", "rev": 1, "layers": [] } });
+    let source = serde_json::json!({ "source": "<title>Sky</title>" });
+    let first = Fake::new()
+        .answers("POST", PREVIEW, import_answer(false, &["sky.html"], &[]))
+        .answers("POST", IMPORT, import_answer(false, &["sky.html"], &[]))
+        .answers("GET", "/api/v1/stacks/stack%3ASunset", stack)
+        .answers("GET", "/api/v1/effects/html%3Asky/source", source.clone());
+    stacks_import(&first, &import_args(file.clone(), Some("r3")), false).expect("imported");
+
+    // Its own effect, then one that another run never made.
+    for run in ["r3", "r4"] {
+        let fake = Fake::new()
+            .answers("POST", PREVIEW, import_answer(false, &["sky.html"], &["sky.html"]))
+            .answers("GET", "/api/v1/effects/html%3Asky/source", source.clone())
+            .refuses("POST", IMPORT, 409, "An effect is already called Sky.", serde_json::json!({}));
+        let error = stacks_import(&fake, &import_args(file.clone(), Some(run)), false)
+            .expect_err("refused")
+            .to_string();
+        assert!(error.contains("already called Sky"), "{run}: {error}");
+        let sent: Vec<_> = fake.calls().into_iter().filter(|(_, path, _)| path == IMPORT).collect();
+        let body: serde_json::Value = serde_json::from_str(sent[0].2.as_deref().unwrap()).unwrap();
+        assert_eq!(body["replace_effects"], serde_json::json!(false), "{run}: {body}");
+    }
+}
