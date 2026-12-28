@@ -411,6 +411,8 @@ const TABLE: &[Route] = &[
     r("PERIPHERAL", "PATCH", routes::PERIPHERAL, BodyKind::JsonProps, IdKind::Validation),
     rp("PERIPHERAL_ACCESS", "PUT", routes::PERIPHERAL_ACCESS, BodyKind::JsonStrict, IdKind::PeripheralAccess, b"{\"reads\":false,\"writes\":false}"),
     r("PERIPHERAL_READ", "GET", routes::PERIPHERAL_READ, BodyKind::None, IdKind::PeripheralRead),
+    // An empty body and `{}` are valid here, then refused: Change is off for a device nobody allowed.
+    r("PERIPHERAL_CREATE_PROFILE", "POST", routes::PERIPHERAL_CREATE_PROFILE, BodyKind::RawStrict, IdKind::Validation),
     r("FANS", "GET", routes::FANS, BodyKind::None, IdKind::None),
     r("FAN_HOT", "PUT", routes::FAN_HOT, BodyKind::JsonFanHot, IdKind::None),
     r("FAN_GPU_WITHOUT_BOARD", "PUT", routes::FAN_GPU_WITHOUT_BOARD, BodyKind::JsonValue, IdKind::None),
