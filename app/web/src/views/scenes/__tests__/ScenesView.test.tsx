@@ -880,6 +880,32 @@ describe("the Scenes page", () => {
     expect(use.calls.redo).toEqual([[]]);
   });
 
+  it("Ctrl+Alt+Z does not undo and a key over an open popover is left alone", () => {
+    const use = fake();
+    mount(use);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, altKey: true });
+    expect(use.calls.undo ?? []).toEqual([]);
+
+    const popover = document.createElement("div");
+    popover.className = "popover";
+    popover.setAttribute("role", "dialog");
+    const inside = document.createElement("button");
+    popover.append(inside);
+    document.body.append(popover);
+    const select = document.createElement("select");
+    document.body.append(select);
+    try {
+      fireEvent.keyDown(inside, { key: "z", ctrlKey: true });
+      fireEvent.keyDown(select, { key: "z", ctrlKey: true });
+      expect(use.calls.undo ?? []).toEqual([]);
+    } finally {
+      popover.remove();
+      select.remove();
+    }
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(use.calls.undo).toEqual([[]]);
+  });
+
   it("no control is labelled Save or Revert: every change is undoable", () => {
     mount(fake());
     const names = [...document.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());

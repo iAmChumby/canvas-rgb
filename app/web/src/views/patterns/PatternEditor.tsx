@@ -28,6 +28,7 @@ import { Select } from "@/components/Select";
 import { ShapePicker, type Shape } from "@/components/ShapePicker";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { BLACK_HEX, parseHex } from "@/lib/color";
+import { canTakeEditorKey } from "@/lib/browserGuard";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, hasPendingNavigation } from "@/lib/navigationGuard";
@@ -494,14 +495,9 @@ export function PatternEditor({
   const canRedoKey = editor.canRedo;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      // Ctrl+Alt+Z is AltGr+Z on many layouts: a character the owner is typing, not an undo.
-      if (event.altKey) return;
-      if (orderLocked || leaving) return;
-      const where = event.target as HTMLElement | null;
-      if (where && (where.tagName === "INPUT" || where.tagName === "TEXTAREA" || where.isContentEditable)) {
-        return;
-      }
+      // The shared guard keeps AltGr, text fields, selects and open surfaces from undoing the
+      // editor; the leave prompt and a locked LED order keep the keys too.
+      if (!canTakeEditorKey(event, Boolean(orderLocked || leaving))) return;
       const key = event.key.toLowerCase();
       if (key === "z") {
         // With nothing to undo or redo the key is left alone entirely (#916 round 2): no

@@ -306,6 +306,19 @@ describe("the stage", () => {
     expect(document.querySelectorAll(".layer-row")).toHaveLength(3);
   });
 
+  it("AltGr+Z does not undo the builder", async () => {
+    const stage = await openBuilder();
+    press(stage, px(71), px(173));
+    await waitFor(() => expect(readout()).toContain("x 16, y 150"));
+    const frame = document.querySelector<HTMLElement>(".rd-area-frame")!;
+    dragOn(frame, [px(71), px(173)], [px(71) + 40, px(173) - 20]);
+    await waitFor(() => expect(readout()).toContain("x 36, y 140"));
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true, altKey: true });
+    expect(readout()).toContain("x 36, y 140");
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(readout()).toContain("x 16, y 150"));
+  });
+
   it("offers Make rectangle on a whole-canvas area and converts it by name", async () => {
     const stage = await openBuilder();
     press(stage, px(200), px(40));

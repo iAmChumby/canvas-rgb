@@ -194,6 +194,37 @@ describe("the pattern editor", () => {
     expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0]);
   });
 
+  it("Ctrl+Z over a select or popover is left alone", async () => {
+    const { canvas, dots } = show();
+    await settle();
+    fireEvent.pointerDown(canvas, at(dots[0]!));
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0]);
+
+    const select = document.createElement("select");
+    document.body.append(select);
+    const popover = document.createElement("div");
+    popover.className = "popover";
+    popover.setAttribute("role", "dialog");
+    const inside = document.createElement("button");
+    popover.append(inside);
+    document.body.append(popover);
+    try {
+      expect(fireEvent.keyDown(select, { key: "z", ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(inside, { key: "z", ctrlKey: true })).toBe(true);
+    } finally {
+      select.remove();
+      popover.remove();
+    }
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([0]);
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await frames();
+    expect(lit(coloursOf(api.putPatternDraft.mock.calls.at(-1)![0].pattern))).toEqual([]);
+  });
+
   it("at most one draft PUT per animation frame while painting", async () => {
     const { canvas, dots } = show();
     await settle();
