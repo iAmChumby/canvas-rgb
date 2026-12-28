@@ -456,7 +456,8 @@ async function run() {
         if (again && (why.every((w) => w.startsWith("stylesheet ")) || why.some((w) => w.startsWith("script ")))) {
           again = false;
           console.log(`note ${view.name} ${w}x${h} ${scheme}: ${why.filter((w) => /^(stylesheet|script) /.test(w)).join("; ")} did not load, opened the page again`);
-          await s("Page.navigate", { url: base + view.url });
+          // Not Page.navigate: to an address with a # it only scrolls, and the file stays lost.
+          await s("Page.reload", { ignoreCache: true });
         }
         if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
         await sleep(50);
