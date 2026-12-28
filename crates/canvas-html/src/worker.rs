@@ -94,9 +94,17 @@ impl Watch {
         self.abandoned.load(Ordering::Relaxed)
     }
 
-    fn overdue(&self) -> bool {
-        self.elapsed_ms() >= self.at_ms.load(Ordering::Relaxed).saturating_add(MARGIN_MS)
+    /// Whether the call in progress is past its deadline.
+    fn late(&self) -> bool {
+        self.elapsed_ms() >= self.at_ms.load(Ordering::Relaxed)
     }
+}
+
+/// How long the call has been late, after one more look at it that came `gap` after the last.
+/// A look counts for at most two waits: the clock runs on while the PC sleeps, and an effect that
+/// slept through its deadline has had no time to answer.
+fn late_for(so_far: Duration, gap: Duration, late: bool) -> Duration {
+    if late { so_far + gap.min(LOOK_EVERY * 2) } else { Duration::ZERO }
 }
 
 const RUNNING: u8 = 0;
@@ -145,15 +153,22 @@ struct Thread {
 impl Thread {
     /// Waits for an answer until the deadline is well past. `None` means the thread is given up.
     fn wait<T>(&mut self, answer: &Receiver<T>, source: u64) -> Option<T> {
+        let (mut late, mut looked) = (Duration::ZERO, Instant::now());
         loop {
             match answer.recv_timeout(LOOK_EVERY) {
                 Ok(answer) => return Some(answer),
-                Err(RecvTimeoutError::Timeout) if !self.watch.overdue() => {}
-                Err(_) => {
-                    self.abandon(source);
-                    return None;
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    late = late_for(late, now.saturating_duration_since(looked), self.watch.late());
+                    looked = now;
+                    if late < Duration::from_millis(MARGIN_MS) {
+                        continue;
+                    }
                 }
+                Err(RecvTimeoutError::Disconnected) => {}
             }
+            self.abandon(source);
+            return None;
         }
     }
 
@@ -478,5 +493,27 @@ impl Effect for HtmlEffect {
 
     fn failure(&self) -> Option<String> {
         self.failure.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PC that sleeps in the middle of a frame wakes hours past the deadline. The effect gets
+    /// its whole margin from then on; one that really hangs is given up after that margin.
+    #[test]
+    fn a_sleep_in_the_middle_of_a_frame_does_not_turn_an_effect_off() {
+        let margin = Duration::from_millis(MARGIN_MS);
+        let woke = late_for(Duration::ZERO, Duration::from_secs(8 * 3600), true);
+        assert!(woke < margin / 10, "{woke:?} of the margin went to the sleep");
+        let mut late = woke;
+        let mut looks = 0;
+        while late < margin {
+            late = late_for(late, LOOK_EVERY, true);
+            looks += 1;
+        }
+        assert_eq!(looks, (margin - woke).as_millis().div_ceil(LOOK_EVERY.as_millis()));
+        assert_eq!(late_for(late, LOOK_EVERY, false), Duration::ZERO, "the next call starts afresh");
     }
 }
