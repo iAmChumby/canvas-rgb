@@ -385,6 +385,33 @@ fn a_fan_handed_back_for_safety_is_not_counted_as_controlled() {
     assert_eq!(all.cannot.as_deref(), Some("The sensor was lost."));
 }
 
+/// A tach-only fan has no control at all, so it is in no count.
+#[test]
+fn a_tach_only_fan_is_not_counted() {
+    let mut tach = header("pump_fan2", None);
+    tach.label = "Pump fan 2 (tach only)".into();
+    let row = fan_row(LISTED_BOARD, vec![header("cpu_fan", None), tach.clone()], "board");
+    assert_eq!(row.state, HardwareState::Works);
+    assert_eq!(row.can, "1 fan can be controlled.");
+
+    let row = fan_row(LISTED_BOARD, vec![header("cpu_fan", Some(NO_CPU_REASON)), tach], "board");
+    assert_eq!(row.state, HardwareState::ReadOnly);
+    assert_eq!(row.cannot.as_deref(), Some(NO_CPU_REASON));
+}
+
+/// The service joins its own sentence and the error when a handback fails.
+#[test]
+fn a_failed_handback_reads_as_one_sentence() {
+    let mut stuck = header("cpu_fan", None);
+    stuck.on_bios = false;
+    stuck.override_reason = Some(format!("{NO_CPU_REASON}; could not return to BIOS: busy"));
+    let row = fan_row(LISTED_BOARD, vec![stuck, header("sys_fan1", None)], "board");
+    assert_eq!(row.state, HardwareState::Partly);
+    let why = row.cannot.unwrap();
+    assert!(!why.contains(".;"), "{why}");
+    assert!(why.ends_with("could not return to BIOS: busy."), "{why}");
+}
+
 /// The hot limit also writes a reason, on a fan canvas-rgb is driving: that fan is controlled.
 /// One that could not go back to BIOS is not, though it is not on BIOS either.
 #[test]
@@ -619,9 +646,16 @@ fn untested_driver_off_is_not_controlled() {
     changed.changed_from_release = Some(0x0099);
     let mut on = drivers[0].clone();
     on.on = true;
+    let mut failed = drivers[0].clone();
+    failed.last_error = Some("Could not turn it on".into());
+    let mut waiting = drivers[0].clone();
+    waiting.waiting = true;
+    waiting.last_error = Some("Could not open it".into());
     for (driver, can, cannot) in [
         (tested, "Found, switched off.", "Turn it on in Devices to use it."),
         (changed, "Found, switched off.", "Its firmware changed, so it turned off. Turn it on again in Devices."),
+        (failed, "Found, switched off.", "Could not turn it on"),
+        (waiting, "Switched on, but not running right now.", "Could not open it"),
         (
             on,
             "On. Only changes forgotten when you unplug it are allowed.",
