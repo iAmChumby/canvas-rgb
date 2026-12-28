@@ -112,6 +112,11 @@ tokio = { workspace = true, features = ["test-util"] }
 name = "it"
 path = "tests/it.rs"
 
+# Counts the effect threads left behind, which the whole process shares.
+[[test]]
+name = "effects_stuck"
+path = "tests/effects_stuck.rs"
+
 # moves `CANVAS_RGB_HOME` and the temp folder every other test puts its home in
 [[test]]
 name = "api_fuzz"

@@ -34,6 +34,7 @@ use crate::raster::{
     RadialGradientSpec, Stops, STOP_BYTES,
 };
 use rquickjs::function::Opt;
+use crate::worker::Watch;
 use rquickjs::{qjs, Array, Context, Ctx, Exception, Function, Object, Runtime, TypedArray, U8Clamped, Value};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -2040,7 +2041,13 @@ pub const JS_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 
 impl JsRuntime {
     /// Creates a runtime with a canvas of the given size.
+    #[cfg(test)]
     pub fn new(width: u32, height: u32) -> rquickjs::Result<Self> {
+        Self::watched(width, height, Default::default())
+    }
+
+    /// The same, with the deadline the caller of the effect's thread watches.
+    pub(crate) fn watched(width: u32, height: u32, watch: std::sync::Arc<Watch>) -> rquickjs::Result<Self> {
         let runtime = Runtime::new()?;
         // The per-call deadline bounds CPU time, not heap. Without a cap an effect that keeps
         // data across frames grows the daemon until the machine is out of memory.
@@ -2050,7 +2057,7 @@ impl JsRuntime {
         // hanging the thread it runs on.
         // SAFETY: `ctx` is a live context of `runtime`.
         let raw = context.with(|ctx| unsafe { qjs::JS_GetRuntime(ctx.as_raw().as_ptr()) });
-        let deadline = Deadline::new(raw);
+        let deadline = Deadline::new(raw, watch);
         let host = std::sync::Arc::new(std::sync::Mutex::new(Host::new(
             RasterContext::new(width, height),
             deadline.clone(),
@@ -2066,16 +2073,12 @@ impl JsRuntime {
 /// yes, the engine raises an exception that the script cannot catch, and the call
 /// returns to Rust. That is what stops a runaway script.
 ///
-/// The deadline is counted from the instant the runtime was made, so the handler only
-/// has to read a clock and compare two numbers: no lock, nothing that can block the
-/// engine.
+/// The handler only has to read a clock and a few atomics: no lock, nothing that can
+/// block the engine.
 #[derive(Debug, Clone)]
 pub struct Deadline {
-    /// The instant the runtime was made. The deadlines are counted from here.
-    base: std::time::Instant,
-    /// The deadline of the call in progress, in milliseconds since `base`.
-    /// `u64::MAX` means "no limit".
-    at_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The deadline of the call in progress, as the thread that waits for it sees it too.
+    watch: std::sync::Arc<Watch>,
     /// Set when the last call ran out of time.
     timed_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// How many stops the call in progress has had.
@@ -2124,15 +2127,14 @@ const RUST_CALL_GRACE_MS: u64 = 250;
 
 impl Deadline {
     /// A deadline with no call in progress.
-    fn new(runtime: *mut qjs::JSRuntime) -> Self {
+    fn new(runtime: *mut qjs::JSRuntime, watch: std::sync::Arc<Watch>) -> Self {
         Self {
             runtime: RawRuntime(runtime),
             held: Held::default(),
             collected: Arc::default(),
             closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             stops: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            base: std::time::Instant::now(),
-            at_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            watch,
             timed_out: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
@@ -2174,14 +2176,14 @@ impl Deadline {
         use std::sync::atomic::Ordering;
         self.timed_out.store(false, Ordering::Relaxed);
         self.reopen();
-        let at = self.base.elapsed().as_millis() as u64 + budget_ms;
-        self.at_ms.store(at, Ordering::Relaxed);
+        let at = self.watch.elapsed_ms() + budget_ms;
+        self.watch.at_ms.store(at, Ordering::Relaxed);
     }
 
     /// Ends the call: there is no limit again.
     pub fn clear(&self) {
         use std::sync::atomic::Ordering;
-        self.at_ms.store(u64::MAX, Ordering::Relaxed);
+        self.watch.at_ms.store(u64::MAX, Ordering::Relaxed);
         self.reopen();
     }
 
@@ -2198,12 +2200,17 @@ impl Deadline {
     /// Refuses a call that does long work in Rust once the deadline is well past.
     fn check(&self, ctx: &Ctx<'_>) -> rquickjs::Result<()> {
         use std::sync::atomic::Ordering;
-        let at = self.at_ms.load(Ordering::Relaxed);
-        if self.base.elapsed().as_millis() as u64 <= at.saturating_add(RUST_CALL_GRACE_MS) {
+        let at = self.watch.at_ms.load(Ordering::Relaxed);
+        if !self.watch.abandoned() && self.watch.elapsed_ms() <= at.saturating_add(RUST_CALL_GRACE_MS) {
             return Ok(());
         }
         self.timed_out.store(true, Ordering::Relaxed);
         Err(Exception::throw_internal(ctx, "the script ran out of time"))
+    }
+
+    /// Whether the thread that waited for this effect has given it up.
+    pub fn abandoned(&self) -> bool {
+        self.watch.abandoned()
     }
 
     /// True when the call that is over ran out of time.
@@ -2220,16 +2227,16 @@ impl Deadline {
     /// get back to where the stop is swallowed and the next one ends it.
     fn handler(&self) -> rquickjs::runtime::InterruptHandler {
         use std::sync::atomic::Ordering;
-        let at_ms = self.at_ms.clone();
+        let watch = self.watch.clone();
         let timed_out = self.timed_out.clone();
-        let base = self.base;
         let (closed, stops, runtime) = (self.closed.clone(), self.stops.clone(), self.runtime);
         Box::new(move || {
-            let at = at_ms.load(Ordering::Relaxed);
-            if at == u64::MAX {
+            let at = watch.at_ms.load(Ordering::Relaxed);
+            let abandoned = watch.abandoned();
+            if at == u64::MAX && !abandoned {
                 return false;
             }
-            if base.elapsed().as_millis() as u64 >= at {
+            if abandoned || watch.elapsed_ms() >= at {
                 // With no memory left the exception cannot be made, and what the engine raises in
                 // its place can be caught.
                 let stop = stops.fetch_add(1, Ordering::Relaxed).saturating_add(1);

@@ -13101,6 +13101,18 @@ picture. An effect whose top-level script runs over is refused: it never loads a
 
 This is what stops `while (true) {}` from freezing the lights.
 
+An effect that runs over 100 ms frame after frame, for about sixty frames in a row, is stopped:
+its script is not called again, its last picture stays, and it shows as failed with the reason.
+One frame that finishes in time starts the count again.
+
+A script is asked to stop only between its own steps, and one long built-in call can run far past
+its deadline. So each effect runs on a thread of its own, and canvas-rgb waits for the deadline
+plus three seconds. After that the effect is turned off: it shows as failed, its lights keep the
+last picture, and everything else goes on. A file that was turned off while it was loading is not
+loaded again, at the next start either, until you change the file or import it again. While two
+effects that were turned off are still running in the background, no other effect of yours starts;
+the shipped effects do. Restarting the app clears them.
+
 ## Memory
 
 An effect's script may hold 256 MB. The cap leaves room for the largest canvas (4096 ×

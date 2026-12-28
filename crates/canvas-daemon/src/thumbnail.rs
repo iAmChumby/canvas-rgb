@@ -123,7 +123,8 @@ impl BuildError {
 
 impl From<canvas_html::HtmlError> for BuildError {
     fn from(error: canvas_html::HtmlError) -> Self {
-        let timed_out = matches!(&error, canvas_html::HtmlError::Timeout(_));
+        // `Stuck` passes: it goes when a thread that was left behind ends.
+        let timed_out = matches!(&error, canvas_html::HtmlError::Timeout(_) | canvas_html::HtmlError::Stuck);
         Self { reason: error.to_string(), timed_out }
     }
 }
@@ -204,7 +205,7 @@ impl From<RenderError> for String {
 /// data (#58). It is a plausible cause, not proof — a script slower than `LOAD_BUDGET_MS`
 /// everywhere looks the same and is retried too.
 pub fn build_error_depends_on_load(why: &str) -> bool {
-    why.starts_with("timeout: ")
+    why.starts_with("timeout: ") || why == canvas_html::STUCK_REASON
 }
 
 /// What an effect unwinds with when its tile cannot be drawn.
