@@ -49,6 +49,8 @@ $skillDocs = @(
     [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'refusals.md'); Label = '.agents/skills/canvas-rgb-scene/refusals.md' },
     [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-scene', 'checks.md'); Label = '.agents/skills/canvas-rgb-scene/checks.md' },
     [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-effect', 'SKILL.md'); Label = '.agents/skills/canvas-rgb-effect/SKILL.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-port-signalrgb', 'SKILL.md'); Label = '.agents/skills/canvas-rgb-port-signalrgb/SKILL.md' },
+    [pscustomobject]@{ File = [System.IO.Path]::Combine($SkillRoot, 'canvas-rgb-report', 'SKILL.md'); Label = '.agents/skills/canvas-rgb-report/SKILL.md' },
     [pscustomobject]@{ File = $AgentsPath; Label = 'AGENTS.md' }
 )
 $docs = New-Object System.Collections.ArrayList

@@ -17,6 +17,7 @@ import { DeviceChecklist } from "@/components/DeviceChecklist";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
+import { LicenceDisclosure } from "@/components/LicenceDisclosure";
 import { RawLogsPanel } from "@/components/RawLogsPanel";
 import { ReportIssue } from "@/components/ReportIssue";
 import { TroubleshootPanel } from "@/components/TroubleshootPanel";
@@ -46,6 +47,21 @@ const SITE_DOCS = "https://iamchumby.github.io/canvas-rgb/docs/";
 const SOURCE = "https://github.com/iAmChumby/canvas-rgb";
 const PRIVACY = "https://github.com/iAmChumby/canvas-rgb/blob/main/docs/privacy.md";
 const CREDITS = "/credits/";
+
+/** Ready-to-copy instructions for pointing an AI agent at canvas-rgb safely (#1167). */
+export const AGENT_PROMPT = [
+  "Work with canvas-rgb on this PC through the `canvas-rgb` command line. Start with `canvas-rgb --help` and `canvas-rgb status`, and read the guide files in canvas-rgb's install folder under `skills\\` (or online at https://iamchumby.github.io/canvas-rgb/llms.txt).",
+  "",
+  "Rules to follow:",
+  "- Never read the api-token file, and never call the local API directly. The command line handles both.",
+  "- Never post, comment, or open an issue on GitHub without my OK. Show me a draft first.",
+  "- Ask me before switching live lights (`scenes set`, `effects activate`, `effects draft set`, `effects draft clear`, `output`, `lights flash`, `devices identify`, `chains setup`), and put back what I had when you finish.",
+  "- Ask me before changing fans (`fans set`, `fans profile`, `fans hot`, `fans availability`, `fans gpu-without-board`, or `fans profile-save` over the active profile).",
+  "- Ask me before changing app settings or saved items that apply right away with no undo (`settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`, `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`, `effects favorite`, `chains setup`, `displays set`, `displays value`, `displays delete`, `peripherals set`, `peripherals access`, `audio set`, `config import`, `faults`, `setup`). Read the old value first so you can put it back.",
+  "- Ask me before stopping, restarting, updating, or rolling back canvas-rgb (`quit`, `safe-start`, `update`, `rollback`). `rollback --dry-run` only checks and is safe to run.",
+  "- Ask me before running `devices list --rescan`, `audio test start --listen` (end it with `audio test stop`), or `diag fail-sensor` (clear it with `diag fail-sensor <source> --clear`). Use `peripherals show --fresh` only when the held values are in doubt.",
+  "- Pass one `--run <run>` id when creating, saving, importing, or deleting items, run `--dry-run` first where offered, and use `--force` only when I say so.",
+].join("\n");
 
 /** A value the daemon did not send reads as unknown; no row is hidden and nothing is invented. */
 function shown(value: string | null | undefined): string {
@@ -85,6 +101,8 @@ export function HelpView() {
   // The caught failure itself, not a boolean: the card names the real cause (F20).
   const [failure, setFailure] = useState<Failure | null>(null);
   const clipboard = useClipboardCopy();
+  const agentClipboard = useClipboardCopy();
+  const [agentPromptOpen, setAgentPromptOpen] = useState(false);
   const [linkFailed, setLinkFailed] = useState(false);
   const linkPlace = useInlinePlace();
   // An address outside the app is opened by the OS, never fetched by the editor.
@@ -395,6 +413,50 @@ export function HelpView() {
               </div>
               {linkFailed && (
                 <ErrorState compact message={LINK_FAILED} />
+              )}
+            </Panel>
+            <Panel
+              title="AI agents"
+              actions={
+                <Button
+                  icon={agentClipboard.copied ? <Check size={16} /> : <Copy size={16} />}
+                  onClick={() => {
+                    void agentClipboard.copy(AGENT_PROMPT).then((ok) => {
+                      if (!ok) setAgentPromptOpen(true);
+                    });
+                  }}
+                  size="sm"
+                >
+                  {agentClipboard.copied ? "Copied" : "Copy prompt"}
+                </Button>
+              }
+            >
+              <p className={s.info}>
+                Copy this into your AI agent. It says what the agent may do and what needs your yes.
+              </p>
+              <LicenceDisclosure
+                label="Show the text"
+                open={agentPromptOpen}
+                onToggle={setAgentPromptOpen}
+                className={s.agentDisclosure}
+                caretClassName={s.agentCaret}
+              >
+                <div
+                  className={s.agentPrompt}
+                  tabIndex={0}
+                  role="region"
+                  aria-label="AI agent prompt, read only"
+                  data-testid="agent-prompt"
+                >
+                  {AGENT_PROMPT}
+                </div>
+              </LicenceDisclosure>
+              {agentClipboard.refused && (
+                <ErrorState
+                  compact
+                  className={s.agentCopyError}
+                  message="The prompt could not be copied: the clipboard refused it. Select the text above and copy it."
+                />
               )}
             </Panel>
           </div>

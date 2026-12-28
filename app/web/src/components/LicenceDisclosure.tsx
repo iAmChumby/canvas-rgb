@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import { reflowLicenceText } from "@/lib/licenceText";
 
@@ -14,31 +15,42 @@ import { reflowLicenceText } from "@/lib/licenceText";
 export function LicenceDisclosure({
   label,
   text,
+  children,
+  open,
+  onToggle,
   className,
   caretClassName,
   bodyClassName,
   paragraphClassName,
 }: {
   label: string;
-  text: string;
+  text?: string;
+  children?: ReactNode;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
   className?: string;
   caretClassName?: string;
   bodyClassName?: string;
   paragraphClassName?: string;
 }) {
-  const paragraphs = reflowLicenceText(text);
+  const paragraphs = text !== undefined && children === undefined ? reflowLicenceText(text) : [];
   return (
-    <details className={className}>
+    <details
+      className={className}
+      open={open}
+      onToggle={onToggle ? (e) => onToggle(e.currentTarget.open) : undefined}
+    >
       <summary>
         <CaretRight className={caretClassName} size={14} aria-hidden="true" />
         <span>{label}</span>
       </summary>
       <div className={bodyClassName}>
-        {paragraphs.map((paragraph, i) => (
-          <p className={paragraphClassName} key={i}>
-            {paragraph}
-          </p>
-        ))}
+        {children ??
+          paragraphs.map((paragraph, i) => (
+            <p className={paragraphClassName} key={i}>
+              {paragraph}
+            </p>
+          ))}
       </div>
     </details>
   );

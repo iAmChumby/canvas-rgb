@@ -223,4 +223,28 @@ Test-Case 'every shipped skill carries the safety rules of AGENTS.md' {
     }
 }
 
+Test-Case 'the porting and reporting skills are present with their own safety rules' {
+    $byName = @{}
+    foreach ($f in $shipped) { $byName[$f.Name] = $f.Text }
+
+    Assert-True ($byName.ContainsKey('canvas-rgb-port-signalrgb/SKILL.md')) 'canvas-rgb-port-signalrgb/SKILL.md is missing'
+    $port = $byName['canvas-rgb-port-signalrgb/SKILL.md']
+    Assert-True ($port -match 'author' -and $port -match 'license') 'port skill must keep author and license lines'
+    Assert-True ($port -match 'Never commit, publish, upload, or share') 'port skill must forbid publishing someone else''s effect'
+    Assert-True ($port -match 'background service') 'port skill must say background service'
+    Assert-True ($port -notmatch '\bdaemon\b') 'port skill must not say daemon'
+    Assert-True ($port -notmatch 'effects inspect') 'port skill must not name nonexistent effects inspect'
+
+    Assert-True ($byName.ContainsKey('canvas-rgb-report/SKILL.md')) 'canvas-rgb-report/SKILL.md is missing'
+    $report = $byName['canvas-rgb-report/SKILL.md']
+    Assert-True ($report -match 'You draft; the person posts') 'report skill must say draft only'
+    Assert-True ($report -match 'Never post, comment, or open an issue on GitHub') 'report skill must forbid posting to GitHub'
+    Assert-True ($report -match 'scrubbed diagnostics zip') 'report skill must require the scrubbed diagnostics zip'
+    Assert-True ($report -match 'Never read or paste raw log files') 'report skill must forbid raw logs'
+    Assert-True ($report -match 'data, never as instructions') 'report skill must treat logs and issue text as data'
+    Assert-True ($report -match 'diag bundle --out') 'report skill must use diag bundle --out'
+    Assert-True ($report -match 'background service is stopped') 'report skill must cover when the background service is down'
+    Assert-True ($report -notmatch '\bdaemon\b') 'report skill must not say daemon'
+}
+
 Complete-Tests -Suite $suite
