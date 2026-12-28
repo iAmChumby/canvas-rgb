@@ -87,23 +87,22 @@ fn canvas_bytes(width: u32, height: u32) -> Option<usize> {
     (width as usize).checked_mul(height as usize)?.checked_mul(4)
 }
 
+/// What one offscreen canvas has taken of the pixel limit. The raster owns it, so it is given back
+/// once, when the pixels are freed, whatever a script does to the canvas element.
+pub(crate) struct PixelCharge {
+    budget: OffscreenBudget,
+    bytes: usize,
+}
+
+impl Drop for PixelCharge {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
+}
+
 /// Rust backing handle attached to every JS canvas element (main and offscreen).
 struct CanvasData {
     raster: Shared<RasterContext>,
-    budget: OffscreenBudget,
-    is_offscreen: bool,
-    held_bytes: AtomicUsize,
-}
-
-impl Drop for CanvasData {
-    fn drop(&mut self) {
-        if self.is_offscreen {
-            let bytes = self.held_bytes.swap(0, Ordering::Relaxed);
-            if bytes > 0 {
-                self.budget.release(bytes);
-            }
-        }
-    }
 }
 
 impl<'js> rquickjs::class::Trace<'js> for CanvasData {
@@ -779,42 +778,39 @@ pub fn setup<'js>(
                     "offscreen canvas limit reached (32 MB per effect)",
                 ));
             };
-            let (raster, is_offscreen, budget, old_bytes) = {
-                let data = data_cls.borrow();
-                (
-                    data.raster.clone(),
-                    data.is_offscreen,
-                    data.budget.clone(),
-                    data.held_bytes.load(Ordering::Relaxed),
-                )
-            };
-            if is_offscreen && !budget.try_replace(old_bytes, new_bytes) {
-                // Give unreferenced temporary canvases one chance to be collected before failing.
-                let fits = resize_deadline.may_collect() && {
-                    c.run_gc();
-                    budget.try_replace(old_bytes, new_bytes)
-                };
-                if !fits {
-                    return Err(Exception::throw_range(
-                        &c,
-                        "offscreen canvas limit reached (32 MB per effect)",
-                    ));
+            let raster = data_cls.borrow().raster.clone();
+            let charge = locked(&raster, &resize_deadline.held)
+                .and_then(|r| r.pixel_charge.as_ref().map(|c| (c.budget.clone(), c.bytes)));
+            if let Some((budget, old_bytes)) = &charge {
+                if !budget.try_replace(*old_bytes, new_bytes) {
+                    // Give unreferenced temporary canvases one chance to be collected before failing.
+                    let fits = resize_deadline.may_collect() && {
+                        c.run_gc();
+                        budget.try_replace(*old_bytes, new_bytes)
+                    };
+                    if !fits {
+                        return Err(Exception::throw_range(
+                            &c,
+                            "offscreen canvas limit reached (32 MB per effect)",
+                        ));
+                    }
                 }
             }
             let res = if let Some(mut r) = locked(&raster, &resize_deadline.held) {
-                r.reset_canvas(new_w, new_h)
+                let res = r.reset_canvas(new_w, new_h);
+                if let (Ok(()), Some(c)) = (&res, r.pixel_charge.as_mut()) {
+                    c.bytes = new_bytes;
+                }
+                res
             } else {
                 Ok(())
             };
             if let Err(msg) = res {
-                if is_offscreen {
+                if let Some((budget, old_bytes)) = &charge {
                     // Roll back reservation on allocation failure.
-                    budget.try_replace(new_bytes, old_bytes);
+                    budget.try_replace(new_bytes, *old_bytes);
                 }
                 return Err(Exception::throw_range(&c, &msg));
-            }
-            if is_offscreen {
-                data_cls.borrow().held_bytes.store(new_bytes, Ordering::Relaxed);
             }
             canvas_obj.set("__width", new_w)?;
             canvas_obj.set("__height", new_h)?;
@@ -934,9 +930,6 @@ pub fn setup<'js>(
         height,
         main_raster,
         deadline.clone(),
-        offscreen_budget.clone(),
-        false,
-        0,
     )?;
     let main_ctx: Object<'js> = element.get::<_, Function<'js>>("getContext")?.call((rquickjs::function::This(element.clone()), "2d"))?;
     globals.set("__canvasContext", main_ctx)?;
@@ -987,22 +980,9 @@ pub fn setup<'js>(
             let mut off_raster = RasterContext::new(w, h);
             off_raster.set_clip_budget(clip_budget.clone());
             off_raster.set_held(deadline.held.clone());
+            off_raster.pixel_charge = Some(PixelCharge { budget: offscreen_budget.clone(), bytes });
             let shared = std::sync::Arc::new(std::sync::Mutex::new(off_raster));
-            let res = make_canvas_element(
-                c.clone(),
-                "",
-                w,
-                h,
-                shared,
-                deadline.clone(),
-                offscreen_budget.clone(),
-                true,
-                bytes,
-            );
-            if res.is_err() {
-                offscreen_budget.release(bytes);
-            }
-            res
+            make_canvas_element(c.clone(), "", w, h, shared, deadline.clone())
         },
     )?;
 
@@ -1948,8 +1928,13 @@ fn define_context_methods<'js>(
         let width = read::<u32>(&image, "width")?.unwrap_or(0);
         let bytes = match read::<TypedArray<'js, U8Clamped>>(&image, "data")? {
             Some(array) => match array.as_raw() {
-                // SAFETY: the typed array's buffer is alive for the duration of the call.
-                Some(raw) => unsafe { raw.as_ref() }.to_vec(),
+                // No more than the largest image this context gives: the script's array may be as
+                // large as its whole memory.
+                Some(raw) => {
+                    // SAFETY: the typed array's buffer is alive for the duration of the call.
+                    let data = unsafe { raw.as_ref() };
+                    data[..data.len().min(MAX_IMAGE_PIXELS as usize * 4)].to_vec()
+                }
                 None => Vec::new(),
             },
             None => Vec::new(),
@@ -1985,7 +1970,6 @@ fn image_size(ctx: &Ctx<'_>, w: f64, h: f64) -> rquickjs::Result<(u32, u32)> {
 
 /// Builds a canvas JS element and its paired 2D context, sharing the same wiring for
 /// both the main canvas and offscreen canvases from `document.createElement("canvas")`.
-#[allow(clippy::too_many_arguments)]
 fn make_canvas_element<'js>(
     ctx: Ctx<'js>,
     canvas_id: &str,
@@ -1993,21 +1977,13 @@ fn make_canvas_element<'js>(
     height: u32,
     raster: Shared<RasterContext>,
     deadline: Deadline,
-    budget: OffscreenBudget,
-    is_offscreen: bool,
-    held_bytes: usize,
 ) -> rquickjs::Result<Object<'js>> {
     let context_2d = make_context_2d(ctx.clone(), raster.clone(), deadline)?;
     let element = Object::new(ctx.clone())?;
     element.set("id", canvas_id)?;
     element.set("__width", width)?;
     element.set("__height", height)?;
-    let data = CanvasData {
-        raster,
-        budget,
-        is_offscreen,
-        held_bytes: AtomicUsize::new(held_bytes),
-    };
+    let data = CanvasData { raster };
     element.set("__canvasData", rquickjs::Class::instance(ctx.clone(), data)?)?;
     let wire: Function<'js> = ctx.globals().get("__wireCanvas")?;
     let _: Value<'js> = wire.call((element.clone(), context_2d))?;

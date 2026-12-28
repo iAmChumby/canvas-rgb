@@ -71,10 +71,15 @@ fn named(name: &str) -> Option<CssColor> {
     Some(CssColor::from_rgba8(rgb.0, rgb.1, rgb.2, 1.0))
 }
 
+/// Longer than any color written by hand or by a script, spaces included.
+const MAX_COLOR_TEXT: usize = 256;
+
 /// Parses a CSS color string. Leading/trailing whitespace is ignored.
 pub fn parse(input: &str) -> Option<CssColor> {
     let s = input.trim();
-    if s.is_empty() {
+    // The text comes from a script, which can make it as long as its whole memory; splitting such a
+    // text into its parts would take many times that in Rust (#1150).
+    if s.is_empty() || s.len() > MAX_COLOR_TEXT {
         return None;
     }
     if let Some(hex) = s.strip_prefix('#') {
