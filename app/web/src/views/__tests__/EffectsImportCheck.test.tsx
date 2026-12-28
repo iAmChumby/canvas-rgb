@@ -323,6 +323,41 @@ describe("pre-import check panel (#1182)", () => {
     expect(note()).toContain("SyntaxError: nope");
   });
 
+  it("says nothing of an older pick of a file that was picked again", async () => {
+    const first = held();
+    api.inspectEffect.mockImplementationOnce(first.call).mockResolvedValue(clean);
+    api.importEffect.mockResolvedValue(made);
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(api.inspectEffect).toHaveBeenCalledTimes(1));
+    drop(container, "a.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(1));
+    drop(container, "b.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(2));
+    await act(async () => first.reject(refused()));
+
+    expect(note()).toBe("");
+  });
+
+  it("sends a renamed file once however often Enter is pressed", async () => {
+    const sent = held();
+    api.inspectEffect.mockResolvedValue(clean);
+    api.importEffect
+      .mockRejectedValueOnce(new ApiFailure(409, "name_taken", "Another effect is called Wave."))
+      .mockImplementationOnce(sent.call)
+      .mockRejectedValue(refused());
+    const { container } = open();
+    drop(container);
+    const field = await screen.findByLabelText("Name for yours");
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(api.importEffect.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => sent.resolve(made));
+
+    expect(api.importEffect).toHaveBeenCalledTimes(2);
+    expect(note()).toBe("");
+  });
+
   it("keeps the refusal shown in a panel when another file is picked", async () => {
     api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 }).mockResolvedValue(clean);
     api.importEffect.mockRejectedValueOnce(new ApiFailure(409, "conflict", "a.html is already installed")).mockResolvedValue(made);

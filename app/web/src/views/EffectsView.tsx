@@ -330,6 +330,11 @@ export function EffectsView() {
   const [refusals, setRefusals] = useState<{ fileName: string; why: Failure }[]>([]);
   const refuse = (fileName: string, why: Failure) =>
     setRefusals((list) => [...list.filter((r) => r.fileName !== fileName), { fileName, why }]);
+  // Which pick last brought each file, so an older pick's late answer says nothing about it.
+  const pickOf = useRef(new Map<string, number>());
+  const refusePick = (pick: number, fileName: string, why: Failure) => {
+    if (pickOf.current.get(fileName) === pick) refuse(fileName, why);
+  };
   const [replaceWith, setReplaceWith] = useState<{ fileName: string; html: string; why: Failure } | null>(null);
   // Pre-import inspection panel (#1182): combines findings, safe fixes, and any name clash in one panel.
   const [checkDraft, setCheckDraft] = useState<ImportCheckDraft | null>(null);
@@ -828,7 +833,7 @@ export function EffectsView() {
         error: null,
       });
     } catch (e) {
-      refuse(file.name, caught(e));
+      refusePick(seq, file.name, caught(e));
     } finally {
       if (seq === importSeq.current) setImporting(false);
     }
@@ -865,7 +870,7 @@ export function EffectsView() {
       setStackPack(null);
       setPicked(result.stack_id);
     } catch (e) {
-      if (stale()) refuse(stackPack.fileName, caught(e));
+      if (stale()) refusePick(seq, stackPack.fileName, caught(e));
       else setStackPack({ ...stackPack, error: caught(e) });
     } finally {
       if (!stale()) setImporting(false);
@@ -900,6 +905,7 @@ export function EffectsView() {
     importSeq.current += 1;
     const seq = importSeq.current;
     const stale = () => seq !== importSeq.current;
+    pickOf.current.set(file.name, seq);
     // A refusal on screen stays: it moves out of the question this pick takes away.
     if (renaming) refuse(renaming.file.name, renaming.why);
     if (replaceWith) refuse(replaceWith.fileName, replaceWith.why);
@@ -925,7 +931,7 @@ export function EffectsView() {
       if (!inspect) return;
       if (stale()) {
         // Another file was picked meanwhile; a file that does not load is still said.
-        if (!inspect.ok) refuse(file.name, loadRefusal(inspect));
+        if (!inspect.ok) refusePick(seq, file.name, loadRefusal(inspect));
         return;
       }
       const needsReview =
@@ -944,7 +950,7 @@ export function EffectsView() {
           : "";
       setCheckDraft({ file, fileName: file.name, html, inspect, rename: suggested, clash, error: null });
     } catch (e) {
-      refuse(file.name, caught(e));
+      refusePick(seq, file.name, caught(e));
     } finally {
       if (!stale()) setImporting(false);
     }
@@ -977,7 +983,7 @@ export function EffectsView() {
       setPicked(r.effect.id);
     } catch (e) {
       if (seq !== importSeq.current) {
-        refuse(file.name, caught(e));
+        refusePick(seq, file.name, caught(e));
         return;
       }
       const taken = e instanceof ApiFailure && e.code === "name_taken";
@@ -2691,7 +2697,7 @@ export function EffectsView() {
                   value={renaming.name}
                   onChange={(name) => setRenaming({ ...renaming, name })}
                   onEnter={() => {
-                    if (renaming.name.trim()) void sendImport(renaming.file, false, renaming.name);
+                    if (!importing && renaming.name.trim()) void sendImport(renaming.file, false, renaming.name);
                   }}
                   onEscape={() => {
                     if (!importing) setRenaming(null);
