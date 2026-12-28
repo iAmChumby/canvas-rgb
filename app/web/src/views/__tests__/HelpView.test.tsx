@@ -62,6 +62,7 @@ vi.mock("next/link", () => ({
 
 vi.mock("@/lib/host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/host")>()),
+  isDemo: () => false,
   openExternal: vi.fn(async () => undefined),
 }));
 

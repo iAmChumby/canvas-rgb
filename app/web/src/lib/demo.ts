@@ -65,6 +65,8 @@ import { htmlLimitSentence, SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import { scriptBody } from "@/lib/effectSource";
 import { PERIPHERALS, type DemoPeripheral } from "@/lib/peripheralFixtures";
 import type { Status } from "@/proto/Status";
+import type { SafeStartAnswer } from "@/proto/SafeStartAnswer";
+import type { SafeStartMode } from "@/proto/SafeStartMode";
 import type { Scene } from "@/proto/Scene";
 import type { Group } from "@/proto/Group";
 import type { GroupMove } from "@/proto/GroupMove";
@@ -2915,6 +2917,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       else s.fanProfiles[idx] = saved;
       return saved;
     }
+    if (seg[1] === "gpu-without-board" && seg.length === 2 && method === "PUT") {
+      const enabled = Boolean((body as { enabled?: boolean } | null)?.enabled);
+      return { ...applyFanScenarios(fansStatus()), gpu_fans_without_board: enabled };
+    }
     return bad();
   }
 
@@ -3056,6 +3062,16 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       return answer;
     }
     return bad();
+  }
+
+  if (head === "safe-start" && seg.length === 1 && method === "PUT") {
+    const mode = ((body as { mode?: SafeStartMode } | null)?.mode ?? "normal") as SafeStartMode;
+    const answer: SafeStartAnswer = { mode, restarting: false };
+    return answer;
+  }
+
+  if (head === "faults" && seg.length === 3 && seg[2] === "dismiss" && (method === "POST" || method === "DELETE")) {
+    return { ok: true };
   }
 
   return bad();
