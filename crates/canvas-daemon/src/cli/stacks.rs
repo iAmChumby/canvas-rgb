@@ -710,6 +710,7 @@ fn run_may_overwrite(
     record: Option<&crate::agent_run::RunRecord>,
     preview: &serde_json::Value,
     replace_stack: bool,
+    replace_effects: bool,
 ) -> Result<Overwrites, CliError> {
     let not_made = |what: &str| match record {
         Some(record) => not_made_by(record, run, what),
@@ -728,7 +729,9 @@ fn run_may_overwrite(
         }
         over.stack = Some((id, current));
     }
-    for file_name in strings_of(preview, "replaced_effects") {
+    // An effect is written over only when that was asked for; otherwise the import refuses the
+    // name and says to rename, as it does without a run.
+    for file_name in strings_of(preview, "replaced_effects").filter(|_| replace_effects) {
         let id = effect_of_file(file_name);
         let Some(made) = record.and_then(|r| r.made_effect(&id)) else {
             return Err(not_made(&id));
@@ -778,7 +781,7 @@ fn import_the_pack(api: &dyn Api, args: &StackImportArgs, json: bool) -> Result<
     if let Some(run) = &args.run {
         let preview_route = format!("{}?dry_run=true", canvas_proto::api::routes::STACKS_IMPORT);
         let preview = api.call("POST", &preview_route, Some(&body.to_string()))?;
-        let over = run_may_overwrite(api, run, existing_run.as_ref(), &preview, args.replace)?;
+        let over = run_may_overwrite(api, run, existing_run.as_ref(), &preview, args.replace, args.replace_effects)?;
         // Ask to replace only what was checked: a thing that turns up meanwhile is refused.
         body["replace_stack"] = serde_json::json!(over.stack.is_some());
         body["replace_effects"] = serde_json::json!(!over.effects.is_empty());
