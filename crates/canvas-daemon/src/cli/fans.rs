@@ -25,6 +25,8 @@ pub enum FansCommand {
     ProfileSave(FanProfileSaveArgs),
     /// Delete a fan profile this run saved.
     ProfileDelete(FanProfileDeleteArgs),
+    /// Rename a fan profile, whole or not at all (#473). Takes no `--run`.
+    ProfileRename(FanProfileRenameArgs),
     /// Set the temperatures not to exceed. A limit you do not name stays as it is.
     Hot(FanHotArgs),
     /// Advanced: control the graphics fans with no motherboard fan chip. Off by default.
@@ -103,6 +105,22 @@ pub struct FanProfileSaveArgs {
     /// The run this save belongs to: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: Option<String>,
+}
+
+/// `canvas-rgb fans profile-rename <name> <new name> [--dry-run]` (#473 row 4)
+///
+/// Renames in one call: the daemon pushes one whole config, so the active profile stays active
+/// under its new name and nothing changes when the service refuses. Takes no `--run`, like
+/// `scenes rename`: it may rename a profile a person made.
+#[derive(Debug, Args)]
+pub struct FanProfileRenameArgs {
+    /// The fan profile's current name.
+    pub name: String,
+    /// The new name.
+    pub new_name: String,
+    /// Run the checks and print what would happen; rename nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 /// `canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`
@@ -729,6 +747,43 @@ pub fn fans_profile_delete(api: &dyn Api, args: &FanProfileDeleteArgs, json: boo
     })
 }
 
+/// `canvas-rgb fans profile-rename <name> <new name> [--dry-run]` (#473 row 4).
+///
+/// The profile is read first, so the rename names the `rev` it was made from. A dry run reads
+/// both names and sends nothing.
+pub fn fans_profile_rename(api: &dyn Api, args: &FanProfileRenameArgs, json: bool) -> Result<Output, CliError> {
+    let new_name = args.new_name.trim().to_string();
+    if new_name.is_empty() {
+        return Err(CliError::Other("the new name is empty".to_string()));
+    }
+    let name = args.name.as_str();
+    if args.dry_run {
+        if read_fan_profile(api, name)?.is_none() {
+            return Err(CliError::Other(format!("there is no fan profile named {name}")));
+        }
+        if read_fan_profile(api, &new_name)?.is_some() {
+            return Err(CliError::Other(format!("a fan profile named {new_name} already exists")));
+        }
+        return Ok(if json {
+            Output::Json(serde_json::json!({ "saved": false, "renamed": name, "to": new_name }))
+        } else {
+            Output::Text(format!("would rename fan profile {name} to {new_name}\n"))
+        });
+    }
+    let existing = read_fan_profile(api, name)?;
+    let mut path = routes::FAN_PROFILE_RENAME.replace("{name}", &path_segment(name));
+    if let Some(rev) = existing.as_ref().and_then(|p| p.get("rev")).and_then(|v| v.as_u64()) {
+        path.push_str(&format!("?expected_rev={rev}"));
+    }
+    let body = serde_json::json!({ "name": new_name }).to_string();
+    let answer = api.call("PUT", &path, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text(format!("renamed fan profile {name} to {new_name}\n"))
+    })
+}
+
 /// Exact refusal text when `canvas-rgb fans test` is invoked non-interactively, with `--json`,
 /// or with `--run` (#1173).
 pub const FAN_TEST_NEEDS_PERSON: &str = "The fan test needs a person at this PC.";
@@ -941,6 +996,7 @@ pub fn run_fans(api: &dyn Api, command: &FansCommand, json: bool) -> Result<Outp
         FansCommand::ProfileShow { name } => fans_profile_show_saved(api, name, json),
         FansCommand::ProfileSave(args) => fans_profile_save(api, args, json),
         FansCommand::ProfileDelete(args) => fans_profile_delete(api, args, json),
+        FansCommand::ProfileRename(args) => fans_profile_rename(api, args, json),
         FansCommand::Hot(args) => fans_hot(api, args, json),
         FansCommand::GpuWithoutBoard { switch } => fans_gpu_without_board(api, *switch, json),
         FansCommand::Availability { header, word } => fans_availability(api, header, *word, json),

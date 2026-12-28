@@ -370,6 +370,10 @@ Creates or replaces a fan profile. A header that the save leaves out and the chi
 
 Deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. The delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. The daemon refuses to delete the active profile or the last one.
 
+`canvas-rgb fans profile-rename <name> <new name> [--dry-run]`
+
+Renames one saved fan profile in one step: the active profile stays active under its new name, header entries for headers the chip does not report now stay in the profile, and when the fan service refuses the push nothing changes. A new name another profile already has is refused, and the rename names the profile's current revision, so a profile another window saved first is a conflict and nothing is renamed. It takes no `--run`: it may rename a profile a person made. `--dry-run` runs the checks and saves nothing.
+
 `canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`
 
 Sets the temperatures not to exceed, in degrees C; `auto` returns one to its automatic value. A limit you do not name stays as it is.

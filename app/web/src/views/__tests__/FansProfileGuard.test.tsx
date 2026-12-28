@@ -106,6 +106,7 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
   it("refuses it before any write, so both profiles stay", async () => {
     await page();
     const put = vi.spyOn(api, "putFanProfile").mockResolvedValue({ name: "Quiet", rev: 2, headers: {} } satisfies FanProfile);
+    const rename = vi.spyOn(api, "renameFanProfile").mockResolvedValue({ name: "Quiet", rev: 2, headers: {} } satisfies FanProfile);
     const switchProfile = vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Quiet" });
     const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
@@ -116,6 +117,7 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     fireEvent.keyDown(field, { key: "Enter" });
 
     expect(put).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
     expect(switchProfile).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(await screen.findByText("Quiet is already a fan profile. Pick another name.")).toBeTruthy();
@@ -124,18 +126,22 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     await waitFor(() => expect(screen.queryByText(/was saved/)).toBeNull());
   });
 
-  it("still renames to a free name: write the new name, switch, then delete the old one", async () => {
+  it("still renames to a free name in one call, with no write, switch or delete beside it (#473 row 4)", async () => {
     await page();
     const calls: string[] = [];
     const put = vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => {
       calls.push(`put ${name}`);
       return { name, rev: 2, headers: {} } satisfies FanProfile;
     });
-    vi.spyOn(api, "switchFanProfile").mockImplementation(async (name) => {
+    const rename = vi.spyOn(api, "renameFanProfile").mockImplementation(async (old, next) => {
+      calls.push(`rename ${old}->${next}`);
+      return { name: next, rev: 1, headers: {} } satisfies FanProfile;
+    });
+    const switchProfile = vi.spyOn(api, "switchFanProfile").mockImplementation(async (name) => {
       calls.push(`switch ${name}`);
       return { name };
     });
-    vi.spyOn(api, "deleteFanProfile").mockImplementation(async (name) => {
+    const remove = vi.spyOn(api, "deleteFanProfile").mockImplementation(async (name) => {
       calls.push(`delete ${String(name)}`);
       return {};
     });
@@ -145,14 +151,19 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     field.focus();
     fireEvent.change(field, { target: { value: "Gaming" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(calls).toEqual(["put Gaming", "switch Gaming", "delete Default"]));
-    expect(put.mock.calls[0]?.[2]).toBeUndefined();
+    await waitFor(() => expect(calls).toEqual(["rename Default->Gaming"]));
+    expect(rename.mock.calls[0]?.[0]).toBe("Default");
+    expect(rename.mock.calls[0]?.[1]).toBe("Gaming");
+    expect(put).not.toHaveBeenCalled();
+    expect(switchProfile).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
-  it("takes the new name back when the switch fails, so the rename can be tried again", async () => {
+  it("a refused rename sends nothing beside it, so the same rename can be tried again (#473 row 4)", async () => {
     await page();
-    vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
-    vi.spyOn(api, "switchFanProfile").mockRejectedValue(new Error("the fan service did not answer"));
+    vi.spyOn(api, "renameFanProfile").mockRejectedValue(new Error("the fan service did not answer"));
+    const put = vi.spyOn(api, "putFanProfile").mockResolvedValue({ name: "Gaming", rev: 1, headers: {} });
+    const switchProfile = vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Gaming" });
     const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
     await screen.findByRole("dialog", { name: "The fan profiles" });
@@ -160,30 +171,36 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     field.focus();
     fireEvent.change(field, { target: { value: "Gaming" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(remove.mock.calls).toEqual([["Gaming"]]));
     expect(await screen.findByText(/the fan service did not answer/)).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    expect(switchProfile).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
-  it("carries the saved curves of headers that are absent now into a renamed or duplicated profile", async () => {
+  it("carries the saved curves of headers that are absent now into a duplicated profile, and renames in one call (#473 row 4)", async () => {
     await page();
     const absent: FanMode = { mode: "fixed", percent: 55 };
     const shown = Object.fromEntries(getSnap().fans!.headers.map((h) => [h.id, h.mode]));
-    vi.spyOn(api, "savedFanProfile").mockResolvedValue({ name: "Default", rev: 4, headers: { old_fan: absent } });
+    const saved = vi.spyOn(api, "savedFanProfile").mockResolvedValue({ name: "Default", rev: 4, headers: { old_fan: absent } });
     const put = vi.spyOn(api, "putFanProfile").mockImplementation(async (name) => ({ name, rev: 1, headers: {} }));
-    vi.spyOn(api, "switchFanProfile").mockResolvedValue({ name: "Gaming" });
-    vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    const rename = vi.spyOn(api, "renameFanProfile").mockImplementation(async (_old, next) => ({ name: next, rev: 1, headers: {} }));
     expect(shown.old_fan).toBeUndefined();
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
     await screen.findByRole("dialog", { name: "The fan profiles" });
     fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0]?.[1].headers).toEqual({ ...shown, old_fan: absent });
+    // The rename sends no headers at all: the daemon renames the profile the service holds,
+    // absent curves included (proven in the daemon tests).
+    const savedCalls = saved.mock.calls.length;
     const field = screen.getByLabelText("New profile name");
     field.focus();
     fireEvent.change(field, { target: { value: "Gaming" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
-    expect(put.mock.calls[1]?.[0]).toBe("Gaming");
-    expect(put.mock.calls[1]?.[1].headers).toEqual({ ...shown, old_fan: absent });
+    await waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
+    expect(rename.mock.calls[0]?.[0]).toBe("Default");
+    expect(rename.mock.calls[0]?.[1]).toBe("Gaming");
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(saved.mock.calls.length).toBe(savedCalls);
   });
 });

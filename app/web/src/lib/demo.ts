@@ -3138,6 +3138,20 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       if (!saved) fail(404, "not_found", `no fan profile named ${name}`);
       return saved;
     }
+    if (seg[1] === "profiles" && seg[3] === "rename" && method === "PUT") {
+      if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
+      const old = seg[2] ?? "";
+      const next = ((body as { name?: string } | null)?.name ?? "").trim();
+      if (!next) fail(422, "validation", "the new fan profile name is empty");
+      const idx = s.fanProfiles.findIndex((p) => p.name === old);
+      if (idx < 0) fail(404, "not_found", `no fan profile named ${old}`);
+      if (s.fanProfiles.some((p) => p.name === next)) fail(409, "conflict", `a fan profile named ${next} already exists`);
+      const existing = s.fanProfiles.find((p) => p.name === old) as FanProfile;
+      const saved: FanProfile = { name: next, rev: (existing.rev ?? 0) + 1, headers: existing.headers ?? {} };
+      s.fanProfiles[idx] = saved;
+      if (s.activeProfile === old) s.activeProfile = next;
+      return saved;
+    }
     if (seg[1] === "profiles" && method === "DELETE") {
       if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
       const name = seg[2] ?? "";

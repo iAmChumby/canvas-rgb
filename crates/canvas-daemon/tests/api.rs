@@ -6068,6 +6068,168 @@ async fn a_fan_profile_save_from_an_older_rev_is_stale_and_carries_the_saved_pro
     assert_eq!(json(response).await["rev"], 2);
 }
 
+/// #473 row 4: renaming a fan profile is one call. The service gets exactly one whole-config
+/// push, no profile is written, switched or deleted beside it, the active profile follows the
+/// rename, and a curve for a header the chip does not report now stays in the renamed profile.
+#[tokio::test]
+async fn a_fan_profile_rename_pushes_one_config_and_keeps_the_active_profile_and_absent_curves() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    {
+        let mut config = service.config.lock().unwrap();
+        let default = config.profiles.iter_mut().find(|p| p.name == "Default").expect("Default is in the fake service");
+        default.headers.insert("old_fan".into(), canvas_proto::fans::FanMode::Fixed { percent: 55 });
+    }
+    let from = service.sent.lock().unwrap().len();
+    // A profile that is not active keeps the active one where it was.
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Quiet/rename?expected_rev=0", r#"{"name":"Calm"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["name"], "Calm");
+    {
+        let held = service.config.lock().unwrap();
+        assert_eq!(held.active_profile, "Default", "renaming a quiet profile does not switch: {held:?}");
+        assert!(!held.profiles.iter().any(|p| p.name == "Quiet"));
+    }
+    // The active profile's rename takes the active name with it.
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename?expected_rev=0", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json(response).await;
+    assert_eq!(saved["name"], "Gaming", "{saved}");
+    assert_eq!(saved["rev"], 1, "the rename saves one rev up: {saved}");
+    assert_eq!(saved["headers"]["cpu_fan"], serde_json::to_value(curve_mode()).unwrap(), "the curve travelled: {saved}");
+    assert_eq!(saved["headers"]["old_fan"]["percent"], 55, "the absent header's curve travelled: {saved}");
+
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.active_profile, "Gaming", "the active profile stayed active under its new name");
+    assert_eq!(held.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Gaming", "Calm"]);
+    assert_eq!(pushes_since(&service, from), 2, "one whole-config push per rename");
+    assert_eq!(
+        count_since(&service, from, |r| matches!(
+            r,
+            canvas_proto::pipe::PipeRequest::PutProfile { .. }
+                | canvas_proto::pipe::PipeRequest::SetProfile { .. }
+                | canvas_proto::pipe::PipeRequest::DeleteProfile { .. }
+        )),
+        0,
+        "a rename writes no profile, switches none and deletes none"
+    );
+    let copy = app.fans_last.read().await.clone().expect("the daemon's copy is saved");
+    assert_eq!(copy, held, "the daemon's copy is what the service holds");
+}
+
+/// #473 row 4: the service refuses the one push, so the rename changes nothing anywhere: the
+/// old profile is still there and active in the service, and the daemon's copy is untouched.
+#[tokio::test]
+async fn a_fan_profile_rename_is_atomic_when_the_service_refuses_the_config_push() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let before = service.config.lock().unwrap().clone();
+    *service.refuse_push.lock().unwrap() = Some("a header on this config is not on this board".into());
+    let from = service.sent.lock().unwrap().len();
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "the service's refusal is the answer");
+    assert_eq!(pushes_since(&service, from), 1, "the one push was refused");
+    assert_eq!(*service.config.lock().unwrap(), before, "the service still holds the old profile");
+    assert!(app.fans_last.read().await.is_none(), "the daemon's copy was not touched");
+}
+
+/// #473 row 4: the service is gone before the rename starts, so nothing is sent and nothing
+/// changes: 503, the old profile where it was.
+#[tokio::test]
+async fn a_fan_profile_rename_with_the_service_gone_changes_nothing() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let before = service.config.lock().unwrap().clone();
+    service.set_answer(ConfigAnswer::Refuse);
+    let from = service.sent.lock().unwrap().len();
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(pushes_since(&service, from), 0, "nothing was sent to a service that is gone");
+    assert_eq!(*service.config.lock().unwrap(), before);
+    assert!(app.fans_last.read().await.is_none(), "the daemon's copy was not touched");
+}
+
+/// #473 row 4: the push landed but its answer was lost. The read-back shows the rename whole in
+/// the service, so the rename answers with the saved profile instead of saying nothing changed.
+#[tokio::test]
+async fn a_fan_profile_rename_whose_answer_is_lost_still_lands_whole() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    *service.lose_push_answer.lock().unwrap() = true;
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK, "the rename landed whole, so it is answered as saved");
+    let held = service.config.lock().unwrap().clone();
+    assert_eq!(held.active_profile, "Gaming");
+    assert!(!held.profiles.iter().any(|p| p.name == "Default"));
+    let copy = app.fans_last.read().await.clone().expect("the daemon's copy is saved");
+    assert_eq!(copy, held, "the daemon's copy is what the service holds");
+}
+
+/// #473 row 4: a taken name is refused before anything is sent, and a rename made from an older
+/// rev is stale with the profile as it is now (the #473 Conflicts flow).
+#[tokio::test]
+async fn a_fan_profile_rename_to_a_taken_name_or_from_an_older_rev_refuses_before_any_push() {
+    let (router, _app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    let before = service.config.lock().unwrap().clone();
+    let from = service.sent.lock().unwrap().len();
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename", r#"{"name":"Quiet"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT, "a taken name is a conflict, not a stale write");
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "conflict", "{answer}");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Default/rename?expected_rev=9", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["name"], "Default", "the stale body carries the profile as it is now: {answer}");
+    assert_eq!(answer["current"]["rev"], 0);
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Gone/rename?expected_rev=0", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"], serde_json::Value::Null, "a removed profile carries no current: {answer}");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", "/api/v1/fans/profiles/Gone/rename", r#"{"name":"Gaming"}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND, "an unknown profile with no rev named is a 404");
+
+    assert_eq!(pushes_since(&service, from), 0, "each refusal happened before any push");
+    assert_eq!(*service.config.lock().unwrap(), before, "nothing changed");
+}
+
 /// Issue #910: the service keeps the stored entries of headers it does not report now. The
 /// daemon's answer, its copy and its whole-config push must keep what the service saved rather
 /// than overwrite it with the headers the page sent.

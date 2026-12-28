@@ -390,6 +390,131 @@ async fn delete_the_profile(app: Arc<App>, name: String) -> ApiResult<()> {
     Ok(())
 }
 
+/// `PUT /api/v1/fans/profiles/{name}/rename` (#473 row 4).
+///
+/// Renames a profile with one whole-config push to the service, so the rename lands whole or
+/// changes nothing: no profile is written, switched or deleted beside the push. The renamed
+/// profile keeps every header entry the service holds, including a header the chip does not
+/// report now, and the active profile stays active under the new name. A taken name is a
+/// `conflict`; `?expected_rev=N` names the old profile's `rev`, refused as `stale` when another
+/// window saved first. The rename runs on its own task (F7), as the other profile writes do.
+pub async fn rename_profile(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Query(query): Query<WriteQuery>,
+    ObjectJson(body): ObjectJson<FanProfileName>,
+) -> Result<Json<FanProfile>, WriteFailure> {
+    crate::unit::on_its_own("renaming the fan profile", rename_the_profile(app, name, query, body)).await
+}
+
+/// The rename itself, on its own task: the lock, the one push, the copy and the status refresh.
+async fn rename_the_profile(
+    app: Arc<App>,
+    old: String,
+    query: WriteQuery,
+    body: FanProfileName,
+) -> Result<Json<FanProfile>, WriteFailure> {
+    let new_name = body.name.trim().to_string();
+    if new_name.is_empty() {
+        return Err(ApiFailure::validation("the new fan profile name is empty").into());
+    }
+    if new_name == old {
+        return Err(ApiFailure::validation(format!("the fan profile is already named {old:?}")).into());
+    }
+    // One fans-config lock is held across the read, the checks and the push, as every other
+    // whole-config write holds it: no second write can slip between the base this rename is
+    // built from and the push that carries it.
+    let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
+    let mut guard = app.fans_last.write().await;
+    // The base is the config the service holds, read before anything is sent: a service that
+    // cannot give it refuses the rename with 503 and nothing is sent.
+    let base = base_fans_config(&app).await?;
+    let saved = base.profiles.iter().find(|p| p.name == old).cloned();
+    let rev = match canvas_proto::rev::check_rev(query.expected_rev, saved.as_ref().map(|p| p.rev)) {
+        Ok(rev) => rev,
+        Err(canvas_proto::rev::Stale::Changed { .. }) => {
+            return Err(WriteFailure::changed(
+                "fan profile",
+                saved.as_ref().expect("a changed rev means a saved profile"),
+            ))
+        }
+        Err(canvas_proto::rev::Stale::Removed) => return Err(WriteFailure::removed("fan profile")),
+    };
+    let Some(saved) = saved else {
+        // No rev named and no such profile: the rename names nothing that is there.
+        return Err(ApiFailure::not_found(format!("no fan profile named {old:?}")).into());
+    };
+    if base.profiles.iter().any(|p| p.name == new_name) {
+        return Err(ApiFailure::new(
+            axum::http::StatusCode::CONFLICT,
+            canvas_proto::api::error_codes::CONFLICT,
+            format!("a fan profile named {new_name:?} already exists"),
+        )
+        .into());
+    }
+    let mut renamed = saved;
+    renamed.name.clone_from(&new_name);
+    renamed.rev = rev;
+    let mut next = base;
+    for profile in &mut next.profiles {
+        if profile.name == old {
+            *profile = renamed.clone();
+        }
+    }
+    if next.active_profile == old {
+        next.active_profile.clone_from(&new_name);
+    }
+    // The one push. A refusal the service answered is the answer and nothing changed; a lost
+    // answer (503) may still have landed, so the service is read back and the rename counts as
+    // saved only when it holds the renamed config whole.
+    let pushed = match send_under_fans_lock(
+        &app,
+        &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() },
+    )
+    .await
+    {
+        Ok(response) => expect_ok(response),
+        Err(failure) => Err(failure),
+    };
+    if let Err(failure) = pushed {
+        if failure.status != axum::http::StatusCode::SERVICE_UNAVAILABLE {
+            return Err(failure.into());
+        }
+        match base_fans_config(&app).await {
+            Ok(held) if held == next => {
+                tracing::warn!(
+                    error = %failure.message,
+                    profile = %old,
+                    "the fan profile was renamed before its answer was lost; the service holds the rename whole"
+                );
+            }
+            _ => return Err(failure.into()),
+        }
+    }
+    crate::logging::warn_if_err(
+        "could not save the daemon's copy of the fans file",
+        write_fans_copy(&home, &next, fans_last_blocked).await,
+    );
+    *guard = Some(next);
+    refresh_fan_status(&app, |status| {
+        for profile in &mut status.profiles {
+            if *profile == old {
+                *profile = new_name.clone();
+            }
+        }
+        if let Some(rev) = status.profile_revs.remove(&old) {
+            status.profile_revs.insert(new_name.clone(), rev);
+        }
+        status.profile_revs.insert(new_name.clone(), renamed.rev);
+        if status.active_profile == old {
+            status.active_profile.clone_from(&new_name);
+        }
+    })
+    .await;
+    tracing::info!(profile = %old, new_name = %new_name, "the fan profile was renamed");
+    Ok(Json(renamed))
+}
+
 /// Maps a service error code to the API's status: `conflict` 409, `not_found` 404,
 /// `service_unavailable` 503, `validation` 422. Any other code is an internal error.
 pub(crate) fn service_failure(code: &str, message: String) -> ApiFailure {

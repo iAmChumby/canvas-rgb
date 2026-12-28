@@ -178,6 +178,7 @@ pub fn router(app: Arc<App>) -> Router {
             routes::FAN_PROFILES,
             get(fans::get_saved_profile).put(fans::put_profile).delete(fans::delete_profile),
         )
+        .route(routes::FAN_PROFILE_RENAME, put(fans::rename_profile))
         .route(routes::SETTINGS, get(settings::get_settings).put(settings::put_settings))
         .route(routes::AUDIO_SOURCES, get(audio::get_sources))
         .route(routes::AUDIO_SOURCE, put(audio::put_source))
