@@ -3386,6 +3386,17 @@ so there are no settings to show and its ring lights cannot be set.";
         wrong[0] ^= 0x01;
         let err = s3::verify_backup_file(&path, &wrong).unwrap_err();
         assert!(err.contains("did not match"), "{err}");
+        // A file the disk damaged after the save fails the save itself.
+        let other = crate::fake_pad::capture_of(
+            &crate::fake_pad::ring_fixture_image(),
+            Personality::XInput,
+        );
+        for damaged in [other.to_text(), String::new()] {
+            assert!(s3::save_and_verify_backup_after(&path, &capture, |p| {
+                std::fs::write(p, &damaged).unwrap();
+            })
+            .is_err());
+        }
         let _ = std::fs::remove_file(&path);
     }
 

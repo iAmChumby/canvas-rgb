@@ -259,9 +259,24 @@ nothing has read it (UNKNOWN), and reading it stays a static-analysis job first.
 
 A pad can answer every chunk of the profile read with erased flash (`0xFF`), but for its mode (byte 16) and
 its profile slot (byte 18), which names no slot (seen on a cable: mode 1, DInput, slot 3; the slots are 0
-to 2). The adapter then decodes nothing and writes nothing. The Peripherals page says why in place of the
+to 2). The adapter then decodes nothing, and writes nothing unless the person asks for a first profile
+(below). The Peripherals page says why in place of the
 settings, and the Devices page says it in the stick rings' details. The idle background read leaves such a
 pad alone; **Read again** and a new connection ask it again.
+
+**Creating a first profile (#1172).** `Create a profile` on the page, or
+`canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1
+for the mode the pad reports. It needs Change on, and the receiver or a cable. `create_profile` in
+`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs` reads the image, refuses anything but a blank one
+with a known mode, saves a copy to `peripheral-backups/8bitdo-ultimate-2-profile-<time>.txt` in the
+canvas-rgb data folder and reads that file back, reads the pad a second time, and only then writes the
+1592 bytes, commits and compares. When the write or the comparison fails, it puts the old image back; when
+that cannot be confirmed either, the message says so and names the copy.
+
+The app has no command that puts a copy back. From a checkout,
+`cargo run -p canvas-adapters --example ring_s3 -- --restore-from <file> --i-mean-it` does, on a cable or the
+receiver with canvas-rgb closed. Proven on the fake pad only: whether the real pad takes `0xFF` back as
+erased flash is UNKNOWN.
 
 ## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 

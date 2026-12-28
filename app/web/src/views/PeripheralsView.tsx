@@ -406,7 +406,7 @@ export function PeripheralsView() {
   // answers those from the values it keeps), or on the Read again key (`forceRead`: the daemon
   // reads the device). `landed` says that the change is already on the device, so a failed
   // refresh is not a failed change.
-  const loadDetail = useCallback(async (id: string, landed = false, forceRead = false) => {
+  const loadDetail = useCallback(async (id: string, landed = false, forceRead = false, keepFailure = false) => {
     if (forceRead) {
       if (rereading.current) return;
       rereading.current = true;
@@ -426,7 +426,7 @@ export function PeripheralsView() {
       if (!keepsStaged(id)) setStagedFor(id, {});
       // Read again is the user's own new action on this device: it clears the device's failed
       // write's message, when it started after that failure (#151). No other read does.
-      if (forceRead && failuresOf(id) === failed) setDeviceSaveError(id, null);
+      if (forceRead && !keepFailure && failuresOf(id) === failed) setDeviceSaveError(id, null);
       setDetailError(null);
       setChangeSaved(false);
     } catch (e) {
@@ -708,6 +708,10 @@ export function PeripheralsView() {
     } catch (e) {
       noteFailure(id, false);
       setDeviceSaveError(id, caught(e));
+      setAskingCreate(false);
+      // A write that stopped part way leaves something else on the controller: ask it again, so
+      // the page offers what the controller holds now. The failure stays on the page.
+      await loadDetail(id, false, true, true);
       setCreatingProfile(false);
       return;
     }
