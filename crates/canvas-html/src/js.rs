@@ -417,7 +417,7 @@ pub fn fire_load_events(ctx: &Ctx<'_>, call_on_ready: bool) -> rquickjs::Result<
     };
     let result: Value<'_> = func.call((call_on_ready,))?;
     if let Some(s) = result.as_string() {
-        let msg = s.to_string().unwrap_or_default();
+        let msg = shortened(s.to_string().unwrap_or_default());
         if !msg.is_empty() {
             return Ok(Some(msg));
         }
