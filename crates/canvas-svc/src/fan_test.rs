@@ -931,11 +931,11 @@ impl FanController {
         }
         let samples = std::mem::take(&mut test.samples);
         let baseline = baseline_of(&samples);
-        let released_slowed = test
+        let released_stopped = test
             .released
             .iter()
-            .any(|&(ch, before)| baseline.rpm.get(ch).is_some_and(|&rpm| slowed(before, rpm)));
-        if released_slowed {
+            .any(|&(ch, before)| before >= 100 && baseline.rpm.get(ch).is_some_and(|&rpm| rpm < 100));
+        if released_stopped {
             self.test_stop_fault("A fan canvas-rgb was controlling slowed down or stopped on the BIOS.", now);
             return;
         }
