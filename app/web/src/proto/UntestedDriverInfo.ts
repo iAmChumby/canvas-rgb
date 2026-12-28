@@ -13,8 +13,9 @@ release: number,
  */
 on: boolean, 
 /**
- * True while it is off but switched on: it comes back by itself, for example when the device
- * is plugged in again. Turning it off ends that.
+ * True while it is off but saved as on, for the release that is present or while the device
+ * is unplugged: it comes on by itself, or at the next start. Turning it off ends that. False
+ * while the device is present with another release than the saved one.
  */
 waiting: boolean, 
 /**

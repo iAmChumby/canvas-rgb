@@ -1561,7 +1561,7 @@ const LEFTOVER_ARRANGEMENT: Arrangement = Arrangement::Strip;
 ///
 /// The daemon drives the ROYUAN MonsGeek keyboard through the native `royuan` adapter,
 /// whose id is `royuan:3151:4015`. OpenRGB's copy of the same board carries the HID path
-/// in its id and is never driven (`crate::is_driven`), so a light on that copy can never
+/// in its id and is never driven (`crate::is_never_driven`), so a light on that copy can never
 /// be lit by anything. The app made that light itself: its id is the zone light id the app
 /// generates for that device and zone (`zone_light_id`). An entry on the same device with
 /// any other id is the owner's own, and it is left alone.
@@ -1570,7 +1570,7 @@ const LEFTOVER_ARRANGEMENT: Arrangement = Arrangement::Strip;
 /// [`is_untouched`]. The removal deletes from the owner's file, so it may only take what
 /// the app made and nobody has touched.
 fn is_own_leftover(light: &Light) -> bool {
-    !crate::is_driven(&light.device_id)
+    crate::is_never_driven(&light.device_id)
         && light.id == zone_light_id(&light.device_id, light.zone_index)
         && is_untouched(light)
 }
@@ -1899,7 +1899,7 @@ impl Store {
         scenes: Loaded<ScenesFile>,
         layouts: Option<&LayoutsFile>,
     ) {
-        // A light on a device the daemon never drives (`crate::is_driven`) is a leftover of a
+        // A light on a device the daemon never drives (`crate::is_never_driven`) is a leftover of a
         // migration from before that device was dropped from discovery: it has no device behind
         // it, so it shows as a nameless "not connected" entry (#393). Only the app's own
         // leftover is removed: a light whose id is the zone light id the app generates for that

@@ -230,7 +230,7 @@ pub fn takeover_builder(app: &Arc<App>, id: &str) -> crate::scenes::EffectBuilde
 ///
 /// The rule lives in `canvas_adapters::drive`, so the service's boot paint and black paint read
 /// the same one the daemon does (#413). The daemon's own places keep calling it by this name.
-pub use canvas_adapters::drive::{is_driven, NOT_DRIVEN};
+pub use canvas_adapters::drive::{is_driven, is_never_driven, NOT_DRIVEN};
 
 /// How many of `devices` a solid paint reaches: connected, driven, with LEDs, and not the
 /// controller rings (an [`identify::IdentifyGate::paint_solid`] leaves them out, #376).

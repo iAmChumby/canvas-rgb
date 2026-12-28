@@ -101,6 +101,24 @@ pub async fn apply_devices(app: &Arc<App>, devices: Vec<DeviceInfo>) {
     tokio::spawn(async move { crate::first_run::maybe_run(&first_run).await });
 }
 
+/// What a device that no OpenRGB list brought needs (an untested driver's, #1168): a light for
+/// each of its zones, and the scene on it.
+pub(crate) async fn light_new_devices(app: &Arc<App>, devices: Vec<DeviceInfo>) {
+    let written = crate::store_io::store_save(
+        app,
+        |_store| Ok(()),
+        move |store| {
+            store.sync_lights_from(&devices);
+            Ok(())
+        },
+    )
+    .await;
+    if let Err(e) = written {
+        tracing::error!(error = %e.message, "the new device's lights could not be written to the store");
+    }
+    crate::scenes::apply_for_devices(app).await;
+}
+
 /// How long the timer waits between tries when the scenes could not be written at the deadline.
 const SCENES_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 

@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use canvas_adapters::drive::{is_driven_with, vid_pid_pattern};
 use canvas_adapters::inventory::HidSeen;
 use canvas_adapters::untested::{
@@ -35,8 +37,12 @@ pub type UntestedAdapterMap = Arc<tokio::sync::Mutex<BTreeMap<DeviceId, Box<dyn 
 /// be down, so a saved driver no longer waits for its list.
 const DOWN_BEFORE_RESTORE: u32 = 6;
 
-/// Tries at opening a saved driver whose device is present before it is left off.
+/// Failed opens and failed sends of a driver, without [`STEADY`] of working between them,
+/// before it is turned off.
 const OPEN_TRIES: u8 = 5;
+
+/// How long a driver has to stay open with no failed send before its failures are forgotten.
+const STEADY: Duration = Duration::from_secs(60);
 
 /// How often a running or waiting driver's device is looked for.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -65,12 +71,14 @@ pub struct UntestedManager {
     removed_openrgb: Mutex<BTreeMap<String, Vec<DeviceInfo>>>,
     toggle_lock: tokio::sync::Mutex<()>,
     restore: Mutex<Restore>,
-    /// Saved drivers that are off only until their device can be opened, with the failed tries.
-    waiting: Mutex<BTreeMap<String, u8>>,
+    /// Saved drivers that are off only until their device can be opened.
+    waiting: Mutex<BTreeSet<String>>,
+    /// Failed opens and sends of each driver since it last worked for [`STEADY`].
+    tries: Mutex<BTreeMap<String, u8>>,
     /// The suppressed OpenRGB ids of each driver.
     matched: Mutex<BTreeMap<String, BTreeSet<DeviceId>>>,
-    /// Set by a driver's transport when a send to its device failed.
-    lost: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    /// Set by a driver's transport when a send to its device failed, and when it was opened.
+    lost: Mutex<BTreeMap<String, (Arc<AtomicBool>, Instant)>>,
 }
 
 impl UntestedManager {
@@ -105,6 +113,7 @@ impl UntestedManager {
             toggle_lock: tokio::sync::Mutex::new(()),
             restore: Mutex::default(),
             waiting: Mutex::default(),
+            tries: Mutex::default(),
             matched: Mutex::default(),
             lost: Mutex::default(),
         }
@@ -207,8 +216,36 @@ impl UntestedManager {
         self.state.lock().await.on.iter().find(|e| e.id == driver_id).cloned()
     }
 
-    fn waiting(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u8>> {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn tries(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u8>> {
+        self.tries.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Counts one failed open or send. True when the driver has used up its tries.
+    fn count_failure(&self, driver_id: &str) -> bool {
+        let mut tries = self.tries();
+        let count = tries.entry(driver_id.to_string()).or_default();
+        *count = count.saturating_add(1);
+        *count >= OPEN_TRIES
+    }
+
+    /// Turns a driver that keeps failing off, saved too, so the row, the file and the next start
+    /// say the same.
+    async fn give_up(&self, app: &Arc<App>, driver: &'static UntestedDriver) {
+        let reason = match self.turn_off_inner(app, driver).await {
+            Ok(()) => format!("{} failed {OPEN_TRIES} times, so canvas-rgb turned it off.", driver.name),
+            Err(e) => {
+                tracing::warn!(driver = driver.id, error = %e.message, "could not save off");
+                format!(
+                    "{} failed {OPEN_TRIES} times, and turning it off could not be saved, so it is tried again at the next start.",
+                    driver.name
+                )
+            }
+        };
+        self.record_error(driver.id, reason);
     }
 
     /// Asks for every saved driver to be switched on. It happens at once when OpenRGB's list is
@@ -246,7 +283,7 @@ impl UntestedManager {
         let saved: Vec<EnabledDriver> = self.state.lock().await.on.clone();
         for entry in saved {
             if self.find_driver(&entry.id).is_some() && !self.is_active(&entry.id).await {
-                self.waiting().insert(entry.id, 0);
+                self.waiting().insert(entry.id);
             }
         }
         match list_hid(app).await {
@@ -314,28 +351,37 @@ impl UntestedManager {
         for driver in active {
             let release = present_release(&listed, driver);
             let saved = self.saved(driver.id).await.map(|e| e.release);
-            let failed = self
+            let link = self
                 .lost
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(driver.id)
-                .is_some_and(|flag| flag.load(Ordering::SeqCst));
+                .map(|(flag, since)| (flag.load(Ordering::SeqCst), since.elapsed()));
+            let failed = link.is_some_and(|(failed, _)| failed);
             if release.is_some()
                 && release == saved
                 && !failed
                 && !has_second_unit(&listed, driver)
             {
+                if link.is_some_and(|(_, up)| up >= STEADY) {
+                    self.tries().remove(driver.id);
+                }
                 continue;
             }
             tracing::info!(driver = driver.id, "the device of an untested driver was lost");
+            // A send that failed on a device that is still there counts against the driver.
+            if failed && release.is_some() && release == saved && self.count_failure(driver.id) {
+                self.give_up(app, driver).await;
+                continue;
+            }
             self.stop_driver(app, driver, release.is_some()).await;
-            self.waiting().insert(driver.id.to_string(), 0);
+            self.waiting().insert(driver.id.to_string());
         }
         self.open_waiting(app, &listed).await;
     }
 
     async fn open_waiting(&self, app: &Arc<App>, listed: &[HidSeen]) {
-        let waiting: Vec<String> = self.waiting().keys().cloned().collect();
+        let waiting: Vec<String> = self.waiting().iter().cloned().collect();
         for id in waiting {
             let (Some(driver), Some(entry)) = (self.find_driver(&id), self.saved(&id).await) else {
                 self.waiting().remove(&id);
@@ -363,11 +409,8 @@ impl UntestedManager {
                 }
                 Err(e) => {
                     tracing::warn!(driver = driver.id, error = %e.message, "could not open untested driver");
-                    let mut waiting = self.waiting();
-                    let tries = waiting.entry(id.clone()).or_default();
-                    *tries += 1;
-                    if *tries >= OPEN_TRIES {
-                        waiting.remove(&id);
+                    if self.count_failure(&id) {
+                        self.give_up(app, driver).await;
                     }
                 }
             }
@@ -402,7 +445,7 @@ impl UntestedManager {
         let present = present_release(listed, driver);
         let release = match (present, &saved) {
             (Some(release), _) => release,
-            (None, Some(entry)) if self.waiting().contains_key(driver.id) => entry.release,
+            (None, Some(entry)) if self.waiting().contains(driver.id) => entry.release,
             (None, _) => return None,
         };
         let on = present.is_some()
@@ -435,7 +478,8 @@ impl UntestedManager {
             pid: driver.pid,
             release,
             on,
-            waiting: !on && saved.is_some() && self.waiting().contains_key(driver.id),
+            // Saved for another release than the one present: only the person can turn it on.
+            waiting: !on && saved.as_ref().is_some_and(|e| present.is_none() || present == Some(e.release)),
             changed_from_release: saved.map(|e| e.release).filter(|r| *r != release),
             tested: driver.tested_releases.contains(&release),
             blocked_reason,
@@ -457,6 +501,8 @@ impl UntestedManager {
         let listed = list_hid(app)
             .await
             .map_err(|e| ApiFailure::service_unavailable("could not list HID devices").logged(e))?;
+        // The person's own switch starts the count again.
+        self.tries().remove(driver.id);
         if on {
             let Some(release) = present_release(&listed, driver) else {
                 return Err(ApiFailure::not_found(format!("{} is not connected", driver.name)));
@@ -579,7 +625,10 @@ impl UntestedManager {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(driver.id.to_string(), removed);
         }
-        self.lost.lock().unwrap_or_else(|e| e.into_inner()).insert(driver.id.to_string(), lost);
+        self.lost
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(driver.id.to_string(), (lost, Instant::now()));
         let key = driver_device_id(driver.id);
         self.adapters.lock().await.insert(key, adapter);
         let devices = {
@@ -589,11 +638,14 @@ impl UntestedManager {
             devices.clone()
         };
         crate::device_sync::sync_device_sinks(app, &devices).await;
+        // The device is lit now, not with OpenRGB's next list, which may never come.
+        crate::device_sync::light_new_devices(app, devices).await;
         self.clear_error(driver.id);
         Ok(())
     }
 
-    /// Saves the choice first, then stops the driver.
+    /// Saves the choice first, then stops the driver. The driver stops also when the save fails;
+    /// the choice in memory then stays as the file has it, so the next Off saves again.
     async fn turn_off_inner(
         &self,
         app: &Arc<App>,
@@ -606,8 +658,10 @@ impl UntestedManager {
         next.on.retain(|e| e.id != driver.id);
         let mut unsaved = None;
         if next.on.len() != before_len {
-            unsaved = save_state(&self.state_path, &next).await.err();
-            *self.state.lock().await = next;
+            match save_state(&self.state_path, &next).await {
+                Ok(()) => *self.state.lock().await = next,
+                Err(e) => unsaved = Some(e),
+            }
         }
         self.stop_driver(app, driver, true).await;
         if let Some(e) = unsaved {

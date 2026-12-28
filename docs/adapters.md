@@ -686,19 +686,29 @@ until a driver is added in its own change.
 - **One program per device.** Turning on takes the device from OpenRGB by `VID_xxxx&PID_xxxx`,
   found in OpenRGB's id or location, so a device listed under its serial number is covered
   (`drive.rs`). OpenRGB frames stop before the driver opens; turning off saves the choice, stops
-  the driver's frames and closes it before allowing OpenRGB again. A failure halfway rolls back to
-  off with OpenRGB playing again. Every later OpenRGB list is screened the same way. If OpenRGB
+  the driver's frames and closes it before allowing OpenRGB again. If the save fails, the driver
+  still stops, the answer is an error, and the row keeps its Turn off until a save works; the next
+  start turns the driver on if none did. A failure halfway through turning on rolls back to
+  off with OpenRGB playing again. The hold on OpenRGB's copy is temporary: it never removes a
+  saved light (`is_never_driven`). Every later OpenRGB list is screened the same way. If OpenRGB
   lists a device of the same maker that cannot be told apart from this one, turning on is refused,
   and a running driver is switched off, with a plain reason. The service's boot color runs before
   the daemon connects, so it never runs at the same moment. The maker's own app cannot be detected,
   so the UI reminds the owner to close it first.
+- **Lit at once.** A driver that comes on gets its lights and the scene right away, also while
+  OpenRGB is down.
 - **After a restart.** A saved driver comes on with OpenRGB's first device list, after the same
   check, or once OpenRGB has failed to answer six times in a row.
 - **Unplug and replug.** Every 2 seconds the daemon looks for the device of each running or waiting
   driver. When it is gone, or a send to it failed, the handle is dropped, OpenRGB is allowed again
   and the saved choice stays. The same release turns the driver on again by itself; another release
-  stays off until the owner confirms it. Until then the row says `waiting`, and turning the driver off there
-  ends the wait.
+  stays off until the owner confirms it with "Try it". While the device is unplugged, or present
+  with the saved release and off, the row says `waiting`, and turning the driver off there ends
+  the wait.
+- **Five tries.** Failed opens and failed sends count together. After the fifth the driver is
+  turned off and saved as off, OpenRGB has the device again, and the row says so and offers
+  "Try it". A minute of staying open with no failed send, or the owner's own switch, sets the
+  count back to zero.
 
 ## Checklist
 

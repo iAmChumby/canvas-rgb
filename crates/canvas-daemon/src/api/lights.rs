@@ -278,7 +278,7 @@ async fn delete_the_light(app: Arc<App>, id: String) -> ApiResult<Json<LightDele
             return Err(ApiFailure::not_found(format!("no light with the id {id}")));
         };
         // A light on a device the daemon drives is removed through chain setup, never here.
-        if crate::is_driven(&light.device_id) {
+        if !crate::is_never_driven(&light.device_id) {
             return Err(ApiFailure::conflict(format!(
                 "the light {id} is on a device the daemon drives; remove it through chain setup"
             )));

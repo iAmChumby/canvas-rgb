@@ -7844,7 +7844,7 @@ const data = await response.json();
 | `pid` | `number` | The USB product id. |
 | `release` | `number` | Current firmware release number reported by Windows HID enumeration |
 | `on` | `boolean` | True only when this driver is switched on for this exact firmware release |
-| `waiting` | `boolean` | True while it is off but switched on: it comes back by itself, for example when the device is plugged in again. Turning it off ends that |
+| `waiting` | `boolean` | True while it is off but saved as on, for the release that is present or while the device is unplugged: it comes on by itself, or at the next start. Turning it off ends that |
 | `changed_from_release` | `number or null` | Previous saved firmware release when the device's release changed since it was turned on Optional. |
 | `tested` | `boolean` | True when this release is listed as tested by a user |
 | `blocked_reason` | `string or null` | Why turning on is currently refused (for example an unmatched OpenRGB device of the same maker) Optional. |

@@ -64,18 +64,25 @@ fn suppresses(entry: &str, upper_id: &str) -> bool {
     }
 }
 
+/// True for a device on the fixed [`NOT_DRIVEN`] list. Ask this, not [`is_driven`], to decide
+/// what is saved or deleted: every other suppression ends when its driver is turned off.
+pub fn is_never_driven(id: &DeviceId) -> bool {
+    let upper = id.0.to_ascii_uppercase();
+    NOT_DRIVEN.iter().any(|path| upper.contains(path))
+}
+
 /// True when the app may send frames to this device, checking [`NOT_DRIVEN`] plus an explicit
 /// caller-owned suppression set (keeps parallel tests free of process-wide state).
 pub fn is_driven_with(id: &DeviceId, extra_suppressed: &BTreeSet<String>) -> bool {
     let upper = id.0.to_ascii_uppercase();
-    !NOT_DRIVEN.iter().any(|path| upper.contains(path))
+    !is_never_driven(id)
         && !extra_suppressed.iter().any(|entry| suppresses(entry, &upper))
 }
 
 /// True when the app may send frames to this device.
 pub fn is_driven(id: &DeviceId) -> bool {
     let upper = id.0.to_ascii_uppercase();
-    if NOT_DRIVEN.iter().any(|path| upper.contains(path)) {
+    if is_never_driven(id) {
         return false;
     }
     let set = runtime_suppressed().read().unwrap_or_else(|e| e.into_inner());
