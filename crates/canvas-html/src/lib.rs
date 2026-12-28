@@ -148,7 +148,7 @@ pub fn error_position(html: &str, message: &str) -> Option<Position> {
 
 /// The effect's `<title>` text, if the file declares one.
 pub fn title(html: &str) -> Option<String> {
-    parse::parse(html).title
+    parse::parse(html).title.map(|title| one_line(&title))
 }
 
 /// The file with `title` as its `<title>`: the one the loader reads is replaced, and a file
@@ -1114,8 +1114,10 @@ impl HtmlEffect {
 
 /// Text from the file that is shown as a name or a sentence: a control character in it, a line
 /// break included, becomes a space, so it cannot pass for a line of its own where it is listed.
+/// So does an invisible or right-to-left character, as in a preset name, so a name reads as it
+/// is stored.
 fn one_line(text: &str) -> String {
-    text.replace(char::is_control, " ")
+    text.replace(|c: char| c.is_control() || canvas_proto::text::is_format_char(c), " ")
 }
 
 /// The warning for a part of the file that was ignored.
@@ -1226,13 +1228,14 @@ fn property_kind(
                 .attr("values")
                 .unwrap_or("")
                 .split(',')
-                .map(|s| s.trim().to_string())
+                .map(|s| one_line(s).trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
             if options.is_empty() {
                 return Err(HtmlError::Parse(format!("{label}: no values")));
             }
             // The default must be one of the options; otherwise the first one wins.
+            let default = one_line(&default).trim().to_string();
             let default = if options.contains(&default) {
                 default
             } else {
@@ -1246,12 +1249,16 @@ fn property_kind(
             Ok((PropKind::Hue { default }, None))
         }
         "textfield" | "text" => {
+            let default = one_line(&default);
             // A text field is a free-form string; the editor shows it as a choice with
             // the single current value.
             Ok((PropKind::Choice { options: vec![default.clone()], default }, None))
         }
         // An unknown type is treated as a text field rather than failing the load.
-        _ => Ok((PropKind::Choice { options: vec![default.clone()], default }, None)),
+        _ => {
+            let default = one_line(&default);
+            Ok((PropKind::Choice { options: vec![default.clone()], default }, None))
+        }
     }
 }
 
