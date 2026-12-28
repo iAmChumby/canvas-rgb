@@ -187,9 +187,19 @@ fn cut_chars(text: &mut String, max: usize) -> bool {
 /// devices. Those scenes validate again once the lights are back. (A lost split-zone light
 /// does not come back; see [`sync_lights`].)
 pub fn repair(scenes: &mut ScenesFile, lights: &LightsFile) -> Vec<String> {
+    repair_keeping_unknown(scenes, lights, false)
+}
+
+/// Like [`repair`], except that when `keep_unknown` is true (because `lights.json` was rebuilt
+/// after damage, #1113), members that name no light in `lights` are kept instead of dropped.
+pub(crate) fn repair_keeping_unknown(
+    scenes: &mut ScenesFile,
+    lights: &LightsFile,
+    keep_unknown: bool,
+) -> Vec<String> {
     let mut changes = Vec::new();
     let known: HashSet<&str> = lights.lights.iter().map(|l| l.id.as_str()).collect();
-    let lights_lost = lights.lights.is_empty();
+    let lights_lost = keep_unknown || lights.lights.is_empty();
     let mut scene_ids: Vec<String> = Vec::new();
     for scene in &mut scenes.scenes {
         if scene_ids.contains(&scene.id) {

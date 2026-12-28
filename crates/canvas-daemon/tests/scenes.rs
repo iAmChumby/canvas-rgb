@@ -5568,3 +5568,138 @@ async fn status_names_the_working_effect_when_the_first_group_cannot_build() {
         "the failure carries its reason: {entry}"
     );
 }
+
+/// #1113: when `lights.json` is damaged, the first start copies it aside and rebuilds whole-zone
+/// lights from the devices; the second start must not drop the split lights and chains from the
+/// scenes.
+#[tokio::test]
+async fn a_damaged_lights_file_does_not_drop_split_lights_and_chains_from_scenes() {
+    use canvas_proto::scene::{
+        part_light_id, ChainPartKind, ChainRecord, ChainState, LedSlice,
+    };
+    let home = TempHome::new();
+    let split_1 = part_light_id(&DeviceId(A.into()), 0, 1);
+    let split_2 = part_light_id(&DeviceId(A.into()), 0, 2);
+    let chain_1 = part_light_id(&DeviceId(B.into()), 0, 1);
+    let chain_2 = part_light_id(&DeviceId(B.into()), 0, 2);
+    let lights = LightsFile {
+        schema_version: LIGHTS_SCHEMA,
+        lights: vec![
+            Light {
+                id: split_1.clone(),
+                device_id: DeviceId(A.into()),
+                zone_index: 0,
+                leds: Some(LedSlice { start: 0, count: 6, extra: Default::default() }),
+                name: Some("Left half".into()),
+                arrangement: Arrangement::Strip,
+                reversed: false,
+                kind: None,
+                copies: None,
+                first_led: None,
+                extra: Default::default(),
+            },
+            Light {
+                id: split_2.clone(),
+                device_id: DeviceId(A.into()),
+                zone_index: 0,
+                leds: Some(LedSlice { start: 6, count: 6, extra: Default::default() }),
+                name: Some("Right half".into()),
+                arrangement: Arrangement::Strip,
+                reversed: false,
+                kind: None,
+                copies: None,
+                first_led: None,
+                extra: Default::default(),
+            },
+            Light {
+                id: chain_1.clone(),
+                device_id: DeviceId(B.into()),
+                zone_index: 0,
+                leds: Some(LedSlice { start: 0, count: 6, extra: Default::default() }),
+                name: Some("Fan 1".into()),
+                arrangement: Arrangement::Ring,
+                reversed: false,
+                kind: Some(ChainPartKind::Fan),
+                copies: None,
+                first_led: None,
+                extra: Default::default(),
+            },
+            Light {
+                id: chain_2.clone(),
+                device_id: DeviceId(B.into()),
+                zone_index: 0,
+                leds: Some(LedSlice { start: 6, count: 6, extra: Default::default() }),
+                name: Some("Fan 2".into()),
+                arrangement: Arrangement::Ring,
+                reversed: false,
+                kind: Some(ChainPartKind::Fan),
+                copies: None,
+                first_led: None,
+                extra: Default::default(),
+            },
+        ],
+        chains: vec![ChainRecord {
+            device_id: DeviceId(B.into()),
+            zone_index: 0,
+            state: ChainState::SetUp,
+            extra: Default::default(),
+        }],
+        extra: Default::default(),
+    };
+    let scenes = ScenesFile {
+        schema_version: SCENES_SCHEMA,
+        active: "desk".into(),
+        scenes: vec![Scene {
+            id: "desk".into(),
+            name: "Desk".into(),
+            rev: 1,
+            groups: vec![
+                group("splits", &[split_1.as_str(), split_2.as_str()], "solid", color((255, 0, 0))),
+                group("chain", &[chain_1.as_str(), chain_2.as_str()], "solid", color((0, 255, 0))),
+            ],
+            extra: Default::default(),
+        }],
+        extra: Default::default(),
+    };
+    let scenes_path = home.path.join(canvas_proto::scene::SCENES_FILE);
+    std::fs::write(&scenes_path, serde_json::to_vec_pretty(&scenes).unwrap()).unwrap();
+    // Write a valid lights.json first, then damage it.
+    let lights_path = home.path.join(canvas_proto::scene::LIGHTS_FILE);
+    std::fs::write(&lights_path, serde_json::to_vec_pretty(&lights).unwrap()).unwrap();
+    std::fs::write(&lights_path, b"{ damaged lights json").unwrap();
+
+    // First start: lights.json is copied aside and whole-zone lights are rebuilt from the devices.
+    let first_store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(first_store.lights.lights.is_empty(), "damaged lights.json starts empty");
+    let first_effects = TempHome { path: home.path.with_extension("effects") };
+    let _ = std::fs::create_dir_all(&first_effects.path);
+    let first_rig = rig_of(first_effects, first_store, fake_builder(), &[A, B]).await;
+    no_first_run(&first_rig.app);
+    canvas_daemon::device_sync::apply_devices(&first_rig.app, vec![device(A), device(B)]).await;
+    drop(first_rig);
+
+    // Second start: lights.json now holds the rebuilt whole-zone lights.
+    let second_store = canvas_daemon::storage::Store::load_from(&home.path);
+    assert!(!second_store.lights.lights.is_empty(), "rebuilt lights.json loaded on second start");
+    let on_disk: ScenesFile = serde_json::from_slice(&std::fs::read(&scenes_path).unwrap()).unwrap();
+    let kept_mem: Vec<&str> = second_store.scenes.scenes[0]
+        .groups
+        .iter()
+        .flat_map(|g| g.members.iter().map(String::as_str))
+        .collect();
+    let kept_disk: Vec<&str> = on_disk.scenes[0]
+        .groups
+        .iter()
+        .flat_map(|g| g.members.iter().map(String::as_str))
+        .collect();
+    assert_eq!(
+        kept_mem,
+        vec![split_1.as_str(), split_2.as_str(), chain_1.as_str(), chain_2.as_str()],
+        "second start must keep the scene's split lights and chains in memory"
+    );
+    assert_eq!(
+        kept_disk,
+        vec![split_1.as_str(), split_2.as_str(), chain_1.as_str(), chain_2.as_str()],
+        "second start must keep the scene's split lights and chains on disk"
+    );
+}

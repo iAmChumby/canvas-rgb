@@ -36,6 +36,73 @@ use crate::peripherals::{PeripheralsFile, PERIPHERALS_FILE, PERIPHERALS_SCHEMA};
 /// and only `Store::load_from` decides whether it can be read (`Store::blocked`).
 pub const FANS_LAST_FILE: &str = "fans.last.toml";
 
+/// Records that `lights.json` was rebuilt from the devices after being quarantined as damaged
+/// (#1113), naming the `.corrupt` copy beside it. While this file exists and any scene names a
+/// light absent from `lights.json`, scene repair keeps unknown members and the app raises the
+/// damaged-file note again.
+pub const LIGHTS_REBUILT_FILE: &str = "lights-rebuilt.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RebuiltLights {
+    copy: String,
+}
+
+enum RebuiltMarker {
+    Absent,
+    Found(String),
+    Unreadable,
+}
+
+fn read_rebuilt_marker(home: &Path) -> RebuiltMarker {
+    let path = home.join(LIGHTS_REBUILT_FILE);
+    let bytes = match paths::read_checked(&path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return RebuiltMarker::Absent,
+        Err(error) => {
+            tracing::error!(
+                path = %path.display(), error = %error,
+                "{LIGHTS_REBUILT_FILE} exists but could not be read; scene repair keeps unknown lights until it can"
+            );
+            return RebuiltMarker::Unreadable;
+        }
+    };
+    let body = without_bom(&bytes);
+    if is_blank(body) {
+        return RebuiltMarker::Absent;
+    }
+    match serde_json::from_slice::<RebuiltLights>(body) {
+        Ok(marker) if !marker.copy.trim().is_empty() => RebuiltMarker::Found(marker.copy),
+        Ok(_) => {
+            tracing::error!(
+                path = %path.display(),
+                "{LIGHTS_REBUILT_FILE} has no copy name; scene repair keeps unknown lights"
+            );
+            RebuiltMarker::Unreadable
+        }
+        Err(error) => {
+            tracing::error!(
+                path = %path.display(), error = %error,
+                "{LIGHTS_REBUILT_FILE} did not parse; scene repair keeps unknown lights"
+            );
+            RebuiltMarker::Unreadable
+        }
+    }
+}
+
+fn clear_rebuilt_marker(home: &Path) {
+    let path = home.join(LIGHTS_REBUILT_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(), error = %e,
+                "could not remove {LIGHTS_REBUILT_FILE}"
+            );
+        }
+    }
+}
+
 /// A test-only gate in the atomic writer (#241).
 ///
 /// Production never creates it: [`write_atomic`] looks the gate up with `OnceLock::get`, which
@@ -1628,6 +1695,11 @@ pub struct Store {
     pub scenes_pending: Option<PendingScenes>,
     /// `lights.json` exists but could not be read at load. It is never written over.
     pub lights_blocked: bool,
+    /// When `lights.json` was damaged and quarantined (or rebuilt from the devices after that,
+    /// #1113), the bare `.corrupt` copy name beside it. Written to [`LIGHTS_REBUILT_FILE`] when
+    /// `save_lights` replaces the damaged file, so later starts keep unknown scene members and
+    /// re-raise the set-aside note until every member is known again or removed.
+    pub lights_rebuilt_from: Option<String>,
     /// `scenes.json` (or the `layouts.json` it would migrate from) exists but could not be read at
     /// load. It is never written over.
     pub scenes_blocked: bool,
@@ -1721,6 +1793,7 @@ impl Default for Store {
             scenes: crate::scenes::default_scenes(&crate::scenes::empty_lights()),
             scenes_pending: None,
             lights_blocked: false,
+            lights_rebuilt_from: None,
             scenes_blocked: false,
             blocked: BTreeSet::new(),
             recovery_stale: false,
@@ -1860,6 +1933,7 @@ impl Store {
             scenes: Store::default().scenes,
             scenes_pending: None,
             lights_blocked: false,
+            lights_rebuilt_from: None,
             scenes_blocked: false,
             blocked,
             recovery_stale: false,
@@ -1937,7 +2011,15 @@ impl Store {
                 self.lights = lights;
             }
             Loaded::Unreadable => self.lights_blocked = true,
-            Loaded::Absent | Loaded::Empty | Loaded::Quarantined => {}
+            Loaded::Quarantined => {
+                // Record the `.corrupt` copy name so saving rebuilt whole-zone lights marks
+                // `lights.json` as rebuilt after damage (#1113).
+                self.lights_rebuilt_from = set_aside_in(&self.home)
+                    .into_iter()
+                    .find(|entry| entry.file == LIGHTS_FILE && !entry.copy.is_empty())
+                    .map(|entry| entry.copy);
+            }
+            Loaded::Absent | Loaded::Empty => {}
         }
         // The snapshot, taken BEFORE anything is removed and before any write. The folder holds
         // the owner's `lights.json` and `scenes.json` as they are, with the scene still naming
@@ -1989,7 +2071,38 @@ impl Store {
                         orphaned |= group.members.len() != before;
                     }
                 }
-                let mut changes = crate::scenes::repair(&mut scenes, &self.lights);
+                let keep_unknown = if !self.lights.lights.is_empty() {
+                    let known: std::collections::HashSet<&str> =
+                        self.lights.lights.iter().map(|l| l.id.as_str()).collect();
+                    let has_unknown = scenes.scenes.iter().any(|scene| {
+                        scene.groups.iter().any(|group| {
+                            group.members.iter().any(|member| !known.contains(member.as_str()))
+                        })
+                    });
+                    match read_rebuilt_marker(&self.home) {
+                        RebuiltMarker::Absent => false,
+                        RebuiltMarker::Found(copy) if has_unknown => {
+                            tracing::warn!(
+                                copy = %copy,
+                                "lights.json was rebuilt after damage; keeping unknown lights in scenes.json"
+                            );
+                            record_set_aside(&self.home.join(LIGHTS_FILE), &copy);
+                            self.lights_rebuilt_from = Some(copy);
+                            true
+                        }
+                        RebuiltMarker::Found(_) => {
+                            clear_rebuilt_marker(&self.home);
+                            self.lights_rebuilt_from = None;
+                            false
+                        }
+                        RebuiltMarker::Unreadable if has_unknown => true,
+                        RebuiltMarker::Unreadable => false,
+                    }
+                } else {
+                    false
+                };
+                let mut changes =
+                    crate::scenes::repair_keeping_unknown(&mut scenes, &self.lights, keep_unknown);
                 if orphaned && changes.is_empty() {
                     changes.push("removed lights on devices the daemon never drives".into());
                 }
@@ -2260,6 +2373,8 @@ impl Store {
         );
         if wrote.is_some() {
             self.scenes_pending = None;
+            self.lights_rebuilt_from = None;
+            clear_rebuilt_marker(&self.home);
             true
         } else {
             false
@@ -2361,6 +2476,13 @@ impl Store {
     /// whole-zone lights only, and writing them would drop split members on the next load.
     pub fn save_lights(&self) -> std::io::Result<()> {
         self.may_write_scenes_files(LIGHTS_FILE, self.lights_blocked || self.scenes_blocked)?;
+        if let Some(copy) = &self.lights_rebuilt_from {
+            let marker = RebuiltLights { copy: copy.clone() };
+            return write_set(&[
+                (self.home.join(LIGHTS_REBUILT_FILE), json_bytes(LIGHTS_REBUILT_FILE, &marker)?),
+                (self.home.join(LIGHTS_FILE), json_bytes(LIGHTS_FILE, &self.lights)?),
+            ]);
+        }
         write_json(&self.home.join(LIGHTS_FILE), &self.lights)
     }
 
@@ -5913,6 +6035,134 @@ power = "running"
         std::fs::write(dir.join(LIGHTS_FILE), newer).unwrap();
         crate::chain_records::restore_files_from_snapshot(&dir, name).expect_err("refused");
         assert_eq!(std::fs::read_to_string(dir.join(LIGHTS_FILE)).unwrap(), newer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1113: while `lights-rebuilt.json` names the `.corrupt` copy and scenes hold unknown
+    /// lights, repair keeps those lights, does not rewrite `scenes.json`, and re-raises the
+    /// set-aside note. Once every member is known again, the marker clears.
+    #[test]
+    fn a_rebuilt_lights_file_keeps_unknown_members_and_re_raises_the_note_until_resolved() {
+        use canvas_proto::scene::{part_light_id, LedSlice};
+        use canvas_proto::DeviceId;
+        let dir = temp_home("rebuilt-lights-keeps-scenes");
+        let split = part_light_id(&DeviceId("openrgb:board".into()), 0, 1);
+        let mut whole = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut whole, &[bundle_board()]);
+        let scenes = ScenesFile {
+            schema_version: SCENES_SCHEMA,
+            active: "desk".into(),
+            scenes: vec![canvas_proto::scene::Scene {
+                id: "desk".into(),
+                name: "Desk".into(),
+                rev: 1,
+                groups: vec![bundle_group("splits", &[split.as_str()])],
+                extra: Default::default(),
+            }],
+            extra: Default::default(),
+        };
+        let scenes_bytes = serde_json::to_vec_pretty(&scenes).unwrap();
+        let copy = "lights.json.20261228-010000.corrupt";
+        std::fs::write(dir.join(LIGHTS_FILE), b"{ damaged").unwrap();
+        std::fs::write(dir.join(SCENES_FILE), &scenes_bytes).unwrap();
+
+        // First start: damaged lights.json is quarantined and lights_rebuilt_from records the copy.
+        let mut first = Store::load_from(&dir);
+        let recorded = first.lights_rebuilt_from.clone().expect("quarantined lights sets marker");
+        assert!(recorded.ends_with(".corrupt"), "{recorded}");
+        first.sync_lights_from(&[bundle_board()]);
+        assert!(dir.join(LIGHTS_REBUILT_FILE).exists(), "save_lights writes the marker");
+
+        // Replace the marker copy name with a known value to assert the second start re-raises it.
+        std::fs::write(
+            dir.join(LIGHTS_REBUILT_FILE),
+            serde_json::to_vec(&RebuiltLights { copy: copy.into() }).unwrap(),
+        )
+        .unwrap();
+
+        // Second start: unknown split light stays in memory and on disk, and the note is raised.
+        let second = Store::load_from(&dir);
+        assert_eq!(second.scenes.scenes[0].groups[0].members, vec![split.clone()]);
+        assert_eq!(std::fs::read(dir.join(SCENES_FILE)).unwrap(), scenes_bytes);
+        assert!(
+            set_aside_in(&dir).iter().any(|entry| entry.file == LIGHTS_FILE && entry.copy == copy),
+            "set-aside note is raised on the second start too: {:?}",
+            set_aside_in(&dir)
+        );
+        assert!(dir.join(LIGHTS_REBUILT_FILE).exists(), "marker stays while unknown lights remain");
+
+        // Restoring lights.json with the split light clears the marker on the next start.
+        let mut restored = whole;
+        restored.lights.push(Light {
+            id: split.clone(),
+            device_id: DeviceId("openrgb:board".into()),
+            zone_index: 0,
+            leds: Some(LedSlice { start: 0, count: 6, extra: Default::default() }),
+            name: None,
+            arrangement: Arrangement::Strip,
+            reversed: false,
+            kind: None,
+            copies: None,
+            first_led: None,
+            extra: Default::default(),
+        });
+        write_json(&dir.join(LIGHTS_FILE), &restored).unwrap();
+        let third = Store::load_from(&dir);
+        assert_eq!(third.scenes.scenes[0].groups[0].members, vec![split]);
+        assert!(!dir.join(LIGHTS_REBUILT_FILE).exists(), "marker clears once every member is known");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1113: an unreadable `lights-rebuilt.json` never causes scene repair to drop unknown lights.
+    #[test]
+    fn an_unreadable_rebuilt_marker_keeps_unknown_members() {
+        let dir = temp_home("unreadable-rebuilt-marker");
+        let mut whole = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut whole, &[bundle_board()]);
+        let scenes = ScenesFile {
+            schema_version: SCENES_SCHEMA,
+            active: "desk".into(),
+            scenes: vec![canvas_proto::scene::Scene {
+                id: "desk".into(),
+                name: "Desk".into(),
+                rev: 1,
+                groups: vec![bundle_group("splits", &["openrgb:board#z0p1"])],
+                extra: Default::default(),
+            }],
+            extra: Default::default(),
+        };
+        write_json(&dir.join(LIGHTS_FILE), &whole).unwrap();
+        write_json(&dir.join(SCENES_FILE), &scenes).unwrap();
+        std::fs::write(dir.join(LIGHTS_REBUILT_FILE), b"{ bad").unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.scenes.scenes[0].groups[0].members, vec!["openrgb:board#z0p1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1113: without a rebuilt marker, normal repair still drops unknown members.
+    #[test]
+    fn normal_repair_without_rebuilt_marker_still_drops_unknown_members() {
+        let dir = temp_home("normal-repair-drops-unknown");
+        let mut whole = crate::scenes::empty_lights();
+        crate::scenes::sync_lights(&mut whole, &[bundle_board()]);
+        let scenes = ScenesFile {
+            schema_version: SCENES_SCHEMA,
+            active: "desk".into(),
+            scenes: vec![canvas_proto::scene::Scene {
+                id: "desk".into(),
+                name: "Desk".into(),
+                rev: 1,
+                groups: vec![bundle_group("mix", &["openrgb:board#z0", "openrgb:board#z0p1"])],
+                extra: Default::default(),
+            }],
+            extra: Default::default(),
+        };
+        write_json(&dir.join(LIGHTS_FILE), &whole).unwrap();
+        write_json(&dir.join(SCENES_FILE), &scenes).unwrap();
+
+        let store = Store::load_from(&dir);
+        assert_eq!(store.scenes.scenes[0].groups[0].members, vec!["openrgb:board#z0"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
