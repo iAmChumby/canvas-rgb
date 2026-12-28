@@ -95,9 +95,9 @@ pub fn migrate(layouts: Option<&LayoutsFile>, devices: &[DeviceInfo]) -> (Lights
 
     let mut first_seen: Vec<(Key, &PlacedZone)> = Vec::new();
     for layout in &ordered {
-        // A device the daemon never drives (`crate::is_driven`) makes no light, however the layout
+        // A device the daemon never drives (`crate::is_never_driven`) makes no light, however the layout
         // placed it: nothing could light it, and it would show as a nameless "not connected" entry (#393).
-        for placed in layout.zones.iter().filter(|p| crate::is_driven(&p.device_id) && has_leds(p, devices)) {
+        for placed in layout.zones.iter().filter(|p| !crate::is_never_driven(&p.device_id) && has_leds(p, devices)) {
             let key = key_of(placed);
             if !first_seen.iter().any(|(k, _)| *k == key) {
                 first_seen.push((key, placed));

@@ -225,6 +225,7 @@ struct Rig {
     closed: Arc<AtomicBool>,
     probe: Arc<Probe>,
     hid: Arc<SwapListing>,
+    engine: Arc<FakeEngine>,
 }
 
 /// A HID listing the test can change, as plugging and unplugging does.
@@ -289,9 +290,10 @@ where
     let manager = Arc::new(UntestedManager::with_table(FAKE_DRIVERS, opener, state_path, false));
 
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let engine = Arc::new(FakeEngine::default());
     let mut app = App::new(
         canvas_daemon::storage::Store::at(&home),
-        Arc::new(FakeEngine::default()),
+        engine.clone(),
         adapter,
         TOKEN.to_string(),
         "0.1.0-test".to_string(),
@@ -306,7 +308,7 @@ where
         canvas_daemon::device_sync::sync_device_sinks(&app, &devices).await;
     }
     let _ = probe.app.set(Arc::downgrade(&app));
-    Rig { app, opens, fail_open, closed, probe, hid }
+    Rig { app, opens, fail_open, closed, probe, hid, engine }
 }
 
 async fn get_drivers(app: Arc<App>) -> DriversResponse {
@@ -695,6 +697,12 @@ async fn another_release_after_a_replug_stays_off_until_confirmed() {
     assert_eq!(rig.opens.load(Ordering::SeqCst), 1);
     let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
     assert_eq!((row.on, row.changed_from_release), (false, Some(0x0100)));
+    // The row offers "Try it": nothing brings this release on by itself.
+    assert!(!row.waiting);
+    rig.hid.0.lock().unwrap().clear();
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(row.waiting, "an unplugged driver keeps its Turn off");
+    *rig.hid.0.lock().unwrap() = vec![hid_entry(0x0200)];
     put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
     assert!(driver_runs(&rig.app).await);
     assert_eq!(rows_of_driver(&rig.app).await, 1);
@@ -755,4 +763,149 @@ async fn off_is_saved_even_when_the_client_gives_up_during_the_openrgb_reread() 
     // The switch is finished all the same: OpenRGB plays the device again.
     gate.add_permits(1);
     assert!(sink_appears(&rig.app, &copy.id).await);
+}
+
+/// One frame that the device refuses, then one look of the watcher.
+async fn fail_a_send(rig: &Rig) {
+    let key = driver_device_id("fake-kb");
+    rig.probe.dead.store(true, Ordering::SeqCst);
+    let sent = rig.app.untested.adapters_slot().lock().await.get_mut(&key).expect("driver runs")
+        .write_frame(&key, &[Rgb8::BLACK])
+        .await;
+    assert!(sent.is_err());
+    rig.probe.dead.store(false, Ordering::SeqCst);
+    rig.app.untested.poll(&rig.app).await;
+}
+
+#[tokio::test]
+async fn sends_that_keep_failing_turn_the_driver_off() {
+    let home = temp_home("send-fail");
+    let copy = openrgb_serial_copy();
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![copy.clone()]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    for _ in 0..5 {
+        fail_a_send(&rig).await;
+    }
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 5, "it was reopened without end");
+    assert!(!driver_runs(&rig.app).await);
+    assert!(rig.app.untested.is_driven(&copy.id));
+    assert!(rig.app.device_sinks.lock().await.contains_key(&copy.id), "OpenRGB has it back");
+    assert!(!saved_text(&home).contains("fake-kb"));
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && !row.waiting);
+    assert!(row.last_error.is_some_and(|e| e.contains("turned it off")));
+    rig.app.untested.poll(&rig.app).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 5);
+}
+
+#[tokio::test]
+async fn a_minute_of_working_forgets_the_earlier_failures() {
+    let home = temp_home("steady");
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    for _ in 0..4 {
+        fail_a_send(&rig).await;
+    }
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(61)).await;
+    tokio::time::resume();
+    rig.app.untested.poll(&rig.app).await;
+    for _ in 0..4 {
+        fail_a_send(&rig).await;
+    }
+    assert!(driver_runs(&rig.app).await);
+}
+
+#[tokio::test]
+async fn after_the_last_failed_open_the_driver_is_off_saved_and_can_be_tried_again() {
+    let home = saved_on("open-tries");
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![]).await;
+    rig.fail_open.store(true, Ordering::SeqCst);
+    rig.app.untested.apply_saved(&rig.app).await;
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![]).await;
+    for _ in 0..6 {
+        rig.app.untested.poll(&rig.app).await;
+    }
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 5);
+    assert!(!saved_text(&home).contains("fake-kb"), "the next start would open it");
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && !row.waiting);
+    assert!(row.last_error.is_some_and(|e| e.contains("turned it off")));
+
+    rig.fail_open.store(false, Ordering::SeqCst);
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(driver_runs(&rig.app).await);
+}
+
+#[tokio::test]
+async fn an_off_that_could_not_be_saved_is_saved_by_the_next_one() {
+    let home = temp_home("off-unsaved");
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    // A folder where the file belongs: it cannot be written.
+    let path = home.join(canvas_daemon::paths::UNTESTED_DRIVERS_FILE);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    for _ in 0..2 {
+        let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", false).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "body: {body}");
+        assert!(!driver_runs(&rig.app).await, "the driver stops either way");
+    }
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && row.waiting, "the file says on, so the row keeps its Turn off");
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, SAVED_ON).unwrap();
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", false).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(!saved_text(&home).contains("fake-kb"));
+}
+
+#[tokio::test]
+async fn try_it_lights_the_device_at_once_with_openrgb_down() {
+    let home = temp_home("light-now");
+    let rig = make_rig_on(home, vec![hid_entry(0x0100)], vec![], Box::new(NoOpenRgb)).await;
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let key = driver_device_id("fake-kb");
+    assert!(rig.app.store.read().await.lights.lights.iter().any(|l| l.device_id == key));
+    assert!(rig.engine.scene_lights.lock().unwrap().iter().any(|l| l.device_id == key));
+}
+
+/// The hold on OpenRGB's copy is process-wide, so this test uses a VID:PID no other test has.
+#[tokio::test]
+async fn a_load_or_a_removal_while_a_driver_holds_a_device_keeps_its_light() {
+    let home = temp_home("held-light");
+    let copy = DeviceInfo {
+        id: DeviceId(r"openrgb:HID: \\?\HID#VID_F00D&PID_0001#held".into()),
+        ..openrgb_copy()
+    };
+    let mut store = canvas_daemon::storage::Store::at(&home);
+    store.sync_lights_from(std::slice::from_ref(&copy));
+    let id = store.lights.lights[0].id.clone();
+
+    canvas_adapters::drive::suppress_vid_pid(0xF00D, 0x0001);
+    let loaded = canvas_daemon::storage::Store::load_from(&home);
+    let kept = loaded.lights.lights.iter().any(|l| l.id == id);
+    let rig = make_rig(home, vec![], vec![]).await;
+    rig.app.store.write().await.lights = store.lights.clone();
+    let req = Request::builder()
+        .method("DELETE")
+        .uri(canvas_proto::api::routes::LIGHT.replace("{id}", &urlencode(&id)))
+        .header("host", "127.0.0.1:9430")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let status = api::router(rig.app).oneshot(req).await.unwrap().status();
+    canvas_adapters::drive::allow_vid_pid(0xF00D, 0x0001);
+
+    assert!(kept, "the load deleted the person's light");
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+fn urlencode(id: &str) -> String {
+    id.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
