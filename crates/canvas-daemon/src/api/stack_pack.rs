@@ -34,7 +34,7 @@ use crate::stacks::KnownEffects;
 use crate::state::App;
 use crate::user_effects::{
     check_new_file_name, effect_file_count, existing_file, file_name_for_name, fnv1a,
-    is_stock_stem, write_atomic, write_atomic_new, ImportCheck, MAX_EFFECT_FILES,
+    is_stock_stem, move_new, write_atomic_new, ImportCheck, MAX_EFFECT_FILES,
     USER_EFFECT_PREFIX,
 };
 
@@ -479,6 +479,157 @@ struct PlannedEffect {
     replacing: bool,
 }
 
+/// The effect files one import has written, so that a later failure can take them back.
+#[derive(Default)]
+struct Written {
+    created: Vec<PathBuf>,
+    /// The new file's path, and where the person's file it replaced waits.
+    replaced: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Renames the file at `target` out of the way, in its own folder, under a name that is not an
+/// effect's: `<file>.before-import`. A file a stopped app left under that name is never written over.
+fn set_aside(target: &std::path::Path) -> std::io::Result<PathBuf> {
+    let name = target
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("the path has no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let mut n = 1u32;
+    loop {
+        let suffix = if n == 1 { String::new() } else { format!("-{n}") };
+        let aside = target.with_file_name(format!("{name}.before-import{suffix}"));
+        match move_new(target, &aside) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            moved => return moved.map(|()| aside),
+        }
+    }
+}
+
+impl Written {
+    /// Removes the files this import made and renames the replaced ones back. A file that cannot
+    /// be renamed back is named in the answer, with where it is.
+    async fn undo(self, app: &Arc<App>, mut failure: ApiFailure) -> ApiFailure {
+        for path in &self.created {
+            let _ = std::fs::remove_file(path);
+        }
+        for (target, aside) in &self.replaced {
+            let back = crate::storage::pass_rename_gates(target).and_then(|()| std::fs::rename(aside, target));
+            if let Err(e) = back {
+                let file = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                tracing::error!(file = %file(aside), error = %e, "a replaced effect could not be put back");
+                failure.message.push_str(&format!(
+                    " Your effect {} could not be put back: it is kept as {} in the effects folder. Rename it to {} to get it back.",
+                    file(target),
+                    file(aside),
+                    file(target)
+                ));
+            }
+        }
+        let user = app.user_effects.clone();
+        let dir = app.effects_dir.clone();
+        let _ = tokio::task::spawn_blocking(move || user.rescan(&dir)).await;
+        failure
+    }
+
+    /// The import worked: the replaced files are no longer needed.
+    fn keep(self, warnings: &mut Vec<String>) {
+        for (_, aside) in &self.replaced {
+            if std::fs::remove_file(aside).is_err() {
+                let name = aside.file_name().unwrap_or_default().to_string_lossy();
+                warnings.push(format!("The replaced effect is still in the effects folder as {name}."));
+            }
+        }
+    }
+}
+
+/// Adds each effect's presets to the person's and saves them; a failed save changes nothing.
+async fn save_presets(
+    app: &Arc<App>,
+    presets_to_save: Vec<(String, String, Vec<Preset>)>,
+) -> Result<Vec<StackPackPresetAdd>, ApiFailure> {
+    let schemas = app.user_effects.schemas();
+    crate::store_io::store_save_rolled(
+        app,
+        |store| {
+            let mut before: Vec<(String, Option<Vec<Preset>>)> = Vec::new();
+            let mut merged: Vec<(String, Vec<Preset>)> = Vec::new();
+            let mut adds: Vec<StackPackPresetAdd> = Vec::new();
+            for (file_name, id, incoming) in &presets_to_save {
+                let key = preset_key(&store.effects.presets, id);
+                let held = store.effects.presets.get(&key).cloned();
+                let schema = schemas.iter().find(|s| s.id == *id);
+                let (all, added) = add_presets(held.as_deref().unwrap_or_default(), incoming, |p| {
+                    match schema {
+                        Some(schema) => effects::fit_props_to_schema(schema, p.props.clone(), &p.name),
+                        None => p.props.clone(),
+                    }
+                })?;
+                if added.is_empty() {
+                    continue;
+                }
+                adds.extend(added.into_iter().map(|(name, saved_as)| StackPackPresetAdd {
+                    file_name: file_name.clone(),
+                    name,
+                    saved_as,
+                }));
+                before.push((key.clone(), held));
+                merged.push((key, all));
+            }
+            store.effects.presets.extend(merged);
+            Ok((adds, before))
+        },
+        |store| store.save_effects(),
+        |before, store, e, _| {
+            for (k, old) in before {
+                match old {
+                    Some(v) => {
+                        store.effects.presets.insert(k, v);
+                    }
+                    None => {
+                        store.effects.presets.remove(&k);
+                    }
+                }
+            }
+            ApiFailure::internal(crate::api::unwritten("save the presets")).logged(e)
+        },
+    )
+    .await
+}
+
+/// Takes back the presets [`save_presets`] added to effects the failed import made.
+async fn remove_presets(
+    app: &Arc<App>,
+    planned: &[PlannedEffect],
+    adds: Vec<StackPackPresetAdd>,
+) -> Result<(), ApiFailure> {
+    let gone: Vec<(String, String)> = adds
+        .into_iter()
+        .filter_map(|add| {
+            let item = planned.iter().find(|p| p.final_file_name == add.file_name)?;
+            Some((item.final_id.clone(), add.saved_as))
+        })
+        .collect();
+    crate::store_io::store_save_rolled(
+        app,
+        move |store| {
+            for (id, name) in &gone {
+                let key = preset_key(&store.effects.presets, id);
+                if let Some(list) = store.effects.presets.get_mut(&key) {
+                    list.retain(|preset| preset.name != *name);
+                    if list.is_empty() {
+                        store.effects.presets.remove(&key);
+                    }
+                }
+            }
+            Ok(((), ()))
+        },
+        |store| store.save_effects(),
+        |_, _, e, _| ApiFailure::internal(crate::api::unwritten("save the presets")).logged(e),
+    )
+    .await
+}
+
 /// `POST /api/v1/stacks/import[?dry_run=true]`.
 pub async fn import_stack_pack(
     State(app): State<Arc<App>>,
@@ -540,6 +691,8 @@ pub async fn import_stack_pack_bytes(
 
     // 4. Serialize imports and effect writes so two concurrent imports never race.
     let _write_guard = app.effect_writes.lock().await;
+    // The stacks as the import found them. One the person saves from here on stays theirs.
+    let all_stacks = app.stacks.all();
 
     let pack = &request.pack;
     if pack.effects.len() > STACK_PACK_MAX_EFFECTS {
@@ -1013,7 +1166,6 @@ pub async fn import_stack_pack_bytes(
         .to_string();
     let target_stack_id = format!("{STACK_ID_PREFIX}{target_stack_name}");
 
-    let all_stacks = app.stacks.all();
     let existing_stack = all_stacks
         .iter()
         .find(|s| s.name().eq_ignore_ascii_case(&target_stack_name));
@@ -1143,130 +1295,65 @@ pub async fn import_stack_pack_bytes(
             .map_err(ApiFailure::validation)?;
     }
 
-    // 12. Write effect files with rollback tracking ONLY files created (or replaced) by this import.
-    let mut created_files: Vec<PathBuf> = Vec::new();
-    let mut replaced_backups: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    // 12. Write the effect files. The stack is saved last, so nothing of the person's stack ever
+    // has to be put back; a replaced effect waits beside the new one under another name.
+    let mut written = Written::default();
     let mut writes_done = 0usize;
-
-    let rollback = |created: &[PathBuf], backups: &[(PathBuf, Vec<u8>)]| {
-        for path in created {
-            let _ = std::fs::remove_file(path);
-        }
-        for (path, bytes) in backups {
-            let _ = write_atomic(path, bytes);
-        }
-    };
 
     for item in &planned {
         if item.reused {
             continue;
         }
         if fail_after_writes.is_some_and(|n| writes_done >= n) {
-            rollback(&created_files, &replaced_backups);
-            return Err(ApiFailure::internal(crate::api::unwritten(
-                "write the effect file",
-            )));
+            let failure = ApiFailure::internal(crate::api::unwritten("write the effect file"));
+            return Err(written.undo(&app, failure).await);
         }
         let target = item.target_path.clone();
         let data = item.final_html.clone();
         let replacing = item.replacing;
-        let old_bytes = if replacing {
-            std::fs::read(&target).ok()
-        } else {
-            None
-        };
-        let write_target = target.clone();
         let write_res = tokio::task::spawn_blocking(move || {
-            if replacing {
-                write_atomic(&write_target, data.as_bytes())
-            } else {
-                write_atomic_new(&write_target, data.as_bytes())
-            }
+            let aside = if replacing { Some(set_aside(&target)?) } else { None };
+            let wrote = write_atomic_new(&target, data.as_bytes());
+            Ok::<_, std::io::Error>((target, aside, wrote))
         })
-        .await
-        .map_err(|e| ApiFailure::internal(format!("the effect file write did not finish: {e}")));
+        .await;
 
-        match write_res {
-            Ok(Ok(())) => {
-                if replacing {
-                    if let Some(old) = old_bytes {
-                        replaced_backups.push((target, old));
-                    }
-                } else {
-                    created_files.push(target);
+        let failure = match write_res {
+            Ok(Ok((target, aside, wrote))) => {
+                match (aside, &wrote) {
+                    (Some(aside), _) => written.replaced.push((target, aside)),
+                    (None, Ok(())) => written.created.push(target),
+                    (None, Err(_)) => {}
                 }
-                writes_done += 1;
-            }
-            Ok(Err(e)) => {
-                rollback(&created_files, &replaced_backups);
-                if !replacing && e.kind() == std::io::ErrorKind::AlreadyExists {
-                    return Err(ApiFailure::new(
+                match wrote {
+                    Ok(()) => None,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Some(ApiFailure::new(
                         axum::http::StatusCode::CONFLICT,
                         error_codes::NAME_TAKEN,
                         format!("{} appeared while importing; nothing was saved", item.final_file_name),
-                    ));
+                    )),
+                    Err(e) => Some(ApiFailure::internal(crate::api::unwritten("write the effect file")).logged(e)),
                 }
-                return Err(ApiFailure::internal(crate::api::unwritten(
-                    "write the effect file",
-                ))
-                .logged(e));
             }
-            Err(e) => {
-                rollback(&created_files, &replaced_backups);
-                return Err(e);
-            }
+            Ok(Err(e)) => Some(ApiFailure::internal(crate::api::unwritten("write the effect file")).logged(e)),
+            Err(e) => Some(ApiFailure::internal(format!("the effect file write did not finish: {e}"))),
+        };
+        if let Some(failure) = failure {
+            return Err(written.undo(&app, failure).await);
         }
+        writes_done += 1;
     }
 
-    // Rescan so the newly written effects are registered before saving the stack.
+    // Rescan so the newly written effects are registered before their presets and the stack.
     let rescan_user = app.user_effects.clone();
     let rescan_dir = app.effects_dir.clone();
     let rescan_res = tokio::task::spawn_blocking(move || rescan_user.rescan(&rescan_dir)).await;
     if rescan_res.is_err() {
-        rollback(&created_files, &replaced_backups);
-        let u = app.user_effects.clone();
-        let d = app.effects_dir.clone();
-        let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
-        return Err(ApiFailure::internal("the effect rescan did not finish"));
+        let failure = ApiFailure::internal("the effect rescan did not finish");
+        return Err(written.undo(&app, failure).await);
     }
 
-    // 13. Save the stack; on failure roll back only files this import created/replaced.
-    let final_known = KnownEffects::from_user(&app.user_effects);
-    let save_stacks = Arc::clone(&app.stacks);
-    let stack_to_save = candidate_stack.clone();
-    let saved_stack = tokio::task::spawn_blocking(move || {
-        save_stacks.put_checked(stack_to_save, &final_known, expected_rev)
-    })
-    .await;
-
-    let saved_stack = match saved_stack {
-        Ok(Ok(s)) => s,
-        Ok(Err(e)) => {
-            rollback(&created_files, &replaced_backups);
-            let u = app.user_effects.clone();
-            let d = app.effects_dir.clone();
-            let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
-            return Err(match e {
-                crate::stacks::StacksError::Conflict(msg) => ApiFailure::conflict(msg),
-                crate::stacks::StacksError::Invalid(msg) => ApiFailure::validation(msg),
-                crate::stacks::StacksError::Stale(_) => {
-                    ApiFailure::conflict("the stack changed while importing; nothing was saved")
-                }
-                crate::stacks::StacksError::Io(msg) => {
-                    ApiFailure::internal(crate::api::unwritten("save the stack")).logged(msg)
-                }
-            });
-        }
-        Err(e) => {
-            rollback(&created_files, &replaced_backups);
-            let u = app.user_effects.clone();
-            let d = app.effects_dir.clone();
-            let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
-            return Err(ApiFailure::internal(format!("the stack save did not finish: {e}")));
-        }
-    };
-
-    // 14. Add the file's presets. The person's own stay as they are.
+    // 13. Add the file's presets. The person's own stay as they are.
     let mut presets_to_save: Vec<(String, String, Vec<Preset>)> = Vec::new();
     for item in &planned {
         let Some(list) = presets_by_lower.get(&item.orig_id_lower) else { continue };
@@ -1285,72 +1372,56 @@ pub async fn import_stack_pack_bytes(
 
     added_presets.clear();
     if !presets_to_save.is_empty() {
-        let schemas = app.user_effects.schemas();
-        let save_res = crate::store_io::store_save_rolled(
-            &app,
-            |store| {
-                let mut before: Vec<(String, Option<Vec<Preset>>)> = Vec::new();
-                let mut merged: Vec<(String, Vec<Preset>)> = Vec::new();
-                let mut adds: Vec<StackPackPresetAdd> = Vec::new();
-                for (file_name, id, incoming) in &presets_to_save {
-                    let key = preset_key(&store.effects.presets, id);
-                    let held = store.effects.presets.get(&key).cloned();
-                    let schema = schemas.iter().find(|s| s.id == *id);
-                    let (all, added) = add_presets(held.as_deref().unwrap_or_default(), incoming, |p| {
-                        match schema {
-                            Some(schema) => effects::fit_props_to_schema(schema, p.props.clone(), &p.name),
-                            None => p.props.clone(),
-                        }
-                    })?;
-                    if added.is_empty() {
-                        continue;
-                    }
-                    adds.extend(added.into_iter().map(|(name, saved_as)| StackPackPresetAdd {
-                        file_name: file_name.clone(),
-                        name,
-                        saved_as,
-                    }));
-                    before.push((key.clone(), held));
-                    merged.push((key, all));
-                }
-                store.effects.presets.extend(merged);
-                Ok((adds, before))
-            },
-            |store| store.save_effects(),
-            |before, store, e, _| {
-                for (k, old) in before {
-                    match old {
-                        Some(v) => {
-                            store.effects.presets.insert(k, v);
-                        }
-                        None => {
-                            store.effects.presets.remove(&k);
-                        }
-                    }
-                }
-                ApiFailure::internal(crate::api::unwritten("save the presets")).logged(e)
-            },
-        )
-        .await;
-        match save_res {
+        match save_presets(&app, presets_to_save).await {
             Ok(adds) => added_presets = adds,
-            Err(e) => {
-                rollback(&created_files, &replaced_backups);
-                let u = app.user_effects.clone();
-                let d = app.effects_dir.clone();
-                let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
-                // The stack goes back to what it was: the replaced one, or none.
-                let undone = match old_stack {
-                    Some(old) => app.stacks.restore(old),
-                    None => app.stacks.delete(&saved_stack.id).map(|_| ()),
-                };
-                if let Err(failed) = undone {
-                    tracing::error!(stack = %saved_stack.id, "could not undo the stack of a failed import: {failed:?}");
-                }
-                return Err(e);
-            }
+            Err(failure) => return Err(written.undo(&app, failure).await),
         }
     }
+
+    // 14. Save the stack. A stack saved since the import started wins.
+    let final_known = KnownEffects::from_user(&app.user_effects);
+    let save_stacks = Arc::clone(&app.stacks);
+    let stack_to_save = candidate_stack.clone();
+    let saved_stack = tokio::task::spawn_blocking(move || match expected_rev {
+        Some(rev) => save_stacks.put_checked(stack_to_save, &final_known, Some(rev)),
+        None => save_stacks.put_new(stack_to_save, &final_known),
+    })
+    .await;
+
+    let saved_stack = match saved_stack {
+        Ok(Ok(s)) => s,
+        failed => {
+            let meanwhile = || {
+                ApiFailure::conflict(
+                    "A stack was saved while this one was importing. Yours stays as you saved it. Import the file again to choose.",
+                )
+            };
+            let failure = match failed {
+                Ok(Err(crate::stacks::StacksError::Invalid(msg))) => ApiFailure::validation(msg),
+                Ok(Err(crate::stacks::StacksError::Io(msg))) => {
+                    ApiFailure::internal(crate::api::unwritten("save the stack")).logged(msg)
+                }
+                Ok(_) => meanwhile(),
+                Err(e) => ApiFailure::internal(format!("the stack save did not finish: {e}")),
+            };
+            // Presets of an effect this import made go with it; those added to yours stay.
+            let made: Vec<String> = planned
+                .iter()
+                .filter(|p| !p.reused && !p.replacing)
+                .map(|p| p.final_file_name.clone())
+                .collect();
+            added_presets.retain(|add| made.contains(&add.file_name));
+            if !added_presets.is_empty() {
+                if let Err(e) = remove_presets(&app, &planned, added_presets).await {
+                    tracing::error!(error = %e.message, "presets of a failed import's effects stayed");
+                }
+            }
+            return Err(written.undo(&app, failure).await);
+        }
+    };
+
+    let mut warnings = Vec::new();
+    written.keep(&mut warnings);
 
     Ok(StackPackImportResponse {
         replaced_effects,
@@ -1366,6 +1437,6 @@ pub async fn import_stack_pack_bytes(
         renamed_effects,
         effect_clashes: Vec::new(),
         missing_areas,
-        warnings: Vec::new(),
+        warnings,
     })
 }

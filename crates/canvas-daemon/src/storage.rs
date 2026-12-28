@@ -123,7 +123,7 @@ fn pass_gates(path: &Path) -> std::io::Result<()> {
 
 /// Passes a rename of `path` through every gate that covers it. A rename is phase two of a
 /// set write ([`write_set`]), so a test can fail it the way a full or read-only disk would.
-fn pass_rename_gates(path: &Path) -> std::io::Result<()> {
+pub(crate) fn pass_rename_gates(path: &Path) -> std::io::Result<()> {
     if let Some(gate) = WRITE_GATE.get() {
         gate.pass_rename(path)?;
     }

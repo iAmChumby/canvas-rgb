@@ -1349,7 +1349,7 @@ pub fn write_atomic_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Moves `from` to `to`, and fails with `AlreadyExists` when `to` is taken. `std::fs::rename`
 /// always replaces.
-fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
     let from = HSTRING::from(verbatim(from)?.as_os_str());

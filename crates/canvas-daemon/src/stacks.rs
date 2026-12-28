@@ -776,9 +776,25 @@ impl Stacks {
     /// saved at. A `rev` in `stack` is ignored: the daemon sets it.
     pub fn put_checked(
         &self,
+        stack: Stack,
+        known: &KnownEffects,
+        expected_rev: Option<u64>,
+    ) -> Result<Stack, StacksError> {
+        self.write(stack, known, expected_rev, false)
+    }
+
+    /// [`Stacks::put`] for a stack that must still be new: one saved under its id since the caller
+    /// looked is [`StacksError::Stale`] and stays.
+    pub fn put_new(&self, stack: Stack, known: &KnownEffects) -> Result<Stack, StacksError> {
+        self.write(stack, known, None, true)
+    }
+
+    fn write(
+        &self,
         mut stack: Stack,
         known: &KnownEffects,
         expected_rev: Option<u64>,
+        only_new: bool,
     ) -> Result<Stack, StacksError> {
         let name = stack.name().to_string();
         let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
@@ -789,6 +805,9 @@ impl Stacks {
             .iter()
             .find(|existing| existing.id == stack.id)
             .cloned();
+        if let (true, Some(now)) = (only_new, &saved) {
+            return Err(StacksError::Stale(Some(Box::new(now.clone()))));
+        }
         match canvas_proto::rev::check_rev(expected_rev, saved.as_ref().map(|now| now.rev)) {
             Ok(rev) => stack.rev = rev,
             Err(canvas_proto::rev::Stale::Changed { .. }) => {
@@ -846,28 +865,6 @@ impl Stacks {
         *write_recovering(&self.file) = file;
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(parsed)
-    }
-
-    /// Writes a stack back as it was before a change that has to be undone. Nothing is checked:
-    /// it was the person's saved stack, and a part it cannot run is no reason to lose it. Its
-    /// `rev` moves on from the one now saved.
-    pub fn restore(&self, mut stack: Stack) -> Result<(), StacksError> {
-        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        self.refuse_unreadable()?;
-        let mut file = read_recovering(&self.file).clone();
-        match file.stacks.iter_mut().find(|existing| existing.id == stack.id) {
-            Some(existing) => {
-                stack.rev = existing.rev + 1;
-                *existing = stack;
-            }
-            None => file.stacks.push(stack),
-        }
-        self.keep_aside_after_a_dropped_load()?;
-        crate::storage::write_json(&self.path(), &file)
-            .map_err(|e| StacksError::Io(e.to_string()))?;
-        *write_recovering(&self.file) = file;
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        Ok(())
     }
 
     /// Removes a stack. `Ok(None)` when there was none.
