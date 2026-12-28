@@ -194,6 +194,10 @@ const QUEUE_READ_MS: u64 = 5;
 /// dropped, so a callback that loops for ever stalls the render thread ten frames
 /// once and then no more.
 const MAX_TIMEOUT_RETRIES: usize = 10;
+/// How many frames in a row may run over the frame budget before the effect is stopped for good
+/// and called no more (#1150): about one second of effect frames. A frame that runs its
+/// callbacks within the budget starts the count again, so a busy PC does not stop an honest effect.
+const STOPPED_AFTER_SLOW_FRAMES: usize = EFFECT_FPS as usize;
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
 pub const MAX_CANVAS_EDGE: u32 = 4096;
@@ -288,6 +292,11 @@ pub struct HtmlEffect {
     /// How many frames in a row the deadline has stopped. Reset by any frame that
     /// finishes, so retries are granted per stall, not per lifetime (#921).
     consecutive_timeouts: usize,
+    /// How many frames in a row ran over the frame budget. A frame with nothing to run does not
+    /// count either way.
+    slow_frames: usize,
+    /// Why the effect was stopped for good; its script is not called again.
+    stopped: Option<String>,
     /// The source sizes and destination sizes the blit maps were built for.
     blit_key: (usize, usize, usize, usize),
     /// The source column for each destination column, built once per size pair.
@@ -469,6 +478,8 @@ impl HtmlEffect {
             give_up_at: None,
             timed_out: false,
             consecutive_timeouts: 0,
+            slow_frames: 0,
+            stopped: None,
             blit_key: (0, 0, 0, 0),
             blit_cols: Vec::new(),
             blit_rows: Vec::new(),
@@ -748,6 +759,9 @@ impl HtmlEffect {
         let retry_timed_out = self.consecutive_timeouts < MAX_TIMEOUT_RETRIES;
         self.runtime.deadline.new_frame();
         self.runtime.deadline.start(budget_ms);
+        // Whether the frame had a callback to run.
+        let mut ran = false;
+        let started = std::time::Instant::now();
         let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
             let globals = ctx.globals();
 
@@ -767,6 +781,7 @@ impl HtmlEffect {
                 let callback = entry.get::<Value<'_>>(1)?;
                 if let Some(func) = callback.as_function() {
                     let queued_before = queued_callbacks(&globals)?;
+                    ran = true;
                     // The callback receives the frame timestamp in milliseconds.
                     if let Err(e) = func.call::<_, Value<'_>>((timestamp,)) {
                         // Out of time: the frame is over, and the callbacks behind this one wait
@@ -824,6 +839,7 @@ impl HtmlEffect {
                         continue;
                     }
                     let queued_before = queued_callbacks(&globals)?;
+                    ran = true;
                     if let Err(e) = func.call::<_, Value<'_>>(()) {
                         let queued_its_next_run = queued_callbacks(&globals)? > queued_before;
                         for k in i + 1..count {
@@ -871,6 +887,7 @@ impl HtmlEffect {
                     }
                     entry.set(1, next_due)?;
                     let queued_before = queued_callbacks(&globals)?;
+                    ran = true;
                     if let Err(e) = func.call::<_, Value<'_>>(()) {
                         let queued_its_next_run = queued_callbacks(&globals)? > queued_before;
                         let still_live = entry.get::<Value<'_>>(3)?.is_function();
@@ -903,6 +920,13 @@ impl HtmlEffect {
         })().map_err(|e| thrown_message(&ctx, &e)));
         let timed_out = self.runtime.deadline.timed_out();
         self.runtime.deadline.clear();
+        // Elapsed time too: a frame of a few very long drawing calls is over its time without the
+        // engine ever asking for a stop.
+        if timed_out || started.elapsed() > std::time::Duration::from_millis(self.frame_budget_ms) {
+            self.count_slow_frame();
+        } else if ran {
+            self.slow_frames = 0;
+        }
         if timed_out {
             self.consecutive_timeouts += 1;
         } else {
@@ -931,6 +955,20 @@ impl HtmlEffect {
         let error = HtmlError::Script("drawing stopped working after an internal error".to_string());
         self.report(&error);
         self.failure = Some(error.to_string());
+    }
+
+    /// One more frame in a row over its time. At [`STOPPED_AFTER_SLOW_FRAMES`] the effect is
+    /// stopped for good.
+    fn count_slow_frame(&mut self) {
+        self.slow_frames += 1;
+        if self.slow_frames >= STOPPED_AFTER_SLOW_FRAMES && self.stopped.is_none() {
+            let why = format!(
+                "this effect is too slow: {STOPPED_AFTER_SLOW_FRAMES} frames in a row took longer than {} ms, so it was stopped",
+                self.frame_budget_ms
+            );
+            self.report(&HtmlError::Timeout(why.clone()));
+            self.stopped = Some(why);
+        }
     }
 
     /// One more frame in a row that the script did not get through.
@@ -1389,6 +1427,9 @@ impl Effect for HtmlEffect {
             }
         }
         self.values = merged.clone();
+        if self.stopped.is_some() {
+            return;
+        }
         // A props change on a live instance only sets the globals; the script is not
         // reloaded.
         if let Err(e) = self.install_globals(&merged) {
@@ -1398,6 +1439,11 @@ impl Effect for HtmlEffect {
 
     fn update(&mut self, dt: f32, canvas: &mut Canvas, inputs: &Inputs) {
         if !self.loaded {
+            return;
+        }
+        // A stopped effect keeps showing its last picture.
+        if self.stopped.is_some() {
+            self.blit(canvas);
             return;
         }
         if self.schema.needs.audio {
@@ -1417,7 +1463,7 @@ impl Effect for HtmlEffect {
         // step into whole 60 Hz frames.
         self.accumulator += dt * EFFECT_FPS;
         let mut frames = 0u32;
-        while self.accumulator >= 1.0 && frames < MAX_FRAMES_PER_UPDATE {
+        while self.accumulator >= 1.0 && frames < MAX_FRAMES_PER_UPDATE && self.stopped.is_none() {
             self.accumulator -= 1.0;
             frames += 1;
             match self.run_frame() {
@@ -1455,7 +1501,7 @@ impl Effect for HtmlEffect {
     }
 
     fn failure(&self) -> Option<String> {
-        self.failure.clone()
+        self.stopped.clone().or_else(|| self.failure.clone())
     }
 }
 
@@ -1529,6 +1575,52 @@ mod tests {
         effect.update(1.0 / 60.0, &mut Canvas::new(8, 8), &Inputs::default());
         assert!(effect.errors().iter().any(|e| e.contains("drawing stopped")), "{:?}", effect.errors());
         assert!(effect.failure().is_some());
+    }
+
+    /// #1150: an effect whose every frame is over its time is stopped after about a second of
+    /// them and called no more; one frame in time starts the count again. The budget is set low
+    /// and the frame is one long drawing call, which the engine does not interrupt.
+    #[test]
+    fn an_effect_that_is_slow_frame_after_frame_is_stopped() {
+        use canvas_proto::{Canvas, Effect, Inputs, Props};
+        let html = r##"<canvas id="c" width="2048" height="2048"></canvas><script>
+          var ctx = document.getElementById('c').getContext('2d'); var slow = true; var calls = 0;
+          var g = ctx.createLinearGradient(0, 0, 2048, 2048); g.addColorStop(0, '#f00'); g.addColorStop(1, '#00f');
+          function f() { requestAnimationFrame(f); calls++; if (slow) { ctx.fillStyle = g; ctx.fillRect(0, 0, 2048, 2048); } }
+          requestAnimationFrame(f);</script>"##;
+        let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        // The device size the script draws at is the incoming canvas's.
+        let mut canvas = Canvas::new(1024, 1024);
+        let inputs = Inputs::default();
+        let set = |effect: &super::HtmlEffect, slow: bool| {
+            effect.runtime.context.with(|ctx| ctx.globals().set("slow", slow).expect("sets"));
+        };
+        let frame = |effect: &mut super::HtmlEffect, canvas: &mut Canvas, slow: bool| {
+            set(effect, slow);
+            effect.frame_budget_ms = if slow { 1 } else { 1000 };
+            effect.update(1.001 / 60.0, canvas, &inputs);
+        };
+        for _ in 0..59 {
+            frame(&mut effect, &mut canvas, true);
+        }
+        frame(&mut effect, &mut canvas, false);
+        for _ in 0..59 {
+            frame(&mut effect, &mut canvas, true);
+        }
+        assert_eq!(effect.failure(), None, "a good frame starts the count again");
+        frame(&mut effect, &mut canvas, true);
+        let why = effect.failure().expect("sixty slow frames in a row");
+        assert!(why.contains("too slow"), "{why}");
+        let calls = |effect: &super::HtmlEffect| {
+            effect.runtime.context.with(|ctx| ctx.globals().get::<_, u32>("calls").expect("calls"))
+        };
+        let before = calls(&effect);
+        for _ in 0..5 {
+            frame(&mut effect, &mut canvas, false);
+        }
+        assert_eq!(calls(&effect), before, "it is not called again");
+        assert_eq!(effect.failure(), Some(why), "and stays failed");
+        assert!(canvas.pixels.iter().any(|p| p[0] > 0.0 || p[2] > 0.0), "the last picture stays");
     }
 
     /// #1136: error columns count characters as an editor shows them, not UTF-8 bytes, across

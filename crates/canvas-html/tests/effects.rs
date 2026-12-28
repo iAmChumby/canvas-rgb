@@ -2684,6 +2684,20 @@ fn a_script_that_an_error_ended_for_good_is_reported_failed() {
     assert_eq!(effect.failure(), None);
 }
 
+/// #1150: a callback that never finishes, and queues itself first, is over its time every frame:
+/// the effect is stopped and reported failed with a plain reason.
+#[test]
+fn an_effect_over_its_time_every_frame_is_stopped() {
+    let html = "<canvas id=\"c\" width=\"8\" height=\"8\"></canvas>\
+        <script>function draw() { requestAnimationFrame(draw); while (true) {} } requestAnimationFrame(draw);</script>";
+    let mut effect = HtmlEffect::from_source("always-slow", html, &Props::new()).expect("loads");
+    let mut canvas = Canvas::new(8, 8);
+    for _ in 0..70 {
+        effect.update(DT, &mut canvas, &Inputs::default());
+    }
+    assert!(effect.failure().is_some_and(|why| why.contains("too slow")), "{:?}", effect.failure());
+}
+
 // ---- #1137: what one effect file can ask for ----------------------------------------------------
 
 #[test]
