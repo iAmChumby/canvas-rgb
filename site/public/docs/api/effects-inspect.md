@@ -8,7 +8,7 @@ Area: Effects.
 
 **POST /api/v1/effects/inspect**
 
-Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.
+Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash. One runs at a time; a second one gets 503 with Retry-After.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -74,7 +74,7 @@ const data = await response.json();
 
 **POST**
 
-Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.
+Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash. One runs at a time; a second one gets 503 with Retry-After.
 
 ```json
 {
