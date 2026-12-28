@@ -697,7 +697,8 @@ until a driver is added in its own change.
 - **Unplug and replug.** Every 2 seconds the daemon looks for the device of each running or waiting
   driver. When it is gone, or a send to it failed, the handle is dropped, OpenRGB is allowed again
   and the saved choice stays. The same release turns the driver on again by itself; another release
-  stays off until the owner confirms it.
+  stays off until the owner confirms it. Until then the row says `waiting`, and turning the driver off there
+  ends the wait.
 
 ## Checklist
 

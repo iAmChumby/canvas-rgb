@@ -1858,6 +1858,11 @@
               "meaning": "True only when this driver is switched on for this exact firmware release"
             },
             {
+              "name": "waiting",
+              "type": "boolean",
+              "meaning": "True while it is off but switched on: it comes back by itself, for example when the device is plugged in again. Turning it off ends that"
+            },
+            {
               "name": "changed_from_release",
               "type": "number or null",
               "meaning": "Previous saved firmware release when the device's release changed since it was turned on",
@@ -7001,6 +7006,12 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True only when this driver is switched on for this exact firmware release"
+        },
+        {
+          "name": "waiting",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True while it is off but switched on: it comes back by itself, for example when the device is plugged in again. Turning it off ends that"
         },
         {
           "name": "changed_from_release",

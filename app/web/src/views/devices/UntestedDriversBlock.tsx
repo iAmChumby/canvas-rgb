@@ -61,6 +61,8 @@ export function UntestedDriverBlock({
 
   const stateDot = driver.on ? (
     <StateDot tone="ok">On</StateDot>
+  ) : driver.waiting ? (
+    <StateDot tone="work">Waiting</StateDot>
   ) : blocked ? (
     <StateDot tone="warn">Blocked</StateDot>
   ) : changed ? (
@@ -91,7 +93,8 @@ export function UntestedDriverBlock({
         </span>
         <span className={s.untestedActions}>
           {stateDot}
-          {driver.on ? (
+          {/* A driver that waits comes back by itself, so its key turns it off too. */}
+          {driver.on || driver.waiting ? (
             <Button
               size="sm"
               busy={busy}
