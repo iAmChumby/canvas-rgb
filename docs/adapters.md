@@ -253,7 +253,8 @@ ranges, the vibration strengths and the paddle mapping can be read and changed o
 (`BLUETOOTH_NO_SETTINGS`), and nothing is ever sent to the pad. The stick rings (#376) are listed only in
 the XInput personality (`set_pad_present`), so they do not change over Bluetooth either. The pad's non-standard
 GATT service `00010203-0405-0607-0809-0a0b0c0d1912` may be the vendor's config channel over BLE:
-nothing has read it (UNKNOWN), and reading it stays a static-analysis job first.
+nothing has read it (UNKNOWN), and reading it stays a static-analysis job first. See
+`docs/protocols/8bitdo-ble.md` and the read-only WinRT listing script `tools/ble-list.ps1`.
 
 ## The 8BitDo Ultimate 2 with no saved profile (#1089)
 
