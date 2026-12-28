@@ -34,7 +34,7 @@ HTML effect format. Every page has a Markdown twin at the same URL with `.md` ap
 - [Effect thumbnail](https://iamchumby.github.io/canvas-rgb/docs/api/effects-id-thumbnail.md): Returns the effect's thumbnail as bytes: three 16-bit little-endian counts (width, height, frame count) followed by raw RGB frames, rendered without touching the devices. The answer is sent as application/octet-stream.
 - [Effect draft](https://iamchumby.github.io/canvas-rgb/docs/api/effects-draft.md): Reports the effect draft playing on the lights and its remaining lease.
 - [Import effect](https://iamchumby.github.io/canvas-rgb/docs/api/effects-import.md): Validates an effect file and installs it in the library.
-- [Inspect effect](https://iamchumby.github.io/canvas-rgb/docs/api/effects-inspect.md): Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.
+- [Inspect effect](https://iamchumby.github.io/canvas-rgb/docs/api/effects-inspect.md): Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash. One runs at a time; a second one gets 503 with Retry-After.
 - [Effect preview](https://iamchumby.github.io/canvas-rgb/docs/api/effects-preview.md): Renders a draft HTML effect with the given property values.
 - [Patterns](https://iamchumby.github.io/canvas-rgb/docs/api/patterns.md): Lists the saved patterns.
 - [Pattern](https://iamchumby.github.io/canvas-rgb/docs/api/patterns-id.md): Returns one pattern's frames and transitions.
