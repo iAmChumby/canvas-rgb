@@ -1,1 +1,1 @@
-- Duplicating a scene twice gives the second copy its own name ("X copy 2") instead of reusing "X copy". (#473)
+- A second copy of a scene is named "X copy 2". Both copies used to have the same name. (#473)

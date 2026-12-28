@@ -1,1 +1,1 @@
-- The group preview keeps retrying a refused connection with the same growing wait while the window is visible instead of stopping after three tries. (#473)
+- The preview of a group keeps trying to connect again. It used to give up after three tries. (#473)
