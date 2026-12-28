@@ -2,7 +2,7 @@
 // installed only in the Tauri host; the browser demo keeps its browser.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { installBrowserGuard } from "@/lib/browserGuard";
+import { canTakeEditorKey, installBrowserGuard } from "@/lib/browserGuard";
 
 type TestWindow = Window & { __TAURI__?: unknown };
 
@@ -161,6 +161,40 @@ describe("the browser guard in the Tauri host", () => {
     }
     // The page that imports files took the drag first: the pointer keeps saying "copy".
     expect(drag("dragover", importer, ["Files"])).toEqual({ refused: true, effect: "copy" });
+  });
+
+  it("the shared undo guard rejects AltGr and open surfaces", () => {
+    const host = mount('<input><select><option>one</option></select><p>plain</p>');
+    const input = host.querySelector("input")!;
+    const select = host.querySelector("select")!;
+    const plain = host.querySelector("p")!;
+    const keyOn = (target: Element, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }))).toBe(true);
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", metaKey: true }))).toBe(true);
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true, altKey: true }))).toBe(false);
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(canTakeEditorKey(keyOn(input, { key: "z", ctrlKey: true }))).toBe(false);
+    expect(canTakeEditorKey(keyOn(select, { key: "z", ctrlKey: true }))).toBe(false);
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }), true)).toBe(false);
+    const taken = keyOn(plain, { key: "z", ctrlKey: true });
+    taken.preventDefault();
+    expect(canTakeEditorKey(taken)).toBe(false);
+
+    const popover = document.createElement("div");
+    popover.className = "popover";
+    popover.setAttribute("role", "dialog");
+    const inside = document.createElement("button");
+    popover.append(inside);
+    host.append(popover);
+    expect(canTakeEditorKey(keyOn(inside, { key: "z", ctrlKey: true }))).toBe(false);
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }))).toBe(false);
+    popover.setAttribute("inert", "");
+    expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }))).toBe(true);
   });
 
   it("installs nothing when the editor runs in a plain browser", () => {

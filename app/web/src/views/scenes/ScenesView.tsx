@@ -6,6 +6,7 @@ import { ArrowClockwise, ArrowCounterClockwise, ArrowLeft, ArrowRight, CopySimpl
 import { Button, IconButton } from "@/components/Button";
 import { Chip } from "@/components/Chip";
 import { writeListeners } from "@/lib/api";
+import { canTakeEditorKey } from "@/lib/browserGuard";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { Skeleton, InlineSkeleton } from "@/components/Skeleton";
@@ -196,15 +197,11 @@ export function ScenesView() {
     notify(toastText(error, `${who} was not saved:`), "down");
   }, [error, errorSeq, errorScene, scene?.name]);
 
-  // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. A key in a text
-  // field is the field's own: the browser undoes the typing there.
+  // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. The shared guard
+  // keeps AltGr, text fields, selects and open surfaces from being undone by the page.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      const where = event.target as HTMLElement | null;
-      if (where && (where.tagName === "INPUT" || where.tagName === "TEXTAREA" || where.isContentEditable)) {
-        return;
-      }
+      if (!canTakeEditorKey(event)) return;
       const key = event.key.toLowerCase();
       if (key === "z") {
         event.preventDefault();

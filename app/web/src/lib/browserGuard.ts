@@ -28,6 +28,27 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(EDITABLE) !== null;
 }
 
+/** A select or an open menu, listbox, popover or dialog owns the keyboard (#473 row 5). */
+const KEY_OWNING_SURFACE =
+  'select, [role="combobox"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="menu"]';
+const OPEN_SURFACE = '.popover[role="dialog"]:not([inert]), [role="alertdialog"], [aria-modal="true"]';
+
+/**
+ * Whether a plain Ctrl/Cmd key may be claimed by the page's undo, redo or duplicate handler.
+ * AltGr (Ctrl+Alt) is a character, never an undo, and a text field, select, popover, menu or
+ * dialog keeps its own keys — as does a key another handler already took, or a surface the
+ * calling editor knows is open.
+ */
+export function canTakeEditorKey(
+  event: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "defaultPrevented" | "target">,
+  blocked = false,
+): boolean {
+  if (blocked || !(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return false;
+  if (isEditableTarget(event.target)) return false;
+  if (event.target instanceof Element && event.target.closest(KEY_OWNING_SURFACE)) return false;
+  return typeof document === "undefined" || document.querySelector(OPEN_SURFACE) === null;
+}
+
 /** Ctrl (or Cmd) with one of these letters is a browser command, never an editor shortcut. */
 const BROWSER_CTRL_KEYS = new Set(["r", "p", "f", "g", "u", "s"]);
 

@@ -5,6 +5,7 @@
 // a select, a popover and any open surface keeps its own keys.
 
 import { useEffect } from "react";
+import { canTakeEditorKey } from "@/lib/browserGuard";
 
 export function useBuilderKeys({
   draft,
@@ -31,27 +32,10 @@ export function useBuilderKeys({
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      // The stage and a row handle their own keys first; a key they took is not taken again.
-      if (event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      // A field, a select and a combobox trigger keep their own keys (a select's list answers
-      // Ctrl+letters as type-ahead), and so does anything inside an open popover or dialog.
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable ||
-          target.closest('[role="combobox"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="menu"]'))
-      ) {
-        return;
-      }
-      // Any open surface owns the keyboard: the mask picker, the area picker,
-      // the leave and name prompts, and a drag in progress. The DOM check catches a popover or
-      // dialog the flags above do not know about.
-      if (pickerFor || leaving || naming || maskFor || dragSource) return;
-      if (document.querySelector('.popover[role="dialog"]:not([inert]), [role="alertdialog"], [aria-modal="true"]')) return;
+      // The shared guard keeps AltGr, text fields, selects, popovers and any key the stage or a
+      // row already took out. The flags below are the surfaces this builder knows are open: the
+      // mask picker, the area picker, the leave and name prompts, and a drag in progress.
+      if (!canTakeEditorKey(event, Boolean(pickerFor || leaving || naming || maskFor || dragSource))) return;
       const key = event.key.toLowerCase();
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
