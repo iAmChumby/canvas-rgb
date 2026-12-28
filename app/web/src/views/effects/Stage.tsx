@@ -491,10 +491,14 @@ export function Stage({
     finishDrag();
   };
 
-  // Capture lost without a pointerup (the window lost focus, the element went away): the drag
-  // ends where it is.
+  // Capture lost without a pointerup (the window lost focus, the element went away): the
+  // area goes back where it started, as on pointercancel. A lost capture after a normal
+  // release finds no drag and does nothing, so it cannot undo a saved move.
   const onLost = (e: PointerEvent<HTMLDivElement>) => {
-    if (drag.current?.id === e.pointerId) finishDrag();
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    emit(d.start, d.run, true);
+    finishDrag();
   };
 
   // DM14: Escape abandons a drag or resize in progress. The draft goes back to how it was before

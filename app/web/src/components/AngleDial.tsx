@@ -40,6 +40,9 @@ export function AngleDial({
   const ref = useRef<HTMLDivElement>(null);
   // The one pointer that owns the drag: a second finger can neither move, end nor commit it.
   const owner = useRef<number | null>(null);
+  // The value before the drag and the last one sent: an interrupted drag puts the first back.
+  const before = useRef(value);
+  const sent = useRef(value);
   const [dragging, setDragging] = useState(false);
   const deg = ((value % 360) + 360) % 360;
   // The read-out stays inside [0, 359]: a value a whisker under 360 rounds to 360, which sits
@@ -72,13 +75,16 @@ export function AngleDial({
     owner.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
-    onChange(angleAt(e));
+    before.current = value;
+    sent.current = angleAt(e);
+    onChange(sent.current);
   };
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled || e.pointerId !== owner.current) return;
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    onChange(angleAt(e));
+    sent.current = angleAt(e);
+    onChange(sent.current);
   };
 
   /** Ends the drag whatever happened meanwhile, so the needle never stays frozen mid-turn. */
@@ -95,9 +101,13 @@ export function AngleDial({
     if (!disabled) onCommit?.(at);
   };
 
+  // An interrupted drag (pointercancel or lost capture) goes back to the angle before the
+  // drag and commits nothing. A lost capture after a normal release finds no owner and does
+  // nothing, so it cannot undo a save.
   const onPointerCancel = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== owner.current) return;
     end(e);
+    if (sent.current !== before.current) onChange(before.current);
   };
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {

@@ -128,6 +128,61 @@ describe("the curve chart's drag (#724, #725)", () => {
     expect(first.getAttribute("aria-valuetext")).toBe("30 °C, 30%");
   });
 
+  it("a lost capture mid curve drag reverts like a cancel, and a lost capture after a release keeps the release", () => {
+    const onCommit = vi.fn();
+    function Harness() {
+      const [points, setPoints] = useState<CurvePoint[]>(START.map((p) => ({ ...p })));
+      return (
+        <FanCurveEditor
+          header="cpu_fan"
+          points={points}
+          floor={20}
+          currentTemp={null}
+          currentDuty={null}
+          onChange={setPoints}
+          onCommit={onCommit}
+        />
+      );
+    }
+    const { container } = render(<Harness />);
+    const pad = container.querySelector(".curve-point-pad") as SVGCircleElement;
+    fireEvent.pointerDown(pad, { clientX: 73, clientY: 85, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    fireEvent.lostPointerCapture(pad, { pointerId: 1, pointerType: "mouse" });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect((container.querySelector(".curve-point") as SVGCircleElement).getAttribute("aria-valuetext")).toBe("30 °C, 30%");
+    // A normal release still saves, and the browser's lost capture after it changes nothing.
+    fireEvent.pointerDown(pad, { clientX: 73, clientY: 85, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerUp(pad, { clientX: 120, clientY: 50, pointerId: 1, pointerType: "mouse" });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    fireEvent.lostPointerCapture(pad, { pointerId: 1, pointerType: "mouse" });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("a lost capture mid hot-line drag reverts like a cancel", () => {
+    const onHotCommit = vi.fn(async () => true);
+    render(
+      <FanCurveEditor
+        header="CPU"
+        points={START}
+        floor={20}
+        currentTemp={null}
+        currentDuty={null}
+        hot={{ kind: "cpu", limit_c: 74, user_set: false, auto_c: 74, rated_max_c: 89, ceiling_c: 84, max_settable_c: 82 }}
+        onChange={vi.fn()}
+        onCommit={vi.fn()}
+        onHotCommit={onHotCommit}
+      />,
+    );
+    const line = screen.getByRole("slider", { name: "Don't exceed temperature line" });
+    fireEvent.pointerDown(line, { clientX: 180, clientY: 60, pointerId: 1, pointerType: "mouse", button: 0 });
+    fireEvent.pointerMove(line, { clientX: 120, clientY: 60, pointerId: 1, pointerType: "mouse" });
+    fireEvent.lostPointerCapture(line, { pointerId: 1, pointerType: "mouse" });
+    expect(onHotCommit).not.toHaveBeenCalled();
+    expect(line.getAttribute("aria-valuenow")).toBe("74");
+  });
+
   it("arrow keys stop next to the neighbouring point, and duplicate temperatures do not break the chart (A-149)", () => {
     const onCommit = vi.fn();
     const { container } = render(

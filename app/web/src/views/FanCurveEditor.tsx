@@ -565,7 +565,7 @@ export function FanCurveEditor({
           onPointerMove={onHotMove}
           onPointerUp={onHotUp}
           onPointerCancel={onHotCancel}
-          onLostPointerCapture={onHotUp}
+          onLostPointerCapture={onHotCancel}
           onKeyDown={onHotKey}
         />
 
@@ -622,7 +622,7 @@ export function FanCurveEditor({
               onPointerMove={onMove}
               onPointerUp={onUp}
               onPointerCancel={onCancel}
-              onLostPointerCapture={onUp}
+              onLostPointerCapture={onCancel}
             />
           );
         })}
@@ -649,7 +649,7 @@ export function FanCurveEditor({
               onPointerMove={onMove}
               onPointerUp={onUp}
               onPointerCancel={onCancel}
-              onLostPointerCapture={onUp}
+              onLostPointerCapture={onCancel}
               onKeyDown={(e) => onKey(idx, e)}
             />
           );

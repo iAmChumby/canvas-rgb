@@ -1,0 +1,1 @@
+- An interrupted drag on the fan curve, the stack stage, a slider or a dial now goes back to the value before the drag, however the browser ends it. (#473)

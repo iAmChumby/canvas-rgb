@@ -76,7 +76,33 @@ describe("Slider (#13)", () => {
     fireEvent.pointerMove(el, { clientX: 7 + 37, pointerId: 1 });
     fireEvent.pointerCancel(el, { pointerId: 1 });
     expect(el.dataset.dragging).toBe("false");
-    expect(p()).toBeCloseTo(0.25);
+    expect(p()).toBeCloseTo(0);
+  });
+
+  it("a pointercancel and a lost capture both return the value before the drag and commit nothing", () => {
+    for (const interrupt of ["pointerCancel", "lostPointerCapture"] as const) {
+      const { el, onChange, onCommit } = setup();
+      fireEvent.pointerDown(el, { clientX: 7 + 10, pointerId: 1 });
+      fireEvent.pointerMove(el, { clientX: 7 + 60, pointerId: 1 });
+      fireEvent[interrupt](el, { pointerId: 1 });
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(onChange.mock.calls.at(-1)).toEqual([0]);
+      expect(el.getAttribute("aria-valuenow")).toBe("0");
+      expect(el.dataset.dragging).toBe("false");
+      cleanup();
+    }
+  });
+
+  it("a lost pointer capture right after a release does not undo the release", () => {
+    const { el, onChange, onCommit } = setup();
+    fireEvent.pointerDown(el, { clientX: 7 + 10, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 7 + 60, pointerId: 1 });
+    fireEvent.pointerUp(el, { clientX: 7 + 60, pointerId: 1 });
+    expect(onCommit).toHaveBeenCalledWith(50);
+    const calls = onChange.mock.calls.length;
+    fireEvent.lostPointerCapture(el, { pointerId: 1 });
+    expect(onChange.mock.calls.length).toBe(calls);
+    expect(el.getAttribute("aria-valuenow")).toBe("50");
   });
 
   it("ends the drag on release even when the slider was disabled meanwhile, and commits nothing", () => {
