@@ -1139,7 +1139,18 @@ pub async fn inspect_effect(
             canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
         )));
     }
-    let answer = tokio::task::spawn_blocking(move || inspect_source_blocking(&app, &request))
+    // One at a time: an inspection runs the file's script. The slot stays with the run, so a
+    // client that goes away does not free it while the script still runs.
+    let Ok(slot) = app.inspect_slot.clone().try_acquire_owned() else {
+        return Err(ApiFailure::service_unavailable(
+            "the background service is already checking another effect; try again shortly",
+        )
+        .with_retry_after(1));
+    };
+    let answer = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        inspect_source_blocking(&app, &request)
+    })
         .await
         .map_err(|e| ApiFailure::internal(format!("the inspect task stopped: {e}")))?;
     Ok(Json(answer))
@@ -1166,11 +1177,36 @@ fn inspect_source_blocking(
         }
     };
 
-    let ok = match canvas_html::HtmlEffect::from_source(
-        "inspect",
-        &request.html,
-        &canvas_proto::props::Props::new(),
-    ) {
+    // The load the import runs: the normal budget, then the import's longer one.
+    let props = canvas_proto::props::Props::new();
+    let mut loaded = canvas_html::HtmlEffect::from_source("inspect", &request.html, &props);
+    if matches!(loaded, Err(canvas_html::HtmlError::Timeout(_))) {
+        loaded = canvas_html::HtmlEffect::from_source_with_load_budget(
+            "inspect",
+            &request.html,
+            &props,
+            crate::user_effects::IMPORT_LOAD_BUDGET_MS,
+        );
+    }
+
+    let ok = match loaded {
+        // Only this run's time ran out, which says nothing for certain: the import decides.
+        Err(canvas_html::HtmlError::Timeout(_)) => {
+            push_diag(
+                &mut diagnostics,
+                &mut omitted,
+                EffectDiagnostic {
+                    severity: EffectDiagnosticSeverity::Warning,
+                    lines: Vec::new(),
+                    more_lines: 0,
+                    column: None,
+                    code: "slow_load".to_string(),
+                    kind: EffectDiagnosticKind::Runtime,
+                    message: "This effect takes long to load.".to_string(),
+                },
+            );
+            true
+        }
         Err(error) => {
             let raw = error.to_string();
             let diag = crate::cli::script_diagnostic(&request.html, &raw);
@@ -1243,11 +1279,12 @@ fn inspect_source_blocking(
                     default_inputs.clone()
                 };
                 effect.update(step, &mut canvas, &inputs);
-                if !effect.errors().is_empty() {
+                if effect.errors().iter().any(|e| !crate::thumbnail::build_error_depends_on_load(e)) {
                     break;
                 }
             }
-            for err in effect.errors() {
+            // A frame that was only slow says how busy the PC is, not what the file does.
+            for err in effect.errors().iter().filter(|e| !crate::thumbnail::build_error_depends_on_load(e)) {
                 let diag = crate::cli::script_diagnostic(&request.html, err);
                 let kind = match diag.kind {
                     "missing_api" => EffectDiagnosticKind::MissingApi,
@@ -1344,6 +1381,12 @@ fn inspect_source_blocking(
     } else {
         None
     };
+
+    // Every message may hold words of the file.
+    for d in &mut diagnostics {
+        d.message = canvas_html::shown_text(&d.message);
+    }
+    let clash = clash.map(|c| EffectImportClash { message: canvas_html::shown_text(&c.message), ..c });
 
     EffectInspectResponse {
         ok,

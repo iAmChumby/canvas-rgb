@@ -210,6 +210,8 @@ export function deadlineFor(path: string): number {
   if (path.startsWith(routes.peripherals)) return PERIPHERAL_TIMEOUT_MS;
   // The effect import: the file is parsed, written and the folder is parsed again.
   if (path.startsWith(routes.effectsImport)) return EFFECT_IMPORT_TIMEOUT_MS;
+  // The check before it loads the file with the same budgets.
+  if (path === routes.effectsInspect) return EFFECT_IMPORT_TIMEOUT_MS;
   // The draft preview: one render of the loop, inside the renderer's 30 s budget.
   if (path === routes.effectPreview) return EFFECT_PREVIEW_TIMEOUT_MS;
   // The effect thumbnail: one render inside the renderer's budget, plus the queue ahead of it.

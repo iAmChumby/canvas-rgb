@@ -1121,6 +1121,21 @@ pub(crate) fn one_line(text: &str) -> String {
     text.replace(|c: char| c.is_control() || canvas_proto::text::is_format_char(c), " ")
 }
 
+/// The most characters of the file's own words an answer about it shows.
+pub const SHOWN_MAX_CHARS: usize = 200;
+
+/// A message that may hold words of the file, ready to show: on one line, with nothing invisible
+/// in it, and no longer than [`SHOWN_MAX_CHARS`].
+pub fn shown_text(text: &str) -> String {
+    let line = one_line(text);
+    if line.chars().count() <= SHOWN_MAX_CHARS {
+        return line;
+    }
+    let mut cut: String = line.chars().take(SHOWN_MAX_CHARS - 1).collect();
+    cut.push('\u{2026}');
+    cut
+}
+
 /// The warning for a part of the file that was ignored.
 ///
 /// A file may hold a part the runtime cannot read: a property whose type or default does

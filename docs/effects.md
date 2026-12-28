@@ -461,7 +461,7 @@ By default, `effects check` separates findings into two kinds:
   fully black on every frame.
 - **`note`** (exit 0): a picture that never moves, a picture of one solid color, ignored
   `<meta>` tags, grouped static import findings for unsupported calls (one entry per kind,
-  with up to 50 lines per kind), a warning when more than a quarter of the picture flashes
+  with up to 50 lines per kind; a call the script guards, or a name of its own, is not listed), a warning when more than a quarter of the picture flashes
   strongly more than 3 times in a second (`This effect flashes quickly.`), and library-picture
   notes written in plain words (dark, jumps on restart, sudden change, dark rows). A solid
   color or breathing effect passes with exit 0.

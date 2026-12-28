@@ -26,6 +26,7 @@ const { api, frames } = vi.hoisted(() => {
     deleteEffect: vi.fn(),
     effectSource: vi.fn(),
     importEffect: vi.fn(),
+    inspectEffect: vi.fn(),
     createPreset: vi.fn(),
     replacePreset: vi.fn(),
     deletePreset: vi.fn(),
@@ -200,7 +201,11 @@ describe("the Import button", () => {
   };
   const importButton = () => screen.getByRole("button", { name: "Import" });
 
+  const CLEAN = { ok: true, diagnostics: [], omitted: 0 };
+
   it("shows the busy wait while the import is out, and drops it when it lands", async () => {
+    let checked: (answer: unknown) => void = () => undefined;
+    api.inspectEffect.mockImplementationOnce(() => new Promise((resolve) => (checked = resolve)));
     let land: (answer: unknown) => void = () => undefined;
     api.importEffect.mockImplementation(
       () =>
@@ -217,6 +222,18 @@ describe("the Import button", () => {
     );
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     pick(input, file());
+    // From the pick on: first the check, then the import, with no gap between them.
+    expect(importButton().getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.inspectEffect).toHaveBeenCalledTimes(1);
+    expect(importButton().getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      checked(CLEAN);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.importEffect).toHaveBeenCalledTimes(1);
     // The import is out: the button is aria-busy, and no spinner before the delay.
     expect(importButton().getAttribute("aria-busy")).toBe("true");
     expect(spinnerIn(importButton())).toBeNull();
@@ -233,6 +250,7 @@ describe("the Import button", () => {
   });
 
   it("the Replace button shows the busy wait while the replace is out, and drops it when it lands", async () => {
+    api.inspectEffect.mockResolvedValueOnce(CLEAN);
     api.importEffect.mockRejectedValueOnce(new ApiFailure(409, "conflict", "comet.html exists already"));
     let land: (answer: unknown) => void = () => undefined;
     api.importEffect.mockImplementationOnce(

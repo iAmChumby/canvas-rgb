@@ -9,7 +9,7 @@
 
 use crate::audio::{is_ident_part, is_ident_start, keyword_allows_regex};
 use crate::parse::{find_sub, find_tag_end, memchr, parse_attrs, tag_name, CloseTags};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Maximum unique lines stored on a single finding. Extras are counted in [`Finding::more_lines`].
 pub const MAX_LINES_PER_FINDING: usize = 50;
@@ -61,33 +61,33 @@ struct Rule {
 }
 
 /// Text calls/properties collapsed into one `"text"` entry — emitted only when the file
-/// draws text (`fillText`/`strokeText`) or calls `measureText` (which stops the script).
+/// draws text (`fillText`/`strokeText`) or calls `measureText`.
 const TEXT_DRAW_NOOPS: &[&str] = &["fillText"];
-const TEXT_STOPPING_METHODS: &[&str] = &["strokeText", "measureText"];
+const TEXT_MISSING_METHODS: &[&str] = &["strokeText", "measureText"];
 const TEXT_STATE_PROPS: &[&str] = &["textAlign", "textBaseline"];
 const TEXT_ASSIGN_PROPS: &[&str] = &["font"];
 
-/// Canvas 2D methods that are missing (`undefined`) on the runtime's 2D context and stop the script.
+/// Canvas 2D methods that are missing (`undefined`) on the runtime's 2D context and are called.
 const UNSUPPORTED_CTX_PROPS: &[Rule] = &[
     Rule {
         name: "isPointInPath",
         code: "ctx_is_point_in_path",
-        summary: "isPointInPath is not available and stops the script here",
+        summary: "isPointInPath is not available",
     },
     Rule {
         name: "arcTo",
         code: "ctx_arc_to",
-        summary: "arcTo is not available and stops the script here",
+        summary: "arcTo is not available",
     },
     Rule {
         name: "roundRect",
         code: "ctx_round_rect",
-        summary: "roundRect is not available and stops the script here",
+        summary: "roundRect is not available",
     },
     Rule {
         name: "createPattern",
         code: "ctx_create_pattern",
-        summary: "Repeating image patterns (createPattern) are not available and stop the script here",
+        summary: "Repeating image patterns (createPattern) are not available",
     },
 ];
 
@@ -104,22 +104,22 @@ const UNSUPPORTED_GLOBALS: &[Rule] = &[
     Rule {
         name: "fetch",
         code: "fetch",
-        summary: "Network requests (fetch) are not available and stop the script here",
+        summary: "Network requests (fetch) are not available",
     },
     Rule {
         name: "XMLHttpRequest",
         code: "xml_http_request",
-        summary: "Network requests (XMLHttpRequest) are not available and stop the script here",
+        summary: "Network requests (XMLHttpRequest) are not available",
     },
     Rule {
         name: "WebSocket",
         code: "web_socket",
-        summary: "Live network connections (WebSocket) are not available and stop the script here",
+        summary: "Live network connections (WebSocket) are not available",
     },
     Rule {
         name: "localStorage",
         code: "local_storage",
-        summary: "Saved browser storage (localStorage) is not available and stops the script here",
+        summary: "Saved browser storage (localStorage) is not available",
     },
 ];
 
@@ -134,7 +134,7 @@ const UNSUPPORTED_ENGINE_PROPS: &[Rule] = &[Rule {
 const UNSUPPORTED_CONSTRUCTORS: &[Rule] = &[Rule {
     name: "Meter",
     code: "meter",
-    summary: "SignalRGB meters (Meter) are not available and stop the script here",
+    summary: "SignalRGB meters (Meter) are not available",
 }];
 
 /// Formats a list of lines (plus omitted count) in plain words:
@@ -172,7 +172,7 @@ struct Accumulator {
     text_lines: BTreeSet<u32>,
     text_first_col: Option<u32>,
     text_drawn: bool,
-    text_stops: bool,
+    text_missing: BTreeSet<&'static str>,
 }
 
 impl Accumulator {
@@ -180,20 +180,28 @@ impl Accumulator {
         self.groups.entry(code).or_default().record(summary, line, col);
     }
 
-    fn record_text(&mut self, line: u32, col: u32, draws: bool, stops: bool) {
+    /// A line that draws text, or calls the missing text method named.
+    fn record_text(&mut self, line: u32, col: u32, missing: Option<&'static str>) {
+        self.record_text_setting(line, col);
+        self.text_drawn = true;
+        self.text_missing.extend(missing);
+    }
+
+    /// A line that only matters when text is drawn.
+    fn record_text_setting(&mut self, line: u32, col: u32) {
         if self.text_lines.insert(line) && self.text_first_col.is_none() {
             self.text_first_col = Some(col);
         }
-        self.text_drawn |= draws;
-        self.text_stops |= stops;
     }
 
     fn finish(mut self) -> Report {
-        if self.text_drawn || self.text_stops {
-            let summary = if self.text_stops {
-                "Text is not drawn and stops the script here"
-            } else {
-                "Text is not drawn"
+        if self.text_drawn {
+            let missing: Vec<&str> = self.text_missing.iter().copied().collect();
+            let summary = match missing.as_slice() {
+                [] => "Text is not drawn",
+                ["measureText"] => "Text is not drawn, and measureText is not available",
+                ["strokeText"] => "Text is not drawn, and strokeText is not available",
+                _ => "Text is not drawn, and measureText and strokeText are not available",
             };
             self.groups.insert(
                 "text",
@@ -312,9 +320,12 @@ pub fn inspect(html: &str) -> Report {
         }
     }
 
+    let mut toks = Vec::new();
     for (start, end, line, col) in scripts {
-        scan_script(&html[start..end], line, col, &mut acc);
+        lex(&html[start..end], line, col, &mut toks);
+        toks.push(Tok { kind: TokKind::Punct, text: ";", line, col });
     }
+    judge(&toks, &mut acc);
 
     acc.finish()
 }
@@ -371,328 +382,384 @@ impl Cursor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Chain {
-    None,
-    GlobalRoot,
-    GlobalDot,
-    Window,
-    WindowDot,
-    Engine,
-    EngineDot,
+/// One word or sign of a script, with where it stands in the file.
+#[derive(Clone, Copy)]
+struct Tok<'a> {
+    kind: TokKind,
+    text: &'a str,
+    line: u32,
+    col: u32,
 }
 
-/// Scans a single inline `<script>` body in one linear pass, tracking exact file lines and columns.
-fn scan_script(src: &str, start_line: u32, start_col: u32, acc: &mut Accumulator) {
-    let bytes = src.as_bytes();
-    let mut i = 0usize;
-    let mut line = start_line;
-    let mut col = start_col;
-    let mut chain = Chain::None;
-    let mut after_dot = false;
-    let mut after_new = false;
-    let mut regex_allowed = true;
-    let mut template_stack: Vec<usize> = Vec::new();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TokKind {
+    Ident,
+    Punct,
+    /// A quoted string or a piece of a template literal; `text` is what is between the quotes.
+    Str,
+    /// A number or a regular expression.
+    Other,
+}
 
-    let advance_slice = |from: usize, to: usize, line: &mut u32, col: &mut u32| {
-        let mut p = from;
-        while p < to {
-            let b = bytes[p];
-            if b == b'\r' {
-                *line += 1;
-                *col = 1;
-                p += if p + 1 < to && bytes[p + 1] == b'\n' { 2 } else { 1 };
-            } else if b == b'\n' {
-                *line += 1;
-                *col = 1;
-                p += 1;
-            } else {
-                let step = if b < 0x80 {
-                    1
-                } else {
-                    src[p..].chars().next().map_or(1, char::len_utf8)
-                };
-                *col += 1;
-                p += step;
-            }
-        }
-    };
+/// The signs longer than one byte that the reading needs to tell apart, longest first.
+const LONG_PUNCT: &[&str] = &[
+    "===", "!==", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "+=", "-=", "*=", "/=", "%=", "&=",
+    "|=", "^=", "++", "--",
+];
+
+/// Splits one inline `<script>` body into words and signs in one linear pass, leaving out comments.
+/// A template literal's `${...}` reads as a pair of parentheses.
+fn lex<'a>(src: &'a str, start_line: u32, start_col: u32, out: &mut Vec<Tok<'a>>) {
+    let bytes = src.as_bytes();
+    let mut at = Cursor { at: 0, line: start_line, col: start_col };
+    let mut i = 0usize;
+    let mut regex_allowed = true;
+    // For each open `(`, whether it holds the condition of `if`, `while`, `for` or `with`.
+    let mut parens: Vec<bool> = Vec::new();
+    // For each open template expression, the braces open inside it.
+    let mut templates: Vec<usize> = Vec::new();
 
     while i < bytes.len() {
         let b = bytes[i];
-
-        if b == b'\r' {
-            line += 1;
-            col = 1;
-            i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' { 2 } else { 1 };
-            continue;
-        }
-        if b == b'\n' {
-            line += 1;
-            col = 1;
-            i += 1;
-            continue;
-        }
         if b.is_ascii_whitespace() {
-            col += 1;
             i += 1;
             continue;
         }
-
-        // Line comment.
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            i += 2;
-            col += 2;
             while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
-                let step = if bytes[i] < 0x80 {
-                    1
-                } else {
-                    src[i..].chars().next().map_or(1, char::len_utf8)
-                };
-                col += 1;
-                i += step;
-            }
-            continue;
-        }
-
-        // Block comment (non-nesting, linear).
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let mut end = i + 2;
-            while end + 1 < bytes.len() && !(bytes[end] == b'*' && bytes[end + 1] == b'/') {
-                end += 1;
-            }
-            let next = if end + 1 < bytes.len() { end + 2 } else { bytes.len() };
-            advance_slice(i, next, &mut line, &mut col);
-            i = next;
-            continue;
-        }
-
-        // Regex literal vs division operator.
-        if b == b'/' {
-            if regex_allowed {
-                let next = skip_regex_here(bytes, i + 1);
-                advance_slice(i, next, &mut line, &mut col);
-                i = next;
-                regex_allowed = false;
-            } else {
                 i += 1;
-                col += 1;
-                regex_allowed = true;
             }
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
             continue;
         }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = find_sub(bytes, b"*/", i + 2).map_or(bytes.len(), |end| end + 2);
+            continue;
+        }
+        at.advance_to(src, i);
+        let (line, col) = (at.line, at.col);
+        let mut push = |kind: TokKind, text: &'a str| out.push(Tok { kind, text, line, col });
 
-        // Single or double quoted string.
-        if b == b'\'' || b == b'"' {
-            let next = skip_quoted_here(bytes, i + 1, b);
-            advance_slice(i, next, &mut line, &mut col);
-            i = next;
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
+        if b == b'/' && regex_allowed {
+            i = skip_regex_here(bytes, i + 1);
+            push(TokKind::Other, "/");
             regex_allowed = false;
-            continue;
-        }
-
-        // Template literal.
-        if b == b'`' {
+        } else if b == b'\'' || b == b'"' {
+            let end = skip_quoted_here(bytes, i + 1, b);
+            let inner_end = if end > i + 1 && bytes[end - 1] == b { end - 1 } else { end };
+            push(TokKind::Str, src.get(i + 1..inner_end).unwrap_or(""));
+            i = end;
+            regex_allowed = false;
+        } else if b == b'`' || (b == b'}' && templates.last() == Some(&0)) {
+            if b == b'}' {
+                templates.pop();
+                push(TokKind::Punct, ")");
+            }
             let (next, entered) = skip_template_here(bytes, i + 1);
-            advance_slice(i, next, &mut line, &mut col);
-            i = next;
+            push(TokKind::Str, "`");
             if entered {
-                template_stack.push(1);
-                regex_allowed = true;
-            } else {
-                regex_allowed = false;
+                templates.push(0);
+                push(TokKind::Punct, "(");
             }
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
-            continue;
-        }
-
-        // Optional chaining `?.` (ignore before digit, which is ternary).
-        if b == b'?'
-            && bytes.get(i + 1) == Some(&b'.')
-            && !bytes.get(i + 2).is_some_and(u8::is_ascii_digit)
-        {
-            chain = match chain {
-                Chain::GlobalRoot => Chain::GlobalDot,
-                Chain::Window => Chain::WindowDot,
-                Chain::Engine => Chain::EngineDot,
-                _ => Chain::None,
-            };
-            after_dot = true;
-            after_new = false;
-            regex_allowed = false;
-            i += 2;
-            col += 2;
-            continue;
-        }
-
-        // Property dot `.` (ignore float literals like `.5`).
-        if b == b'.' && !bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-            chain = match chain {
-                Chain::GlobalRoot => Chain::GlobalDot,
-                Chain::Window => Chain::WindowDot,
-                Chain::Engine => Chain::EngineDot,
-                _ => Chain::None,
-            };
-            after_dot = true;
-            after_new = false;
-            regex_allowed = false;
-            i += 1;
-            col += 1;
-            continue;
-        }
-
-        // Identifier / keyword.
-        if is_ident_start(b) {
-            let word_start = i;
-            let word_line = line;
-            let word_col = col;
+            i = next;
+            regex_allowed = entered;
+        } else if is_ident_start(b) {
             let mut end = i + 1;
             while end < bytes.len() && is_ident_part(bytes[end]) {
                 end += 1;
             }
-            advance_slice(i, end, &mut line, &mut col);
+            let word = &src[i..end];
+            push(TokKind::Ident, word);
             i = end;
-            let word = &src[word_start..end];
-
-            if after_new && !after_dot {
-                if let Some(rule) = UNSUPPORTED_CONSTRUCTORS
-                    .iter()
-                    .chain(UNSUPPORTED_GLOBALS.iter())
-                    .find(|r| r.name == word)
-                {
-                    acc.record(rule.code, rule.summary, word_line, word_col);
-                }
-            } else if chain == Chain::EngineDot {
-                if let Some(rule) = UNSUPPORTED_ENGINE_PROPS.iter().find(|r| r.name == word) {
-                    acc.record(rule.code, rule.summary, word_line, word_col);
-                }
-            } else if after_dot {
-                if TEXT_DRAW_NOOPS.contains(&word) {
-                    acc.record_text(word_line, word_col, true, false);
-                } else if TEXT_STOPPING_METHODS.contains(&word) {
-                    acc.record_text(word_line, word_col, true, true);
-                } else if TEXT_STATE_PROPS.contains(&word) {
-                    acc.record_text(word_line, word_col, false, false);
-                } else if TEXT_ASSIGN_PROPS.contains(&word) {
-                    if is_assignment_after(bytes, end) {
-                        acc.record_text(word_line, word_col, false, false);
-                    }
-                } else if let Some(rule) = UNSUPPORTED_CTX_PROPS.iter().find(|r| r.name == word) {
-                    acc.record(rule.code, rule.summary, word_line, word_col);
-                } else if let Some(rule) = UNSUPPORTED_CTX_ASSIGN_PROPS.iter().find(|r| r.name == word) {
-                    if is_assignment_after(bytes, end) {
-                        acc.record(rule.code, rule.summary, word_line, word_col);
-                    }
-                } else if chain == Chain::GlobalDot || chain == Chain::WindowDot {
-                    if let Some(rule) = UNSUPPORTED_GLOBALS.iter().find(|r| r.name == word) {
-                        acc.record(rule.code, rule.summary, word_line, word_col);
-                    }
-                }
-            } else if let Some(rule) = UNSUPPORTED_GLOBALS.iter().find(|r| r.name == word) {
-                acc.record(rule.code, rule.summary, word_line, word_col);
-            }
-
-            chain = if word == "window" && !after_dot {
-                Chain::Window
-            } else if word == "globalThis" && !after_dot {
-                Chain::GlobalRoot
-            } else if word == "engine" && (!after_dot || chain == Chain::GlobalDot || chain == Chain::WindowDot) {
-                Chain::Engine
-            } else {
-                Chain::None
-            };
-            after_dot = false;
-            after_new = word == "new";
             regex_allowed = keyword_allows_regex(word);
-            continue;
-        }
-
-        // Numeric literal.
-        if b.is_ascii_digit() {
+        } else if b.is_ascii_digit() || (b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
             let mut end = i + 1;
             while end < bytes.len()
                 && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'.')
             {
                 end += 1;
             }
-            col += (end - i) as u32;
+            push(TokKind::Other, "0");
             i = end;
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
             regex_allowed = false;
-            continue;
-        }
-
-        // Braces track template expression nesting.
-        if b == b'{' {
-            if let Some(depth) = template_stack.last_mut() {
-                *depth += 1;
-            }
-            i += 1;
-            col += 1;
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
-            regex_allowed = true;
-            continue;
-        }
-        if b == b'}' {
-            if let Some(depth) = template_stack.last_mut() {
-                *depth -= 1;
-                if *depth == 0 {
-                    template_stack.pop();
-                    let (next, entered) = skip_template_here(bytes, i + 1);
-                    advance_slice(i, next, &mut line, &mut col);
-                    i = next;
-                    if entered {
-                        template_stack.push(1);
-                        regex_allowed = true;
-                    } else {
-                        regex_allowed = false;
-                    }
-                    chain = Chain::None;
-                    after_dot = false;
-                    after_new = false;
-                    continue;
-                }
-            }
-            i += 1;
-            col += 1;
-            chain = Chain::None;
-            after_dot = false;
-            after_new = false;
-            regex_allowed = true;
-            continue;
-        }
-
-        let step = if b < 0x80 {
-            1
         } else {
-            src[i..].chars().next().map_or(1, char::len_utf8)
-        };
-        regex_allowed = !matches!(b, b')' | b']');
-        chain = Chain::None;
-        after_dot = false;
-        after_new = false;
-        col += 1;
-        i += step;
+            // `a?.5:b` is a condition and a number, not an optional chain.
+            let long = LONG_PUNCT.iter().copied().find(|p| {
+                bytes[i..].starts_with(p.as_bytes())
+                    && !(*p == "?." && bytes.get(i + 2).is_some_and(u8::is_ascii_digit))
+            });
+            let len = long.map_or(1, str::len);
+            let text = src.get(i..i + len).unwrap_or("");
+            match text {
+                "(" => {
+                    let cond = out.last().is_some_and(|t| matches!(t.text, "if" | "while" | "for" | "with"));
+                    parens.push(cond);
+                    regex_allowed = true;
+                }
+                ")" => regex_allowed = parens.pop().unwrap_or(false),
+                "]" => regex_allowed = false,
+                "{" => {
+                    if let Some(depth) = templates.last_mut() {
+                        *depth += 1;
+                    }
+                    regex_allowed = true;
+                }
+                "}" => {
+                    if let Some(depth) = templates.last_mut() {
+                        *depth = depth.saturating_sub(1);
+                    }
+                    regex_allowed = true;
+                }
+                "++" | "--" => {}
+                _ => regex_allowed = true,
+            }
+            out.push(Tok { kind: TokKind::Punct, text, line, col });
+            i += len.max(1);
+        }
     }
 }
 
-fn is_assignment_after(bytes: &[u8], mut i: usize) -> bool {
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
+/// What the file says about its own names. All of it is judged for the whole file: reading cannot
+/// follow which line runs first, so one guard or one definition anywhere keeps the name quiet.
+#[derive(Default)]
+struct Names<'a> {
+    /// Declared, defined or assigned by the file: variables, functions, parameters, object keys,
+    /// methods.
+    own: HashSet<&'a str>,
+    /// Looked for before use: `typeof`, a condition, `?.`, `&&`, `'name' in`.
+    guarded: HashSet<&'a str>,
+    /// Variables holding what `getContext` gave.
+    contexts: HashSet<&'a str>,
+    /// Variables holding an object, a list or a `new` thing of the file's own.
+    objects: HashSet<&'a str>,
+    /// Per token: inside the block of a `try`.
+    in_try: Vec<bool>,
+}
+
+fn is_keyword(word: &str) -> bool {
+    matches!(word, "if" | "while" | "for" | "switch" | "catch" | "function" | "return" | "typeof" | "with")
+}
+
+/// The index of the closing bracket of each opening one.
+fn matches_of(toks: &[Tok<'_>]) -> Vec<usize> {
+    let mut close = vec![usize::MAX; toks.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        if t.kind != TokKind::Punct {
+            continue;
+        }
+        match t.text {
+            "(" | "[" | "{" => open.push(i),
+            ")" | "]" | "}" => {
+                if let Some(from) = open.pop() {
+                    close[from] = i;
+                }
+            }
+            _ => {}
+        }
     }
-    bytes.get(i) == Some(&b'=') && bytes.get(i + 1) != Some(&b'=')
+    close
+}
+
+fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
+    let close = matches_of(toks);
+    let punct = |i: usize| match toks.get(i) {
+        Some(t) if t.kind == TokKind::Punct => t.text,
+        _ => "",
+    };
+    let word = |i: usize| match toks.get(i) {
+        Some(t) if t.kind == TokKind::Ident => Some(t.text),
+        _ => None,
+    };
+    let before = |i: usize| i.checked_sub(1).map_or("", |p| toks[p].text);
+
+    let mut names = Names { in_try: vec![false; toks.len()], ..Default::default() };
+    // One entry per open bracket: (is a `try` block, is a condition, a `var` list is open).
+    let mut open: Vec<(bool, bool, bool)> = Vec::new();
+    let mut tries = 0usize;
+    let mut conditions = 0usize;
+    let mut top_var = false;
+
+    for i in 0..toks.len() {
+        names.in_try[i] = tries > 0;
+        let t = toks[i];
+        match t.kind {
+            TokKind::Punct => match t.text {
+                "(" | "[" | "{" => {
+                    let is_try = t.text == "{" && before(i) == "try";
+                    let is_condition = t.text == "(" && matches!(before(i), "if" | "while");
+                    tries += usize::from(is_try);
+                    conditions += usize::from(is_condition);
+                    open.push((is_try, is_condition, false));
+                    // The parameters of a function, a method or an arrow are the file's own.
+                    let end = close[i];
+                    if t.text == "("
+                        && end != usize::MAX
+                        && !matches!(before(i), "if" | "while" | "for" | "switch" | "with")
+                        && matches!(punct(end + 1), "{" | "=>")
+                    {
+                        let mut at = i + 1;
+                        while at < end {
+                            if let Some(name) = word(at) {
+                                if matches!(before(at), "(" | "," | "." | "{" | "[") {
+                                    names.own.insert(name);
+                                }
+                            }
+                            at = if close[at] != usize::MAX { close[at] + 1 } else { at + 1 };
+                        }
+                    }
+                }
+                ")" | "]" | "}" => {
+                    if let Some((is_try, is_condition, _)) = open.pop() {
+                        tries -= usize::from(is_try);
+                        conditions -= usize::from(is_condition);
+                    }
+                }
+                ";" => match open.last_mut() {
+                    Some(last) => last.2 = false,
+                    None => top_var = false,
+                },
+                "," => {
+                    let listing = open.last().map_or(top_var, |last| last.2);
+                    if listing && matches!(punct(i + 2), "=" | "," | ";") {
+                        if let Some(name) = word(i + 1) {
+                            names.own.insert(name);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            TokKind::Str => {
+                if word(i + 1) == Some("in") {
+                    names.guarded.insert(t.text);
+                }
+            }
+            TokKind::Ident => {
+                let name = t.text;
+                if matches!(name, "var" | "let" | "const") {
+                    match open.last_mut() {
+                        Some(last) => last.2 = true,
+                        None => top_var = true,
+                    }
+                }
+                if name == "typeof" {
+                    let mut at = i + 1;
+                    while punct(at) == "(" {
+                        at += 1;
+                    }
+                    while matches!(punct(at + 1), "." | "?.") && word(at + 2).is_some() {
+                        at += 2;
+                    }
+                    if let Some(looked_for) = word(at) {
+                        names.guarded.insert(looked_for);
+                    }
+                }
+                let next = punct(i + 1);
+                let member = matches!(before(i), "." | "?.");
+                if matches!(before(i), "var" | "let" | "const" | "function" | "class") {
+                    names.own.insert(name);
+                }
+                // `name: value` in an object, `name => ...`, `name(...) {` and `name = value`.
+                if (next == ":" && matches!(before(i), "{" | ","))
+                    || next == "=>"
+                    || (next == "="
+                        && !matches!(name, "filter" | "font" | "textAlign" | "textBaseline"))
+                    || (next == "("
+                        && !member
+                        && !is_keyword(name)
+                        && close[i + 1] != usize::MAX
+                        && punct(close[i + 1] + 1) == "{")
+                {
+                    names.own.insert(name);
+                }
+                if matches!(next, "?." | "&&" | "||" | "??" | "?")
+                    || (conditions > 0 && !matches!(next, "(" | "." | "[" | "="))
+                {
+                    names.guarded.insert(name);
+                }
+                if next == "=" && (matches!(punct(i + 2), "{" | "[") || word(i + 2) == Some("new")) {
+                    names.objects.insert(name);
+                }
+                if name == "getContext" {
+                    // Back over `a.b('x').` to the `=` and the name in front of it.
+                    let mut at = i;
+                    for _ in 0..32 {
+                        let Some(p) = at.checked_sub(1) else { break };
+                        at = p;
+                        if punct(at) == "=" {
+                            if let Some(holder) = at.checked_sub(1).and_then(word) {
+                                names.contexts.insert(holder);
+                            }
+                            break;
+                        }
+                        if matches!(punct(at), ";" | "{" | "}") {
+                            break;
+                        }
+                    }
+                }
+            }
+            TokKind::Other => {}
+        }
+    }
+    names
+}
+
+/// Records what the words of all the scripts say the person loses.
+fn judge(toks: &[Tok<'_>], acc: &mut Accumulator) {
+    let names = names_of(toks);
+    let text_of = |i: usize| toks.get(i).map_or("", |t| t.text);
+
+    for (i, t) in toks.iter().enumerate() {
+        if t.kind != TokKind::Ident {
+            continue;
+        }
+        let name = t.text;
+        let before = i.checked_sub(1).map_or("", text_of);
+        let receiver = i.checked_sub(2).map_or("", text_of);
+        let next = text_of(i + 1);
+        let member = matches!(before, "." | "?.");
+        // `?.` asks first, and a name of the file's own is not the missing one.
+        if before == "?." || names.own.contains(name) {
+            continue;
+        }
+        // Text is not drawn whether or not the script asks first.
+        if member && TEXT_DRAW_NOOPS.contains(&name) {
+            acc.record_text(t.line, t.col, None);
+            continue;
+        }
+        if names.guarded.contains(name) || names.in_try[i] || (next == ":" && matches!(before, "{" | ",")) {
+            continue;
+        }
+        let find = |rules: &'static [Rule]| rules.iter().find(|r| r.name == name);
+        let global_member = member
+            && matches!(receiver, "window" | "globalThis" | "self")
+            && !matches!(i.checked_sub(3).map_or("", text_of), "." | "?.");
+        let found = if before == "new" {
+            find(UNSUPPORTED_CONSTRUCTORS).or_else(|| find(UNSUPPORTED_GLOBALS))
+        } else if !member {
+            find(UNSUPPORTED_GLOBALS)
+        } else if receiver == "engine" {
+            find(UNSUPPORTED_ENGINE_PROPS)
+        } else if global_member {
+            find(UNSUPPORTED_GLOBALS)
+        } else if names.objects.contains(receiver) {
+            None
+        } else if let Some(method) = TEXT_MISSING_METHODS.iter().copied().find(|m| *m == name) {
+            acc.record_text(t.line, t.col, Some(method));
+            None
+        } else if TEXT_STATE_PROPS.contains(&name) || (TEXT_ASSIGN_PROPS.contains(&name) && next == "=") {
+            acc.record_text_setting(t.line, t.col);
+            None
+        } else if let Some(rule) = find(UNSUPPORTED_CTX_ASSIGN_PROPS) {
+            // `filter` is a common name: only a string, or a known canvas context, says canvas.
+            let a_string = toks.get(i + 2).is_some_and(|v| v.kind == TokKind::Str);
+            (next == "=" && (a_string || names.contexts.contains(receiver))).then_some(rule)
+        } else {
+            find(UNSUPPORTED_CTX_PROPS)
+        };
+        if let Some(rule) = found {
+            acc.record(rule.code, rule.summary, t.line, t.col);
+        }
+    }
 }
 
 fn skip_quoted_here(bytes: &[u8], mut i: usize, quote: u8) -> usize {
@@ -775,7 +842,7 @@ localStorage.clear();
         assert_eq!(f.lines, vec![4, 5, 6, 7, 8]);
         assert_eq!(f.more_lines, 0);
         assert!(
-            f.message.contains("stops the script") && f.message.contains("(lines 4, 5, 6 and 2 more)."),
+            f.message.contains("not available (lines 4, 5, 6 and 2 more)."),
             "unexpected message: {}",
             f.message
         );
@@ -826,7 +893,7 @@ ctx.fillText("hi", 10, 20);
         assert_eq!(report.findings[0].lines, vec![4, 5, 6]);
         assert_eq!(report.findings[0].message, "Text is not drawn (lines 4, 5 and 6).");
 
-        // measureText / strokeText stop the script and still collapse into one "text" entry.
+        // measureText / strokeText are missing and still collapse into one "text" entry.
         let stopping = r#"<head><title>Stop</title></head>
 <body><canvas id="c" width="320" height="200"></canvas></body>
 <script>
@@ -840,7 +907,7 @@ ctx.strokeText("hi", 0, 0);
         assert_eq!(report.findings[0].lines, vec![4, 5, 6]);
         assert!(
             report.findings[0].message.contains("Text is not drawn")
-                && report.findings[0].message.contains("stops the script"),
+                && report.findings[0].message.contains("measureText and strokeText are not available"),
             "{}",
             report.findings[0].message
         );
@@ -854,7 +921,7 @@ ctx.strokeText("hi", 0, 0);
     }
 
     #[test]
-    fn lint_distinguishes_ignored_settings_from_stopping_calls() {
+    fn lint_distinguishes_ignored_settings_from_missing_calls() {
         let html = format!(
             "<head><title>T</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\n{}\nctx.filter = \"blur(4px)\";\nctx.roundRect(0, 0, 10, 10, 2);\n</script>",
             (4..14).map(|i| format!("// line {i}")).collect::<Vec<_>>().join("\n")
@@ -868,7 +935,7 @@ ctx.strokeText("hi", 0, 0);
         let rr = &report.findings[1];
         assert_eq!(rr.code, "ctx_round_rect");
         assert_eq!(rr.lines, vec![15]);
-        assert!(rr.message.contains("stops the script"), "{}", rr.message);
+        assert!(rr.message.contains("is not available"), "{}", rr.message);
     }
 
     #[test]
@@ -942,10 +1009,64 @@ var re = /fetch\(|ctx\.fillText/;
         assert!(report.findings.is_empty());
     }
 
+    fn scan(script: &str) -> Vec<Finding> {
+        inspect(&format!(
+            "<head><title>T</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\n{script}\n</script>"
+        ))
+        .findings
+    }
+
+    /// A guarded line, an object key, and a method or name of the effect's own are no finding.
+    #[test]
+    fn lint_stays_quiet_about_guarded_and_own_names() {
+        let quiet = [
+            "if (ctx.roundRect) { ctx.roundRect(0, 0, 1, 1, 1); }",
+            "if (ctx.roundRect)\n  ctx.roundRect(0, 0, 1, 1, 1);",
+            "var ok = typeof fetch === 'function';",
+            "var has = typeof localStorage;",
+            "if (window.localStorage) { window.localStorage.getItem('a'); }",
+            "try { localStorage.setItem('a', '1'); } catch (e) {}",
+            "try { if (1) { ctx.createPattern(null, 'repeat'); } } catch (e) {}",
+            "ctx.roundRect?.(0, 0, 1, 1, 1);",
+            "var o = { fetch: 1, localStorage: 2 };",
+            "function fetch(x) { return x; }\nfetch(1);",
+            "var fetch = 1;",
+            "class A { fetch() { return 1; } }\nnew A().fetch();",
+            "var o = { fetch() { return 1; } };",
+            "function f(fetch) { return fetch; }",
+            "var g = (fetch) => fetch(1);",
+            "var util = { roundRect: function () {} };\nutil.roundRect();",
+            "function Tape() {}\nTape.prototype.measureText = function () {};\nvar tape = new Tape();\ntape.measureText('a');",
+            "var state = {};\nstate.filter = 2;",
+            "var state = { filter: '' };\nstate.filter = 'all';",
+            "if (1) /'/.test('a'); var z = 'ctx.roundRect(fetch)';",
+        ];
+        for script in quiet {
+            assert_eq!(scan(script), Vec::new(), "{script}");
+        }
+    }
+
+    /// What reading cannot settle says what is known and never that the script stops.
+    #[test]
+    fn lint_never_claims_the_script_stops() {
+        for script in [
+            "if (false) ctx.createPattern(null, 'repeat');",
+            "ctx.roundRect(0, 0, 1, 1, 1);",
+            "fetch('a'); localStorage.x; new WebSocket('b'); ctx.measureText('a'); new Meter();",
+        ] {
+            let findings = scan(script);
+            assert!(!findings.is_empty(), "{script}");
+            for f in findings {
+                assert!(!f.message.contains("stop"), "{}", f.message);
+                assert!(f.message.contains("not available") || f.message.contains("not drawn"), "{}", f.message);
+            }
+        }
+    }
+
     #[test]
     fn every_flagged_call_is_absent_from_the_runtime() {
         let mut checks = String::new();
-        for name in TEXT_STOPPING_METHODS
+        for name in TEXT_MISSING_METHODS
             .iter()
             .chain(TEXT_STATE_PROPS.iter())
             .chain(TEXT_ASSIGN_PROPS.iter())

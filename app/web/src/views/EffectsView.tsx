@@ -171,6 +171,9 @@ function stackUse(names: string[] | null): string {
 }
 
 
+/** How often the check is asked while another one runs; the waits add up to about 15 s. */
+const INSPECT_TRIES = 6;
+
 export function EffectsView() {
   const effects = useSnap((s) => s.effects);
   const effectsError = useSnap((s) => s.effectsError);
@@ -777,7 +780,11 @@ export function EffectsView() {
     }
   };
 
+  /** Counts the picks: an answer about an older one is dropped. */
+  const importSeq = useRef(0);
+
   const previewStackPack = async (file: File) => {
+    const seq = importSeq.current;
     setImporting(true);
     setRenaming(null);
     setReplaceWith(null);
@@ -797,6 +804,7 @@ export function EffectsView() {
         },
         true,
       );
+      if (seq !== importSeq.current) return;
       const effectRenames: Record<string, string> = {};
       for (const clash of preview.effect_clashes) {
         effectRenames[clash.file_name] = clash.suggested_name;
@@ -813,9 +821,9 @@ export function EffectsView() {
         error: null,
       });
     } catch (e) {
-      setImportError(caught(e));
+      if (seq === importSeq.current) setImportError(caught(e));
     } finally {
-      setImporting(false);
+      if (seq === importSeq.current) setImporting(false);
     }
   };
 
@@ -854,12 +862,29 @@ export function EffectsView() {
     }
   };
 
+  /** The check, asked again a few times while the service is checking another file. */
+  const inspectWhenFree = async (body: { file_name: string; html: string }, stale: () => boolean) => {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await api.inspectEffect(body);
+      } catch (e) {
+        const busy = e instanceof ApiFailure && e.status === 503;
+        if (!busy || tries >= INSPECT_TRIES || stale()) throw e;
+        await new Promise((resolve) => setTimeout(resolve, (e.retryAfterMs ?? 1000) * tries));
+      }
+    }
+  };
+
   /**
    * Checks a new HTML file with `POST /api/v1/effects/inspect` before importing (#1182).
    * Clean files import immediately with no extra click. Findings, load errors, or
    * name clashes open one inline panel where the name clash prompt lives.
    */
   const startImport = async (file: File) => {
+    importSeq.current += 1;
+    const seq = importSeq.current;
+    const stale = () => seq !== importSeq.current;
+    setCheckDraft(null);
     if (isStackPackFileName(file.name)) {
       await previewStackPack(file);
       return;
@@ -868,7 +893,8 @@ export function EffectsView() {
     setImporting(true);
     try {
       const html = await file.text();
-      const inspect = await api.inspectEffect({ file_name: file.name, html });
+      const inspect = await inspectWhenFree({ file_name: file.name, html }, stale);
+      if (stale()) return;
       const needsReview =
         !inspect.ok ||
         inspect.diagnostics.length > 0 ||
@@ -889,12 +915,12 @@ export function EffectsView() {
       setImportError(null);
       setCheckDraft({ file, fileName: file.name, html, inspect, rename: suggested, clash, error: null });
     } catch (e) {
-      setCheckDraft(null);
+      if (stale()) return;
       setRenaming(null);
       setReplaceWith(null);
       setImportError(caught(e));
     } finally {
-      setImporting(false);
+      if (!stale()) setImporting(false);
     }
   };
 
@@ -903,11 +929,14 @@ export function EffectsView() {
    * first; a name another effect has asks for another one, which `name` then carries.
    */
   const sendImport = async (file: File, replace: boolean, name?: string, preReadHtml?: string, keepDraft?: ImportCheckDraft) => {
+    const seq = importSeq.current;
     setImporting(true);
     try {
       const html = preReadHtml ?? (await file.text());
       const r = await api.importEffect({ file_name: file.name, html, replace, ...(name !== undefined && { name }) });
       await refreshAll();
+      // Another file was picked meanwhile: what is on screen is about that one.
+      if (seq !== importSeq.current) return;
       setCheckDraft(null);
       setRenaming(null);
       setPicked(r.effect.id);
@@ -922,6 +951,11 @@ export function EffectsView() {
       );
       if (!inLibrary) notify(r.effect.description);
     } catch (e) {
+      if (seq !== importSeq.current) {
+        // Said in the note once what is there now is answered.
+        setImportError(caught(e));
+        return;
+      }
       const taken = e instanceof ApiFailure && e.code === "name_taken";
       const html = preReadHtml ?? (await file.text());
       if (taken || (name !== undefined && e instanceof ApiFailure && e.status === 422 && !isEffectFileFault(e))) {
@@ -929,15 +963,13 @@ export function EffectsView() {
         const suggested =
           name ?? freeName(titleOf(html) || fileStem(file.name), getSnap().effects ?? []);
         if (keepDraft) {
-          const clash: EffectImportClash = {
-            kind: "name_taken",
-            message: e.message,
-          };
+          // The refusal itself is shown from `error`; the clash only says which keys to offer.
+          const clash: EffectImportClash = { kind: "name_taken", message: "" };
           setCheckDraft({
             ...keepDraft,
             rename: suggested,
             clash: taken ? clash : keepDraft.clash,
-            error: taken ? null : caught(e),
+            error: caught(e),
           });
           setRenaming(null);
           setReplaceWith(null);
@@ -953,8 +985,8 @@ export function EffectsView() {
         if (keepDraft) {
           setCheckDraft({
             ...keepDraft,
-            clash: { kind: "file_exists", message: e.message },
-            error: null,
+            clash: { kind: "file_exists", message: "" },
+            error: caught(e),
           });
           setRenaming(null);
           setReplaceWith(null);
@@ -971,7 +1003,7 @@ export function EffectsView() {
         setImportError(caught(e));
       }
     } finally {
-      setImporting(false);
+      if (seq === importSeq.current) setImporting(false);
     }
   };
 
@@ -2600,7 +2632,7 @@ export function EffectsView() {
             <ImportCheckPanel
               draft={checkDraft}
               busy={importing}
-              onRename={(rename) => setCheckDraft({ ...checkDraft, rename, error: null })}
+              onRename={(rename) => setCheckDraft({ ...checkDraft, rename })}
               onImportAnyway={() => {
                 const replace = checkDraft.clash?.kind === "file_exists";
                 const name = checkDraft.clash?.kind === "name_taken" ? checkDraft.rename : undefined;

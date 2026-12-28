@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EffectsView } from "@/views/EffectsView";
 import { patchSnap } from "@/lib/store";
+import { ApiFailure } from "@/lib/errors";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 
 // Issue #1182: pre-import check panel shows grouped findings with line lists and any name
@@ -144,7 +145,7 @@ describe("pre-import check panel (#1182)", () => {
     api.inspectEffect.mockResolvedValue({
       ok: true,
       diagnostics: [
-        { severity: "warning", lines: [5], more_lines: 0, column: 1, code: "fetch", kind: "missing_api", message: "Network requests (fetch) are not available and stop the script here (line 5)." },
+        { severity: "warning", lines: [5], more_lines: 0, column: 1, code: "fetch", kind: "missing_api", message: "Network requests (fetch) are not available (line 5)." },
       ],
       omitted: 0,
     });
@@ -183,7 +184,7 @@ describe("pre-import check panel (#1182)", () => {
     api.inspectEffect.mockResolvedValueOnce({
       ok: true,
       diagnostics: [
-        { severity: "warning", lines: [4, 5, 6], more_lines: 41, column: 1, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available and stops the script here (lines 4, 5, 6 and 41 more)." },
+        { severity: "warning", lines: [4, 5, 6], more_lines: 41, column: 1, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available (lines 4, 5, 6 and 41 more)." },
       ],
       omitted: 2,
       clash: { kind: "file_exists", message: "wave.html is already installed." },
@@ -197,5 +198,54 @@ describe("pre-import check panel (#1182)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Replace/ }));
     await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(1));
     expect(api.importEffect).toHaveBeenCalledWith({ file_name: "wave.html", html: HTML, replace: true });
+  });
+
+  const WARNING = { severity: "warning", lines: [5], more_lines: 0, column: 1, code: "fetch", kind: "missing_api", message: "Network requests (fetch) are not available (line 5)." };
+  const clean = { ok: true, diagnostics: [], omitted: 0 };
+
+  it("keeps the newest file when an older check answers late", async () => {
+    let answerA: (answer: unknown) => void = () => undefined;
+    api.inspectEffect.mockImplementationOnce(() => new Promise((resolve) => (answerA = resolve)));
+    api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 });
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(api.inspectEffect).toHaveBeenCalledTimes(1));
+    drop(container, "b.html");
+    await screen.findByTestId("import-check-panel");
+    await act(async () => answerA(clean));
+
+    expect(screen.getByTestId("import-check-panel").textContent).toContain("b.html");
+    expect(api.importEffect).not.toHaveBeenCalled();
+  });
+
+  it("asks again while another check is running", async () => {
+    const busy = new ApiFailure(503, "unavailable", "busy", 1);
+    api.inspectEffect.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy).mockResolvedValueOnce(clean);
+    api.importEffect.mockResolvedValueOnce({ effect: { id: "html:wave", name: "Wave", ...SUMMARY }, replaced: false });
+    const { container } = open();
+    drop(container);
+
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(1));
+    expect(api.inspectEffect).toHaveBeenCalledTimes(3);
+  });
+
+  it("says it is busy after a few tries", async () => {
+    api.inspectEffect.mockRejectedValue(new ApiFailure(503, "unavailable", "the background service is busy", 1));
+    const { container } = open();
+    drop(container);
+
+    await waitFor(() => expect(container.querySelector(".import-note")).toBeTruthy());
+    expect(api.inspectEffect.mock.calls.length).toBeGreaterThan(2);
+    expect(api.inspectEffect.mock.calls.length).toBeLessThan(10);
+    expect(api.importEffect).not.toHaveBeenCalled();
+  });
+
+  it("Escape closes the panel a drop opened, with no click first", async () => {
+    api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 });
+    const { container } = open();
+    drop(container);
+    await screen.findByTestId("import-check-panel");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByTestId("import-check-panel")).toBeNull();
   });
 });

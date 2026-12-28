@@ -72,7 +72,7 @@ const DESCRIPTIONS = {
   "EFFECT_DRAFT:PUT": "Starts or renews an effect, stack or pattern draft on the lights.",
   "EFFECT_DRAFT:DELETE": "Ends the current effect draft.",
   "EFFECTS_IMPORT:POST": "Validates an effect file and installs it in the library.",
-  "EFFECTS_INSPECT:POST": "Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.",
+  "EFFECTS_INSPECT:POST": "Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash. One runs at a time; a second one gets 503 with Retry-After.",
   "EFFECT_PREVIEW:POST": "Renders a draft HTML effect with the given property values.",
   "STACKS:GET": "Lists the saved stacks.",
   "STACK:GET": "Returns one stack and the state of each of its layers.",
