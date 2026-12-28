@@ -1,1 +1,0 @@
-- An HTML effect is now held to its limits: one that asks for more memory or time than an effect may use gets an error that says so, instead of stalling the lights or the app. (#1150)

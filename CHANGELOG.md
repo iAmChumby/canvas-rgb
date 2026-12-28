@@ -6,6 +6,51 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-28
+
+### Added
+
+- "Fix a problem" in Help looks for the usual causes when something does not work, also when canvas-rgb is not answering, and says what to do. `canvas-rgb diag check` does the same on the command line. (#1126, #1140, #1192)
+- You can report a problem with one click: see what goes in the diagnostics file, save it, and open a filled-in form. The tray menu has "Save diagnostics" too. (#1141)
+- Help shows what canvas-rgb found on this PC and what it can do with each light, fan and sensor. `canvas-rgb hardware` prints the same list. (#1186)
+- "Test my fans" on the Fans page finds out which fans can be controlled on a supported MSI board. It tests one fan at a time, and only a person at the PC can start it. (#1173)
+- The CPU temperature now shows on Intel processors, so fan curves can follow it. Nobody has tried it on an Intel PC with Windows yet. (#1131)
+- canvas-rgb lists devices it does not support yet and fills in a request for you. You see it and can change it before anything goes public. (#1162)
+- An 8BitDo Ultimate 2 with no saved profile can get its first one from the Peripherals page. canvas-rgb keeps a copy of what was on the controller and puts it back if anything does not match. (#1172)
+- Many more SignalRGB effects run: shadows, clipping, dashed lines, extra canvases, timers and sound. (#1150, #1151, #1153, #1157)
+- Importing an effect first checks the file and lists what will not work here, with the line numbers. You can still import it. (#1182)
+- A new HTML effect can start from one of four templates: Gradient, Particles, Fire and Sound-reactive. (#1161)
+- You can share effects and stacks: every HTML effect has an Export button, and a stack exports as one file with its effects in it. (#1138, #1165)
+- The website has plain guides for using the app and for porting from SignalRGB, and a list of what canvas-rgb works with. (#1132, #1152, #1161)
+- AI agents can write effects, build scenes, port SignalRGB effects and draft a problem report: Setup installs four skills for them, and Help has a text to copy. (#1135, #1167)
+
+### Changed
+
+- On motherboards other than the MSI PRO B850-P WIFI, canvas-rgb controls only the fans that passed the fan test on your PC. Every other fan stays with the BIOS and says why. (#1145)
+- A mouse or controller shows once, with the connection it uses now and what each connection can do. (#1155)
+- The buttons that open the raw log folders are only in Help, and say that those files are not cleaned of personal details. (#1119)
+- `effects check` calls an effect broken only when it is. A dark, still or single-color picture is now a note. `--json` lists problems and notes separately, and `--strict` keeps the stricter check. (#1154)
+- The API guide opens with a request that turns your lights blue. (#1133)
+
+### Fixed
+
+- canvas-rgb takes turns at the fan chip with programs such as HWiNFO and FanControl, so they no longer disturb each other. (#924)
+- System fan speeds are read correctly on MSI boards with the older fan layout. They could show 0 or a wrong number. (#1130)
+- Scenes keep their split lights and light chains after a damaged settings file is rebuilt. (#1113)
+- Diagnostics files and error messages hide more personal details: emails, network addresses, folder names, Windows user ids and audio device names. (#1118)
+- Diagnostics files include your lights, scenes and peripheral settings. (#1128)
+- Importing an effect with the name of another one, such as Ink Drop, no longer replaces it. canvas-rgb asks for a new name. (#1137)
+- Effects that move, turn or scale the canvas in the middle of a shape draw it in the right place. (#1150)
+- `effects check` names the line of each problem as your editor shows it. (#1136)
+- Every button in "See it without hardware" gets an answer. (#1169)
+- Screen readers no longer say that lighting stopped while the lights are on. (#1192)
+
+### Security
+
+- An HTML effect that stops answering, or is too slow frame after frame, is turned off and says why, and the rest of your lights keep running. (#1150)
+- An HTML effect is held to limits on memory and time, and the effects folder to 500 files. (#1137, #1150)
+- Names from devices and imported files can no longer send hidden commands to your terminal or hide characters. (#1150, #1162)
+
 ## [0.26.0] - 2026-12-27
 
 ### Added
@@ -1231,7 +1276,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...v0.26.0
 [0.25.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...v0.25.3
 [0.25.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...v0.25.2

@@ -1,1 +1,0 @@
-- An HTML effect that stops answering, or is too slow frame after frame, is turned off and shows why, and the rest of your lights keep running. Invisible and right-to-left characters no longer show in names from effect files. (#1150)
