@@ -32,11 +32,26 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 const KEY_OWNING_SURFACE =
   'select, [role="combobox"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="menu"]';
 const OPEN_SURFACE = '.popover[role="dialog"]:not([inert]), [role="alertdialog"], [aria-modal="true"]';
+/** An editor panel on the page's own undo stack (the Scenes group panel), not a modal. */
+const PAGE_UNDO_DIALOG = '[role="dialog"][data-page-undo="true"]';
+
+/** True when the target sits in a field, a select, a menu, a popover or a real modal. */
+function ownsKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (isEditableTarget(target)) return true;
+  for (let el: Element | null = target; el; el = el.parentElement) {
+    // The group panel carries role="dialog" for its focus trap, but its changes are on the page's
+    // undo stack: skip it and still catch any real surface nested inside it.
+    if (el.matches(PAGE_UNDO_DIALOG)) continue;
+    if (el.matches(KEY_OWNING_SURFACE)) return true;
+  }
+  return false;
+}
 
 /**
  * Whether a plain Ctrl/Cmd key may be claimed by the page's undo, redo or duplicate handler.
  * AltGr (Ctrl+Alt) is a character, never an undo, and a text field, select, popover, menu or
- * dialog keeps its own keys — as does a key another handler already took, or a surface the
+ * real modal keeps its own keys — as does a key another handler already took, or a surface the
  * calling editor knows is open.
  */
 export function canTakeEditorKey(
@@ -44,8 +59,7 @@ export function canTakeEditorKey(
   blocked = false,
 ): boolean {
   if (blocked || !(event.ctrlKey || event.metaKey) || event.altKey || event.defaultPrevented) return false;
-  if (isEditableTarget(event.target)) return false;
-  if (event.target instanceof Element && event.target.closest(KEY_OWNING_SURFACE)) return false;
+  if (ownsKeys(event.target)) return false;
   return typeof document === "undefined" || document.querySelector(OPEN_SURFACE) === null;
 }
 
