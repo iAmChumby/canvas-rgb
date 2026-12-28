@@ -690,16 +690,18 @@ fn only_full_speed_is_ever_written_and_every_run_ends_restored() {
     println!("fan test property seed {seed} (set FAN_TEST_SEED to repeat another)");
     let mut rng = Rng(seed.max(1));
     let (mut runs_done, mut writes) = (0, 0);
-    for run in 0..300 {
+    for run in 0..330 {
         let mut r = rig();
         r.fans.set_test_seed(rng.below(1000));
         let _ = r.fans.test_start(r.now);
         // What a person would hear: the header this round set to full speed.
         let mut heard = None;
-        for event in 0..rng.below(1200) {
+        let fault_free = run >= 300;
+        let events = if fault_free { 1000 } else { rng.below(1200) };
+        for event in 0..events {
             let active = r.fans.test_active();
             let before = duty_writes(&r.chip).len();
-            let quiet = rng.below(if run % 2 == 0 { 40 } else { 4 }) != 0;
+            let quiet = fault_free || rng.below(if run % 2 == 0 { 40 } else { 4 }) != 0;
             match if quiet { 0 } else { 1 + rng.below(15) } {
                 0 => {
                     if r.fans.test_active() {
@@ -709,7 +711,11 @@ fn only_full_speed_is_ever_written_and_every_run_ends_restored() {
                                 let _ = r.fans.test_run_next(r.now);
                             }
                             Some(TestPhase::Asking) => {
-                                let answer = if rng.below(12) == 0 { TestAnswer::CaseFan } else { Rig::right_answer(heard) };
+                                let answer = if !fault_free && rng.below(12) == 0 {
+                                    TestAnswer::CaseFan
+                                } else {
+                                    Rig::right_answer(heard)
+                                };
                                 let _ = r.fans.test_answer(answer, r.now);
                             }
                             _ => {}
@@ -751,6 +757,7 @@ fn only_full_speed_is_ever_written_and_every_run_ends_restored() {
                     r.fans = controller(&r.dir, &r.chip, &r.cpu, &r.lock, LISTED);
                     r.fans.startup(r.now);
                     r.fans.note_daemon_beat(Some(r.now));
+                    r.fans.set_test_seed(u64::from(event as u32));
                 }
                 _ => {
                     let _ = r.fans.restore_all("test");
@@ -785,7 +792,7 @@ fn only_full_speed_is_ever_written_and_every_run_ends_restored() {
         assert!(record(&r.dir).is_empty(), "seed {seed} run {run}: {:?}", record(&r.dir));
     }
     println!("{writes} duty writes, {runs_done} tests finished");
-    assert!(writes > 300 && runs_done > 0, "the runs reached the writes and the end: {writes}, {runs_done}");
+    assert!(writes > 300 && runs_done >= 20, "the runs reached the writes and the end: {writes}, {runs_done}");
 }
 
 // ---- the safety review's cases (#1146) ----
@@ -1062,5 +1069,169 @@ fn the_second_pulse_waits_for_every_fan_the_first_one_raised() {
         r.finish_round(TestAnswer::CpuCooler);
         assert_eq!(duty_writes(&r.chip).len(), 1, "{stays_up}");
         assert_eq!(r.result("cpu_fan"), Some(TestResult::CouldNotTell), "{stays_up}: {:?}", r.status());
+    }
+}
+
+// ---- second safety review fixes (#1146) ----
+
+#[test]
+fn finding1_a_fan_that_stops_after_handback_stops_even_with_an_early_answer() {
+    let mut r = Rig::steady();
+    r.spin_up();
+    r.steps(2);
+    r.fans.test_answer(TestAnswer::CpuCooler, r.now).unwrap();
+    r.until(TestPhase::Restoring);
+    // The BIOS does not resume cpu_fan after handback: it drops to 0 rpm.
+    r.chip.set_fan(0, 0.0, 0.0);
+    r.steps(40);
+    r.assert_stopped("slowed");
+}
+
+#[test]
+fn finding1_a_fan_that_stops_between_rounds_stops_the_test() {
+    let mut r = Rig::steady();
+    r.run_next();
+    r.finish_round(TestAnswer::CpuCooler);
+    assert_eq!(r.phase(), TestPhase::Ready);
+    // Handed-back cpu_fan stops while waiting for the next round.
+    r.chip.set_fan(0, 0.0, 0.0);
+    r.step();
+    r.assert_stopped("slowed");
+}
+
+#[test]
+fn finding2_a_released_fan_that_stops_on_the_bios_stops_the_repeat_test() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    let before_saved = r.saved();
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, r.now).unwrap();
+    // Wait until sys_fan1 is spinning under Fixed 60%, then start the repeat test.
+    r.steps(3);
+    assert_eq!(r.manual(), [2]);
+    assert!(r.chip.rpm(2) > 500, "sys_fan1 was spinning before release: {}", r.chip.rpm(2));
+    r.fans.test_start(r.now).unwrap();
+    // BIOS leaves sys_fan1 stopped once released.
+    r.chip.set_fan(2, 0.0, 0.0);
+    r.steps(15);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(r.message().contains("slowed"), "{}", r.message());
+    assert!(r.status().results.is_empty(), "nothing of a stopped test counts");
+    assert_eq!(r.saved(), before_saved, "earlier result unchanged");
+    assert_eq!(r.manual(), [2], "the profile took the fan back");
+}
+
+#[test]
+fn finding2_a_released_curve_sensor_reaching_its_hot_limit_stops_the_test() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    let before_saved = r.saved();
+    let curve = FanMode::Curve {
+        source: TempSource::Board("board_temp1".into()),
+        points: vec![
+            canvas_proto::fans::CurvePoint { temp_c: 30.0, percent: 40 },
+            canvas_proto::fans::CurvePoint { temp_c: 80.0, percent: 100 },
+        ],
+    };
+    r.chip.set_board_temp(1, 40.0);
+    r.fans.set_header_mode("sys_fan1", curve, r.now).unwrap();
+    r.steps(3);
+    assert_eq!(r.manual(), [2]);
+    r.fans.test_start(r.now).unwrap();
+    r.steps(15);
+    assert_eq!(r.phase(), TestPhase::Ready);
+    // The board sensor hits the default hot limit (75 °C for board sensors).
+    r.chip.set_board_temp(1, 80.0);
+    r.step();
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(r.message().contains("hot limit"), "{}", r.message());
+    assert!(r.status().results.is_empty(), "nothing of a stopped test counts");
+    assert_eq!(r.saved(), before_saved, "earlier result unchanged");
+    assert_eq!(r.manual(), [2], "the profile took the fan back");
+}
+
+#[test]
+fn finding3_a_cpu_temperature_lost_mid_test_stops_the_test() {
+    let mut r = Rig::steady();
+    r.run_next();
+    r.until(TestPhase::Spinning);
+    r.cpu.set(None);
+    r.step();
+    r.assert_stopped("CPU temperature");
+    assert!(r.manual().is_empty() && record(&r.dir).is_empty());
+}
+
+#[test]
+fn finding4_mismatched_pulse_peaks_are_not_passed() {
+    let mut r = Rig::steady();
+    r.chip.set_fan(0, 1000.0, 1000.0);
+    r.run_next();
+    // Pulse 1: stays up at 1300 rpm for the last 3+ readings.
+    r.until(TestPhase::Spinning);
+    r.steps(5);
+    r.chip.set_fan(0, 1300.0, 1300.0);
+    r.until(TestPhase::Restoring);
+    r.chip.set_fan(0, 1000.0, 1000.0);
+    // Pulse 2: stays up at 1900 rpm for the last 3+ readings (peaks differ > 10%).
+    r.until(TestPhase::Spinning);
+    r.steps(5);
+    r.chip.set_fan(0, 1900.0, 1900.0);
+    r.until(TestPhase::Restoring);
+    r.chip.set_fan(0, 1000.0, 1000.0);
+    r.finish_round(TestAnswer::CpuCooler);
+    assert_ne!(r.result("cpu_fan"), Some(TestResult::Passed), "{:?}", r.status());
+}
+
+#[test]
+fn finding4_a_pulse_whose_last_three_readings_are_not_up_is_not_passed() {
+    let mut r = Rig::steady();
+    r.chip.set_fan(0, 1000.0, 1000.0);
+    r.run_next();
+    for _ in 0..2 {
+        r.until(TestPhase::Spinning);
+        // Up for 2 readings, then back down for the end of the pulse.
+        r.steps(2);
+        r.chip.set_fan(0, 1500.0, 1500.0);
+        r.steps(2);
+        r.chip.set_fan(0, 1000.0, 1000.0);
+        r.until(TestPhase::Restoring);
+    }
+    r.finish_round(TestAnswer::CpuCooler);
+    assert_ne!(r.result("cpu_fan"), Some(TestResult::Passed), "{:?}", r.status());
+}
+
+#[test]
+fn finding6_a_service_stop_while_spinning_hands_the_fan_back_and_saves_nothing() {
+    let mut r = rig();
+    r.ready();
+    let header = r.round_header().unwrap();
+    assert_eq!(r.phase(), TestPhase::Spinning);
+    assert_eq!(r.manual(), [header]);
+    assert_eq!(record(&r.dir), [HEADERS[header]]);
+    assert!(r.fans.restore_all("service stop"));
+    assert!(r.manual().is_empty() && record(&r.dir).is_empty());
+    r.assert_stopped("stopped");
+}
+
+#[test]
+fn finding7_a_result_from_another_map_version_asks_for_a_new_test() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    let path = paths::chip_path(r.dir.path());
+    let mut state = store::load_chip_state(&path).unwrap();
+    let saved = state.tested.as_mut().unwrap();
+    assert_eq!(saved.map_version, MSI_ALT1_MAP.version);
+
+    // An ordinary app update must keep saved results.
+    saved.app_version = "99.0.0".into();
+    store::save_chip_state(&path, &state).unwrap();
+    r.fans = controller(&r.dir, &r.chip, &r.cpu, &r.lock, LISTED);
+    assert!(r.fans.may_write(0), "app version alone does not invalidate results");
+
+    // Another register-table version (or a missing one, 0) requires testing again.
+    for version in [0, MSI_ALT1_MAP.version + 1] {
+        state.tested.as_mut().unwrap().map_version = version;
+        store::save_chip_state(&path, &state).unwrap();
+        r.fans = controller(&r.dir, &r.chip, &r.cpu, &r.lock, LISTED);
+        assert!(!(0..8).any(|ch| r.fans.may_write(ch)), "map_version {version} must re-test");
     }
 }

@@ -556,7 +556,9 @@ pub(crate) fn header_writable(
     match board_class(board) {
         BoardClass::Owner => true,
         BoardClass::Listed => {
-            tested.is_some_and(|tested| tested.stands_for(board, bios_version) && tested.headers.contains(spec.id))
+            tested.is_some_and(|tested| {
+                tested.stands_for(board, bios_version, MSI_ALT1_MAP.version) && tested.headers.contains(spec.id)
+            })
         }
         BoardClass::Unlisted => false,
     }
@@ -2547,7 +2549,11 @@ impl FanController {
             return UNLISTED_REASON.into();
         }
         let tested_here = self.tested.as_ref().is_some_and(|tested| {
-            tested.stands_for(self.board_product.as_deref(), self.bios_version.as_deref())
+            tested.stands_for(
+                self.board_product.as_deref(),
+                self.bios_version.as_deref(),
+                MSI_ALT1_MAP.version,
+            )
         });
         match (is_gpu_header(header), tested_here) {
             (true, _) => GPU_WAITS_REASON,
