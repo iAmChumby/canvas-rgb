@@ -542,3 +542,69 @@ fn fans_test_interactive_loop_runs_and_stops_cleanly() {
     assert_eq!(api.body(2), json!({ "action": "run_next" }));
     assert_eq!(api.body(4), json!({ "action": "answer", "answer": "case_fan" }));
 }
+
+#[test]
+fn fans_test_stop_messages_use_stop_kind_and_never_claim_bios_on_fan_fault() {
+    let cases = [
+        (
+            Some("fan_fault"),
+            "A fan slowed down or stopped.",
+            Some("If a fan is silent or has stopped, restart your PC."),
+            false,
+        ),
+        (
+            None, // Older service with no `stop` field reads as careful wording.
+            "The CPU got too hot.",
+            Some("If a fan is silent or has stopped, restart your PC."),
+            false,
+        ),
+        (
+            Some("after_write"),
+            "The CPU got too hot.",
+            Some("Your BIOS controls your fans again. If one is silent or has stopped, restart your PC."),
+            true,
+        ),
+        (
+            Some("after_write"),
+            "A fan slowed down or stopped.",
+            Some("Your BIOS controls your fans again. If one is silent or has stopped, restart your PC."),
+            true,
+        ),
+        (
+            Some("before_write"),
+            "Another program is controlling a fan. Close it and try again.",
+            None,
+            false,
+        ),
+    ];
+    for (stop, message, expected_tail, expect_bios) in cases {
+        let mut test = json!({
+            "phase": "stopped",
+            "step": 2,
+            "steps": 4,
+            "message": message,
+            "results": []
+        });
+        if let Some(kind) = stop {
+            test["stop"] = json!(kind);
+        }
+        let api = Fake::new(move |method, path| {
+            if method == "POST" && path == "/api/v1/fans/test" {
+                Ok(json!({ "ok": true }))
+            } else if method == "GET" && path == "/api/v1/fans" {
+                Ok(json!({ "test": test.clone() }))
+            } else {
+                panic!("unexpected {method} {path}");
+            }
+        });
+        let err = run_interactive_fan_test(&api, || Ok(()), &mut |_| Ok(String::new()), || {})
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(message), "stop={stop:?}: {err}");
+        assert_eq!(err.contains("BIOS"), expect_bios, "stop={stop:?}: {err}");
+        assert!(!err.contains("Your fans are back with your BIOS"), "stop={stop:?}: {err}");
+        if let Some(tail) = expected_tail {
+            assert!(err.ends_with(tail), "stop={stop:?}: {err}");
+        }
+    }
+}

@@ -2690,6 +2690,7 @@ impl FanController {
             steps: status.steps,
             message: status.message,
             results,
+            stop: status.stop,
         })
     }
 }

@@ -302,7 +302,14 @@ function fanTestScenario(): FanTestStatus | null {
     };
   }
   if (has(FAN_TEST_STOPPED)) {
-    return { phase: "stopped", step: 2, steps: 8, message: "The CPU got too hot.", results: [] };
+    return {
+      phase: "stopped",
+      step: 2,
+      steps: 8,
+      message: "The CPU got too hot.",
+      results: [],
+      stop: "after_write",
+    };
   }
   if (has(FAN_TEST_BLIND)) {
     return {
@@ -311,6 +318,7 @@ function fanTestScenario(): FanTestStatus | null {
       steps: 8,
       message: "The answers did not line up, so nothing was saved. You can try again.",
       results: [],
+      stop: "after_write",
     };
   }
   if (has(FAN_TEST_NO_RETURN)) {
@@ -320,6 +328,7 @@ function fanTestScenario(): FanTestStatus | null {
       steps: 8,
       message: "A fan did not return to its old speed. Restart your PC, and please report this.",
       results: [],
+      stop: "fan_fault",
     };
   }
   if (has(FAN_TEST_INELIGIBLE)) {
@@ -329,6 +338,7 @@ function fanTestScenario(): FanTestStatus | null {
       steps: 0,
       message: "Another program is controlling a fan. Close it and try again.",
       results: [],
+      stop: "before_write",
     };
   }
   return null;
