@@ -63,9 +63,9 @@ fn a_load_that_does_not_come_back_is_given_up_and_not_started_again() {
     let started = Instant::now();
     let result = load(&html);
     assert!(started.elapsed() < WAITED, "waited {:?}", started.elapsed());
-    assert!(matches!(result, Err(HtmlError::GivenUp)), "{:?}", result.map(|_| "loaded"));
+    assert!(matches!(result, Err(HtmlError::GivenUp(_))), "{:?}", result.map(|_| "loaded"));
     let again = Instant::now();
-    assert!(matches!(load(&html), Err(HtmlError::GivenUp)));
+    assert!(matches!(load(&html), Err(HtmlError::GivenUp(_))));
     assert!(again.elapsed() < Duration::from_millis(500), "it was not started again");
     assert!(canvas_html::given_up(&html));
 }
@@ -116,6 +116,24 @@ fn one_stuck_file_takes_one_place_however_many_copies_hang() {
     }
     assert_eq!(canvas_html::stuck_files(), 1);
     load(&page("var fine = 2;")).expect("another effect still starts");
+}
+
+/// A shipped effect cannot be changed or imported, so its message asks only for a restart.
+#[test]
+fn a_shipped_effect_that_is_turned_off_says_to_restart_the_app() {
+    let _alone = alone();
+    let (frame, at_load) = (stuck_frame("shipped frame"), page(&long_work("shipped load")));
+    canvas_html::trust(&frame);
+    canvas_html::trust(&at_load);
+    let mut effect = load(&frame).expect("loads");
+    let mut canvas = Canvas::new(8, 8);
+    effect.update(DT, &mut canvas, &Inputs::default());
+    effect.update(DT, &mut canvas, &Inputs::default());
+    let load_error = load(&at_load).map(|_| ()).expect_err("given up").to_string();
+    for why in [effect.failure().expect("off"), load_error] {
+        assert!(why.ends_with("Restart the app to retry"), "{why}");
+        assert!(!why.contains("import"), "{why}");
+    }
 }
 
 #[test]

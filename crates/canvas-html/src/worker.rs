@@ -33,6 +33,8 @@ const MAX_STUCK: usize = 2;
 
 /// Why an effect that was given up is off.
 pub const GIVEN_UP_REASON: &str = "this effect stopped answering, so it was turned off. Change the file or import it again to retry";
+/// The same for an effect that ships with the app, which nobody can change or import.
+pub const SHIPPED_GIVEN_UP_REASON: &str = "this effect stopped answering, so it was turned off. Restart the app to retry";
 /// Why no other effect starts while [`MAX_STUCK`] files are still stuck.
 pub const STUCK_REASON: &str = "two other effects are still stuck, so no more of your effects start. Restart the app to clear them";
 
@@ -84,6 +86,11 @@ pub fn forget_given_up(source: &str) {
 /// Marks a file that ships with the app: it starts however many threads are stuck.
 pub fn trust(source: &str) {
     set_of(&TRUSTED, |set| set.insert(hash(source)));
+}
+
+/// Why this file is off, in the words for where it came from.
+fn given_up_reason(source: u64) -> &'static str {
+    if set_of(&TRUSTED, |set| set.contains(&source)) { SHIPPED_GIVEN_UP_REASON } else { GIVEN_UP_REASON }
 }
 
 /// What the caller and the effect's thread share: the deadline of the call in progress, and
@@ -343,7 +350,7 @@ impl HtmlEffect {
     ) -> Result<Self, HtmlError> {
         let source = hash(html);
         if given_up(html) {
-            return Err(HtmlError::GivenUp);
+            return Err(HtmlError::GivenUp(given_up_reason(source)));
         }
         if stuck_files() >= MAX_STUCK && !set_of(&TRUSTED, |set| set.contains(&source)) {
             return Err(HtmlError::Stuck);
@@ -394,7 +401,7 @@ impl HtmlEffect {
         let (loaded, seen) = match thread.wait(&loaded, source) {
             Some(Ok(built)) => built?,
             Some(Err(panic)) => resume_unwind(panic),
-            None => return Err(HtmlError::GivenUp),
+            None => return Err(HtmlError::GivenUp(given_up_reason(source))),
         };
         let mut effect = Self {
             thread,
@@ -453,10 +460,11 @@ impl HtmlEffect {
 
     fn turn_off(&mut self) {
         self.off = true;
-        let message = HtmlError::GivenUp.to_string();
+        let reason = given_up_reason(self.source);
+        let message = HtmlError::GivenUp(reason).to_string();
         tracing::warn!("[effect {}] {message}", self.loaded.schema.id);
         self.errors.push(message);
-        self.failure = Some(GIVEN_UP_REASON.to_string());
+        self.failure = Some(reason.to_string());
         // Not a busy PC: a tile of this effect is not tried again.
         self.timed_out = false;
     }
