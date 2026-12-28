@@ -4,9 +4,11 @@
 //! Its own test binary: a thread left behind is counted for the whole process. Every script here
 //! ends by itself after some seconds, with or without the fix.
 
-use canvas_daemon::user_effects::{html_builder, html_builder_seeded, ImportCheck, UserEffects};
+use canvas_daemon::user_effects::{html_builder, html_builder_seeded, ImportCheck, UserEffects, GIVEN_UP_FILE};
 use canvas_proto::Props;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -72,6 +74,38 @@ fn a_file_given_up_at_load_is_not_loaded_at_the_next_start_until_it_changes() {
     std::fs::write(&file, page("var fine = 1;")).expect("written");
     next.rescan(&home.join("effects"));
     assert_eq!(next.schemas().len(), 1, "the changed file loads: {:?}", next.failures());
+}
+
+/// A shipped effect cannot be changed or imported, so nothing about it is kept: the next start
+/// loads it again.
+#[test]
+fn a_shipped_effect_given_up_at_load_is_tried_again_at_the_next_start() {
+    let _alone = alone();
+    let home = folder("shipped");
+    let html = page(&long_work("shipped"));
+    let first = UserEffects::with_stock(html_builder(), &[("hang", &html)]);
+    first.remember_given_up_in(&home);
+    first.rescan(&home.join("effects"));
+    assert!(canvas_html::given_up(&html), "it was given up at its load");
+    assert!(first.schemas().is_empty());
+    assert!(!home.join(GIVEN_UP_FILE).exists(), "a shipped effect was written down");
+
+    // The next start is a new process: nothing is given up in memory. This builder stands for a
+    // load that goes well, and says whether it was asked.
+    canvas_html::forget_given_up(&html);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (seen, inner) = (asked.clone(), html_builder());
+    let next = UserEffects::with_stock(
+        Arc::new(move |id: &str, _: &str| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            inner(id, &page("var fine = 1;"))
+        }),
+        &[("hang", &html)],
+    );
+    next.remember_given_up_in(&home);
+    next.rescan(&home.join("effects"));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(next.schemas().len(), 1);
 }
 
 #[test]
