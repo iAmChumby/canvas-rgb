@@ -228,6 +228,14 @@ fn slow_sum(sum: Duration, over: bool, ran: bool, cpu: Duration, elapsed: Durati
         sum
     }
 }
+
+/// Whether a frame that was stopped spent its time running, and not waiting for a busy PC. Only
+/// such a frame counts towards [`MAX_TIMEOUT_RETRIES`]: an effect that got no turn on the processor
+/// is run again however long the PC stays busy.
+fn used_its_turn(cpu: Duration, budget_ms: u64) -> bool {
+    cpu * 2 >= Duration::from_millis(budget_ms)
+}
+
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
 pub const MAX_CANVAS_EDGE: u32 = 4096;
@@ -915,10 +923,10 @@ impl Script {
         let cpu = worker::own_time().zip(used).map_or(elapsed, |(now, then)| now.saturating_sub(then));
         let over = timed_out || elapsed > Duration::from_millis(self.frame_budget_ms);
         self.count_slow_frame(slow_sum(self.slow, over, ran, cpu, elapsed));
-        if timed_out {
-            self.consecutive_timeouts += 1;
-        } else {
+        if !timed_out {
             self.consecutive_timeouts = 0;
+        } else if used_its_turn(cpu, budget_ms) {
+            self.consecutive_timeouts += 1;
         }
 
         match result {
@@ -1656,6 +1664,16 @@ mod tests {
             sum = quick(over(sum, 1, 2900 * MS, 2900 * MS));
         }
         assert!(sum >= super::STOPPED_AFTER_SLOW, "{sum:?}");
+    }
+
+    /// #1150: only a frame that had the processor counts as a failed try.
+    #[test]
+    fn a_frame_that_waited_for_the_processor_is_not_a_failed_try() {
+        const MS: std::time::Duration = std::time::Duration::from_millis(1);
+        assert!(super::used_its_turn(100 * MS, 100), "a loop that never ends counts");
+        assert!(super::used_its_turn(50 * MS, 100));
+        assert!(!super::used_its_turn(20 * MS, 100), "a busy PC gave it a fifth of the time");
+        assert!(!super::used_its_turn(std::time::Duration::ZERO, 100));
     }
 
     /// #1150: a game loading for ten seconds makes the frames long, and the effect's own work in

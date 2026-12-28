@@ -31,9 +31,9 @@ fn alone() -> Alone {
     Alone(ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Long work in one go, about ten seconds of it, then over.
+/// Long work in one go, about twenty seconds of it, then over.
 fn long_work(tag: &str) -> String {
-    format!("var s = 'x'.repeat(6e7); for (var i = 0; i < 2500; i++) {{ s.indexOf('y'); }} /* {tag} */")
+    format!("var s = 'x'.repeat(15e5); for (var i = 0; i < 800; i++) {{ s.indexOf('xy'); }} /* {tag} */")
 }
 
 fn page(script: &str) -> String {

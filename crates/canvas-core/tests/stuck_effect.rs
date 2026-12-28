@@ -88,7 +88,7 @@ fn a_frame_that_does_not_come_back_leaves_the_other_group_at_its_rate() {
     engine.add_sink(DeviceId("d1".into()), Arc::new(Times::default()));
     engine.add_sink(DeviceId("d2".into()), other.clone());
     let hang = "var n = 0; function f() { requestAnimationFrame(f); if (n++ === 30) { \
-                var s = 'x'.repeat(6e7); for (var i = 0; i < 2500; i++) { s.indexOf('y'); } } } \
+                var s = 'x'.repeat(15e5); for (var i = 0; i < 400; i++) { s.indexOf('xy'); } } } \
                 requestAnimationFrame(f);";
     let fine = "function f() { requestAnimationFrame(f); } requestAnimationFrame(f);";
     let started = Instant::now();
