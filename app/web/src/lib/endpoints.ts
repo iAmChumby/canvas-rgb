@@ -15,6 +15,8 @@ import type { OutputState } from "@/proto/OutputState";
 import type { PatchOutput } from "@/proto/PatchOutput";
 import type { DevicesResponse } from "@/proto/DevicesResponse";
 import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
+import type { DriversResponse } from "@/proto/DriversResponse";
+import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
 import type { PatchZone } from "@/proto/PatchZone";
 import type { IdentifyRequest } from "@/proto/IdentifyRequest";
 import type { EffectsResponse } from "@/proto/EffectsResponse";
@@ -165,6 +167,11 @@ export const api = {
   devices: () => request<DevicesResponse>("GET", routes.devices),
   /** Unsupported HID devices Windows already lists, without opening them (#1162). */
   unknownDevices: () => request<UnknownDevicesResponse>("GET", routes.devicesUnknown),
+  /** Untested drivers whose device is present (#1168). Empty when none matches. */
+  drivers: () => request<DriversResponse>("GET", routes.drivers),
+  /** Switches one untested driver on or off for its current firmware release (#1168). */
+  setDriver: (id: string, on: boolean) =>
+    request<UntestedDriverInfo>("PUT", routes.driver(id), { on }),
   /** The same list, asked for again on purpose (the onboarding's "Rescan"). */
   rescanDevices: () => request<DevicesResponse>("GET", `${routes.devices}?rescan=1`),
   patchZone: (id: string, zone: number, body: PatchZone) =>

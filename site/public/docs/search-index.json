@@ -462,6 +462,18 @@
     "keywords": "readback diagnostics reads the colors the hardware reports back from the devices. /docs/api/diag-readback"
   },
   {
+    "title": "Untested drivers",
+    "hint": "Other",
+    "href": "/docs/api/drivers",
+    "keywords": "untested drivers other lists untested drivers whose hid device is currently present in windows' read-only hid enumeration. off means unopened; empty when no shipped driver matches. /docs/api/drivers"
+  },
+  {
+    "title": "Switch untested driver",
+    "hint": "Other",
+    "href": "/docs/api/drivers-id",
+    "keywords": "switch untested driver other switches an untested driver on or off for the device's current firmware release. refuses with 409 when openrgb has a device of the same maker that cannot be told apart. /docs/api/drivers-id"
+  },
+  {
     "title": "Safe start",
     "hint": "Other",
     "href": "/docs/api/safe-start",

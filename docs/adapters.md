@@ -660,6 +660,34 @@ who sees the keys: **while the new picture is being written, does the keyboard s
 colors instead of going dark or flickering?** Yes: the whole-board color does cover the window. No: report
 what it did, because the adapter may have to hold the last color instead.
 
+## Untested drivers (#1168)
+
+A driver that nobody has tried on real hardware can register in `UNTESTED`
+(`crates/canvas-adapters/src/untested/mod.rs`) and ship switched off. The shipped table is empty
+until a driver is added in its own change.
+
+- **Presence uses the read-only inventory.** A driver is listed only when
+  `crates/canvas-adapters/src/inventory.rs` sees a HID interface matching its `(vid, pid, usage_page)`.
+- **Off means unopened.** While off, the driver is never built and the device is never opened, not
+  even for a test read. State lives in `untested-drivers.json` (`{"format":1,"on":[{"id":"...","release":256}]}`)
+  in the daemon's user folder. An unreadable or malformed file keeps every driver off.
+- **Firmware release pinning.** Turning a driver on saves both its `id` and the device's current
+  HID release number. If the device later reports a different release number, the driver stays off
+  until the owner turns it back on.
+- **Volatile packets only.** Every write — feature report, output report, and plain write — goes
+  through `Guarded` (`crates/canvas-adapters/src/untested/guard.rs`), which checks the report id,
+  command prefix, and full packet length against the driver's `PacketShape` table and returns a
+  plain error with nothing sent on any mismatch. Each `PacketShape` must cite a non-empty `source`
+  explaining why the command is forgotten on unplug. Only `guard.rs` may touch `hidapi` or open a
+  handle; the inner transport is private to `Guarded`.
+- **One driver per device.** Turning on suppresses OpenRGB for `VID_xxxx&PID_xxxx` (`drive.rs`) and
+  stops OpenRGB frames before opening the driver; turning off stops the driver's frames and closes
+  it before allowing OpenRGB again. A failure halfway rolls back to off with OpenRGB playing again.
+  If OpenRGB lists a device of the same maker that cannot be told apart from this one, turning on
+  is refused with a plain reason. The service's boot color runs before the daemon connects, so it
+  never runs at the same moment. The maker's own app cannot be detected, so the UI reminds the owner
+  to close it first.
+
 ## Checklist
 
 1. Pick the trait from section 1 and copy the closest template. Keep the codec in its own file.

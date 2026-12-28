@@ -8,6 +8,8 @@
 //! reach this crate and the answer must be the same for both.
 
 use canvas_proto::DeviceId;
+use std::collections::BTreeSet;
+use std::sync::{OnceLock, RwLock};
 
 /// Devices the app never writes to, matched on the HID path inside the device id.
 /// OpenRGB's driver for each of these breaks the device when it is streamed to:
@@ -18,15 +20,49 @@ use canvas_proto::DeviceId;
 ///   keyboard through the native `royuan` adapter instead (see the daemon's `composite`).
 pub const NOT_DRIVEN: &[&str] = &["VID_3151&PID_4015"];
 
+/// Formats the uppercase Windows HID pattern for a USB `(vid, pid)` pair.
+pub fn vid_pid_pattern(vid: u16, pid: u16) -> String {
+    format!("VID_{vid:04X}&PID_{pid:04X}")
+}
+
+fn runtime_suppressed() -> &'static RwLock<BTreeSet<String>> {
+    static SET: OnceLock<RwLock<BTreeSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| RwLock::new(BTreeSet::new()))
+}
+
+/// Suppresses OpenRGB frames for `vid:pid` while an untested native driver owns it (#1168).
+pub fn suppress_vid_pid(vid: u16, pid: u16) {
+    let mut set = runtime_suppressed().write().unwrap_or_else(|e| e.into_inner());
+    set.insert(vid_pid_pattern(vid, pid));
+}
+
+/// Re-allows OpenRGB frames for `vid:pid` after an untested native driver is switched off (#1168).
+pub fn allow_vid_pid(vid: u16, pid: u16) {
+    let mut set = runtime_suppressed().write().unwrap_or_else(|e| e.into_inner());
+    set.remove(&vid_pid_pattern(vid, pid));
+}
+
+/// True when the app may send frames to this device, checking [`NOT_DRIVEN`] plus an explicit
+/// caller-owned suppression set (keeps parallel tests free of process-wide state).
+pub fn is_driven_with(id: &DeviceId, extra_suppressed: &BTreeSet<String>) -> bool {
+    let upper = id.0.to_ascii_uppercase();
+    !NOT_DRIVEN.iter().any(|path| upper.contains(path))
+        && !extra_suppressed.iter().any(|path| upper.contains(path))
+}
+
 /// True when the app may send frames to this device.
 pub fn is_driven(id: &DeviceId) -> bool {
-    let id = id.0.to_ascii_uppercase();
-    !NOT_DRIVEN.iter().any(|path| id.contains(path))
+    let upper = id.0.to_ascii_uppercase();
+    if NOT_DRIVEN.iter().any(|path| upper.contains(path)) {
+        return false;
+    }
+    let set = runtime_suppressed().read().unwrap_or_else(|e| e.into_inner());
+    !set.iter().any(|path| upper.contains(path))
 }
 
 #[cfg(test)]
 mod tests {
-    use canvas_proto::DeviceId;
+    use super::*;
 
     /// The rule the daemon has always applied (#393): the keyboard's OpenRGB copy is never
     /// driven, its native `royuan` id is, and any other device is.
@@ -42,5 +78,22 @@ mod tests {
         assert!(super::is_driven(&DeviceId("openrgb:A1B2C3D4E5F6".into())));
         // The native adapter's id does not carry the HID path, so the keyboard it drives stays.
         assert!(super::is_driven(&DeviceId("royuan:3151:4015".into())));
+    }
+
+    #[test]
+    fn runtime_suppression_blocks_and_restores_openrgb_copy() {
+        let copy = DeviceId(r"openrgb:HID: \\?\HID#VID_CAFE&PID_1234&MI_02#9&test".into());
+        let mut extra = BTreeSet::new();
+        assert!(is_driven_with(&copy, &extra));
+        extra.insert(vid_pid_pattern(0xCAFE, 0x1234));
+        assert!(!is_driven_with(&copy, &extra));
+        assert!(!is_driven_with(&DeviceId(copy.0.to_lowercase()), &extra));
+        assert!(is_driven_with(&DeviceId("untested:fake-kb".into()), &extra));
+
+        suppress_vid_pid(0xCAFE, 0x5678);
+        let global_copy = DeviceId(r"openrgb:HID: \\?\HID#VID_CAFE&PID_5678&MI_00#9&test".into());
+        assert!(!is_driven(&global_copy));
+        allow_vid_pid(0xCAFE, 0x5678);
+        assert!(is_driven(&global_copy));
     }
 }

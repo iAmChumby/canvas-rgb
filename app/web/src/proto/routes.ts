@@ -5,6 +5,8 @@ export const routes = {
   output: "/api/v1/output",
   devices: "/api/v1/devices",
   devicesUnknown: "/api/v1/devices/unknown",
+  drivers: "/api/v1/drivers",
+  driver: (id: string) => `/api/v1/drivers/${encodeURIComponent(id)}`,
   deviceZone: (id: string, zone: number) => `/api/v1/devices/${encodeURIComponent(id)}/zones/${zone}`,
   deviceIdentify: (id: string) => `/api/v1/devices/${encodeURIComponent(id)}/identify`,
   // GET every device's white balance (#50); PUT one device's; DELETE sets it back to neutral.

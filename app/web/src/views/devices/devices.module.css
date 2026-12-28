@@ -435,6 +435,59 @@ div.staleFoot [data-anatomy="error-state"] {
   gap: var(--s2);
 }
 
+/* ---------- untested driver block (#1168) ---------- */
+
+.untestedEmbedded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) var(--s3);
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.untestedStandalone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.untestedStandalone:first-child {
+  border-top: 0;
+}
+
+.untestedHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+}
+
+.untestedTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--t14);
+}
+
+.untestedMeta {
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.untestedActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+}
+
 @container devs (max-width: 940px) {
   .grid {
     grid-template-columns: 1fr 1fr;

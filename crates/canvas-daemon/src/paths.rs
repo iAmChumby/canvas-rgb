@@ -16,6 +16,8 @@ pub use canvas_proto::consts::HOME_ENV;
 pub const ROYUAN_STILLS_FILE: &str = "royuan-stills.json";
 /// The controller rings' still bookkeeping, next to the keyboard's (#376).
 pub const RING_STILLS_FILE: &str = "ring-stills.json";
+/// Which untested drivers the owner turned on, and at which firmware release (#1168).
+pub const UNTESTED_DRIVERS_FILE: &str = "untested-drivers.json";
 
 /// The daemon's user directory: `%APPDATA%\canvas-rgb`, or `$CANVAS_RGB_HOME`.
 pub fn home() -> PathBuf {
@@ -96,6 +98,11 @@ pub fn royuan_stills_file() -> PathBuf {
 /// pad holds (#376). User data, like the keyboard's; never `%ProgramData%`.
 pub fn ring_stills_file() -> PathBuf {
     home().join(RING_STILLS_FILE)
+}
+
+/// Which untested drivers are switched on, and for which firmware release (#1168).
+pub fn untested_drivers_file() -> PathBuf {
+    home().join(UNTESTED_DRIVERS_FILE)
 }
 
 /// The backups folder inside a given home directory.

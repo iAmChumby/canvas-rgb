@@ -23,6 +23,7 @@ const { api } = vi.hoisted(() => ({
     identify: vi.fn(),
     getWhiteBalance: vi.fn(),
     unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
+    drivers: vi.fn(async () => ({ drivers: [] })),
   },
 }));
 

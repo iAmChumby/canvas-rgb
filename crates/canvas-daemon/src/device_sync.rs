@@ -154,7 +154,7 @@ pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
         .iter()
         .filter(|d| d.connected)
         .filter(|d| {
-            let driven = crate::is_driven(&d.id);
+            let driven = app.untested.is_driven(&d.id);
             if !driven && !sinks.contains_key(&d.id) {
                 tracing::info!(target: crate::logging::LOG_TARGET, device = %d.id, "this device is never driven; it gets no frames");
             }
@@ -205,6 +205,27 @@ pub async fn sync_device_sinks(app: &Arc<App>, devices: &[DeviceInfo]) {
         }
         tracing::info!(target: crate::logging::LOG_TARGET, device = %id, "device frame sink added");
         sinks.insert(id, writer);
+    }
+}
+
+/// Removes frame sinks matching `predicate`, aborts their writer tasks, and waits for each task
+/// to stop before returning so no frame write can still be in flight (#1168).
+pub async fn stop_sinks_matching(app: &Arc<App>, predicate: impl Fn(&DeviceId) -> bool) {
+    let mut stopped = Vec::new();
+    {
+        let mut sinks = app.device_sinks.lock().await;
+        let ids: Vec<DeviceId> = sinks.keys().filter(|id| predicate(id)).cloned().collect();
+        for id in ids {
+            app.engine.remove_sink(&id);
+            app.last_frame.forget(&id);
+            if let Some(handle) = sinks.remove(&id) {
+                handle.abort();
+                stopped.push(handle);
+            }
+        }
+    }
+    for handle in stopped {
+        let _ = handle.await;
     }
 }
 
