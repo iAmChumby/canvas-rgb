@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The page reads the store; the card is rendered from a row handed to it. These tests are about
@@ -18,6 +18,7 @@ vi.mock("@/lib/store", () => ({
 
 vi.mock("@/lib/endpoints", () => ({ api: {} }));
 
+import { NotifyHost } from "@/components/Notify";
 import { DisplaysView } from "@/views/DisplaysView";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
@@ -190,6 +191,40 @@ describe("Stop driving (#737)", () => {
     page([display()]);
     fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
     expect(screen.getByText(/Its saved\s+source/)).toBeTruthy();
+  });
+
+  it("a forgotten display can be put back with one undo (#473 row 3)", async () => {
+    const held = display().config;
+    const remove = vi.fn().mockResolvedValue({ ok: true });
+    const put = vi.fn().mockResolvedValue({ ...held, rev: 1 });
+    (api as unknown as Record<string, unknown>).deleteDisplay = remove;
+    (api as unknown as Record<string, unknown>).putDisplay = put;
+    world.state = {
+      displays: [display()],
+      displaysError: null,
+      displaysUnsupported: false,
+      fans,
+      fansError: null,
+      pending: [],
+      statusError: null,
+    };
+    render(
+      <>
+        <DisplaysView />
+        <NotifyHost />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and forget" }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("disp:one"));
+    expect(await screen.findByText(/Forgot CHIONE Digital Display's setup/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]?.[0]).toBe("disp:one");
+    expect(put.mock.calls[0]?.[1]).toEqual(held);
   });
 
   it("calls a 404 from Stop nothing to forget, not a failure", async () => {

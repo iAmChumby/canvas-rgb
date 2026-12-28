@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { dismissNotifications } from "@/components/Notify";
+import { NotifyHost, dismissNotifications } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { getSnap, patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
@@ -66,6 +66,7 @@ async function page() {
         <main className="content">
           <FansView />
         </main>
+        <NotifyHost />
       </StripSlotsProvider>
     </>,
   );
@@ -202,5 +203,30 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     expect(rename.mock.calls[0]?.[1]).toBe("Gaming");
     expect(put).toHaveBeenCalledTimes(1);
     expect(saved.mock.calls.length).toBe(savedCalls);
+  });
+});
+
+describe("deleting a fan profile (#473 row 3)", () => {
+  it("a deleted fan profile can be put back with one undo", async () => {
+    await page();
+    const held: FanProfile = { name: "Quiet", rev: 3, headers: { cpu_fan: { mode: "fixed", percent: 44 } } };
+    vi.spyOn(api, "savedFanProfile").mockResolvedValue(held);
+    const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    const put = vi
+      .spyOn(api, "putFanProfile")
+      .mockImplementation(async (name, profile) => ({ name, rev: 1, headers: profile.headers }));
+
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete profile Quiet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("Quiet"));
+    expect(await screen.findByText("Deleted Quiet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0]?.[0]).toBe("Quiet");
+    expect(put.mock.calls[0]?.[1]).toEqual(held);
   });
 });
