@@ -1093,6 +1093,38 @@ async fn deleting_a_drafts_prior_ends_the_draft_at_once() {
 }
 
 #[tokio::test]
+async fn a_playing_effect_delete_is_refused_until_force() {
+    let (router, app, _engine, _home, folder, _clock) = build_with_clock().await;
+    add_user_effect(&app, &folder, "foo.html", MOVING);
+    prior_effect(&app, "html:foo", canvas_proto::props::Props::new()).await;
+
+    // A group of a scene plays it: the delete is refused and names the scene, and the file stays.
+    let refused = router
+        .clone()
+        .oneshot(request("DELETE", "/api/v1/effects/html:foo"))
+        .await
+        .expect("the router answers");
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let answer = json(refused).await;
+    let message = answer["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        message,
+        "foo plays in Everything. Delete it anyway and the groups that play it go dark."
+    );
+    assert!(folder.join("foo.html").exists(), "the refused delete removed no file");
+
+    // Delete anyway: the API's force flag removes it.
+    let forced = router
+        .oneshot(request("DELETE", "/api/v1/effects/html:foo?force=true"))
+        .await
+        .expect("the router answers");
+    assert_eq!(forced.status(), StatusCode::OK);
+    let answer = json(forced).await;
+    assert_eq!(answer["id"], serde_json::json!("html:foo"));
+    assert!(!folder.join("foo.html").exists(), "the forced delete removed the file");
+}
+
+#[tokio::test]
 async fn deleting_an_effect_without_a_draft_says_nothing_about_one() {
     let (router, app, _engine, _home, folder, _clock) = build_with_clock().await;
     add_user_effect(&app, &folder, "bar.html", MOVING);

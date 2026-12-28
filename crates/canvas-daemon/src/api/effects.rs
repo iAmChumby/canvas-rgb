@@ -1731,6 +1731,28 @@ async fn delete_the_effect(
         Some(stem) => format!("{}{}", crate::user_effects::USER_EFFECT_PREFIX, stem.to_string_lossy()),
         None => id,
     };
+    // Every group of every scene: an effect in a scene that is not active is still in use. A
+    // scene that plays it refuses the delete until force, as a stack or a pattern does, because
+    // that group would go dark. The one exception is a draft of this same saved effect: it is
+    // in memory only, and deleting its prior ends the draft below (the active scene is not
+    // counted then, because the draft holds its groups). When another scene still plays it, or
+    // no draft of this effect is active, the refusal stands.
+    let mut named_by = crate::scenes::scenes_playing(&app, &id).await;
+    if app.draft.snapshot().is_some_and(|slot| slot.effect_id.as_deref() == Some(id.as_str())) {
+        let active = {
+            let store = app.store.read().await;
+            crate::scenes::active_scene(&store.scenes).id.clone()
+        };
+        named_by.retain(|(scene_id, _)| scene_id != &active);
+    }
+    if !named_by.is_empty() && !query.force {
+        let names: Vec<String> = named_by.iter().map(|(_, name)| name.clone()).collect();
+        let name = id.strip_prefix(crate::user_effects::USER_EFFECT_PREFIX).unwrap_or(&id);
+        return Err(ApiFailure::conflict(format!(
+            "{name} plays in {}. Delete it anyway and the groups that play it go dark.",
+            names.join(", ")
+        )));
+    }
     // A file removal can stall on a slow disk, so it runs on a blocking thread.
     let removed_path = path.clone();
     tokio::task::spawn_blocking(move || std::fs::remove_file(&removed_path))

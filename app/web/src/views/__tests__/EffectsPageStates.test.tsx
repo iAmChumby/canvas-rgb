@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
 import { refreshAll } from "@/lib/store";
 import { EffectsView } from "@/views/EffectsView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -111,6 +112,29 @@ describe("deleting an effect", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(await screen.findByRole("button", { name: /^Ink Drop/ })).toBeTruthy();
+  });
+
+  it("shows the refusal when a scene plays it, and Delete anyway forces it", async () => {
+    await mount();
+    await openEffect(/^Ink Drop/);
+    const remove = vi.spyOn(api, "deleteEffect");
+    remove.mockRejectedValueOnce(
+      new ApiFailure(
+        409,
+        "conflict",
+        "ink-drop plays in Everything. Delete it anyway and the groups that play it go dark.",
+      ),
+    );
+    remove.mockResolvedValueOnce({ ok: true, id: "html:ink-drop" });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Ink Drop" }));
+
+    // The daemon's own sentence, naming the scene, beside the forced key.
+    expect(await screen.findByText(/plays in Everything/)).toBeTruthy();
+    expect(remove.mock.calls[0]).toEqual(["html:ink-drop", false, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete anyway" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    expect(remove.mock.calls[1]).toEqual(["html:ink-drop", false, true]);
   });
 });
 

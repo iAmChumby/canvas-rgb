@@ -348,6 +348,9 @@ export function EffectsView() {
   // The user effect that is about to be deleted.
   /** The effect whose delete is being asked about, and the stacks that use it (`null`: not known). */
   const [deleting, setDeleting] = useState<{ id: string; stacks: string[] | null } | null>(null);
+  // The effect whose delete the daemon refused because a scene plays it, with its sentence.
+  const [effectRefusal, setEffectRefusal] = useState<{ id: string; error: Failure; keepPresets: boolean } | null>(null);
+  const [effectDeleting, setEffectDeleting] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   // The starting-values autosave: what the last write is doing, shown beside the controls (#740).
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
@@ -1049,11 +1052,16 @@ export function EffectsView() {
     setDeleting({ id, stacks });
   };
 
-  /** Removes a user effect. The one that is playing asks first. */
-  const deleteEffect = async (id: string, keepPresets = false) => {
+  /**
+   * Removes a user effect. The one that is playing asks first; one a scene plays is refused by
+   * the daemon with its sentence, shown beside a key that sends the forced delete.
+   */
+  const deleteEffect = async (id: string, keepPresets = false, force = false) => {
     // The delete goes only to the effect whose detail is on screen (#918 A-122).
     if (loadedIdRef.current !== null && loadedIdRef.current !== id) return;
     setDeleting(null);
+    setEffectRefusal(null);
+    setEffectDeleting(true);
     clearWrite(null);
     // What is true at the delete is captured, not the detail as it loaded: edits since then may
     // still be in their debounce (flushed here first) and the star may have been toggled since,
@@ -1091,7 +1099,7 @@ export function EffectsView() {
       // A source that cannot be read is not a reason to keep a file the user asked to remove.
     }
     try {
-      await api.deleteEffect(id, keepPresets);
+      await api.deleteEffect(id, keepPresets, force);
       await refreshAll();
       // The panel follows the library: a detail for an id that is gone offers actions that can
       // only fail, and two regions of the screen would disagree about the delete (#737).
@@ -1164,7 +1172,13 @@ export function EffectsView() {
         }, { lifeMs: UNDO_MS });
       }
     } catch (e) {
-      failWrite(null, e);
+      if (e instanceof ApiFailure && e.status === 409 && !force) {
+        setEffectRefusal({ id, error: caught(e), keepPresets });
+      } else {
+        failWrite(null, e);
+      }
+    } finally {
+      setEffectDeleting(false);
     }
   };
 
@@ -2039,7 +2053,27 @@ export function EffectsView() {
             )}
             {selectedId?.startsWith("html:") && (
                 <div className="effect-delete">
-                  {deleting?.id === selectedId ? (
+                  {effectRefusal?.id === selectedId ? (
+                    <>
+                      {/* The daemon's own sentence: it names the scenes that play it. */}
+                      <ErrorState compact error={effectRefusal.error} />
+                      <AccessKeyRow className="row-wrap">
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          busy={effectDeleting || held}
+                          data-access-key="d"
+                          aria-keyshortcuts="Alt+D"
+                          onClick={() => void deleteEffect(detail.schema.id, effectRefusal.keepPresets, true)}
+                        >
+                          <KeyLabel text="Delete anyway" letter="d" />
+                        </Button>
+                        <Button variant="ghost" size="sm" data-access-key="k" aria-keyshortcuts="Alt+K" onClick={() => setEffectRefusal(null)}>
+                          <KeyLabel text="Keep it" letter="k" />
+                        </Button>
+                      </AccessKeyRow>
+                    </>
+                  ) : deleting?.id === selectedId ? (
                     <>
                       <span>
                         {running ? `${detail.schema.name} is playing. ` : ""}
@@ -2052,9 +2086,10 @@ export function EffectsView() {
                         <Button
                           variant="danger"
                           size="sm"
+                          busy={effectDeleting || held}
                           data-access-key="d"
                           aria-keyshortcuts="Alt+D"
-                          onClick={() => void deleteEffect(selectedId)}
+                          onClick={() => void deleteEffect(selectedId, false, false)}
                         >
                           <KeyLabel
                             text={detail.user_presets.length > 0 ? "Delete with presets" : `Delete ${detail.schema.name}`}
@@ -2064,9 +2099,10 @@ export function EffectsView() {
                         {detail.user_presets.length > 0 && (
                           <Button
                             size="sm"
+                            busy={effectDeleting || held}
                             data-access-key="p"
                             aria-keyshortcuts="Alt+P"
-                            onClick={() => void deleteEffect(selectedId, true)}
+                            onClick={() => void deleteEffect(selectedId, true, false)}
                           >
                             <KeyLabel text="Keep presets" letter="p" />
                           </Button>

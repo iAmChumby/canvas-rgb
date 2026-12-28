@@ -2,7 +2,9 @@
 
 /**
  * Query of `DELETE /api/v1/effects/{id}`: what happens to the user presets of the effect that
- * is removed. Left out, they are deleted with it; with `keep_presets=true` they stay in
- * `effects.json`, so importing the same file again brings them back.
+ * is removed, and whether a scene that still plays it may lose it. Left out, the presets are
+ * deleted with it; with `keep_presets=true` they stay in `effects.json`, so importing the same
+ * file again brings them back. A scene that plays the effect refuses the delete with 409 naming
+ * the scenes; `force=true` deletes it anyway and those groups go dark.
  */
-export type DeleteEffectQuery = { keep_presets: boolean, };
+export type DeleteEffectQuery = { keep_presets: boolean, force: boolean, };

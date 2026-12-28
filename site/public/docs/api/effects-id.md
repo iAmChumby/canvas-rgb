@@ -52,11 +52,11 @@ Removes one user HTML effect from the library.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
-curl -X DELETE -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true&force=true"
 ```
 
 ```js
-const response = await fetch("http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true", {
+const response = await fetch("http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true&force=true", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${token}`,
@@ -120,6 +120,7 @@ No field list is published for this body.
 | Query | Type | What it holds |
 | --- | --- | --- |
 | `keep_presets` | `boolean` | True keeps a removed effect's saved presets in the library, so importing the file again brings them back. |
+| `force` | `boolean` | True deletes an effect that a scene still plays. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |

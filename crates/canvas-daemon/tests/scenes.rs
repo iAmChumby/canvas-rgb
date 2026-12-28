@@ -2559,7 +2559,8 @@ async fn deleting_an_effect_keeps_a_takeover_that_lands_during_the_apply() {
 
     let delete = tokio::spawn({
         let router = rig.router.clone();
-        async move { send_on(&router, "DELETE", "/api/v1/effects/html:mine", None).await }
+        // The left group plays html:mine, so the delete carries the API's force flag.
+        async move { send_on(&router, "DELETE", "/api/v1/effects/html:mine?force=true", None).await }
     });
     // The delete's apply is in flight, parked at html:keep.
     assert!(

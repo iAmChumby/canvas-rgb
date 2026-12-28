@@ -119,9 +119,9 @@ Checks an effect with the same parser the daemon uses and renders 120 frames. No
 
 Prints an effect's HTML source, or writes it to a new file. An existing `--out` file is refused with an "already exists" error.
 
-`canvas-rgb effects delete <id> [--keep-presets] --run <run> [--dry-run]`
+`canvas-rgb effects delete <id> [--keep-presets] [--force] --run <run> [--dry-run]`
 
-Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favorite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favorite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. `--dry-run` runs the checks and saves nothing.
+Deletes an effect this run imported. `--run` is the run that imported it. Its starting values and favorite mark go with it, and so do its presets unless you add `--keep-presets`. With `--run`, the delete is refused when the effect's source has changed since the run imported it, when it has starting values or a favorite mark set since the import (put your own back with `effects defaults` and `effects favorite <effect> off` first), and — unless `--keep-presets` is given — when the effect holds a user preset the run did not save, or one that changed since the run saved it; the refusal names those presets. A scene that plays the effect refuses the delete, naming the scenes, unless you add `--force`: the delete then goes ahead and those groups go dark. A saved stack that uses the effect as a layer or as a mask always refuses it. `--dry-run` runs the checks and saves nothing.
 
 `canvas-rgb effects show <effect>`
 

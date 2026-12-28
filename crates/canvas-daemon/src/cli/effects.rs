@@ -221,7 +221,7 @@ pub struct SourceArgs {
     pub out: Option<String>,
 }
 
-/// `canvas-rgb effects delete <effect> [--keep-presets] --run <run> [--dry-run]` (#377)
+/// `canvas-rgb effects delete <effect> [--keep-presets] [--force] --run <run> [--dry-run]` (#377)
 #[derive(Debug, Args)]
 pub struct EffectDeleteArgs {
     /// The effect's id.
@@ -231,6 +231,9 @@ pub struct EffectDeleteArgs {
     /// import.
     #[arg(long)]
     pub keep_presets: bool,
+    /// Delete it even though a scene plays it: that group goes dark.
+    #[arg(long)]
+    pub force: bool,
     /// The run that imported the effect: its record is `agent-runs/<run>.json`.
     #[arg(long, value_name = "RUN")]
     pub run: String,
@@ -1133,37 +1136,40 @@ pub fn effects_source(api: &dyn Api, args: &SourceArgs, json: bool) -> Result<Ou
     })
 }
 
-/// `canvas-rgb effects delete <effect> [--keep-presets] --run <run> [--dry-run]`.
+/// `canvas-rgb effects delete <effect> [--keep-presets] [--force] --run <run> [--dry-run]`.
 ///
 /// Refused, before anything is sent, for an effect the run did not import, for an effect any
-/// scene still plays, and for an effect a saved stack uses as a layer or as a layer's mask (the
-/// scenes and the stacks are named; there is no flag to force it, because those groups would go
-/// dark and those stacks would play without it). The effect's whole content is copied into the run's folder, and the
-/// delete is saved to the record as pending, before the delete is sent. A dry run runs the checks
-/// and sends, copies and writes nothing.
+/// scene still plays unless `--force` is given, and for an effect a saved stack uses as a layer
+/// or as a layer's mask (the scenes and the stacks are named; there is no flag to force the
+/// stack case, because that stack would play without it). With `--force` the search for played
+/// scenes is skipped and the delete carries the API's own `force`: the scenes that play it go
+/// dark. The effect's whole content is copied into the run's folder, and the delete is saved to
+/// the record as pending, before the delete is sent. A dry run runs the checks and sends, copies
+/// and writes nothing.
 ///
-/// The scenes and the stacks are read before the delete and the daemon does not refuse: a scene
-/// or a stack edited into the effect between that read and the DELETE is not seen. The gap is
-/// named in `.build/reports/fixpass-412.md` (item 3, which lives in the main checkout), and a
-/// daemon-side refusal is the follow-up.
+/// The daemon refuses a scene that plays the effect with 409 unless the request carries
+/// `force`: a scene edited to play it between the read here and the DELETE is refused there,
+/// never deleted silently.
 pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Result<Output, CliError> {
     let mut record = crate::agent_run::load(&args.run)?;
     let Some(made_entry) = record.made_effect(&args.effect).cloned() else {
         return Err(not_made_by(&record, &args.run, &args.effect));
     };
     let made = made_entry.id.clone();
-    let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
-    let players: Vec<String> = scenes_of(&list)
-        .iter()
-        .filter(|scene| scene_plays_effect(scene, &made))
-        .map(|scene| format!("\"{}\"", str_of(scene, "name")))
-        .collect();
-    if !players.is_empty() {
-        return Err(CliError::Other(format!(
-            "{made} is played by {} {}; nothing deleted. Move those groups to another effect first.",
-            if players.len() == 1 { "the scene" } else { "the scenes" },
-            players.join(", ")
-        )));
+    if !args.force {
+        let list = api.call("GET", canvas_proto::api::routes::SCENES, None)?;
+        let players: Vec<String> = scenes_of(&list)
+            .iter()
+            .filter(|scene| scene_plays_effect(scene, &made))
+            .map(|scene| format!("\"{}\"", str_of(scene, "name")))
+            .collect();
+        if !players.is_empty() {
+            return Err(CliError::Other(format!(
+                "{made} is played by {} {}; nothing deleted. Use --force to delete it anyway.",
+                if players.len() == 1 { "the scene" } else { "the scenes" },
+                players.join(", ")
+            )));
+        }
     }
     let stackers = stacks_naming_effect(api, &made)?;
     if !stackers.is_empty() {
@@ -1231,8 +1237,12 @@ pub fn effects_delete(api: &dyn Api, args: &EffectDeleteArgs, json: bool) -> Res
     copy_effect(api, &args.run, &made, true)?;
     begin_write(&mut record, "effect-delete", &made)?;
     let mut path = effect_route(canvas_proto::api::routes::EFFECT, &made);
-    if args.keep_presets {
+    if args.keep_presets && args.force {
+        path.push_str("?keep_presets=true&force=true");
+    } else if args.keep_presets {
         path.push_str("?keep_presets=true");
+    } else if args.force {
+        path.push_str("?force=true");
     }
     let answer = match api.call("DELETE", &path, None) {
         Ok(answer) => answer,

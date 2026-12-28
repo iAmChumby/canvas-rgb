@@ -1,0 +1,1 @@
+- Deleting an effect a scene plays now names the scenes first, and "Delete anyway" (or `--force` on the command line) goes ahead and lets those groups go dark. (#473)
