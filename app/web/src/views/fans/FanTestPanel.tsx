@@ -170,7 +170,7 @@ export function FanTestPanel({
       ) : test.phase === "spinning" ? (
         <>
           <StateDot tone="work">Running</StateDot>
-          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Listening at full speed for up to 10 seconds.`}</p>
+          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Listen and look inside your PC for up to 10 seconds.`}</p>
           <div className={s.actions}>
             <Button busy={busy} onClick={() => void onCancel()}>
               Cancel

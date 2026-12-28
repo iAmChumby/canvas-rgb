@@ -26,6 +26,8 @@ yes in this conversation.
 - Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
   `fans gpu-without-board` and a `fans profile-save` over the active profile need their yes for
   that exact change.
+- Never start or answer the fan test (`fans test`): only the person at the PC can hear and see the
+  fans. `fans test cancel` is safe.
 - These change the app at once and have no undo. Read the old value first, so that you can put it
   back: `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
   `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`,
