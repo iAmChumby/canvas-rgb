@@ -39,6 +39,7 @@ import type { LightView } from "@/proto/LightView";
 import s from "@/views/scenes/scenes.module.css";
 import r from "@/views/scenes/groupReorder.module.css";
 import { toastText } from "@/lib/errors";
+import { nameTaken, nextFreeName } from "@/lib/presetMatch";
 
 /** The room the list holds while the scenes are read: the strip's rows, drawn as placeholders. */
 const SKEL_NAMES = ["52%", "38%", "46%"] as const;
@@ -238,10 +239,13 @@ export function ScenesView() {
   /** A new scene from the menu or the "+" key, empty or a copy; it plays at once. */
   const newScene = (empty: boolean) => {
     if (!scene) return;
-    // A scene's name is at most 40 characters; the copy keeps room for " copy".
+    // A scene's name is at most 40 characters; the copy keeps room for " copy". The first copy
+    // is "X copy", and the next takes the free number ("X copy 2"), as saved presets do.
+    const base = `${[...scene.name].slice(0, 35).join("")} copy`;
+    const taken = [use.scenes.map((s) => ({ name: s.name }))];
     const made = empty
       ? use.create("New scene")
-      : use.create(`${[...scene.name].slice(0, 35).join("")} copy`, scene.id);
+      : use.create(nameTaken(base, taken) ? nextFreeName(base, taken) : base, scene.id);
     // Only a make the daemon accepted earns the rename box, and only for the scene it made
     // (#918 A-224): a refused make earns none, and a scene that becomes active while this
     // create is in flight is not ours.

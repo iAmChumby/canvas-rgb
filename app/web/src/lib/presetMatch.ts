@@ -134,14 +134,14 @@ export function asciiFold(name: string): string {
 }
 
 /** True when the name is taken by one of the lists, ignoring ASCII case. `except` may keep its own. */
-export function nameTaken(name: string, lists: Preset[][], except?: string): boolean {
+export function nameTaken(name: string, lists: Pick<Preset, "name">[][], except?: string): boolean {
   const n = asciiFold(name.trim());
   const own = except === undefined ? null : asciiFold(except);
   return lists.some((list) => list.some((p) => asciiFold(p.name) === n && asciiFold(p.name) !== own));
 }
 
 /** The next free copy name: "Storm 2", then "Storm 3". */
-export function nextFreeName(base: string, lists: Preset[][]): string {
+export function nextFreeName(base: string, lists: Pick<Preset, "name">[][]): string {
   const stem = base.replace(/\s+\d+$/, "");
   for (let i = 2; i < 1000; i += 1) {
     const candidate = `${stem} ${i}`;
