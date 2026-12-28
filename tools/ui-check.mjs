@@ -246,6 +246,9 @@ function inPage() {
     return hits;
   }
 
+  window.__lost = [];
+  window.addEventListener("error", (e) => e.target instanceof HTMLScriptElement && window.__lost.push(e.target.getAttribute("src")), true);
+
   /** What the page is still waiting for, in words; empty when it has settled. */
   // `busy`: the row is a state whose own key stays busy, so a busy button is not waited for.
   const waiting = (busy) => {
@@ -261,6 +264,8 @@ function inPage() {
       }
     };
     for (const l of document.querySelectorAll('link[rel="stylesheet"]')) if (!styled(l)) why.push(`stylesheet ${l.getAttribute("href")}`);
+    // Without one of its scripts a page keeps the loading state it was built with.
+    for (const src of window.__lost) why.push(`script ${src}`);
     if (document.fonts.status !== "loaded") why.push(`fonts ${document.fonts.status}`);
     for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) if (!(busy && e.matches("button"))) why.push(`loading ${name(e)}`);
     if (cards().length === 0) why.push("no card");
@@ -362,9 +367,9 @@ async function run() {
       for (;;) {
         const why = await js(`window.__ui ? window.__ui.waiting(${view.busy === true}) : ["the page to load"]`).catch((e) => [e.message]);
         if (why.length === 0) return;
-        if (again && why.every((w) => w.startsWith("stylesheet "))) {
+        if (again && (why.every((w) => w.startsWith("stylesheet ")) || why.some((w) => w.startsWith("script ")))) {
           again = false;
-          console.log(`note ${view.name} ${w}x${h} ${scheme}: ${why.join("; ")} did not load, opened the page again`);
+          console.log(`note ${view.name} ${w}x${h} ${scheme}: ${why.filter((w) => /^(stylesheet|script) /.test(w)).join("; ")} did not load, opened the page again`);
           await s("Page.navigate", { url: base + view.url });
         }
         if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
