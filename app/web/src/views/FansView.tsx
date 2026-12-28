@@ -2,7 +2,7 @@
 
 import { scrollFocus } from "@/lib/scrollFocus";
 import { storeLocal } from "@/lib/storage";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowClockwise, ArrowCounterClockwise, CaretLeft, CopySimple, DotsThreeOutline, Eye, EyeSlash, FloppyDisk, ListChecks, Plus, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { KeyLabel } from "@/components/AccessKeyRow";
 import { Button, ButtonLink, IconButton, WaitMark } from "@/components/Button";
@@ -35,6 +35,8 @@ import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
 import { caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
+import { canTakeEditorKey } from "@/lib/browserGuard";
+import { canRedo, canUndo, historyOf, record as recordStep, redo as redoStep, reset as resetStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { FAST_POLL_MS, getSnap, refreshFans, refreshStatus, retryFans as retryFansNow, useSnap } from "@/lib/store";
 import { baseFloor, CPU_IDLE_LIMIT_C, cpuLimitInIdleRange, hotRuleShortText, hotRuleText } from "@/lib/fan-rules";
 import { clamp, fmtSeconds } from "@/lib/format";
@@ -1418,10 +1420,12 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const [percent, setPercent] = useState(header.mode.mode === "fixed" ? header.mode.percent : Math.max(base, 50));
   const [points, setPoints] = useState<CurvePoint[]>(header.mode.mode === "curve" ? header.mode.points : defaultCurve(base));
   const [source, setSource] = useState<TempSource>(header.mode.mode === "curve" ? header.mode.source : { type: "cpu" });
-  // Undo for the curve (#737): each commit's previous point list, newest last, with the words
-  // that name the step. The history lives and dies with this editor (keyed on header and
-  // profile), so an undo can never land in another profile.
-  const [curveUndo, setCurveUndo] = useState<{ points: CurvePoint[]; label: string }[]>([]);
+  // Undo and redo for the curve (#737, #473): the shared draft history, 100 steps, each step
+  // named by the commit that made it. The history lives and dies with this editor (keyed on
+  // header and profile), so an undo can never land in another fan or profile.
+  const [curveHistory, setCurveHistory] = useState<History<CurvePoint[]>>(() =>
+    historyOf((header.mode.mode === "curve" ? header.mode.points : defaultCurve(base)).map((p) => ({ ...p }))),
+  );
   // The last point list actually committed. A drag updates the draft (`onChange`) step by step
   // without committing, so the previous list for a drag's commit is this, not the mid-drag draft.
   const committedPoints = useRef<CurvePoint[]>(
@@ -1452,7 +1456,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       setAdopted(serverKey);
       if (serverKey !== sentKey) {
         // Set elsewhere: the draft is replaced, and any undo of this editor's own edits goes with it.
-        setCurveUndo([]);
+        setCurveHistory((h) => resetStep(h, (mode.mode === "curve" ? mode.points : points).map((p) => ({ ...p }))));
         setChosen(mode.mode);
         if (mode.mode === "fixed") setPercent(mode.percent);
         if (mode.mode === "curve") {
@@ -1500,14 +1504,14 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   );
 
   /** A curve edit that has not been sent yet is replaced by whatever the user chooses next. */
-  const cancelCurve = () => {
+  const cancelCurve = useCallback(() => {
     if (pointsTimer.current) clearTimeout(pointsTimer.current);
     pointsTimer.current = null;
     pendingCurve.current = null;
     setUnsent(false);
-  };
+  }, []);
 
-  const apply = async (next: FanMode) => {
+  const apply = useCallback(async (next: FanMode) => {
     setErr(null);
     setBusy(true);
     setSentKey(modeKey(next));
@@ -1526,12 +1530,12 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       setWriting((n) => n - 1);
       setBusy(false);
     }
-  };
+  }, [header.id]);
 
   const setMode = (m: "bios" | "fixed" | "curve") => {
     cancelCurve();
     // A mode switch ends the curve edits an undo could name (#737).
-    setCurveUndo([]);
+    setCurveHistory((h) => resetStep(h, points.map((p) => ({ ...p }))));
     setChosen(m);
     if (m === "bios") void apply({ mode: "bios" });
     if (m === "fixed") {
@@ -1540,6 +1544,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     }
     if (m === "curve") {
       const pts = points.length >= MIN_POINTS ? points : defaultCurve(base);
+      setCurveHistory((h) => resetStep(h, pts.map((p) => ({ ...p }))));
       committedPoints.current = pts.map((p) => ({ ...p }));
       setPoints(pts);
       void apply({ mode: "curve", source, points: pts });
@@ -1553,12 +1558,14 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     void apply({ mode: "fixed", percent: p });
   };
 
-  const commitCurve = (pts: CurvePoint[], undoLabel?: string, viaUndo = false) => {
-    // Remember the list this commit replaces, unless the commit is the undo itself (#737).
+  const commitCurve = useCallback((pts: CurvePoint[], undoLabel?: string, viaUndo = false) => {
+    // Remember the list this commit replaces as one named step, unless the commit is the undo
+    // or redo itself (#737, #473). The history's draft is the last committed list, so the step
+    // pushed is exactly the baseline `committedPoints` names.
     if (!viaUndo) {
       const prev = committedPoints.current.map((p) => ({ ...p }));
       if (JSON.stringify(prev) !== JSON.stringify(pts)) {
-        setCurveUndo((h) => [...h.slice(-9), { points: prev, label: undoLabel ?? "Undo the last curve change" }]);
+        setCurveHistory((h) => recordStep(h, pts.map((p) => ({ ...p })), { label: undoLabel ?? "Undo the last curve change" }));
       }
     }
     committedPoints.current = pts.map((p) => ({ ...p }));
@@ -1573,7 +1580,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       setUnsent(false);
       void send();
     }, 250);
-  };
+  }, [apply, cancelCurve, fans.active_profile, source]);
 
   /** A chart commit (a drag or an arrow key), named for the point it moved (#737). */
   const commitCurveFromChart = (pts: CurvePoint[]) => {
@@ -1630,12 +1637,53 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   })();
 
   /** Puts the previous point list back through the same commit path (#737). */
-  const undoCurve = () => {
-    const last = curveUndo[curveUndo.length - 1];
-    if (!last) return;
-    setCurveUndo((h) => h.slice(0, -1));
-    commitCurve(last.points, undefined, true);
-  };
+  const undoCurve = useCallback(() => {
+    const next = undoStep(curveHistory);
+    if (next === curveHistory) return;
+    setCurveHistory(next);
+    commitCurve(next.draft, undefined, true);
+  }, [curveHistory, commitCurve]);
+
+  /** Puts the undone point list back through the same commit path (#473). */
+  const redoCurve = useCallback(() => {
+    const next = redoStep(curveHistory);
+    if (next === curveHistory) return;
+    setCurveHistory(next);
+    commitCurve(next.draft, undefined, true);
+  }, [curveHistory, commitCurve]);
+
+  const undoLabel = curveHistory.pastLabels[curveHistory.pastLabels.length - 1] || "Undo the last curve change";
+  const redoRawLabel = curveHistory.futureLabels[0] ?? "";
+  const redoLabel = redoRawLabel ? redoRawLabel.replace(/^Undo\b/, "Redo") : "Redo";
+
+  // Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y are the curve's undo and redo (#473), through the shared
+  // guard: a key in a text field, a select or an open surface, or with AltGr, stays that
+  // surface's own, and with no step to take the key is left alone entirely.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!canTakeEditorKey(event, chosen !== "curve")) return;
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        if (event.shiftKey) {
+          if (!canRedo(curveHistory)) return;
+          event.preventDefault();
+          redoCurve();
+        } else {
+          if (!canUndo(curveHistory)) return;
+          event.preventDefault();
+          undoCurve();
+        }
+        return;
+      }
+      if (key === "y") {
+        if (!canRedo(curveHistory)) return;
+        event.preventDefault();
+        redoCurve();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chosen, curveHistory, undoCurve, redoCurve]);
 
   const sourceOptions = fans.temps.map((t) => ({ value: sourceKey(t.source), label: t.label }));
   const currentTemp = tempFor({ mode: "curve", source, points }, fans.temps);
@@ -1917,7 +1965,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   onChange={(k) => {
                     const s = sourceFromKey(k);
                     cancelCurve();
-                    setCurveUndo([]);
+                    setCurveHistory((h) => resetStep(h, points.map((p) => ({ ...p }))));
                     setSource(s);
                     void apply({ mode: "curve", source: s, points });
                   }}
@@ -1991,9 +2039,14 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 >
                   Add point
                 </Button>
-                {curveUndo.length > 0 && (
+                {canUndo(curveHistory) && (
                   <Button size="sm" variant="ghost" icon={<ArrowCounterClockwise size={14} />} onClick={undoCurve}>
-                    {curveUndo[curveUndo.length - 1]?.label}
+                    {undoLabel}
+                  </Button>
+                )}
+                {canRedo(curveHistory) && (
+                  <Button size="sm" variant="ghost" icon={<ArrowClockwise size={14} />} onClick={redoCurve}>
+                    {redoLabel}
                   </Button>
                 )}
                 <span className="mute fig" style={{ fontSize: "var(--t14)" }}>
