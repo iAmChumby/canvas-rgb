@@ -99,7 +99,7 @@ describe("names", () => {
     expect(nameTaken("\u00e9t\u00e9", [accented])).toBe(false);
     expect(nameTaken("\u00c9T\u00e9", [accented])).toBe(true);
     expect(nameTaken("\u00c9t\u00e9", [accented])).toBe(true);
-    expect(nameTaken("STORM", [[{ name: "storm", props: {} }]])).toBe(true);
+    expect(nameTaken("STORM", [[{ name: "storm" }]])).toBe(true);
   });
 
   it("numbers a copy with the next free number", () => {
