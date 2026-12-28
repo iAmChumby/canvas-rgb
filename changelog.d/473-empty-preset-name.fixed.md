@@ -1,1 +1,0 @@
-- Saving a preset with no name in the builder now says "Give the preset a name." instead of doing nothing. (#473)

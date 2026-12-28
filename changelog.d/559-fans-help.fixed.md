@@ -1,1 +1,0 @@
-- "Fans aren't working" in Help now says when the PawnIO driver is missing or the motherboard is not supported, and what to do; it said that nothing was wrong. (#559)

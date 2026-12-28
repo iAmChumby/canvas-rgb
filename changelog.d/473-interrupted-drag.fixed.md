@@ -1,1 +1,0 @@
-- When something interrupts a drag, a fan curve, slider, dial or layer goes back to where it was. It could save half a move or show a value that was never saved. (#473)

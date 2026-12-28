@@ -1,1 +1,0 @@
-- A small slip while pressing the grip of a device no longer moves it in its group. Screen readers say where a device went. (#473)

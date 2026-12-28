@@ -1,1 +1,0 @@
-- Scenes and lights say in plain words when the background app is older than the window, as Displays already did. (#473)

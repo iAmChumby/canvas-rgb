@@ -1,1 +1,0 @@
-- Undo puts back a fan profile you deleted or a display setup you removed. (#473)

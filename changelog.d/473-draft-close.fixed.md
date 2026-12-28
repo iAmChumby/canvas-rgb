@@ -1,1 +1,0 @@
-- Closing the window while you try an effect on your lights gives the lights back at once. It could take 15 seconds. (#473)
