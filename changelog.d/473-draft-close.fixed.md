@@ -1,0 +1,1 @@
+- Closing the window while a builder draft is on the lights ends the draft at once, instead of leaving it running until its lease runs out. (#473)

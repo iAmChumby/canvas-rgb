@@ -171,6 +171,20 @@ export function useDraftOnLights({
     [],
   );
 
+  // Closing the window ends the draft at once: `pagehide` fires as the page goes away, and a
+  // keepalive request still finishes after it, where an ordinary one would be dropped. Without
+  // this the draft waited out its lease with nobody left to stop it.
+  useEffect(() => {
+    const onHide = () => {
+      if (!draftOn.current) return;
+      draftOn.current = false;
+      void api.deleteDraft(session.current?.epoch, { keepalive: true }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The lease countdown, as #2's editor counts it (D95.5.8).
   useEffect(() => {
     if (draftState !== "expiring") return;
