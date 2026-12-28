@@ -104,6 +104,8 @@ jobs:
               # reportUrl.test.ts checks both forms match the prefill URLs (#1120, #1162).
               - '.github/ISSUE_TEMPLATE/bug_report.yml'
               - '.github/ISSUE_TEMPLATE/device_support.yml'
+              # HelpView.test.tsx checks the text for AI agents against these rules (#1167).
+              - 'AGENTS.md'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.
