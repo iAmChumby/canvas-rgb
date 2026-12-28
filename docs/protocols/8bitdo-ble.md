@@ -1,6 +1,6 @@
 # 8BitDo Ultimate 2 Wireless over Bluetooth LE
 
-Read-only study for #566. The script in `tools/ble-list.ps1` has not been run on a real controller yet.
+Read-only study for #566. `tools/ble-list.ps1` was run on a real controller on 2026-12-28; the listing is below.
 
 ## What is known so far
 
@@ -44,16 +44,25 @@ powershell -NoProfile -File tools/ble-list.ps1 -ReadPrivate
 
 If the paired device uses a different display name in Windows Bluetooth settings, pass `-DeviceName "<name>"`.
 
-## Results (not run yet)
+## Results (2026-12-28, one real controller, read-only)
 
-Paste the sanitized output summary below after running with the owner at the PC. Keep `[address]` placeholders in place.
+Six services. The listing took 0.9 s.
 
-| Service UUID | Characteristic UUID | Name | Properties | Descriptors | Value / Note |
-|---|---|---|---|---|---|
-| | | | | | |
+| Service | Characteristic | Properties | Value / note |
+|---|---|---|---|
+| `1800` Generic Access | `2A00` Device Name | Read, Notify | `8BitDo Ultimate 2 Wireless` |
+| | `2A01` Appearance | Read | `00 00` |
+| | `2A04` Preferred Connection Parameters | Read | `14 00 28 00 00 00 E8 03` (25 to 50 ms interval, no latency, 10 s timeout) |
+| `1801` Generic Attribute | `2A05` Service Changed | Indicate | not read: no Read property |
+| `180A` Device Information | `2A50` PnP ID | Read | `12 C8 2D 12 60 01 00` (USB vendor `2DC8`, product `6012`, version 1; the first byte should be `01` or `02`, and is `12`) |
+| `1812` Human Interface Device | | | Windows refuses to list it: `AccessDenied` (it holds the service for its own gamepad driver) |
+| `180F` Battery | `2A19` Battery Level | Read, Notify | `62` (98 %) |
+| `00010203-0405-0607-0809-0a0b0c0d1912` | | | `AccessDenied`: its characteristics cannot be listed this way |
+
+The Device Information service has no firmware version, serial number or maker name.
 
 ## Open questions
 
-- Which services and characteristics does the real controller expose over GATT? **Not known yet.**
-- Does `00010203-0405-0607-0809-0a0b0c0d1912` belong to 8BitDo or the BLE radio stack, and is it firmware update (OTA), config, or both? **Not known yet.**
-- Can settings or profiles ever be read or changed over Bluetooth? **Not known yet.** Any write would be a separate decision after reviewing what the read-only listing finds.
+- What the private service holds: **not known**. Windows answers `AccessDenied` when a program asks for its characteristics. Why it refuses is not known.
+- Whether that service belongs to 8BitDo or to the maker of the radio chip, and whether it is for firmware updates: **not known**.
+- Whether settings or profiles can be read or changed over Bluetooth: **not known**. Nothing in the services that can be read carries them. Any write would be a separate decision.
