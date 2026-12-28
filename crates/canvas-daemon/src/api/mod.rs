@@ -144,6 +144,10 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route(routes::PERIPHERAL_ACCESS, put(peripherals::put_peripheral_access))
         .route(routes::PERIPHERAL_READ, get(peripherals::get_peripheral_read))
+        .route(
+            routes::PERIPHERAL_CREATE_PROFILE,
+            post(peripherals::post_peripheral_create_profile),
+        )
         .route(routes::FANS, get(fans::get_fans))
         .route(routes::FAN_HOT, put(fans::put_fan_hot))
         .route(routes::FAN_GPU_WITHOUT_BOARD, put(fans::put_gpu_without_board))

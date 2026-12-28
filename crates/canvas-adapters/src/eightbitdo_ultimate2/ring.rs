@@ -1,4 +1,4 @@
-﻿//! The 8BitDo Ultimate 2's two stick rings as a light the engine can drive (#376).
+//! The 8BitDo Ultimate 2's two stick rings as a light the engine can drive (#376).
 //!
 //! **Stills, not streaming.** The rings live in the pad's stored profile (the custom theme holds
 //! 24 colours, 12 per ring). Every write to that profile is committed to the pad's flash, so a
@@ -605,13 +605,13 @@ pub(super) struct Prepared {
 impl Prepared {
     /// True when the pad already holds this record.
     pub(super) fn is_noop(&self) -> bool {
-        self.record == self.saved[self.at..self.at + SINGLE_LEN]
+        self.record == self.saved[self.at..self.at + self.record.len()]
     }
 
     /// The image the pad should read back as once the record is written.
     pub(super) fn expected(&self) -> Vec<u8> {
         let mut expected = self.saved.clone();
-        expected[self.at..self.at + SINGLE_LEN].copy_from_slice(&self.record);
+        expected[self.at..self.at + self.record.len()].copy_from_slice(&self.record);
         expected
     }
 }
@@ -679,21 +679,31 @@ pub(super) fn put_and_verify(
     pace: Pace,
     prepared: &Prepared,
 ) -> Result<(), AdapterError> {
+    put_and_verify_for(vendor, pace, prepared, "the rings")
+}
+
+/// Like [`put_and_verify`], naming `what` in the message when a restore cannot be confirmed.
+pub(super) fn put_and_verify_for(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    prepared: &Prepared,
+    what: &str,
+) -> Result<(), AdapterError> {
     if let Err(first) = put_bytes(vendor, pace, prepared.at, &prepared.record) {
-        let restored = restore(vendor, pace, &prepared.saved);
+        let restored = restore_for(vendor, pace, &prepared.saved, what);
         return Err(refuse(format!("{first}; {restored}")));
     }
     let expected = prepared.expected();
     let after = match read_image(vendor, pace) {
         Ok(img) => img,
         Err(e) => {
-            let restored = restore(vendor, pace, &prepared.saved);
-            return Err(refuse(format!("the image could not be read back ({e}); {restored}")));
+            let restored = restore_for(vendor, pace, &prepared.saved, what);
+            return Err(refuse(format!("the commit was sent, but the image could not be read back ({e}); {restored}")));
         }
     };
     if after != expected {
         let diff = diff_summary(&expected, &after);
-        let restored = restore(vendor, pace, &prepared.saved);
+        let restored = restore_for(vendor, pace, &prepared.saved, what);
         return Err(refuse(format!(
             "the pad's image did not read back as written ({diff}); {restored}"
         )));
@@ -804,7 +814,7 @@ pub(super) fn restore_exact(
 }
 
 /// [`restore_exact`], as a sentence for an error message.
-fn restore(vendor: &mut dyn VendorTransport, pace: Pace, saved: &[u8]) -> String {
+fn restore_for(vendor: &mut dyn VendorTransport, pace: Pace, saved: &[u8], what: &str) -> String {
     match restore_exact(vendor, pace, saved) {
         Ok(Restored::AlreadyMatched) => {
             "the image already read back as saved; nothing needed writing back".to_string()
@@ -812,7 +822,7 @@ fn restore(vendor: &mut dyn VendorTransport, pace: Pace, saved: &[u8]) -> String
         Ok(Restored::Range) | Ok(Restored::Whole) => {
             "the saved bytes were written back and the image read back as saved".to_string()
         }
-        Err(e) => format!("the saved bytes could not be confirmed back ({e}): the rings may be partly written"),
+        Err(e) => format!("the saved bytes could not be confirmed back ({e}): {what} may be partly written"),
     }
 }
 

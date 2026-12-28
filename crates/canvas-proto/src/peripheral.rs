@@ -311,3 +311,28 @@ pub struct PeripheralAccess {
     #[ts(skip)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
+
+/// Body of `POST /api/v1/peripherals/{id}/profile` (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateProfileRequest {
+    /// Check every precondition on a fresh read without saving a copy or writing to the device.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Answer of `POST /api/v1/peripherals/{id}/profile` (#1172).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateProfileResponse {
+    /// True when the profile was written and read back byte for byte; false for a dry run.
+    pub created: bool,
+    /// The mode the controller reported and the new profile keeps (for example, `"DInput"`).
+    pub mode: String,
+    /// The file name of the backup copy kept in `peripheral-backups/`, when one was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<String>,
+    /// What happened, in plain words for the person.
+    pub message: String,
+}

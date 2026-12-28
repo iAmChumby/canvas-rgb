@@ -145,6 +145,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
 - [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
 - [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)
+- [`canvas-rgb peripherals create-profile <id> [--dry-run]`](/docs/cli/peripherals-create-profile)
 
 ### audio
 

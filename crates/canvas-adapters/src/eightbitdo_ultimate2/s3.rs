@@ -213,6 +213,52 @@ pub(super) fn restore_backup(
     Ok(how)
 }
 
+/// Saves `capture` to `path` durably (`sync_all` + rename), then reads it back from disk and
+/// verifies its parsed image matches byte for byte (#1172).
+pub(super) fn save_and_verify_backup(
+    path: &std::path::Path,
+    capture: &ProfileCapture,
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("could not create backup folder: {e}"))?;
+        }
+    }
+    let text = capture.to_text();
+    let tmp = path.with_extension("tmp");
+    let written = (|| -> Result<(), String> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(&tmp)
+            .map_err(|e| format!("could not create backup file: {e}"))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| format!("could not write backup file: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("could not flush backup file to disk: {e}"))?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+            .map_err(|e| format!("could not move backup file into place: {e}"))?;
+        Ok(())
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    verify_backup_file(path, &capture.image)
+}
+
+/// Reads a saved backup back from disk and confirms it parses to the exact expected image bytes.
+pub(super) fn verify_backup_file(path: &std::path::Path, expected: &[u8]) -> Result<(), String> {
+    let read_back = std::fs::read_to_string(path)
+        .map_err(|e| format!("could not read the backup back from disk: {e}"))?;
+    let parsed = ProfileCapture::from_text(&read_back)
+        .map_err(|e| format!("the saved backup did not parse back: {e}"))?;
+    if parsed.image != expected {
+        return Err("the saved backup did not match what was read from the controller".into());
+    }
+    Ok(())
+}
+
 /// Runs S3 on the real pad. Blocking.
 pub fn run_on_hardware(opts: &S3Options, io: &mut S3Io<'_>) -> Result<S3Outcome, AdapterError> {
     let (mut vendor, _) = super::probe::open_pad_vendor(&HidOpener::<hidapi::HidApi>::default())?;

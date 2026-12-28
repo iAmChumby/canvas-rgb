@@ -127,6 +127,19 @@ export function isUnread(detail: PeripheralDetail): boolean {
 /** How the daemon's `problem` starts for a controller with no saved profile (#1089). */
 export const NO_PROFILE_PROBLEM = "This controller has no saved profile";
 
+const NO_PROFILE_MODE_RE = /^This controller has no saved profile for the mode it is in \(([^)]+)\),/;
+
+/** The mode name reported in a controller's no-profile sentence, or null when unknown (#1172). */
+export function noProfileMode(problem: string | null | undefined): string | null {
+  if (!problem) return null;
+  return NO_PROFILE_MODE_RE.exec(problem)?.[1] ?? null;
+}
+
+/** The confirmation sentence shown before creating a first saved profile (#1172). */
+export function createProfilePrompt(mode: string): string {
+  return `This saves a default profile to the controller for the mode it is in (${mode}). It stays on the controller. canvas-rgb keeps a copy of what was there first.`;
+}
+
 /** The words for a setting the device did not report: a tooltip and the screen reader's text (#276). */
 export const NOT_READ_WORDS = "not read from the device";
 

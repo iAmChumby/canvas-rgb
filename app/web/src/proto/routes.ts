@@ -38,6 +38,8 @@ export const routes = {
   peripheralAccess: (id: string) => `/api/v1/peripherals/${encodeURIComponent(id)}/access`,
   // GET the stage of the read of one peripheral that is open now (ReadProgress); answers at once.
   peripheralRead: (id: string) => `/api/v1/peripherals/${encodeURIComponent(id)}/read`,
+  // POST a CreateProfileRequest: creates a first saved profile on a blank controller (#1172).
+  peripheralCreateProfile: (id: string) => `/api/v1/peripherals/${encodeURIComponent(id)}/profile`,
   // GET binary: u16 LE w, u16 LE h, u16 LE frames, then frames*w*h*3 RGB (64x40, 24 frames, 12 fps).
   effectThumbnail: (id: string) => `/api/v1/effects/${encodeURIComponent(id)}/thumbnail`,
   effectFavorite: (id: string) => `/api/v1/effects/${id}/favorite`,

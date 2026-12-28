@@ -159,6 +159,18 @@ struct State {
     gamepad_opens: usize,
     /// The image as it was before the writes since the last commit.
     before_write: Option<Vec<u8>>,
+    /// Vanish (os error 1167 on every subsequent vendor send/read) after this many write chunks.
+    vanish_after_write_chunks: Option<usize>,
+    /// Write chunks received since `vanish_after_write_chunks` was armed.
+    write_chunks_seen: usize,
+    /// Vanish on the first read request after the next commit (during read-back).
+    vanish_after_commit: bool,
+    /// Armed once the commit is seen; the next read request triggers `vanished`.
+    vanish_on_next_read: bool,
+    /// True once the fake vendor channel has vanished.
+    vanished: bool,
+    /// Ignore all writes starting right after the next commit completes (#1172).
+    ignore_writes_after_commit: bool,
 }
 
 /// A fake pad: an [`Opener`] whose vendor channel replays a profile.
@@ -226,9 +238,33 @@ impl FakePad {
         self.lock().silent_write_acks = n;
     }
 
-    /// The next report the pad is sent fails, as a vendor write that the pad refused (#572).
+    /// Fail the next report the pad is sent, as a vendor write that the pad refused (#572).
     pub fn refuse_next_report(&self) {
         self.lock().fail_next_report = true;
+    }
+
+    /// The pad vanishes (returns disconnect error on every later send/read) after receiving `n`
+    /// write chunks (#1172).
+    pub fn vanish_after_write_chunks(&self, n: usize) {
+        let mut s = self.lock();
+        s.vanish_after_write_chunks = Some(n);
+        s.write_chunks_seen = 0;
+    }
+
+    /// The pad vanishes right after acknowledging the next commit (#1172).
+    pub fn vanish_after_commit(&self) {
+        self.lock().vanish_after_commit = true;
+    }
+
+    /// The pad vanishes immediately (every subsequent vendor send/read returns os error 1167).
+    pub fn vanish_now(&self) {
+        self.lock().vanished = true;
+    }
+
+    /// After acknowledging the next commit, the pad acknowledges further writes without keeping
+    /// them (simulates a restore that fails to stick) (#1172).
+    pub fn ignore_writes_after_commit(&self) {
+        self.lock().ignore_writes_after_commit = true;
     }
 
     /// The pad acknowledges every write chunk and every commit and keeps none of the bytes.
@@ -353,6 +389,9 @@ pub struct FakePadVendor {
 impl InputTransport for FakePadVendor {
     fn read_input(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.vanished {
+            return Err("The device is not connected. (os error 1167)".to_string());
+        }
         let Some(reply) = s.queue.pop_front() else {
             return Ok(0);
         };
@@ -365,6 +404,9 @@ impl InputTransport for FakePadVendor {
 impl VendorTransport for FakePadVendor {
     fn send_report(&mut self, data: &[u8]) -> Result<(), String> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.vanished {
+            return Err("The device is not connected. (os error 1167)".to_string());
+        }
         s.sent.push(data.to_vec());
         if s.fail_next_report {
             s.fail_next_report = false;
@@ -375,6 +417,10 @@ impl VendorTransport for FakePadVendor {
         };
         match word {
             codec::REQ_READ if is_read_word(data) => {
+                if s.vanish_on_next_read {
+                    s.vanished = true;
+                    return Err("The device is not connected. (os error 1167)".to_string());
+                }
                 if s.silent_after.is_some_and(|n| s.answered >= n) {
                     return Ok(());
                 }
@@ -401,6 +447,11 @@ impl VendorTransport for FakePadVendor {
                         .copy_from_slice(&data[codec::DATA_AT..codec::DATA_AT + len]);
                     s.rebuild_replies(offset, len);
                 }
+                s.write_chunks_seen += 1;
+                if s.vanish_after_write_chunks.is_some_and(|n| s.write_chunks_seen >= n) {
+                    s.vanished = true;
+                    return Ok(());
+                }
                 if s.silent_write_acks > 0 {
                     s.silent_write_acks -= 1;
                 } else {
@@ -426,6 +477,14 @@ impl VendorTransport for FakePadVendor {
                     s.silent_commits = s.silent_commits.saturating_sub(1);
                 } else {
                     s.queue.push_back(codec::ack_frame(codec::REQ_COMMIT));
+                }
+                if s.vanish_after_commit {
+                    s.vanish_after_commit = false;
+                    s.vanish_on_next_read = true;
+                }
+                if s.ignore_writes_after_commit {
+                    s.ignore_writes_after_commit = false;
+                    s.ignore_writes = true;
                 }
             }
             _ => {}

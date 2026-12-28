@@ -56,6 +56,7 @@ A list of DisplayStatus objects, with the fields below.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example

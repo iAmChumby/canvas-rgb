@@ -35,6 +35,8 @@ import type { Props } from "@/proto/props";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
 import type { PeripheralAccess } from "@/proto/PeripheralAccess";
 import type { ReadProgress } from "@/proto/ReadProgress";
+import type { CreateProfileRequest } from "@/proto/CreateProfileRequest";
+import type { CreateProfileResponse } from "@/proto/CreateProfileResponse";
 import type { PeripheralRow } from "@/lib/peripherals";
 import type { ScenesResponse } from "@/proto/ScenesResponse";
 import type { Scene } from "@/proto/Scene";
@@ -241,6 +243,9 @@ export const api = {
     request<PeripheralAccess>("PUT", routes.peripheralAccess(id), body),
   /** The stage of the read of one peripheral that is open now. Answers at once, even mid-read. */
   peripheralRead: (id: string) => request<ReadProgress>("GET", routes.peripheralRead(id)),
+  /** Creates a first saved profile on a controller with no saved profile (#1172). */
+  createPeripheralProfile: (id: string, body: CreateProfileRequest = { dry_run: false }) =>
+    request<CreateProfileResponse>("POST", routes.peripheralCreateProfile(id), body),
 
   /** Every saved stack, summarised. */
   stacks: () => request<StacksResponse>("GET", routes.stacks),

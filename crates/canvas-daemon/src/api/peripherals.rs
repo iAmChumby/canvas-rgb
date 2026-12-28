@@ -11,7 +11,8 @@ use axum::Json;
 use crate::api::ObjectJson;
 use canvas_proto::device::DeviceId;
 use canvas_proto::peripheral::{
-    PeripheralAccess, PeripheralDetail, PeripheralInfo, PeripheralsResponse, ReadProgress,
+    CreateProfileRequest, CreateProfileResponse, PeripheralAccess, PeripheralDetail,
+    PeripheralInfo, PeripheralsResponse, ReadProgress,
 };
 use canvas_proto::props::Props;
 use canvas_proto::traits::AdapterError;
@@ -341,6 +342,94 @@ pub async fn get_peripheral_read(
     Path(id): Path<String>,
 ) -> Json<ReadProgress> {
     Json(app.peripherals.read_progress(&DeviceId(id)))
+}
+
+/// `POST /api/v1/peripherals/{id}/profile`: creates a first saved profile on a controller whose
+/// fresh read shows a blank image (#1172).
+///
+/// Refused with 422 while reads or writes are off, or on a connection that cannot change settings.
+/// Refused with 409 if another create is already running. Saves and reads back a copy of what was
+/// on the controller before writing anything.
+pub async fn post_peripheral_create_profile(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<CreateProfileResponse>> {
+    let req: CreateProfileRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
+        CreateProfileRequest::default()
+    } else {
+        let value: serde_json::Value = serde_json::from_slice(&body)
+            .map_err(|e| ApiFailure::validation(format!("the request body does not parse: {e}")))?;
+        crate::api::strict_object_keys(&value, "create profile", &["dry_run"])?;
+        serde_json::from_value(value)
+            .map_err(|e| ApiFailure::validation(format!("the request body does not parse: {e}")))?
+    };
+    let device = DeviceId(id.clone());
+    let access = app.store.read().await.peripherals.access(&device);
+    let info = find_info(&app, &device).await;
+    let name = name_of(info.as_ref());
+    if !access.writes {
+        return Err(ApiFailure::validation(format!(
+            "Changes are off for {name}. Turn on Change first."
+        )));
+    }
+    if !access.reads {
+        return Err(ApiFailure::validation(format!(
+            "Changes need reads for {name}. Turn on Read first."
+        )));
+    }
+    let Some(info) = info else {
+        return Err(ApiFailure::not_found(no_longer_there("The device")));
+    };
+    if let Some(conn) = info.connection {
+        if info
+            .connections
+            .iter()
+            .any(|c| c.kind == conn && !c.change_settings)
+        {
+            let (_, unavailable, _) =
+                app.peripherals.describe_reach(&device).await.map_err(adapter_failure)?;
+            let message = unavailable.map(str::to_string).unwrap_or_else(|| {
+                format!("{name} cannot create a profile over {}.", conn.label())
+            });
+            return Err(ApiFailure::validation(message));
+        }
+    }
+    let create_app = Arc::clone(&app);
+    let create_device = device.clone();
+    let dry_run = req.dry_run;
+    let (mode, backup) = crate::unit::on_its_own("creating the first controller profile", async move {
+        create_app
+            .peripherals
+            .create_profile(&create_device, dry_run)
+            .await
+            .map_err(|error| match &error {
+                AdapterError::Unsupported(msg)
+                    if *msg == canvas_adapters::eightbitdo_ultimate2::CREATE_IN_PROGRESS =>
+                {
+                    ApiFailure::conflict((*msg).to_string())
+                }
+                _ => write_failure(error),
+            })
+    })
+    .await?;
+    let message = if dry_run {
+        format!(
+            "Ready to save a default profile for the mode the controller is in ({mode}). Nothing was written."
+        )
+    } else if let Some(ref backup_name) = backup {
+        format!(
+            "Created a default profile for {mode}. The old image was saved to peripheral-backups/{backup_name}."
+        )
+    } else {
+        format!("Created a default profile for {mode}.")
+    };
+    Ok(Json(CreateProfileResponse {
+        created: !dry_run,
+        mode,
+        backup,
+        message,
+    }))
 }
 
 /// The peripheral with this id, as the last enumeration found it.

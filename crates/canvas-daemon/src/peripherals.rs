@@ -338,6 +338,19 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         self.write_settings(device, props).await?;
         Ok(props.clone())
     }
+
+    /// Creates a first saved profile on a device whose fresh read shows a blank image (#1172).
+    /// Returns the mode name the device reported.
+    async fn create_profile(
+        &mut self,
+        _device: &DeviceId,
+        _backup_path: &std::path::Path,
+        _dry_run: bool,
+    ) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported(
+            "This device does not support creating a saved profile.",
+        ))
+    }
 }
 
 #[async_trait::async_trait]
@@ -423,6 +436,21 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
             return Err(AdapterError::UnknownDevice(device.clone()));
         }
         Ok(self.full_schema())
+    }
+
+    async fn create_profile(
+        &mut self,
+        device: &DeviceId,
+        backup_path: &std::path::Path,
+        dry_run: bool,
+    ) -> Result<String, AdapterError> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::create_profile(
+            self,
+            device,
+            backup_path,
+            dry_run,
+        )
+        .await
     }
 
     /// A pad found with no saved profile is not asked again while the person is away: only
@@ -1376,6 +1404,62 @@ impl PeripheralHub {
                 "the kept peripheral values could not be saved"
             );
         }
+    }
+
+    /// Creates a first saved profile on a controller with a blank image (#1172).
+    ///
+    /// Uses `try_lock` so a second concurrent press (or the CLI at the same time) is refused
+    /// immediately instead of queueing behind the first write. Returns `(mode, backup_filename)`.
+    pub async fn create_profile(
+        &self,
+        device: &DeviceId,
+        dry_run: bool,
+    ) -> Result<(String, Option<String>), AdapterError> {
+        let Ok(mut adapters) = self.adapters.try_lock() else {
+            return Err(AdapterError::Unsupported(
+                canvas_adapters::eightbitdo_ultimate2::CREATE_IN_PROGRESS,
+            ));
+        };
+        let (index, _) = owner_of(&mut adapters, device).await?;
+        let adapter = adapters[index].as_mut();
+        if !adapter.is_connected() {
+            adapter.connect().await?;
+        }
+        let backup_name = format!("8bitdo-ultimate-2-profile-{}.txt", now_unix_ms());
+        let backup_path = match self.kept_path.as_ref().and_then(|p| p.parent()) {
+            Some(home) => home.join("peripheral-backups").join(&backup_name),
+            None if dry_run => PathBuf::from(&backup_name),
+            None => {
+                return Err(AdapterError::Protocol(
+                    "No backup folder is configured, so nothing was written.".to_string(),
+                ));
+            }
+        };
+        let mode = adapter.create_profile(device, &backup_path, dry_run).await?;
+        if dry_run {
+            return Ok((mode, None));
+        }
+        // Populate kept values from the newly created profile when the read succeeds.
+        if let Ok(props) = adapter.read_settings(device).await {
+            let read_at_ms = now_unix_ms();
+            let read_from = adapter.current_connection();
+            let seq = self.read_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            self.reads.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                device.clone(),
+                Kept {
+                    adapter: adapter.name().to_string(),
+                    props,
+                    read_at_ms,
+                    read_from,
+                    started_seq: seq,
+                },
+            );
+            self.bump_settings_rev(device);
+            self.clear_backoff(device);
+            drop(adapters);
+            self.save_kept().await;
+        }
+        Ok((mode, Some(backup_name)))
     }
 
     /// Writes the given settings to the device. Only the keys present are written.

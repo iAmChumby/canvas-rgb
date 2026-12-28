@@ -33,6 +33,14 @@ pub enum PeripheralsCommand {
         /// The peripheral's id.
         id: String,
     },
+    /// Create a first saved profile on a controller with no saved profile.
+    CreateProfile {
+        /// The peripheral's id.
+        id: String,
+        /// Check preconditions on a fresh read without saving a copy or writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 /// `canvas-rgb peripherals set <id> --prop <key=value>...`
@@ -170,6 +178,27 @@ pub fn peripherals_read(api: &dyn Api, id: &str, json: bool) -> Result<Output, C
     })
 }
 
+/// `canvas-rgb peripherals create-profile <id> [--dry-run]`: create a first saved profile on a
+/// controller whose fresh read shows a blank image.
+pub fn peripherals_create_profile(
+    api: &dyn Api,
+    id: &str,
+    dry_run: bool,
+    json: bool,
+) -> Result<Output, CliError> {
+    let body = serde_json::json!({ "dry_run": dry_run }).to_string();
+    let answer = api.call("POST", &create_profile_path(id), Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        let message = answer
+            .get("message")
+            .and_then(|v| v.as_str())
+            .unwrap_or("done");
+        Output::Text(format!("{message}\n"))
+    })
+}
+
 /// The path of one peripheral.
 pub(super) fn peripheral_path(id: &str) -> String {
     format!("{}/{}", canvas_proto::api::routes::PERIPHERALS, path_segment(id))
@@ -183,6 +212,11 @@ pub(super) fn access_path(id: &str) -> String {
 /// The path of one peripheral's read progress.
 pub(super) fn read_path(id: &str) -> String {
     format!("{}/read", peripheral_path(id))
+}
+
+/// The path to create a peripheral's first saved profile.
+pub(super) fn create_profile_path(id: &str) -> String {
+    format!("{}/profile", peripheral_path(id))
 }
 
 /// Plain label for a `ConnectionKind` JSON value (#1155).
@@ -416,5 +450,8 @@ pub fn run_peripherals(api: &dyn Api, command: &PeripheralsCommand, json: bool) 
         }
         PeripheralsCommand::Set(args) => peripherals_set(api, args, json),
         PeripheralsCommand::Read { id } => peripherals_read(api, id, json),
+        PeripheralsCommand::CreateProfile { id, dry_run } => {
+            peripherals_create_profile(api, id, *dry_run, json)
+        }
     }
 }
