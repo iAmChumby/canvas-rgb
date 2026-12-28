@@ -416,7 +416,8 @@ fn text_from_the_file_is_printed_without_control_characters() {
     }
 }
 
-/// #1182: `--strict` shows everything the default shows.
+/// #1182: `--strict` shows everything the default shows. The picture has a second color, because
+/// a picture of one color is said in other words by `--strict`.
 #[test]
 fn strict_shows_everything_the_default_shows() {
     let file = TempHtml::new(
@@ -425,6 +426,7 @@ fn strict_shows_everything_the_default_shows() {
          <script>var ctx = document.getElementById('c').getContext('2d'); var n = 0;\n\
          if (n) { new WebSocket('a'); }\n\
          function draw() { ctx.fillStyle = (n++ % 10) < 5 ? '#ffffff' : '#000000'; ctx.fillRect(0, 0, 320, 200);\
+         ctx.fillStyle = '#0000ff'; ctx.fillRect(0, 0, 160, 50);\
          requestAnimationFrame(draw); } requestAnimationFrame(draw);</script>",
     );
     let (_, plain, _) = run_check(&[file.path()]);
@@ -450,7 +452,8 @@ fn every_word_of_the_file_is_cut_and_one_warning_is_listed_once() {
         "long-words",
         &format!(
             "<head><title>T{long}</title><meta name=\"description\" content=\"d{long}\">\
-             <meta property=\"k{long}\" type=\"nope\">\
+             <meta property=\"k{long}\" type=\"number\" min=\"inf\">\
+             <meta property=\"q{long}\" type=\"nope\">\
              <meta property=\"s\" label=\"s\" type=\"textfield\" default=\"v{hidden}{long}\">\
              <meta thumbnail dark_on_purpose=\"r{long}\" loop_jump_on_purpose=\"j{long}\"></head>\
              <body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body><script></script>"
