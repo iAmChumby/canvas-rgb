@@ -27,6 +27,7 @@ mod diag;
 mod displays;
 mod effects;
 mod fans;
+mod hardware;
 mod lights;
 mod output;
 mod patterns;
@@ -79,6 +80,7 @@ pub use diag::*;
 pub use displays::*;
 pub use effects::*;
 pub use fans::*;
+pub use hardware::*;
 pub use lights::*;
 pub use output::*;
 pub use patterns::*;
@@ -116,6 +118,8 @@ pub enum Command {
     /// List the devices OpenRGB found.
     #[command(subcommand)]
     Devices(DevicesCommand),
+    /// Show what canvas-rgb found on this PC and what it can control. Works with the background service stopped.
+    Hardware,
     /// The lights: one per device zone, and one per part of a chain.
     #[command(subcommand)]
     Lights(LightsCommand),

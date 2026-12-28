@@ -5,6 +5,7 @@ export const routes = {
   output: "/api/v1/output",
   devices: "/api/v1/devices",
   devicesUnknown: "/api/v1/devices/unknown",
+  hardware: "/api/v1/hardware",
   drivers: "/api/v1/drivers",
   driver: (id: string) => `/api/v1/drivers/${encodeURIComponent(id)}`,
   deviceZone: (id: string, zone: number) => `/api/v1/devices/${encodeURIComponent(id)}/zones/${zone}`,
