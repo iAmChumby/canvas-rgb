@@ -12,8 +12,13 @@ pub enum StacksCommand {
     /// Save a stack from a file: create it, or replace it.
     Save(StackSaveArgs),
     /// Export a stack and its user HTML effects as one `.canvas-stack.json` file.
+    ///
+    /// It lists your effects that go into the file. Share a downloaded effect only if its author
+    /// allows it.
     Export(StackExportArgs),
     /// Import a `.canvas-stack.json` stack file.
+    ///
+    /// Replacing something that is playing changes the lights at once.
     Import(StackImportArgs),
     /// Delete a stack this run made.
     Delete(StackDeleteArgs),
@@ -85,13 +90,14 @@ pub struct StackImportArgs {
     /// Save the stack under this name instead of the file's stack name.
     #[arg(long, value_name = "NAME")]
     pub name: Option<String>,
-    /// Replace an existing stack with the same name.
+    /// Replace an existing stack with the same name. If it is playing, the lights change at once.
     #[arg(long)]
     pub replace: bool,
     /// Rename a bundled effect (`old.html=New Name`), repeatable.
     #[arg(long = "rename-effect", value_name = "FROM=TO")]
     pub rename_effects: Vec<String>,
-    /// Replace existing user effect files whose names match bundled effects.
+    /// Replace existing user effect files whose names match bundled effects. If one is playing,
+    /// the lights change at once.
     #[arg(long)]
     pub replace_effects: bool,
     /// Remap device or zone areas that are missing on this PC to the whole canvas.
@@ -579,25 +585,37 @@ pub fn stacks_export(api: &dyn Api, args: &StackExportArgs, json: bool) -> Resul
     let text = serde_json::to_string_pretty(&answer)
         .map_err(|e| CliError::Other(format!("could not format stack file: {e}")))?;
     write_new_file(&args.out, text.as_bytes())?;
-    let effects_count = answer
+    let effect_files: Vec<&str> = answer
         .get("effects")
         .and_then(|v| v.as_array())
-        .map_or(0, Vec::len);
+        .into_iter()
+        .flatten()
+        .map(|effect| str_of(effect, "file_name"))
+        .collect();
+    let effects_count = effect_files.len();
     Ok(if json {
         Output::Json(serde_json::json!({
             "exported": true,
             "stack": answer.pointer("/stack/id").cloned().unwrap_or(serde_json::Value::Null),
             "effects": effects_count,
+            "effect_files": effect_files,
             "out": args.out,
             "bytes": text.len(),
         }))
     } else {
-        Output::Text(format!(
+        let mut text = format!(
             "exported {} ({}) to {}\n",
             stack_name(&stack_id(&args.stack)),
             count_text(effects_count, "effect", "effects"),
             args.out
-        ))
+        );
+        for file in &effect_files {
+            text.push_str(&format!("  your effect in the file: {file}\n"));
+        }
+        if !effect_files.is_empty() {
+            text.push_str("Share a downloaded effect only if its author allows it.\n");
+        }
+        Output::Text(canvas_proto::text::for_terminal(&text))
     })
 }
 
@@ -650,7 +668,83 @@ fn parse_rename_effects(pairs: &[String]) -> Result<serde_json::Map<String, serd
 }
 
 /// `canvas-rgb stacks import <file> ...`: previews or imports a `.canvas-stack.json` stack file.
+///
+/// With `--run` the import is checked first: a run may replace only a stack and effects that it
+/// made and that nobody changed since. They are copied into the run's folder before the import.
 pub fn stacks_import(api: &dyn Api, args: &StackImportArgs, json: bool) -> Result<Output, CliError> {
+    // A message about the file can quote it, and this goes to a terminal.
+    import_the_pack(api, args, json).map_err(terminal_safe)
+}
+
+fn terminal_safe(error: CliError) -> CliError {
+    use canvas_proto::text::for_terminal;
+    match error {
+        CliError::Api { status, message, body } => CliError::Api { status, message: for_terminal(&message), body },
+        CliError::Other(message) => CliError::Other(for_terminal(&message)),
+        other => other,
+    }
+}
+
+/// What a run's import writes over, as it is now.
+struct Overwrites {
+    stack: Option<(String, serde_json::Value)>,
+    effects: Vec<String>,
+}
+
+/// The strings of the list under `key`.
+fn strings_of<'a>(answer: &'a serde_json::Value, key: &str) -> impl Iterator<Item = &'a str> {
+    answer.get(key).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str())
+}
+
+/// The id of the effect in a file of this name.
+fn effect_of_file(file_name: &str) -> String {
+    let stem = file_name.len().checked_sub(".html".len()).and_then(|end| file_name.get(..end));
+    format!("{}{}", crate::user_effects::USER_EFFECT_PREFIX, stem.unwrap_or(file_name))
+}
+
+/// What the previewed import would write over, refused unless the run made all of it and nobody
+/// changed it since.
+fn run_may_overwrite(
+    api: &dyn Api,
+    run: &str,
+    record: Option<&crate::agent_run::RunRecord>,
+    preview: &serde_json::Value,
+    replace_stack: bool,
+) -> Result<Overwrites, CliError> {
+    let not_made = |what: &str| match record {
+        Some(record) => not_made_by(record, run, what),
+        None => CliError::Other(format!("{what} was not made by run {run}; nothing changed")),
+    };
+    let mut over = Overwrites { stack: None, effects: Vec::new() };
+    if replace_stack && preview.get("stack_clash").and_then(|v| v.as_bool()) == Some(true) {
+        let current = api.call("GET", &stack_route(str_of(preview, "stack_id")), None)?;
+        let stack = current.pointer("/stack").unwrap_or(&current);
+        let id = str_of(stack, "id").to_string();
+        let Some(made) = record.and_then(|r| r.made_named("stack", &id)) else {
+            return Err(not_made(&format!("the stack {id}")));
+        };
+        if named_changed(made, stack, stack.get("rev").and_then(|v| v.as_u64())) {
+            return Err(CliError::Other(changed_sentence(&id, run, "nothing changed")));
+        }
+        over.stack = Some((id, current));
+    }
+    for file_name in strings_of(preview, "replaced_effects") {
+        let id = effect_of_file(file_name);
+        let Some(made) = record.and_then(|r| r.made_effect(&id)) else {
+            return Err(not_made(&id));
+        };
+        if made.fingerprint.is_some() || made.changed_by_other {
+            let source = source_to_compare(api, &made.id, "nothing changed")?;
+            if effect_source_changed(made, &source) {
+                return Err(CliError::Other(changed_sentence(&made.id, run, "nothing changed")));
+            }
+        }
+        over.effects.push(made.id.clone());
+    }
+    Ok(over)
+}
+
+fn import_the_pack(api: &dyn Api, args: &StackImportArgs, json: bool) -> Result<Output, CliError> {
     let existing_run = match &args.run {
         Some(run) => crate::agent_run::read(run)?,
         None => None,
@@ -673,7 +767,6 @@ pub fn stacks_import(api: &dyn Api, args: &StackImportArgs, json: bool) -> Resul
         canvas_proto::api::routes::STACKS_IMPORT.to_string()
     };
 
-    let mut record = None;
     let key = args.name.clone().unwrap_or_else(|| {
         body.pointer("/pack/stack/id")
             .and_then(|v| v.as_str())
@@ -681,9 +774,22 @@ pub fn stacks_import(api: &dyn Api, args: &StackImportArgs, json: bool) -> Resul
             .unwrap_or("stack")
             .to_string()
     });
-    if !args.dry_run {
-        if let Some(run) = &args.run {
+    let mut record = None;
+    if let Some(run) = &args.run {
+        let preview_route = format!("{}?dry_run=true", canvas_proto::api::routes::STACKS_IMPORT);
+        let preview = api.call("POST", &preview_route, Some(&body.to_string()))?;
+        let over = run_may_overwrite(api, run, existing_run.as_ref(), &preview, args.replace)?;
+        // Ask to replace only what was checked: a thing that turns up meanwhile is refused.
+        body["replace_stack"] = serde_json::json!(over.stack.is_some());
+        body["replace_effects"] = serde_json::json!(!over.effects.is_empty());
+        if !args.dry_run {
             let mut started = record_for_write(api, run, existing_run)?;
+            if let Some((id, current)) = &over.stack {
+                crate::agent_run::save_named_copy(run, "stack", id, current)?;
+            }
+            for effect in &over.effects {
+                copy_effect(api, run, effect, true)?;
+            }
             begin_write(&mut started, "stack-import", &key)?;
             record = Some(started);
         }
@@ -702,35 +808,38 @@ pub fn stacks_import(api: &dyn Api, args: &StackImportArgs, json: bool) -> Resul
     if let Some(mut record) = record {
         let id = str_of(&answer, "stack_id").to_string();
         let name = str_of(&answer, "stack_name").to_string();
-        if let Ok(detail) = api.call("GET", &stack_route(&id), None) {
-            let saved_stack = detail.get("stack").filter(|v| v.is_object()).unwrap_or(&detail);
-            let rev = saved_stack.get("rev").and_then(|v| v.as_u64()).unwrap_or(1);
-            record.note_named("stack", &id, &name, rev, Some(fingerprint_of(saved_stack)));
-        }
-        if let Some(list) = answer.get("imported_effects").and_then(|v| v.as_array()) {
-            for item in list {
-                if let Some(file_name) = item.as_str() {
-                    let stem = file_name
-                        .strip_suffix(".html")
-                        .or_else(|| file_name.strip_suffix(".HTML"))
-                        .unwrap_or(file_name);
-                    let eff_id = format!("{}{stem}", crate::user_effects::USER_EFFECT_PREFIX);
-                    record.note_effect(&eff_id, None);
-                }
-            }
-        }
-        record.finish("stack-import", &key);
-        record.save().map_err(|e| {
+        let unrecorded = |e: String| {
             CliError::SavedWithoutRecord(format!(
                 "the stack {id} was imported, but its run record could not be written: {e}"
             ))
-        })?;
+        };
+        let detail = api.call("GET", &stack_route(&id), None).map_err(|e| unrecorded(e.to_string()))?;
+        let saved_stack = detail.get("stack").filter(|v| v.is_object()).unwrap_or(&detail);
+        let rev = saved_stack.get("rev").and_then(|v| v.as_u64()).unwrap_or(1);
+        record.note_named("stack", &id, &name, rev, Some(fingerprint_of(saved_stack)));
+        for file_name in strings_of(&answer, "imported_effects") {
+            // Read back what was saved: a new name changes the title.
+            let effect = effect_of_file(file_name);
+            let source = source_to_compare(api, &effect, "the run record was not finished")
+                .map_err(|e| unrecorded(e.to_string()))?;
+            record.note_effect(&effect, Some(crate::agent_run::fingerprint_text(&source)));
+        }
+        for preset in answer.get("added_presets").and_then(|v| v.as_array()).into_iter().flatten() {
+            let effect = effect_of_file(str_of(preset, "file_name"));
+            let saved_as = str_of(preset, "saved_as");
+            let detail = api
+                .call("GET", &effect_route(canvas_proto::api::routes::EFFECT, &effect), None)
+                .map_err(|e| unrecorded(e.to_string()))?;
+            record.note_preset(&effect, saved_as, preset_fingerprint_from(&detail, saved_as));
+        }
+        record.finish("stack-import", &key);
+        record.save().map_err(|e| unrecorded(e.to_string()))?;
     }
 
     Ok(if json {
         Output::Json(answer)
     } else {
-        Output::Text(stack_import_text(&answer, args.dry_run))
+        Output::Text(canvas_proto::text::for_terminal(&stack_import_text(&answer, args.dry_run)))
     })
 }
 
@@ -752,7 +861,11 @@ fn stack_import_text(answer: &serde_json::Value, dry_run: bool) -> String {
     if let Some(list) = answer.get("imported_effects").and_then(|v| v.as_array()) {
         for item in list {
             if let Some(f) = item.as_str() {
-                text.push_str(&format!("  effect: {f}\n"));
+                if strings_of(answer, "replaced_effects").any(|replaced| replaced == f) {
+                    text.push_str(&format!("  effect: {f} (replaces your file)\n"));
+                } else {
+                    text.push_str(&format!("  effect: {f}\n"));
+                }
             }
         }
     }
@@ -761,6 +874,17 @@ fn stack_import_text(answer: &serde_json::Value, dry_run: bool) -> String {
             if let Some(f) = item.as_str() {
                 text.push_str(&format!("  reused: {f} (already installed with the same content)\n"));
             }
+        }
+    }
+    for preset in answer.get("added_presets").and_then(|v| v.as_array()).into_iter().flatten() {
+        let (file, name, saved_as) =
+            (str_of(preset, "file_name"), str_of(preset, "name"), str_of(preset, "saved_as"));
+        if name == saved_as {
+            text.push_str(&format!("  preset: {name} for {file}\n"));
+        } else {
+            text.push_str(&format!(
+                "  preset: {name} for {file}, added as {saved_as} (yours called {name} stays)\n"
+            ));
         }
     }
     if let Some(clashes) = answer.get("effect_clashes").and_then(|v| v.as_array()) {

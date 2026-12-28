@@ -1243,3 +1243,85 @@ fn a_failed_stack_or_pattern_write_has_the_run_failure_document() {
         );
     }
 }
+
+// ---------------------------------------------------------------- stack import and runs (#1165)
+
+const IMPORT: &str = "/api/v1/stacks/import";
+const PREVIEW: &str = "/api/v1/stacks/import?dry_run=true";
+
+fn import_args(file: String, run: Option<&str>) -> StackImportArgs {
+    StackImportArgs {
+        file,
+        dry_run: false,
+        name: None,
+        replace: false,
+        rename_effects: Vec::new(),
+        replace_effects: false,
+        remap_missing_areas: false,
+        run: run.map(str::to_string),
+    }
+}
+
+const PACK_FILE: &str = r#"{"format":"canvas-rgb-stack","format_version":1,"stack":{"id":"stack:Sunset","layers":[]},"effects":[],"presets":{}}"#;
+
+fn import_answer(clash: bool, imported: &[&str], replaced: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "stack_id": "stack:Sunset", "stack_name": "Sunset", "layer_count": 0, "saved": true,
+        "stack_clash": clash, "imported_effects": imported, "reused_effects": [],
+        "replaced_effects": replaced, "added_presets": [], "renamed_effects": {},
+        "effect_clashes": [], "missing_areas": [], "warnings": []
+    })
+}
+
+#[test]
+fn a_run_may_not_import_over_a_stack_or_an_effect_it_did_not_make() {
+    let home = RunHome::new("stack-import-notmine");
+    let file = home.write("in.canvas-stack.json", PACK_FILE);
+    let theirs = serde_json::json!({ "stack": { "id": "stack:Sunset", "rev": 3, "layers": [] } });
+
+    for (clash, replaced, what) in [(true, &[] as &[&str], "stack:Sunset"), (false, &["sky.html"], "html:sky")] {
+        let fake = Fake::new()
+            .answers("POST", PREVIEW, import_answer(clash, &["sky.html"], replaced))
+            .answers("POST", IMPORT, import_answer(false, &["sky.html"], replaced))
+            .answers("GET", "/api/v1/stacks/stack%3ASunset", theirs.clone());
+        let mut args = import_args(file.clone(), Some("r1"));
+        args.replace = true;
+        args.replace_effects = true;
+        let error = stacks_import(&fake, &args, false).expect_err("refused").to_string();
+        assert!(error.contains(what) && error.contains("was not made by run r1"), "{error}");
+        assert!(fake.calls().iter().all(|(_, path, _)| path != IMPORT), "nothing was imported");
+        assert!(crate::agent_run::read("r1").unwrap().is_none(), "nothing was recorded");
+    }
+}
+
+#[test]
+fn a_run_notes_a_fingerprint_for_each_new_effect() {
+    let home = RunHome::new("stack-import-new");
+    let file = home.write("in.canvas-stack.json", PACK_FILE);
+    let fake = Fake::new()
+        .answers("POST", PREVIEW, import_answer(false, &["sky.html"], &[]))
+        .answers("POST", IMPORT, import_answer(false, &["sky.html"], &[]))
+        .answers("GET", "/api/v1/stacks/stack%3ASunset", serde_json::json!({ "stack": { "id": "stack:Sunset", "rev": 1, "layers": [] } }))
+        .answers("GET", "/api/v1/effects/html%3Asky/source", serde_json::json!({ "source": "<title>Sky</title>" }));
+    stacks_import(&fake, &import_args(file, Some("r2")), false).expect("imported");
+    let record = crate::agent_run::read("r2").unwrap().expect("a record");
+    assert!(record.made_effect("html:sky").expect("noted").fingerprint.is_some(), "with a fingerprint");
+}
+
+#[test]
+fn text_from_a_stack_file_reaches_the_terminal_without_control_characters() {
+    let home = RunHome::new("stack-import-esc");
+    let file = home.write("in.canvas-stack.json", PACK_FILE);
+    let mut answer = import_answer(true, &[], &[]);
+    answer["missing_areas"] = serde_json::json!([{ "layer_id": "l1", "layer_name": "Sky\u{1b}[2J\u{202E}x", "area_kind": "device" }]);
+    answer["effect_clashes"] = serde_json::json!([{ "file_name": "a.html", "title": "t", "reason": "r\u{9b}", "suggested_name": "New\u{1b}]0;hi\u{7}", "can_replace": true }]);
+    let fake = Fake::new().answers("POST", PREVIEW, answer);
+    let mut args = import_args(file.clone(), None);
+    args.dry_run = true;
+    let Output::Text(text) = stacks_import(&fake, &args, false).expect("previewed") else { panic!("text") };
+    assert!(text.chars().all(|c| c == '\n' || !(c.is_control() || c == '\u{202E}')), "{text:?}");
+
+    let fake = Fake::new().refuses("POST", IMPORT, 422, "layer l1\u{1b}[2J is bad", serde_json::json!({}));
+    let error = stacks_import(&fake, &import_args(file, None), false).expect_err("refused").to_string();
+    assert!(!error.contains('\u{1b}'), "{error:?}");
+}

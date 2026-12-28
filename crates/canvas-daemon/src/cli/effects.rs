@@ -403,7 +403,7 @@ fn has_settings(detail: &serde_json::Value) -> Result<bool, CliError> {
 
 /// The effect's source as it is now, to compare with what the run imported. An effect whose
 /// source cannot be read is left alone: `tail` says what did not happen.
-fn source_to_compare(api: &dyn Api, id: &str, tail: &str) -> Result<String, CliError> {
+pub(super) fn source_to_compare(api: &dyn Api, id: &str, tail: &str) -> Result<String, CliError> {
     let answer = api.call("GET", &effect_route(canvas_proto::api::routes::EFFECT_SOURCE, id), None)?;
     let source = answer.get("source").and_then(|v| v.as_str()).map(str::to_string);
     source.ok_or_else(|| CliError::Other(format!("could not read the source of {id}; {tail}")))
