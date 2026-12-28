@@ -1,0 +1,256 @@
+"use client";
+
+import { Button } from "@/components/Button";
+import { Panel, StateDot, type DotTone } from "@/components/Panel";
+import type { FanTestAnswer } from "@/proto/FanTestAnswer";
+import type { FanTestResult } from "@/proto/FanTestResult";
+import type { FanTestStatus } from "@/proto/FanTestStatus";
+import s from "./FanTestPanel.module.css";
+
+export const FAN_TEST_INTRO_BODY =
+  "canvas-rgb speeds up one fan at a time to full speed for up to 10 seconds, and you say which one you heard. It never slows a fan. Close other fan programs first. Windows will ask for permission. This board has not been tested by us.";
+
+export const FAN_TEST_BLIND_MESSAGE =
+  "The answers did not line up, so nothing was saved. You can try again.";
+
+export const FAN_TEST_NO_RETURN_MESSAGE =
+  "A fan did not return to its old speed. Restart your PC, and please report this.";
+
+export const FAN_TEST_SILENT_MESSAGE =
+  "The background service stopped answering. A fan may stay at full speed until it restarts. If one stays loud, restart your PC.";
+
+export const FAN_TEST_INELIGIBLE_MESSAGE =
+  "Another program is controlling a fan. Close it and try again.";
+
+const ANSWER_KEYS: ReadonlyArray<{ label: string; answer: FanTestAnswer }> = [
+  { label: "CPU cooler", answer: "cpu_cooler" },
+  { label: "Case fan", answer: "case_fan" },
+  { label: "Pump or radiator", answer: "pump_or_radiator" },
+  { label: "Nothing", answer: "nothing" },
+  { label: "Not sure", answer: "not_sure" },
+  { label: "A fan slowed or stopped", answer: "something_slowed" },
+];
+
+export function isFanTestActive(test: FanTestStatus | null | undefined): boolean {
+  return !!test && test.phase !== "done" && test.phase !== "stopped";
+}
+
+export function fanTestDismissKey(test: FanTestStatus | null | undefined): string | null {
+  if (!test || isFanTestActive(test)) return null;
+  return `${test.phase}:${test.step}:${test.steps}:${test.message ?? ""}:${test.results.length}`;
+}
+
+function resultLabel(result: FanTestResult): { text: string; tone: DotTone } {
+  switch (result.kind) {
+    case "passed":
+      return { text: "Passed", tone: "ok" };
+    case "no_rise":
+      return { text: "No rise", tone: "mute" };
+    case "mismatch":
+      return { text: "Did not match", tone: "warn" };
+    case "near_full_speed":
+      return { text: "Near full speed", tone: "mute" };
+    case "duty_unreadable":
+      return { text: "Not readable", tone: "mute" };
+    case "could_not_tell":
+      return { text: "Could not tell", tone: "warn" };
+    case "moved_together":
+      return { text: `Moved with ${result.other}`, tone: "warn" };
+  }
+}
+
+function stopMessage(message: string | null | undefined): { text: string; tone: DotTone; canRetry: boolean } {
+  const reason = (message ?? "").trim();
+  if (reason === FAN_TEST_BLIND_MESSAGE) {
+    return { text: FAN_TEST_BLIND_MESSAGE, tone: "warn", canRetry: true };
+  }
+  if (reason === FAN_TEST_NO_RETURN_MESSAGE) {
+    return { text: FAN_TEST_NO_RETURN_MESSAGE, tone: "down", canRetry: false };
+  }
+  if (reason === FAN_TEST_INELIGIBLE_MESSAGE) {
+    return { text: FAN_TEST_INELIGIBLE_MESSAGE, tone: "warn", canRetry: true };
+  }
+  return {
+    text: reason
+      ? `The test stopped and saved nothing. ${reason} Your fans are back with your BIOS.`
+      : "The test stopped and saved nothing. Your fans are back with your BIOS.",
+    tone: "warn",
+    canRetry: true,
+  };
+}
+
+export function FanTestPanel({
+  test,
+  silent,
+  busy,
+  error,
+  onStart,
+  onRunNext,
+  onAnswer,
+  onCancel,
+  onClose,
+}: {
+  test: FanTestStatus | null;
+  silent: boolean;
+  busy: boolean;
+  error: string | null;
+  onStart: () => void | Promise<void>;
+  onRunNext: () => void | Promise<void>;
+  onAnswer: (answer: FanTestAnswer) => void | Promise<void>;
+  onCancel: () => void | Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <div data-slot="fan-test-panel">
+    <Panel title="Test your fans" className={s.panel}>
+      {silent ? (
+        <div className={s.panel} role="alert" data-slot="fan-test-silent">
+          <StateDot tone="down">Service not answering</StateDot>
+          <p className={s.body}>{FAN_TEST_SILENT_MESSAGE}</p>
+        </div>
+      ) : test === null ? (
+        <>
+          <p className={s.body}>{FAN_TEST_INTRO_BODY}</p>
+          <div className={s.actions}>
+            <Button variant="primary" busy={busy} onClick={() => void onStart()}>
+              Start test
+            </Button>
+            <Button disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "ready" && test.step === 0 ? (
+        <>
+          <StateDot tone="work">Preparing</StateDot>
+          <p className={s.body}>Reading your fans before starting.</p>
+          <div className={s.actions}>
+            <Button busy={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "ready" ? (
+        <>
+          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Listen and look inside your PC.`}</p>
+          {test.message && <p className={s.body}>{test.message}</p>}
+          <div className={s.actions}>
+            <Button variant="primary" busy={busy} onClick={() => void onRunNext()}>
+              Speed up
+            </Button>
+            <Button disabled={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "measuring" ? (
+        <>
+          <StateDot tone="work">Measuring</StateDot>
+          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Checking current fan speeds.`}</p>
+          <div className={s.actions}>
+            <Button busy={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "spinning" ? (
+        <>
+          <StateDot tone="work">Running</StateDot>
+          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Listening at full speed for up to 10 seconds.`}</p>
+          <div className={s.actions}>
+            <Button busy={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "restoring" ? (
+        <>
+          <StateDot tone="work">Returning</StateDot>
+          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Returning the fan to your BIOS.`}</p>
+          <div className={s.actions}>
+            <Button busy={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "asking" ? (
+        <>
+          <p className={s.prompt}>Which fan sped up?</p>
+          <div className={s.actions}>
+            {ANSWER_KEYS.map((item) => (
+              <Button
+                key={item.answer}
+                variant={item.answer === "something_slowed" ? "danger" : "default"}
+                disabled={busy}
+                onClick={() => void onAnswer(item.answer)}
+              >
+                {item.label}
+              </Button>
+            ))}
+            <Button variant="ghost" disabled={busy} onClick={() => void onCancel()}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : test.phase === "done" ? (
+        (() => {
+          const passed = test.results.filter((r) => r.result.kind === "passed").length;
+          const summary =
+            passed === 0
+              ? "No fan passed. Your BIOS still controls them all."
+              : `${passed} ${passed === 1 ? "fan" : "fans"} can now be controlled. The rest stay with your BIOS.`;
+          return (
+            <>
+              <StateDot tone={passed > 0 ? "ok" : "warn"}>Test complete</StateDot>
+              <p className={s.prompt}>{summary}</p>
+              {test.results.length > 0 && (
+                <ul className={s.results} aria-label="Fan test results">
+                  {test.results.map((row) => {
+                    const info = resultLabel(row.result);
+                    return (
+                      <li className={s.resultRow} key={row.header}>
+                        <span className="fig">{row.header}</span>
+                        <StateDot tone={info.tone}>{info.text}</StateDot>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className={s.actions}>
+                <Button variant="primary" onClick={onClose}>
+                  Done
+                </Button>
+              </div>
+            </>
+          );
+        })()
+      ) : (
+        (() => {
+          const stop = stopMessage(test.message);
+          return (
+            <>
+              <StateDot tone={stop.tone}>Test stopped</StateDot>
+              <p className={s.body} role="alert">{stop.text}</p>
+              <div className={s.actions}>
+                {stop.canRetry && (
+                  <Button variant="primary" busy={busy} onClick={() => void onStart()}>
+                    Try again
+                  </Button>
+                )}
+                <Button disabled={busy} onClick={onClose}>
+                  Close
+                </Button>
+              </div>
+            </>
+          );
+        })()
+      )}
+      {error && (
+        <p className={s.error} role="alert">
+          {error}
+        </p>
+      )}
+    </Panel>
+    </div>
+  );
+}

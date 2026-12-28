@@ -1,0 +1,52 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.body {
+  color: var(--dim);
+  font-size: var(--t15);
+  max-width: 68ch;
+  margin: 0;
+}
+
+.prompt {
+  color: var(--ink);
+  font-size: var(--t16);
+  font-weight: 600;
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.error {
+  color: var(--error-ink);
+  font-size: var(--t14);
+  margin: 0;
+}
+
+.results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resultRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  font-size: var(--t14);
+}

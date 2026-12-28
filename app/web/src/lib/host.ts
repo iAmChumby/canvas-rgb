@@ -3,6 +3,7 @@
 // In a plain browser there is no host, and the editor runs on its demo backend instead.
 
 import {
+  CMD_ALLOW_FAN_TEST,
   CMD_GET_API_CONFIG,
   CMD_OPEN_LOGS_FOLDER,
   CMD_UPDATE_CHECK_NOW,
@@ -73,6 +74,13 @@ export async function openLogsFolder(): Promise<void> {
   const host = trayHost();
   if (!host) return;
   await host.core.invoke(CMD_OPEN_LOGS_FOLDER);
+}
+
+/** Asks Windows for permission before starting the fan test (#1173). In demo mode this is a no-op. */
+export async function allowFanTest(): Promise<void> {
+  const host = trayHost();
+  if (!host) return;
+  await host.core.invoke(CMD_ALLOW_FAN_TEST);
 }
 
 // The diagnostics commands live in the tray. Their names are local here: they are not API

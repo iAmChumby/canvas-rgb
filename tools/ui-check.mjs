@@ -135,6 +135,19 @@ const VIEWS = [
   { name: "fans-write", url: "/fans/", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
   { name: "fans-refused", url: "/fans/?state=save-error", steps: [{ key: "ArrowUp", on: "[aria-label='Point 2 temperature']", still: ".curve-rows" }] },
   { name: "fans-read-only", url: "/fans/?state=fan-read-only" },
+  { name: "fans-test-intro", url: "/fans/?state=fan-test-listed", steps: [{ click: "Test my fans" }] },
+  { name: "fans-test-ready", url: "/fans/?state=fan-test-ready" },
+  { name: "fans-test-measuring", url: "/fans/?state=fan-test-measuring", busy: true },
+  { name: "fans-test-spinning", url: "/fans/?state=fan-test-spinning", busy: true },
+  { name: "fans-test-restoring", url: "/fans/?state=fan-test-restoring", busy: true },
+  { name: "fans-test-asking", url: "/fans/?state=fan-test-asking" },
+  { name: "fans-test-done", url: "/fans/?state=fan-test-done" },
+  { name: "fans-test-done-none", url: "/fans/?state=fan-test-done-none" },
+  { name: "fans-test-stopped", url: "/fans/?state=fan-test-stopped" },
+  { name: "fans-test-blind", url: "/fans/?state=fan-test-blind" },
+  { name: "fans-test-no-return", url: "/fans/?state=fan-test-no-return" },
+  { name: "fans-test-ineligible", url: "/fans/?state=fan-test-ineligible" },
+  { name: "fans-test-silent", url: "/fans/?state=fan-test-silent", waitMs: 1400 },
   { name: "settings", url: "/settings/" },
   { name: "updates-current", url: "/updates/?update=up-to-date" },
   { name: "updates-available", url: "/updates/?update=available" },
@@ -456,6 +469,10 @@ async function run() {
       await s("Page.addScriptToEvaluateOnNewDocument", { source: `${store};(${inPage})()` });
       await s("Page.navigate", { url: base + view.url });
       await settle("the page");
+      if (view.waitMs) {
+        await sleep(view.waitMs);
+        await settle("the delayed state");
+      }
       for (const step of view.steps ?? []) {
         // What an earlier visit left in the browser's storage; null takes it away.
         if (step.store) {
