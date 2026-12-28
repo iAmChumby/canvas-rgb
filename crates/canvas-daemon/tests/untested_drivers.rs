@@ -5,9 +5,9 @@ use crate::common;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use canvas_adapters::inventory::{FakeHidListing, HidSeen};
+use canvas_adapters::inventory::{HidListing, HidSeen};
 use canvas_adapters::untested::{
-    driver_device_id, DriverOpener, Guarded, PacketShape, RawTransport, UntestedDriver,
+    driver_device_id, DriverOpener, Guarded, PacketKind, PacketShape, RawTransport, UntestedDriver,
 };
 use canvas_daemon::api;
 use canvas_daemon::state::App;
@@ -23,19 +23,34 @@ use tower::ServiceExt;
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const FAKE_SHAPES: &[PacketShape] = &[PacketShape {
+    kind: PacketKind::Feature,
     report_id: 0x00,
     prefix: &[0x0E],
     len: 5,
     source: "Test fixture: volatile color command, forgotten when unplugged",
 }];
 
+/// The test's hand on the fake device and the daemon around it.
+#[derive(Default)]
+struct Probe {
+    /// Sends fail, as they do on the handle of an unplugged device.
+    dead: AtomicBool,
+    /// The device sinks that existed each time the driver opened the device.
+    sinks_at_open: Mutex<Vec<Vec<DeviceId>>>,
+    app: std::sync::OnceLock<std::sync::Weak<App>>,
+}
+
 struct FakeRaw {
+    probe: Arc<Probe>,
     sent: Arc<Mutex<Vec<Vec<u8>>>>,
     closed: Arc<AtomicBool>,
 }
 
 impl RawTransport for FakeRaw {
     fn send_feature(&mut self, data: &[u8]) -> Result<(), String> {
+        if self.probe.dead.load(Ordering::SeqCst) {
+            return Err("the device is gone".into());
+        }
         self.sent.lock().unwrap().push(data.to_vec());
         Ok(())
     }
@@ -60,19 +75,23 @@ impl Drop for FakeRaw {
 struct TestOpener {
     opens: Arc<AtomicUsize>,
     fail_open: Arc<AtomicBool>,
-    events: Arc<Mutex<Vec<String>>>,
+    probe: Arc<Probe>,
     sent: Arc<Mutex<Vec<Vec<u8>>>>,
     closed: Arc<AtomicBool>,
 }
 
 impl DriverOpener for TestOpener {
-    fn open(&self, _driver: &UntestedDriver) -> Result<Box<dyn RawTransport>, String> {
+    fn open(&self, _driver: &UntestedDriver, _release: u16) -> Result<Box<dyn RawTransport>, String> {
         self.opens.fetch_add(1, Ordering::SeqCst);
-        self.events.lock().unwrap().push("driver_open".into());
+        if let Some(app) = self.probe.app.get().and_then(std::sync::Weak::upgrade) {
+            let sinks = app.device_sinks.blocking_lock().keys().cloned().collect();
+            self.probe.sinks_at_open.lock().unwrap().push(sinks);
+        }
         if self.fail_open.load(Ordering::SeqCst) {
             return Err("simulated open failure".into());
         }
         Ok(Box::new(FakeRaw {
+            probe: Arc::clone(&self.probe),
             sent: Arc::clone(&self.sent),
             closed: Arc::clone(&self.closed),
         }))
@@ -204,6 +223,18 @@ struct Rig {
     opens: Arc<AtomicUsize>,
     fail_open: Arc<AtomicBool>,
     closed: Arc<AtomicBool>,
+    probe: Arc<Probe>,
+    hid: Arc<SwapListing>,
+}
+
+/// A HID listing the test can change, as plugging and unplugging does.
+#[derive(Default)]
+struct SwapListing(Mutex<Vec<HidSeen>>);
+
+impl HidListing for SwapListing {
+    fn list(&self) -> Result<Vec<HidSeen>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
 }
 
 async fn make_rig(
@@ -211,15 +242,46 @@ async fn make_rig(
     listed: Vec<HidSeen>,
     devices: Vec<DeviceInfo>,
 ) -> Rig {
+    make_rig_on(home, listed, devices, Box::new(FakeAdapter::default())).await
+}
+
+/// Makes an adapter one the app can be handed: no mode to set again, no OpenRGB lane.
+macro_rules! app_adapter {
+    ($name:ty) => {
+        impl canvas_adapters::resume::ResumeBehavior for $name {
+            fn on_resume(&self) -> canvas_adapters::resume::OnResume {
+                canvas_adapters::resume::OnResume::NothingToRestore
+            }
+        }
+        impl canvas_adapters::frame_lane::FrameLane for $name {
+            fn frame_lane(&self) -> Option<canvas_adapters::openrgb::OpenRgbAdapter> {
+                None
+            }
+        }
+    };
+}
+
+async fn make_rig_on<A>(
+    home: std::path::PathBuf,
+    listed: Vec<HidSeen>,
+    devices: Vec<DeviceInfo>,
+    adapter: Box<A>,
+) -> Rig
+where
+    A: DeviceAdapter
+        + canvas_adapters::resume::ResumeBehavior
+        + canvas_adapters::frame_lane::FrameLane
+        + 'static,
+{
     let opens = Arc::new(AtomicUsize::new(0));
     let fail_open = Arc::new(AtomicBool::new(false));
-    let events = Arc::new(Mutex::new(Vec::new()));
+    let probe = Arc::new(Probe::default());
     let sent = Arc::new(Mutex::new(Vec::new()));
     let closed = Arc::new(AtomicBool::new(false));
     let opener = Arc::new(TestOpener {
         opens: Arc::clone(&opens),
         fail_open: Arc::clone(&fail_open),
-        events,
+        probe: Arc::clone(&probe),
         sent,
         closed: Arc::clone(&closed),
     });
@@ -230,19 +292,21 @@ async fn make_rig(
     let mut app = App::new(
         canvas_daemon::storage::Store::at(&home),
         Arc::new(FakeEngine::default()),
-        Box::new(FakeAdapter::default()),
+        adapter,
         TOKEN.to_string(),
         "0.1.0-test".to_string(),
         tx,
     );
-    app.hid_listing = Arc::new(FakeHidListing { devices: listed });
+    let hid = Arc::new(SwapListing(Mutex::new(listed)));
+    app.hid_listing = hid.clone();
     app.untested = manager;
     let app = Arc::new(app);
     if !devices.is_empty() {
         *app.devices.write().await = devices.clone();
         canvas_daemon::device_sync::sync_device_sinks(&app, &devices).await;
     }
-    Rig { app, opens, fail_open, closed }
+    let _ = probe.app.set(Arc::downgrade(&app));
+    Rig { app, opens, fail_open, closed, probe, hid }
 }
 
 async fn get_drivers(app: Arc<App>) -> DriversResponse {
@@ -293,6 +357,7 @@ async fn corrupt_state_file_means_everything_off() {
     std::fs::write(home.join(canvas_daemon::paths::UNTESTED_DRIVERS_FILE), b"{broken").unwrap();
     let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
     rig.app.untested.apply_saved(&rig.app).await;
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![]).await;
     let listed = get_drivers(Arc::clone(&rig.app)).await;
     assert!(!listed.drivers[0].on);
     assert_eq!(rig.opens.load(Ordering::SeqCst), 0);
@@ -309,6 +374,11 @@ async fn turn_on_stops_openrgb_first_persists_and_turn_off_restores_openrgb() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     let info: UntestedDriverInfo = serde_json::from_str(&body).unwrap();
     assert!(info.on);
+    let at_open = rig.probe.sinks_at_open.lock().unwrap().clone();
+    assert!(
+        !at_open[0].contains(&copy.id),
+        "OpenRGB must be stopped before the driver opens: {at_open:?}"
+    );
     assert!(!rig.app.untested.is_driven(&copy.id), "OpenRGB copy must be suppressed while on");
     assert!(!rig.app.device_sinks.lock().await.contains_key(&copy.id));
     assert!(rig.app.device_sinks.lock().await.contains_key(&driver_device_id("fake-kb")));
@@ -354,6 +424,7 @@ async fn new_firmware_release_turns_driver_off_until_enabled_again() {
     .unwrap();
     let rig = make_rig(home, vec![hid_entry(0x0200)], vec![]).await;
     rig.app.untested.apply_saved(&rig.app).await;
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![]).await;
     let listed = get_drivers(Arc::clone(&rig.app)).await;
     assert!(!listed.drivers[0].on);
     assert_eq!(listed.drivers[0].changed_from_release, Some(0x0100));
@@ -393,4 +464,275 @@ async fn drivers_route_requires_auth_token() {
         .unwrap();
     let resp = api::router(rig.app).oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+const SAVED_ON: &[u8] = br#"{"format":1,"on":[{"id":"fake-kb","release":256}]}"#;
+
+fn saved_on(label: &str) -> std::path::PathBuf {
+    let home = temp_home(label);
+    std::fs::write(home.join(canvas_daemon::paths::UNTESTED_DRIVERS_FILE), SAVED_ON).unwrap();
+    home
+}
+
+fn saved_text(home: &std::path::Path) -> String {
+    std::fs::read_to_string(home.join(canvas_daemon::paths::UNTESTED_DRIVERS_FILE)).unwrap()
+}
+
+/// OpenRGB's entry for the same keyboard when it has a serial number: the id holds the serial.
+fn openrgb_serial_copy() -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId("openrgb:SN-0001".into()),
+        serial: "SN-0001".into(),
+        ..openrgb_copy()
+    }
+}
+
+/// A device of the same maker with no VID:PID anywhere.
+fn openrgb_unmatched() -> DeviceInfo {
+    DeviceInfo {
+        id: DeviceId("openrgb:SERIAL-999".into()),
+        location: String::new(),
+        name: "Fake Board".into(),
+        ..openrgb_copy()
+    }
+}
+
+async fn driver_runs(app: &App) -> bool {
+    app.device_sinks.lock().await.contains_key(&driver_device_id("fake-kb"))
+}
+
+/// Waits for `id`'s frame sink, up to a hang guard of 30 s.
+async fn sink_appears(app: &App, id: &DeviceId) -> bool {
+    for _ in 0..3000 {
+        if app.device_sinks.lock().await.contains_key(id) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+async fn rows_of_driver(app: &App) -> usize {
+    let key = driver_device_id("fake-kb");
+    app.devices.read().await.iter().filter(|d| d.id == key).count()
+}
+
+#[tokio::test]
+async fn a_device_whose_openrgb_id_is_its_serial_is_taken_from_openrgb_too() {
+    let home = temp_home("serial");
+    let copy = openrgb_serial_copy();
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![copy.clone()]).await;
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(!rig.app.untested.is_driven(&copy.id));
+    assert!(!rig.app.device_sinks.lock().await.contains_key(&copy.id), "two programs drive it");
+    assert!(!rig.app.devices.read().await.iter().any(|d| d.id == copy.id));
+
+    // OpenRGB lists it again, as a refresh does.
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![copy.clone()]).await;
+    assert!(!rig.app.device_sinks.lock().await.contains_key(&copy.id), "two programs drive it");
+    assert!(!rig.app.devices.read().await.iter().any(|d| d.id == copy.id));
+    assert_eq!(rows_of_driver(&rig.app).await, 1);
+
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", false).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(rig.app.untested.is_driven(&copy.id), "OpenRGB gets it back");
+}
+
+#[tokio::test]
+async fn a_saved_driver_waits_for_openrgbs_list_and_a_clash_in_it_keeps_it_off() {
+    let home = saved_on("restart-clash");
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
+    rig.app.untested.apply_saved(&rig.app).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 0, "opened before OpenRGB said what it drives");
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![openrgb_unmatched()]).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 0);
+    assert!(!driver_runs(&rig.app).await);
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && row.blocked_reason.is_some_and(|r| r.contains("cannot tell apart")));
+}
+
+#[tokio::test]
+async fn a_saved_driver_comes_on_with_openrgbs_first_list() {
+    let home = saved_on("restart-list");
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
+    rig.app.untested.apply_saved(&rig.app).await;
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![openrgb_serial_copy()]).await;
+    assert!(driver_runs(&rig.app).await);
+    assert!(!rig.app.device_sinks.lock().await.contains_key(&openrgb_serial_copy().id));
+}
+
+#[tokio::test]
+async fn a_later_list_with_a_clash_switches_the_driver_off_and_saves_that() {
+    let home = temp_home("late-clash");
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![]).await;
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    canvas_daemon::device_sync::apply_devices(&rig.app, vec![openrgb_unmatched()]).await;
+    assert!(rig.closed.load(Ordering::SeqCst), "the handle stayed open beside OpenRGB");
+    assert!(!driver_runs(&rig.app).await);
+    assert_eq!(rows_of_driver(&rig.app).await, 0);
+    assert!(!saved_text(&home).contains("fake-kb"));
+}
+
+/// OpenRGB that never answers.
+struct NoOpenRgb;
+app_adapter!(NoOpenRgb);
+
+#[async_trait]
+impl DeviceAdapter for NoOpenRgb {
+    fn name(&self) -> &'static str { "no-openrgb" }
+    fn capabilities(&self) -> canvas_proto::device::AdapterCapabilities {
+        canvas_proto::device::AdapterCapabilities::default()
+    }
+    async fn connect(&mut self) -> Result<(), AdapterError> { Err(AdapterError::NotConnected) }
+    async fn disconnect(&mut self) -> Result<(), AdapterError> { Ok(()) }
+    fn is_connected(&self) -> bool { false }
+    async fn discover(&mut self) -> Result<Vec<DeviceInfo>, AdapterError> { Err(AdapterError::NotConnected) }
+    async fn write_frame(&mut self, _d: &DeviceId, _c: &[Rgb8]) -> Result<(), AdapterError> { Err(AdapterError::NotConnected) }
+    async fn set_zone_size(&mut self, _d: &DeviceId, _z: u32, _l: u32) -> Result<(), AdapterError> { Err(AdapterError::NotConnected) }
+    async fn identify(&mut self, _d: &DeviceId, _z: u32, _l: u32) -> Result<(), AdapterError> { Err(AdapterError::NotConnected) }
+    async fn read_back(&mut self, _d: &DeviceId) -> Result<Vec<Rgb8>, AdapterError> { Ok(vec![]) }
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_openrgb_absent_a_saved_driver_comes_on_once_it_is_known_to_be_down() {
+    let home = saved_on("no-openrgb");
+    let rig =
+        make_rig_on(home, vec![hid_entry(0x0100)], vec![], Box::new(NoOpenRgb)).await;
+    rig.app.untested.apply_saved(&rig.app).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 0, "one look is not enough to call OpenRGB down");
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let supervisor =
+        tokio::spawn(canvas_daemon::device_sync::supervise_app(rig.app.clone(), stop_rx));
+    let runs = sink_appears(&rig.app, &driver_device_id("fake-kb")).await;
+    let _ = stop_tx.send(true);
+    supervisor.abort();
+    assert!(runs, "the driver never came on");
+}
+
+#[tokio::test]
+async fn two_of_the_same_device_are_refused_with_a_plain_reason() {
+    let home = temp_home("two");
+    let rig = make_rig(home, vec![hid_entry(0x0100), hid_entry(0x0100)], vec![]).await;
+    let (status, body) = put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
+    assert!(body.contains("More than one Fake Keyboard"), "body: {body}");
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn unplug_drops_the_handle_and_replug_brings_the_driver_back() {
+    let home = temp_home("replug");
+    let copy = openrgb_serial_copy();
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![copy.clone()]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+
+    rig.hid.0.lock().unwrap().clear();
+    rig.app.untested.poll(&rig.app).await;
+    assert!(rig.closed.load(Ordering::SeqCst), "the dead handle is kept");
+    assert!(!driver_runs(&rig.app).await);
+    assert_eq!(rows_of_driver(&rig.app).await, 0);
+    assert!(rig.app.untested.is_driven(&copy.id), "OpenRGB stayed suppressed");
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && row.blocked_reason.is_some_and(|r| r.contains("unplugged")));
+    assert!(saved_text(&home).contains("fake-kb"), "unplugging erased the choice");
+
+    *rig.hid.0.lock().unwrap() = vec![hid_entry(0x0100)];
+    rig.app.untested.poll(&rig.app).await;
+    rig.app.untested.poll(&rig.app).await;
+    assert!(driver_runs(&rig.app).await, "it did not come back by itself");
+    assert_eq!(rows_of_driver(&rig.app).await, 1);
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_dead_handle_is_reopened_even_when_the_listing_never_saw_the_unplug() {
+    let home = temp_home("quick-replug");
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    rig.probe.dead.store(true, Ordering::SeqCst);
+    let key = driver_device_id("fake-kb");
+    let sent = rig.app.untested.adapters_slot().lock().await.get_mut(&key).unwrap()
+        .write_frame(&key, &[Rgb8::BLACK])
+        .await;
+    assert!(sent.is_err());
+    rig.probe.dead.store(false, Ordering::SeqCst);
+    rig.app.untested.poll(&rig.app).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(rows_of_driver(&rig.app).await, 1);
+}
+
+#[tokio::test]
+async fn another_release_after_a_replug_stays_off_until_confirmed() {
+    let home = temp_home("replug-release");
+    let rig = make_rig(home, vec![hid_entry(0x0100)], vec![]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    rig.hid.0.lock().unwrap().clear();
+    rig.app.untested.poll(&rig.app).await;
+    *rig.hid.0.lock().unwrap() = vec![hid_entry(0x0200)];
+    rig.app.untested.poll(&rig.app).await;
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 1);
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert_eq!((row.on, row.changed_from_release), (false, Some(0x0100)));
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    assert!(driver_runs(&rig.app).await);
+    assert_eq!(rows_of_driver(&rig.app).await, 1);
+}
+
+/// OpenRGB whose list does not answer until the test lets it.
+struct SlowOpenRgb(Arc<tokio::sync::Semaphore>);
+app_adapter!(SlowOpenRgb);
+
+#[async_trait]
+impl DeviceAdapter for SlowOpenRgb {
+    fn name(&self) -> &'static str { "slow-openrgb" }
+    fn capabilities(&self) -> canvas_proto::device::AdapterCapabilities {
+        canvas_proto::device::AdapterCapabilities::default()
+    }
+    async fn connect(&mut self) -> Result<(), AdapterError> { Ok(()) }
+    async fn disconnect(&mut self) -> Result<(), AdapterError> { Ok(()) }
+    fn is_connected(&self) -> bool { true }
+    async fn discover(&mut self) -> Result<Vec<DeviceInfo>, AdapterError> {
+        let _go = self.0.acquire().await.map_err(|_| AdapterError::NotConnected)?;
+        Ok(vec![])
+    }
+    async fn write_frame(&mut self, _d: &DeviceId, _c: &[Rgb8]) -> Result<(), AdapterError> { Ok(()) }
+    async fn set_zone_size(&mut self, _d: &DeviceId, _z: u32, _l: u32) -> Result<(), AdapterError> { Ok(()) }
+    async fn identify(&mut self, _d: &DeviceId, _z: u32, _l: u32) -> Result<(), AdapterError> { Ok(()) }
+    async fn read_back(&mut self, _d: &DeviceId) -> Result<Vec<Rgb8>, AdapterError> { Ok(vec![]) }
+}
+
+#[tokio::test]
+async fn off_is_saved_even_when_the_client_gives_up_during_the_openrgb_reread() {
+    let home = temp_home("off-cancel");
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let copy = openrgb_copy();
+    let rig = make_rig_on(
+        home.clone(),
+        vec![hid_entry(0x0100)],
+        vec![copy.clone()],
+        Box::new(SlowOpenRgb(Arc::clone(&gate))),
+    )
+    .await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    // The client gives up once the choice is on disk, or after 5 s.
+    let off = put_driver(Arc::clone(&rig.app), "fake-kb", false);
+    let gives_up = async {
+        for _ in 0..500 {
+            if !saved_text(&home).contains("fake-kb") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        _ = off => panic!("off answered while OpenRGB did not"),
+        _ = gives_up => {}
+    }
+    assert!(!saved_text(&home).contains("fake-kb"), "it opens again at the next start");
+
+    // The switch is finished all the same: OpenRGB plays the device again.
+    gate.add_permits(1);
+    assert!(sink_appears(&rig.app, &copy.id).await);
 }

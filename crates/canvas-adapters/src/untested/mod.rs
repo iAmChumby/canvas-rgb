@@ -9,8 +9,8 @@
 pub mod guard;
 
 pub use guard::{
-    open_guarded, validate_driver_table, DriverOpener, Guarded, PacketShape, RawTransport,
-    RealDriverOpener,
+    open_guarded, validate_driver_table, DriverOpener, Guarded, PacketKind, PacketShape,
+    RawTransport, RealDriverOpener,
 };
 
 use crate::inventory::HidSeen;
@@ -99,6 +99,66 @@ pub fn present_release(listed: &[HidSeen], driver: &UntestedDriver) -> Option<u1
                 && seen.usage_page == driver.usage_page
         })
         .map(|seen| seen.release)
+}
+
+/// True when the matching interfaces, as `(release, interface, usage)`, come from more than one
+/// device: one device reports each `(interface, usage)` once and one release.
+fn two_units(units: &[(u16, i32, u16)]) -> bool {
+    let mut seen = std::collections::BTreeSet::new();
+    units.iter().any(|&(release, interface, usage)| {
+        release != units[0].0 || !seen.insert((interface, usage))
+    })
+}
+
+/// Why a driver stays off while two of its device are connected.
+pub fn second_unit_reason(driver: &UntestedDriver) -> String {
+    format!(
+        "More than one {} is connected and canvas-rgb cannot tell them apart, so it stayed off. Unplug all but one.",
+        driver.name
+    )
+}
+
+/// True when more than one unit of `driver`'s device is connected.
+pub fn has_second_unit(listed: &[HidSeen], driver: &UntestedDriver) -> bool {
+    let units: Vec<(u16, i32, u16)> = listed
+        .iter()
+        .filter(|s| s.vid == driver.vid && s.pid == driver.pid && s.usage_page == driver.usage_page)
+        .map(|s| (s.release, s.interface, s.usage))
+        .collect();
+    two_units(&units)
+}
+
+/// The index of the interface to open: the only unit, and only at the confirmed `release`.
+pub fn pick_unit(
+    driver: &UntestedDriver,
+    units: &[(u16, i32, u16)],
+    release: u16,
+) -> Result<usize, String> {
+    let Some(first) = units.first() else {
+        return Err(format!("{} is not connected", driver.name));
+    };
+    if two_units(units) {
+        return Err(second_unit_reason(driver));
+    }
+    if first.0 != release {
+        return Err(format!("the firmware release of {} changed", driver.name));
+    }
+    Ok(0)
+}
+
+/// OpenRGB's copies of `driver`'s device: its VID:PID is in the id or in the location (the id of
+/// a device with a serial number holds the serial only).
+pub fn openrgb_copies(driver: &UntestedDriver, devices: &[DeviceInfo]) -> Vec<DeviceId> {
+    devices
+        .iter()
+        .filter(|d| d.adapter == "openrgb")
+        .filter(|d| {
+            let upper =
+                format!("{} {}", d.id.0.to_ascii_uppercase(), d.location.to_ascii_uppercase());
+            parse_vid_pids(&upper).contains(&(driver.vid, driver.pid))
+        })
+        .map(|d| d.id.clone())
+        .collect()
 }
 
 /// Extracts every `(vid, pid)` encoded as `VID_XXXX&PID_YYYY` or `XXXX:YYYY` in an uppercase string.
@@ -215,7 +275,7 @@ mod tests {
     }
 
     impl DriverOpener for FakeDriverOpener {
-        fn open(&self, _driver: &UntestedDriver) -> Result<Box<dyn RawTransport>, String> {
+        fn open(&self, _driver: &UntestedDriver, _release: u16) -> Result<Box<dyn RawTransport>, String> {
             Ok(Box::new(RecordingRaw { sent: Arc::clone(&self.sent) }))
         }
     }
@@ -245,12 +305,18 @@ mod tests {
         Box::new(DummyAdapter)
     }
 
-    const FAKE_SHAPES: &[PacketShape] = &[PacketShape {
-        report_id: 0x00,
-        prefix: &[0x0E, 0x01],
-        len: 5,
-        source: "Test fixture: volatile RAM color write, forgotten on unplug",
-    }];
+    const fn shape(kind: PacketKind) -> PacketShape {
+        PacketShape {
+            kind,
+            report_id: 0x00,
+            prefix: &[0x0E, 0x01],
+            len: 5,
+            source: "Test fixture: volatile RAM color write, forgotten on unplug",
+        }
+    }
+
+    const FAKE_SHAPES: &[PacketShape] =
+        &[shape(PacketKind::Feature), shape(PacketKind::Output), shape(PacketKind::Write)];
 
     const FAKE_DRIVER: UntestedDriver = UntestedDriver {
         id: "fake-kb",
@@ -296,6 +362,7 @@ mod tests {
     #[test]
     fn driver_with_empty_source_or_bad_shape_fails_validation() {
         const EMPTY_SRC: &[PacketShape] = &[PacketShape {
+            kind: PacketKind::Feature,
             report_id: 0x00,
             prefix: &[0x01],
             len: 4,
@@ -309,7 +376,7 @@ mod tests {
     fn guard_refuses_bad_packets_across_feature_output_and_write() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let opener = FakeDriverOpener { sent: Arc::clone(&sent) };
-        let mut g = open_guarded(&opener, &FAKE_DRIVER).unwrap();
+        let mut g = open_guarded(&opener, &FAKE_DRIVER, 1).unwrap();
 
         // Wrong prefix, wrong length, wrong report id, empty
         for bad in [
@@ -334,6 +401,47 @@ mod tests {
         assert!(g.send_output(&ok).is_ok());
         assert!(g.write(&ok).is_ok());
         assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_shape_allows_only_its_own_transfer_kind() {
+        const ONLY_FEATURE: &[PacketShape] = &[shape(PacketKind::Feature)];
+        let driver = UntestedDriver { shapes: ONLY_FEATURE, ..FAKE_DRIVER };
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let opener = FakeDriverOpener { sent: Arc::clone(&sent) };
+        let mut g = open_guarded(&opener, &driver, 1).unwrap();
+        let packet = [0x00, 0x0E, 0x01, 0xFF, 0x00];
+        assert!(g.send_output(&packet).is_err(), "a feature command went out as an output report");
+        assert!(g.write(&packet).is_err(), "a feature command went out as a write");
+        assert!(sent.lock().unwrap().is_empty());
+        assert!(g.send_feature(&packet).is_ok());
+    }
+
+    #[test]
+    fn an_empty_prefix_is_refused() {
+        const ANY: &[PacketShape] =
+            &[PacketShape { prefix: &[], ..shape(PacketKind::Feature) }];
+        let driver = UntestedDriver { shapes: ANY, ..FAKE_DRIVER };
+        assert!(validate_driver_table(&[driver]).is_err(), "any command of that length passed");
+    }
+
+    #[test]
+    fn the_opener_picks_only_the_confirmed_unit() {
+        assert_eq!(pick_unit(&FAKE_DRIVER, &[(0x0100, 2, 1)], 0x0100), Ok(0));
+        assert!(pick_unit(&FAKE_DRIVER, &[(0x0200, 2, 1)], 0x0100).is_err(), "other release");
+        assert!(
+            pick_unit(&FAKE_DRIVER, &[(0x0100, 2, 1), (0x0100, 2, 1)], 0x0100).is_err(),
+            "two identical units"
+        );
+        assert!(
+            pick_unit(&FAKE_DRIVER, &[(0x0100, 2, 1), (0x0200, 3, 1)], 0x0100).is_err(),
+            "two releases"
+        );
+        assert_eq!(
+            pick_unit(&FAKE_DRIVER, &[(0x0100, 2, 1), (0x0100, 2, 2)], 0x0100),
+            Ok(0),
+            "one unit with two collections"
+        );
     }
 
     #[test]

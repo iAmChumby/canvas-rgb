@@ -45,7 +45,7 @@ pub async fn list_devices(
     // field to say so (a spine change), and the daemon's log does (#290).
     let detect_cap = app.frame_lane.as_ref().map_or(std::time::Duration::ZERO, |lane| lane.rescan_timing().cap);
     let wait = detect_cap + app.rescan_budget + crate::openrgb_supervisor::RESCAN_QUEUE_WAIT;
-    let found = match tokio::time::timeout(wait, answer).await {
+    let mut found = match tokio::time::timeout(wait, answer).await {
         Ok(Ok(Ok(found))) => found,
         Ok(Ok(Err(e))) => {
             let (message, hint) = crate::api::scrub_errors::rescan_error(&e);
@@ -60,6 +60,8 @@ pub async fn list_devices(
             return Err(ApiFailure::service_unavailable("OpenRGB did not answer the rescan in time"));
         }
     };
+    // A running untested driver's device is listed once, as the driver's (#1168).
+    found.retain(|d| d.adapter != "openrgb" || app.untested.is_driven(&d.id));
     // Report only what was checked: the supervisor's own line says whether OpenRGB actually
     // re-detected anything (#290, `cause:unchecked-state`).
     tracing::info!(count = found.len(), "answered with the device list the supervisor read");

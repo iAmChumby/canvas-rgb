@@ -673,20 +673,31 @@ until a driver is added in its own change.
   in the daemon's user folder. An unreadable or malformed file keeps every driver off.
 - **Firmware release pinning.** Turning a driver on saves both its `id` and the device's current
   HID release number. If the device later reports a different release number, the driver stays off
-  until the owner turns it back on.
-- **Volatile packets only.** Every write — feature report, output report, and plain write — goes
-  through `Guarded` (`crates/canvas-adapters/src/untested/guard.rs`), which checks the report id,
-  command prefix, and full packet length against the driver's `PacketShape` table and returns a
-  plain error with nothing sent on any mismatch. Each `PacketShape` must cite a non-empty `source`
-  explaining why the command is forgotten on unplug. Only `guard.rs` may touch `hidapi` or open a
-  handle; the inner transport is private to `Guarded`.
-- **One driver per device.** Turning on suppresses OpenRGB for `VID_xxxx&PID_xxxx` (`drive.rs`) and
-  stops OpenRGB frames before opening the driver; turning off stops the driver's frames and closes
-  it before allowing OpenRGB again. A failure halfway rolls back to off with OpenRGB playing again.
-  If OpenRGB lists a device of the same maker that cannot be told apart from this one, turning on
-  is refused with a plain reason. The service's boot color runs before the daemon connects, so it
-  never runs at the same moment. The maker's own app cannot be detected, so the UI reminds the owner
-  to close it first.
+  until the owner turns it back on. The opener checks the release of the unit it opens.
+- **One unit.** While more than one unit of the device is connected, the driver stays off with a
+  plain reason: canvas-rgb cannot tell them apart.
+- **Volatile packets only.** Every write (feature report, output report, and plain write) goes
+  through `Guarded` (`crates/canvas-adapters/src/untested/guard.rs`), which checks the transfer
+  kind, report id, command prefix, and full packet length against the driver's `PacketShape` table
+  and returns a plain error with nothing sent on any mismatch. A shape names one transfer kind and
+  has a prefix of at least one byte. Each `PacketShape` must cite a non-empty `source` explaining
+  why the command is forgotten on unplug. Only `guard.rs` may touch `hidapi` or open a handle; the
+  inner transport is private to `Guarded`.
+- **One program per device.** Turning on takes the device from OpenRGB by `VID_xxxx&PID_xxxx`,
+  found in OpenRGB's id or location, so a device listed under its serial number is covered
+  (`drive.rs`). OpenRGB frames stop before the driver opens; turning off saves the choice, stops
+  the driver's frames and closes it before allowing OpenRGB again. A failure halfway rolls back to
+  off with OpenRGB playing again. Every later OpenRGB list is screened the same way. If OpenRGB
+  lists a device of the same maker that cannot be told apart from this one, turning on is refused,
+  and a running driver is switched off, with a plain reason. The service's boot color runs before
+  the daemon connects, so it never runs at the same moment. The maker's own app cannot be detected,
+  so the UI reminds the owner to close it first.
+- **After a restart.** A saved driver comes on with OpenRGB's first device list, after the same
+  check, or once OpenRGB has failed to answer six times in a row.
+- **Unplug and replug.** Every 2 seconds the daemon looks for the device of each running or waiting
+  driver. When it is gone, or a send to it failed, the handle is dropped, OpenRGB is allowed again
+  and the saved choice stays. The same release turns the driver on again by itself; another release
+  stays off until the owner confirms it.
 
 ## Checklist
 

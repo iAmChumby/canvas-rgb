@@ -264,13 +264,15 @@ export function DevicesView() {
         // Leave empty when an older daemon does not expose `/api/v1/drivers`.
       });
   }, []);
+  // Read again when the list changes: a driver's device that was unplugged or came back (#1168).
+  const deviceIds = (devices ?? []).map((d) => d.id).join("\n");
   useEffect(() => {
     const reads = driversRead;
     readDrivers();
     return () => {
       reads.current++;
     };
-  }, [readDrivers]);
+  }, [readDrivers, deviceIds]);
   const onDriverChanged = useCallback((updated: UntestedDriverInfo) => {
     setUntestedDrivers((cur) => cur.map((d) => (d.id === updated.id ? updated : d)));
     void retryDevices();

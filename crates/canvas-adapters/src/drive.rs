@@ -42,12 +42,34 @@ pub fn allow_vid_pid(vid: u16, pid: u16) {
     set.remove(&vid_pid_pattern(vid, pid));
 }
 
+/// Suppresses one OpenRGB device by its whole id, for a copy whose id does not carry VID:PID
+/// (a device with a serial number).
+pub fn suppress_id(id: &DeviceId) {
+    let mut set = runtime_suppressed().write().unwrap_or_else(|e| e.into_inner());
+    set.insert(id.0.to_ascii_uppercase());
+}
+
+/// Undoes [`suppress_id`].
+pub fn allow_id(id: &DeviceId) {
+    let mut set = runtime_suppressed().write().unwrap_or_else(|e| e.into_inner());
+    set.remove(&id.0.to_ascii_uppercase());
+}
+
+/// A whole id matches itself only; a `VID_..&PID_..` token matches every path that carries it.
+fn suppresses(entry: &str, upper_id: &str) -> bool {
+    if entry.starts_with("OPENRGB:") {
+        entry == upper_id
+    } else {
+        upper_id.contains(entry)
+    }
+}
+
 /// True when the app may send frames to this device, checking [`NOT_DRIVEN`] plus an explicit
 /// caller-owned suppression set (keeps parallel tests free of process-wide state).
 pub fn is_driven_with(id: &DeviceId, extra_suppressed: &BTreeSet<String>) -> bool {
     let upper = id.0.to_ascii_uppercase();
     !NOT_DRIVEN.iter().any(|path| upper.contains(path))
-        && !extra_suppressed.iter().any(|path| upper.contains(path))
+        && !extra_suppressed.iter().any(|entry| suppresses(entry, &upper))
 }
 
 /// True when the app may send frames to this device.
@@ -57,7 +79,7 @@ pub fn is_driven(id: &DeviceId) -> bool {
         return false;
     }
     let set = runtime_suppressed().read().unwrap_or_else(|e| e.into_inner());
-    !set.iter().any(|path| upper.contains(path))
+    !set.iter().any(|entry| suppresses(entry, &upper))
 }
 
 #[cfg(test)]

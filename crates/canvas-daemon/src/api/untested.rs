@@ -30,6 +30,11 @@ pub async fn put_driver(
     Path(id): Path<String>,
     ObjectJson(request): ObjectJson<SetDriverRequest>,
 ) -> ApiResult<Json<UntestedDriverInfo>> {
-    let info = app.untested.set_driver(&app, &id, request.on).await?;
+    // Its own task: a client that gives up must not leave the switch half done.
+    let switching =
+        tokio::spawn(async move { app.untested.set_driver(&app, &id, request.on).await });
+    let info = switching
+        .await
+        .map_err(|e| ApiFailure::internal("could not switch the driver").logged(e))??;
     Ok(Json(info))
 }
