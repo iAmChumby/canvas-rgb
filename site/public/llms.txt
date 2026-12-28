@@ -205,7 +205,7 @@ HTML effect format. Every page has a Markdown twin at the same URL with `.md` ap
 
 ## Machine-readable data
 
-- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 74 routes, their methods, bodies, answers, parameters and tested examples.
+- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 75 routes, their methods, bodies, answers, parameters and tested examples.
 - [Search index](https://iamchumby.github.io/canvas-rgb/docs/search-index.json): titles and URLs for the docs search.
 
 ## Full text
