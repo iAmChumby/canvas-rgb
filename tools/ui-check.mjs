@@ -112,6 +112,7 @@ const VIEWS = [
   { name: "effects-import-findings", url: "/effects/?state=import-findings", steps: [{ drop: "notes.html", on: ".rd-effects" }] },
   { name: "effects-import-clash", url: "/effects/?state=import-findings-clash", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },
   { name: "effects-import-many", url: "/effects/?state=import-findings-many", steps: [{ drop: "many.html", on: ".rd-effects" }] },
+  { name: "effects-import-refused", url: "/effects/?state=import-refused,import-findings", steps: [{ drop: "full.html", on: ".rd-effects" }, { drop: "notes.html", on: ".rd-effects" }] },
   { name: "effects-export", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: null }, { click: "Sample HTML" }, { click: "Export" }] },
   { name: "effects-export-unsaved", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: JSON.stringify({ source: "newer", at: 0 }) }, { click: "Sample HTML" }, { click: "Export" }] },
   { name: "devices", url: "/devices/?state=complete,chains" },

@@ -9,7 +9,7 @@ import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 // clash in one panel. Files are always imported as they are; clean files import with no extra click.
 
 const { api } = vi.hoisted(() => ({
-  api: { effect: vi.fn(), effectThumbnail: vi.fn(), importEffect: vi.fn(), inspectEffect: vi.fn() },
+  api: { effect: vi.fn(), effectThumbnail: vi.fn(), importEffect: vi.fn(), inspectEffect: vi.fn(), importStack: vi.fn() },
 }));
 
 vi.mock("@/lib/endpoints", () => ({ api }));
@@ -247,5 +247,148 @@ describe("pre-import check panel (#1182)", () => {
     await screen.findByTestId("import-check-panel");
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByTestId("import-check-panel")).toBeNull();
+  });
+
+  const refused = () => new ApiFailure(422, "validation", "the effects folder already holds 500 files");
+  const made = { effect: { id: "html:wave", name: "Wave", ...SUMMARY }, replaced: false };
+
+  /** A call the test answers when it chooses. */
+  function held() {
+    let resolve: (value: unknown) => void = () => undefined;
+    let reject: (why: unknown) => void = () => undefined;
+    const promise = new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { call: () => promise, resolve, reject };
+  }
+
+  const note = () => [...document.querySelectorAll(".import-note")].map((n) => n.textContent).join(" | ");
+
+  it("keeps the refusal of one file when another one's answer arrives", async () => {
+    const first = held();
+    api.inspectEffect.mockResolvedValue(clean);
+    api.importEffect.mockImplementationOnce(first.call).mockResolvedValueOnce(made);
+    const second = held();
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(1));
+    api.inspectEffect.mockImplementationOnce(second.call);
+    drop(container, "b.html");
+    await act(async () => first.reject(refused()));
+    await act(async () => second.resolve(clean));
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(2));
+
+    expect(note()).toContain("a.html");
+    expect(note()).toContain("the effects folder already holds 500 files");
+  });
+
+  it("keeps a refusal until it is closed or its file is picked again", async () => {
+    api.inspectEffect.mockResolvedValue(clean);
+    api.importEffect.mockRejectedValueOnce(refused()).mockResolvedValue(made);
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(note()).toContain("a.html"));
+    drop(container, "b.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(2));
+    expect(note()).toContain("a.html");
+    drop(container, "a.html");
+    await waitFor(() => expect(note()).toBe(""));
+
+    api.importEffect.mockRejectedValueOnce(refused());
+    drop(container, "c.html");
+    await waitFor(() => expect(note()).toContain("c.html"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(note()).toBe("");
+  });
+
+  it("keeps the refusal of a file whose check answers after another pick", async () => {
+    const first = held();
+    api.inspectEffect.mockImplementationOnce(first.call).mockResolvedValueOnce(clean);
+    api.importEffect.mockResolvedValueOnce(made);
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(api.inspectEffect).toHaveBeenCalledTimes(1));
+    drop(container, "b.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(1));
+    await act(async () =>
+      first.resolve({
+        ok: false,
+        diagnostics: [{ severity: "error", lines: [3], more_lines: 0, column: 1, code: "load_error", kind: "syntax", message: "line 3, col 1: SyntaxError: nope" }],
+        omitted: 0,
+      }),
+    );
+
+    expect(note()).toContain("a.html");
+    expect(note()).toContain("SyntaxError: nope");
+  });
+
+  it("keeps the refusal shown in a panel when another file is picked", async () => {
+    api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 }).mockResolvedValue(clean);
+    api.importEffect.mockRejectedValueOnce(new ApiFailure(409, "conflict", "a.html is already installed")).mockResolvedValue(made);
+    const { container } = open();
+    drop(container, "a.html");
+    await screen.findByTestId("import-check-panel");
+    fireEvent.click(screen.getByRole("button", { name: /Import anyway/ }));
+    await screen.findByText("a.html is already installed");
+    drop(container, "b.html");
+    await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(2));
+
+    expect(note()).toContain("a.html is already installed");
+  });
+
+  it("has Cancel off from Import anyway until the import lands", async () => {
+    const sent = held();
+    api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 });
+    api.importEffect.mockImplementationOnce(sent.call);
+    const { container } = open();
+    drop(container);
+    await screen.findByTestId("import-check-panel");
+    fireEvent.click(screen.getByRole("button", { name: /Import anyway/ }));
+
+    expect((screen.getByRole("button", { name: /Cancel/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("import-check-panel"), { key: "Escape" });
+    expect(screen.queryByTestId("import-check-panel")).toBeTruthy();
+    await act(async () => sent.resolve(made));
+    expect(screen.queryByTestId("import-check-panel")).toBeNull();
+  });
+
+  it("does not ask again for a file another pick replaced", async () => {
+    api.inspectEffect
+      .mockRejectedValueOnce(new ApiFailure(503, "unavailable", "busy", 100))
+      .mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 })
+      .mockResolvedValue(clean);
+    const { container } = open();
+    drop(container, "a.html");
+    await waitFor(() => expect(api.inspectEffect).toHaveBeenCalledTimes(1));
+    drop(container, "b.html");
+    await screen.findByTestId("import-check-panel");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+    expect(api.inspectEffect).toHaveBeenCalledTimes(2);
+    expect(api.importEffect).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer check panel when an older stack import fails", async () => {
+    const sent = held();
+    api.importStack
+      .mockResolvedValueOnce({
+        stack_id: "stack:Glow", stack_name: "Glow", layer_count: 1, saved: false, stack_clash: false,
+        imported_effects: [], reused_effects: [], replaced_effects: [], added_presets: [], renamed_effects: {},
+        effect_clashes: [], missing_areas: [], warnings: [],
+      })
+      .mockImplementationOnce(sent.call);
+    api.inspectEffect.mockResolvedValueOnce({ ok: true, diagnostics: [WARNING], omitted: 0 });
+    const { container } = open();
+    drop(container, "glow.canvas-stack.json", JSON.stringify({ format: "canvas-rgb-stack", format_version: 1, stack: { id: "stack:Glow", layers: [] }, effects: [], presets: {} }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Import$/ }));
+    drop(container, "b.html");
+    await screen.findByTestId("import-check-panel");
+    await act(async () => sent.reject(new ApiFailure(422, "validation", "the stack does not fit")));
+
+    expect(screen.getByTestId("import-check-panel").textContent).toContain("b.html");
+    expect(screen.queryByTestId("stack-pack-preview")).toBeNull();
+    expect(note()).toContain("glow.canvas-stack.json");
+    expect(note()).toContain("the stack does not fit");
   });
 });
