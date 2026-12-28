@@ -50,6 +50,13 @@ function Get-InScopeDocs {
             [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = 'docs/bug-classes/' + $f.Name })
         }
     }
+    # Device protocol notes, one file each (#566).
+    $protoDir = [System.IO.Path]::Combine($docsDir, 'protocols')
+    if (Test-Path -LiteralPath $protoDir -PathType Container) {
+        foreach ($f in (Get-ChildItem -LiteralPath $protoDir -File -Filter '*.md' | Sort-Object Name)) {
+            [void]$docs.Add([pscustomobject]@{ File = $f.FullName; Label = 'docs/protocols/' + $f.Name })
+        }
+    }
     foreach ($skillsDir in @(
             [System.IO.Path]::Combine($Root, '.agents', 'skills'),
             [System.IO.Path]::Combine($Root, '.claude', 'skills'))) {
