@@ -29,6 +29,7 @@ use canvas_proto::{
 use js::JsRuntime;
 use rquickjs::Value;
 use raster::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
+use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HtmlError {
@@ -203,10 +204,27 @@ const QUEUE_READ_MS: u64 = 5;
 /// dropped, so a callback that loops for ever stalls the render thread ten frames
 /// once and then no more.
 const MAX_TIMEOUT_RETRIES: usize = 10;
-/// How many frames in a row may run over the frame budget before the effect is stopped for good
-/// and called no more (#1150): about one second of effect frames. A frame that runs its
-/// callbacks within the budget starts the count again, so a busy PC does not stop an honest effect.
-const STOPPED_AFTER_SLOW_FRAMES: usize = EFFECT_FPS as usize;
+/// How much processor time in frames over their budget stops an effect for good: sixty frames
+/// of [`FRAME_BUDGET_MS`].
+const STOPPED_AFTER_SLOW: Duration = Duration::from_millis(6_000);
+/// What one frame in time takes off again.
+const PAID_BACK: Duration = Duration::from_millis(10);
+
+/// What counts against an effect for slow frames, after one more frame (#1150). `over` says the
+/// frame was past its budget, `ran` that it had a callback to run, `cpu` the processor time its
+/// thread used and `elapsed` the time it took.
+///
+/// A frame over its budget adds only what the thread ran, so a busy or sleeping PC does not
+/// stop an honest effect.
+fn slow_sum(sum: Duration, over: bool, ran: bool, cpu: Duration, elapsed: Duration) -> Duration {
+    if over {
+        sum + cpu.min(elapsed)
+    } else if ran {
+        sum.saturating_sub(PAID_BACK)
+    } else {
+        sum
+    }
+}
 /// The largest canvas edge an effect file may declare. A bigger canvas is a parse error,
 /// so a bad file cannot ask for a multi-gigabyte pixel buffer.
 pub const MAX_CANVAS_EDGE: u32 = 4096;
@@ -301,9 +319,9 @@ struct Script {
     /// How many frames in a row the deadline has stopped. Reset by any frame that
     /// finishes, so retries are granted per stall, not per lifetime (#921).
     consecutive_timeouts: usize,
-    /// How many frames in a row ran over the frame budget. A frame with nothing to run does not
-    /// count either way.
-    slow_frames: usize,
+    /// The processor time of frames over the frame budget, less what frames in time took off;
+    /// see [`slow_sum`].
+    slow: Duration,
     /// Why the effect was stopped for good; its script is not called again.
     stopped: Option<String>,
     /// The source sizes and destination sizes the blit maps were built for.
@@ -466,7 +484,7 @@ impl Script {
             give_up_at: None,
             timed_out: false,
             consecutive_timeouts: 0,
-            slow_frames: 0,
+            slow: Duration::ZERO,
             stopped: None,
             blit_key: (0, 0, 0, 0),
             blit_cols: Vec::new(),
@@ -719,6 +737,7 @@ impl Script {
         // Whether the frame had a callback to run.
         let mut ran = false;
         let started = std::time::Instant::now();
+        let used = worker::own_time();
         let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
             let globals = ctx.globals();
 
@@ -888,11 +907,11 @@ impl Script {
         self.runtime.deadline.clear();
         // Elapsed time too: a frame of a few very long drawing calls is over its time without the
         // engine ever asking for a stop.
-        if timed_out || started.elapsed() > std::time::Duration::from_millis(self.frame_budget_ms) {
-            self.count_slow_frame();
-        } else if ran {
-            self.slow_frames = 0;
-        }
+        let elapsed = started.elapsed();
+        // With no processor time to read, the clock stands in for it.
+        let cpu = worker::own_time().zip(used).map_or(elapsed, |(now, then)| now.saturating_sub(then));
+        let over = timed_out || elapsed > Duration::from_millis(self.frame_budget_ms);
+        self.count_slow_frame(slow_sum(self.slow, over, ran, cpu, elapsed));
         if timed_out {
             self.consecutive_timeouts += 1;
         } else {
@@ -923,14 +942,14 @@ impl Script {
         self.failure = Some(error.to_string());
     }
 
-    /// One more frame in a row over its time. At [`STOPPED_AFTER_SLOW_FRAMES`] the effect is
-    /// stopped for good.
-    fn count_slow_frame(&mut self) {
-        self.slow_frames += 1;
-        if self.slow_frames >= STOPPED_AFTER_SLOW_FRAMES && self.stopped.is_none() {
+    /// Keeps the sum after a frame. At [`STOPPED_AFTER_SLOW`] the effect is stopped for good.
+    fn count_slow_frame(&mut self, sum: Duration) {
+        self.slow = sum;
+        if self.slow >= STOPPED_AFTER_SLOW && self.stopped.is_none() {
             let why = format!(
-                "this effect is too slow: {STOPPED_AFTER_SLOW_FRAMES} frames in a row took longer than {} ms, so it was stopped",
-                self.frame_budget_ms
+                "this effect is too slow: frames that took longer than {} ms used {} seconds of processor time, so it was stopped",
+                self.frame_budget_ms,
+                STOPPED_AFTER_SLOW.as_secs()
             );
             self.report(&HtmlError::Timeout(why.clone()));
             self.stopped = Some(why);
@@ -1484,6 +1503,7 @@ impl Effect for Script {
 #[cfg(test)]
 mod tests {
     use super::HtmlError;
+    use std::time::Duration;
 
     /// #1150: a new helper canvas every frame that the script drops keeps working, and what the
     /// effect holds stays where it was.
@@ -1552,9 +1572,10 @@ mod tests {
         assert!(effect.failure().is_some());
     }
 
-    /// #1150: an effect whose every frame is over its time is stopped after about a second of
-    /// them and called no more; one frame in time starts the count again. The budget is set low
-    /// and the frame is one long drawing call, which the engine does not interrupt.
+    /// #1150: slow frames that add up stop an effect, and it is called no more; a frame in time
+    /// takes a little off. The budget is set low and the frame is one long drawing call, which
+    /// the engine does not interrupt. The sum starts just under the limit, so the test does not
+    /// hang on how fast this PC draws.
     #[test]
     fn an_effect_that_is_slow_frame_after_frame_is_stopped() {
         use canvas_proto::{Canvas, Effect, Inputs, Props};
@@ -1575,16 +1596,20 @@ mod tests {
             effect.frame_budget_ms = if slow { 1 } else { 1000 };
             effect.update(1.001 / 60.0, canvas, &inputs);
         };
-        for _ in 0..59 {
-            frame(&mut effect, &mut canvas, true);
-        }
+        let under = super::STOPPED_AFTER_SLOW - MS;
+        effect.slow = under;
         frame(&mut effect, &mut canvas, false);
-        for _ in 0..59 {
+        assert_eq!(effect.slow, under - super::PAID_BACK, "a frame in time takes some off");
+        assert_eq!(effect.failure(), None);
+        effect.slow = under;
+        // Windows counts a thread's time in steps, so one frame's may read as none.
+        for _ in 0..1000 {
+            if effect.failure().is_some() {
+                break;
+            }
             frame(&mut effect, &mut canvas, true);
         }
-        assert_eq!(effect.failure(), None, "a good frame starts the count again");
-        frame(&mut effect, &mut canvas, true);
-        let why = effect.failure().expect("sixty slow frames in a row");
+        let why = effect.failure().expect("the slow frames add up");
         assert!(why.contains("too slow"), "{why}");
         let calls = |effect: &super::Script| {
             effect.runtime.context.with(|ctx| ctx.globals().get::<_, u32>("calls").expect("calls"))
@@ -1596,6 +1621,66 @@ mod tests {
         assert_eq!(calls(&effect), before, "it is not called again");
         assert_eq!(effect.failure(), Some(why), "and stays failed");
         assert!(canvas.pixels.iter().any(|p| p[0] > 0.0 || p[2] > 0.0), "the last picture stays");
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// `count` frames that each took `elapsed`, over their budget, with `cpu` of processor time.
+    fn over(mut sum: Duration, count: u32, cpu: Duration, elapsed: Duration) -> Duration {
+        for _ in 0..count {
+            sum = super::slow_sum(sum, true, true, cpu, elapsed);
+        }
+        sum
+    }
+
+    /// A frame in time that ran a callback.
+    fn quick(sum: Duration) -> Duration {
+        super::slow_sum(sum, false, true, 5 * MS, 5 * MS)
+    }
+
+    /// #1150: sixty frames of 100 ms of work stop an effect.
+    #[test]
+    fn sixty_slow_frames_of_a_tenth_of_a_second_stop_an_effect() {
+        assert!(over(Duration::ZERO, 59, 100 * MS, 101 * MS) < super::STOPPED_AFTER_SLOW);
+        assert!(over(Duration::ZERO, 60, 100 * MS, 101 * MS) >= super::STOPPED_AFTER_SLOW);
+    }
+
+    /// #1150: frames of 2.9 s with a quick one now and then add up.
+    #[test]
+    fn long_frames_with_a_quick_one_between_them_stop_an_effect() {
+        let mut sum = Duration::ZERO;
+        for _ in 0..3 {
+            sum = quick(over(sum, 1, 2900 * MS, 2900 * MS));
+        }
+        assert!(sum >= super::STOPPED_AFTER_SLOW, "{sum:?}");
+    }
+
+    /// #1150: a game loading for ten seconds makes the frames long, and the effect's own work in
+    /// them stays small: it is never stopped.
+    #[test]
+    fn a_busy_pc_does_not_stop_an_effect() {
+        let sum = over(Duration::ZERO, 90, 5 * MS, 111 * MS);
+        assert_eq!(sum, 450 * MS);
+    }
+
+    /// #1150: an effect that needs 30 ms a frame is in time, for an hour.
+    #[test]
+    fn an_effect_in_time_is_never_stopped() {
+        let mut sum = Duration::ZERO;
+        for _ in 0..60 * 3600 {
+            sum = super::slow_sum(sum, false, true, 30 * MS, 30 * MS);
+            assert_eq!(sum, Duration::ZERO);
+        }
+    }
+
+    /// #1150: a quick frame takes 10 ms off, never below nothing; a frame with nothing to run
+    /// takes nothing off; a slow one adds no more than it took.
+    #[test]
+    fn what_a_frame_adds_and_takes_off() {
+        assert_eq!(quick(100 * MS), 90 * MS);
+        assert_eq!(quick(3 * MS), Duration::ZERO);
+        assert_eq!(super::slow_sum(100 * MS, false, false, MS, MS), 100 * MS);
+        assert_eq!(over(Duration::ZERO, 1, 125 * MS, 110 * MS), 110 * MS);
     }
 
     /// What the effect's own thread costs a frame: 600 frames of each shipped effect, run on the
