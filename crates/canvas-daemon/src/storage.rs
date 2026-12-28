@@ -6043,7 +6043,8 @@ power = "running"
     /// set-aside note. Once every member is known again, the marker clears.
     #[test]
     fn a_rebuilt_lights_file_keeps_unknown_members_and_re_raises_the_note_until_resolved() {
-        use canvas_proto::scene::{part_light_id, LedSlice};
+        use canvas_proto::layout::LedSlice;
+        use canvas_proto::scene::part_light_id;
         use canvas_proto::DeviceId;
         let dir = temp_home("rebuilt-lights-keeps-scenes");
         let split = part_light_id(&DeviceId("openrgb:board".into()), 0, 1);
