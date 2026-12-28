@@ -5574,9 +5574,8 @@ async fn status_names_the_working_effect_when_the_first_group_cannot_build() {
 /// scenes.
 #[tokio::test]
 async fn a_damaged_lights_file_does_not_drop_split_lights_and_chains_from_scenes() {
-    use canvas_proto::scene::{
-        part_light_id, ChainPartKind, ChainRecord, ChainState, LedSlice,
-    };
+    use canvas_proto::layout::LedSlice;
+    use canvas_proto::scene::{part_light_id, ChainPartKind, ChainRecord, ChainState};
     let home = TempHome::new();
     let split_1 = part_light_id(&DeviceId(A.into()), 0, 1);
     let split_2 = part_light_id(&DeviceId(A.into()), 0, 2);
