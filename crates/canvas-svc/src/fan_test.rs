@@ -1302,12 +1302,18 @@ impl FanController {
             .map_or_else(BTreeSet::new, |tested| tested.headers.clone());
         // A driven fan that lost its pass is still in memory, so that it turns: it is not saved
         // back. A run that tried it again has the last word.
-        for &(ch, result) in &test.results {
-            if !matches!(result, TestResult::NearFullSpeed | TestResult::DutyUnreadable) {
-                self.dropped_passes.remove(self.header_id(ch));
-            }
-        }
-        let still_driven: Vec<String> = self.dropped_passes.iter().filter(|&id| headers.remove(id)).cloned().collect();
+        let tried: BTreeSet<&str> = test
+            .results
+            .iter()
+            .filter(|(_, result)| !matches!(result, TestResult::NearFullSpeed | TestResult::DutyUnreadable))
+            .map(|&(ch, _)| self.header_id(ch))
+            .collect();
+        let still_driven: Vec<String> = self
+            .dropped_passes
+            .iter()
+            .filter(|&id| !tried.contains(id.as_str()) && headers.remove(id))
+            .cloned()
+            .collect();
         for &(ch, result) in &test.results {
             match result {
                 TestResult::Passed => headers.insert(self.header_id(ch).to_string()),
@@ -1334,6 +1340,7 @@ impl FanController {
         match saved {
             Ok(()) => {
                 tracing::info!(headers = ?tested.headers, "fan test: finished and saved");
+                self.dropped_passes.retain(|id| !tried.contains(id.as_str()));
                 let mut tested = tested;
                 tested.headers.extend(still_driven);
                 self.tested = Some(tested);
