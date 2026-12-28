@@ -51,6 +51,8 @@ pub struct HardwareInput<'a> {
     pub drivers_error: bool,
     pub displays: &'a [DisplayHardware],
     pub diag_checks: &'a [CheckResult],
+    /// Safe start is on: the background service writes to no fan (#577).
+    pub safe_start: bool,
 }
 
 /// Cleans a name that came from hardware or outside text: removes control, invisible and
@@ -99,9 +101,15 @@ fn is_held(header: &FanHeaderStatus) -> bool {
     })
 }
 
+/// A header with a speed and no control, as the background service labels it.
+fn is_tach_only(header: &FanHeaderStatus) -> bool {
+    header.label.ends_with("(tach only)")
+}
+
 /// A reason from the background service as a sentence: cleaned, a capital first, a stop last.
+/// The service joins a sentence of its own and an error with ";", so a stop before it goes.
 fn sentence(raw: &str, scrub: &dyn Fn(&str) -> String) -> Option<String> {
-    let text = clean_board_name(raw, scrub);
+    let text = clean_board_name(&raw.replace(".;", ";"), scrub);
     let mut chars = text.trim().trim_end_matches('.').chars();
     let first = chars.next()?;
     Some(format!("{}{}.", first.to_uppercase(), chars.as_str()))
@@ -112,8 +120,16 @@ fn controlled(
     headers: &[&FanHeaderStatus],
     all: String,
     suffix: &str,
+    safe_start: bool,
     scrub: &dyn Fn(&str) -> String,
 ) -> (HardwareState, String, Option<String>) {
+    if safe_start {
+        return (
+            HardwareState::ReadOnly,
+            format!("Speeds shown{suffix}."),
+            Some("Safe start is on, so canvas-rgb controls no fans.".to_string()),
+        );
+    }
     let held = headers.iter().filter(|h| is_held(h)).count();
     if held == 0 {
         return (HardwareState::Works, all, None);
@@ -230,8 +246,12 @@ fn light_rows(input: &HardwareInput<'_>, scrub: &dyn Fn(&str) -> String, rows: &
         } else if driver.waiting {
             (
                 HardwareState::Unknown,
-                "Driver is saved on and waiting for the device.".to_string(),
-                driver.blocked_reason.clone().map(|e| clean_device_name(&e, scrub)),
+                "Switched on, but not running right now.".to_string(),
+                driver
+                    .blocked_reason
+                    .clone()
+                    .or_else(|| driver.last_error.clone())
+                    .map(|e| clean_device_name(&e, scrub)),
             )
         } else {
             (
@@ -240,6 +260,7 @@ fn light_rows(input: &HardwareInput<'_>, scrub: &dyn Fn(&str) -> String, rows: &
                 driver
                     .blocked_reason
                     .clone()
+                    .or_else(|| driver.last_error.clone())
                     .map(|e| clean_device_name(&e, scrub))
                     .or_else(|| {
                         let why = if driver.changed_from_release.is_some() {
@@ -301,7 +322,7 @@ fn fan_rows(
     let mb_headers: Vec<&FanHeaderStatus> = fans
         .headers
         .iter()
-        .filter(|h| h.available && !h.id.starts_with(GPU_FAN_HEADER_PREFIX))
+        .filter(|h| h.available && !is_tach_only(h) && !h.id.starts_with(GPU_FAN_HEADER_PREFIX))
         .collect();
     let gpu_headers: Vec<&FanHeaderStatus> = fans
         .headers
@@ -367,7 +388,7 @@ fn fan_rows(
                         None,
                     )
                 } else {
-                    controlled(&mb_headers, "Speeds shown and fans can be controlled.".to_string(), "", scrub)
+                    controlled(&mb_headers, "Speeds shown and fans can be controlled.".to_string(), "", input.safe_start, scrub)
                 }
             }
             BoardClass::Listed if fans.read_only => {
@@ -406,7 +427,7 @@ fn fan_rows(
                     )
                 } else {
                     let all = format!("{} can be controlled.", fan_count(mb_headers.len()));
-                    controlled(&mb_headers, all, "", scrub)
+                    controlled(&mb_headers, all, "", input.safe_start, scrub)
                 }
             }
             BoardClass::Unlisted if fans.read_only => (
@@ -433,7 +454,7 @@ fn fan_rows(
     if !gpu_headers.is_empty() {
         let (state, can, cannot) = if fans.chip_problem.is_some() && fans.gpu_fans_without_board {
             let all = "Controlled by the advanced setting (NVIDIA only).".to_string();
-            controlled(&gpu_headers, all, " (NVIDIA only)", scrub)
+            controlled(&gpu_headers, all, " (NVIDIA only)", input.safe_start, scrub)
         } else if fans.chip_problem.is_some() {
             (
                 HardwareState::ReadOnly,
@@ -448,7 +469,7 @@ fn fan_rows(
             )
         } else {
             let all = "Speeds shown and fans can be controlled (NVIDIA only).".to_string();
-            controlled(&gpu_headers, all, " (NVIDIA only)", scrub)
+            controlled(&gpu_headers, all, " (NVIDIA only)", input.safe_start, scrub)
         };
         rows.push(HardwareRow {
             kind: HardwareKind::Fans,
@@ -896,6 +917,7 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
         drivers_error,
         displays: &displays,
         diag_checks: &diag_checks,
+        safe_start: app.safe_start_status().is_some(),
     };
 
     Json(build_hardware_report(&input, &|s| scrubber.scrub(s)))

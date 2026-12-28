@@ -48,6 +48,7 @@ fn empty_input<'a>() -> HardwareInput<'a> {
         drivers_error: false,
         displays: &[],
         diag_checks: &[],
+        safe_start: false,
     }
 }
 
@@ -383,6 +384,34 @@ fn a_fan_handed_back_for_safety_is_not_counted_as_controlled() {
     let all = fan_row(OWNER_BOARD, vec![gpu(1, lost)], "Graphics fans");
     assert_eq!(all.state, HardwareState::ReadOnly);
     assert_eq!(all.cannot.as_deref(), Some("The sensor was lost."));
+}
+
+/// Safe start leaves every fan on BIOS, whatever reason a header still carries from before.
+#[test]
+fn safe_start_controls_no_fan() {
+    let mut fans = base_fans();
+    fans.headers = vec![
+        header("cpu_fan", Some("holding CPU under 75 \u{b0}C")),
+        header("sys_fan1", None),
+        header(&format!("{GPU_FAN_HEADER_PREFIX}1"), None),
+    ];
+    for board in [OWNER_BOARD, LISTED_BOARD] {
+        let report = build_hardware_report(
+            &HardwareInput {
+                board: Some(board.into()),
+                fans: Some(&fans),
+                safe_start: true,
+                ..empty_input()
+            },
+            &no_scrub,
+        );
+        let rows: Vec<_> = report.rows.iter().filter(|r| r.kind == HardwareKind::Fans).collect();
+        assert_eq!(rows.len(), 2, "{board}");
+        for row in rows {
+            assert_eq!(row.state, HardwareState::ReadOnly, "{board}");
+            assert_eq!(row.cannot.as_deref(), Some("Safe start is on, so canvas-rgb controls no fans."));
+        }
+    }
 }
 
 /// A tach-only fan has no control at all, so it is in no count.
