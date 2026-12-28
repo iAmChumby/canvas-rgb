@@ -33,7 +33,7 @@ import { api } from "@/lib/endpoints";
 import { allowFanTest } from "@/lib/host";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
-import { caught, messageOf, type Failure } from "@/lib/errors";
+import { caught, toastText, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { canTakeEditorKey } from "@/lib/browserGuard";
 import { stillGone } from "@/lib/undoDelete";
@@ -1196,7 +1196,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                       };
                       notify(`Deleted ${name}`, "info", {
                         label: "Undo",
-                        onClick: () => void putBack().catch((e: unknown) => notify(messageOf(e), "down")),
+                        onClick: () => void putBack().catch((e: unknown) => notify(toastText(e), "down")),
                       }, { lifeMs: UNDO_MS });
                     })
                   }
