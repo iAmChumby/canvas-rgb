@@ -16,7 +16,8 @@ import { Segmented } from "@/components/Segmented";
 import { Select } from "@/components/Select";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
-import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
+import { notify } from "@/components/Notify";
+import { ApiFailure, caught, detailsOf, messageOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
@@ -31,6 +32,9 @@ import { useTweenNumber } from "@/components/Motion";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
 import { isFanTestJudging } from "@/views/fans/FanTestPanel";
 import s from "@/views/DisplaysView.module.css";
+
+/** How long a forgotten setup's Undo offer stands (#473), as on the Effects page. */
+const UNDO_MS = 8000;
 
 /** The source of a display, as one string: the picker works on keys, not on the spine's shape. */
 function sourceKey(source: DisplaySource): string {
@@ -371,8 +375,29 @@ function DisplayCard({
     setError(null);
     setNothingSaved(false);
     try {
+      // The saved config as it stands, held before the forget: Undo puts exactly this back
+      // (#473). Unsaved edits in the draft were never the service's to forget.
+      const held = stored ? { ...row.config, source: { ...row.config.source } } : null;
       await api.deleteDisplay(row.info.id);
       await refreshDisplays();
+      if (held) {
+        let used = false;
+        const putBack = async () => {
+          if (used) return;
+          used = true;
+          try {
+            await api.putDisplay(row.info.id, held);
+            await refreshDisplays();
+          } catch (e) {
+            used = false;
+            throw e;
+          }
+        };
+        notify(`Forgot ${row.info.name}'s setup`, "info", {
+          label: "Undo",
+          onClick: () => void putBack().catch((e: unknown) => notify(messageOf(e), "down")),
+        }, { lifeMs: UNDO_MS });
+      }
     } catch (e) {
       // The list cannot say whether a display that shows nothing has a saved setup (a saved one
       // whose sensor reads nothing looks the same as one never saved). The daemon answers 404 for

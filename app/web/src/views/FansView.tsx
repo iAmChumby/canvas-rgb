@@ -33,7 +33,7 @@ import { api } from "@/lib/endpoints";
 import { allowFanTest } from "@/lib/host";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
-import { caught, type Failure } from "@/lib/errors";
+import { caught, messageOf, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { canTakeEditorKey } from "@/lib/browserGuard";
 import { canRedo, canUndo, historyOf, record as recordStep, redo as redoStep, reset as resetStep, undo as undoStep, type History } from "@/lib/draftHistory";
@@ -60,6 +60,8 @@ import { useRovingList } from "@/lib/useRovingList";
 
 const MAX_POINTS = 8;
 const MIN_POINTS = 2;
+/** How long a deleted profile's Undo offer stands (#473), as on the Effects page. */
+const UNDO_MS = 8000;
 
 function sourceKey(s: TempSource): string {
   return s.type === "board" ? `board:${s.name}` : s.type;
@@ -1171,9 +1173,29 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                   aria-keyshortcuts="Alt+D"
                   onClick={() =>
                     void run(async () => {
-                      await api.deleteFanProfile(confirming);
-                      revs.current.delete(confirming);
+                      const name = confirming;
+                      // The profile as saved, read before the delete: Undo puts exactly this
+                      // back (#473). A read that fails stops the delete, and `run` says why.
+                      const held = await api.savedFanProfile(name);
+                      await api.deleteFanProfile(name);
+                      revs.current.delete(name);
                       setConfirming(null);
+                      let used = false;
+                      const putBack = async () => {
+                        if (used) return;
+                        used = true;
+                        try {
+                          remember(await api.putFanProfile(name, held));
+                          await refreshFans();
+                        } catch (e) {
+                          used = false;
+                          throw e;
+                        }
+                      };
+                      notify(`Deleted ${name}`, "info", {
+                        label: "Undo",
+                        onClick: () => void putBack().catch((e: unknown) => notify(messageOf(e), "down")),
+                      }, { lifeMs: UNDO_MS });
                     })
                   }
                 >
