@@ -309,6 +309,35 @@ describe("the command palette", () => {
     expect(options[1]?.textContent).toContain("Effects guide");
   });
 
+  it("finds a command with one letter wrong and with the words in another order", async () => {
+    const fuzzyCommands: Command[] = [
+      { id: "settings", group: "Pages", label: "Open settings", run: () => ran.push("settings") },
+      { id: "fan-curve", group: "Pages", label: "Fan curve", run: () => ran.push("fan-curve") },
+      { id: "fan-only", group: "Pages", label: "Fan speed", run: () => ran.push("fan-only") },
+    ];
+    render(<CommandPalette commands={fuzzyCommands} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+    // One letter wrong: "sttings" for settings.
+    fireEvent.change(field, { target: { value: "sttings" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Open settings"]);
+    // The words in another order: every word must match, so the fan-only row drops out.
+    fireEvent.change(field, { target: { value: "curve fan" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Fan curve"]);
+  });
+
+  it("keeps an exact match above a one-letter-wrong match, wherever it stood in the list", async () => {
+    const ranked: Command[] = [
+      { id: "fuzzy", group: "Pages", label: "Xettings list", run: () => {} },
+      { id: "exact", group: "Pages", label: "Settings", run: () => {} },
+    ];
+    render(<CommandPalette commands={ranked} onClose={() => {}} />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "settings" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Settings",
+      "Xettings list",
+    ]);
+  });
+
   it("names each group once when a row matched by its keywords only", async () => {
     const mixed: Command[] = [
       { id: "a", group: "Go to", label: "Lights", keywords: "missing device", run: () => {} },

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useSta
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useFocusTrap } from "@/components/useFocusTrap";
 import { Button } from "@/components/Button";
+import { fuzzyFind, words } from "@/components/Search";
 
 export interface Command {
   id: string;
@@ -50,22 +51,40 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
-    const matched = commands.filter((c) =>
-      `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase().includes(q),
-    );
-    // A match in hidden keywords (a docs page's description, #939) ranks below a label match.
-    // Ranking only kicks in when some row matched that way, so every other search keeps the
-    // caller's order exactly. Rows are ranked inside their own group, so a group is still named
-    // once, and the sort is stable within a rank.
-    const rank = (c: Command) =>
-      c.label.toLowerCase().includes(q)
-        ? 0
-        : (c.hint ?? "").toLowerCase().includes(q)
-          ? 1
-          : (c.keywords ?? "").toLowerCase().includes(q)
-            ? 2
-            : 3;
-    if (!matched.some((c) => rank(c) === 2)) return matched;
+    const qs = words(q);
+    if (qs.length === 0) return commands;
+    // Every word has to find the row, exactly or loosely (one letter wrong, or its letters in
+    // order), in any order: the loose matching the effects library uses (Search.tsx).
+    const haystack = (c: Command) => `${c.group} ${c.label} ${c.hint ?? ""} ${c.keywords ?? ""}`.toLowerCase();
+    const matched = commands.filter((c) => qs.every((word) => fuzzyFind(haystack(c), word) !== null));
+    // Exact matches stay first: the whole query in the label, then every word in the label,
+    // then the hint, then hidden keywords (a docs page's description, #939) — each exact way
+    // above the loose way in the same place. Rows are ranked inside their own group, so a
+    // group is still named once, and the sort is stable within a rank, which keeps the
+    // caller's order for rows that match the same way.
+    const everyWord = (text: string) => qs.every((word) => text.includes(word));
+    const fuzzyEveryWord = (text: string) => qs.every((word) => fuzzyFind(text, word) !== null);
+    const rank = (c: Command) => {
+      const label = c.label.toLowerCase();
+      const hint = (c.hint ?? "").toLowerCase();
+      const keywords = (c.keywords ?? "").toLowerCase();
+      if (label.includes(q)) return 0;
+      if (everyWord(label)) return 1;
+      if (hint.includes(q) || everyWord(hint)) return 2;
+      if (keywords.includes(q) || everyWord(keywords)) return 3;
+      if (fuzzyEveryWord(label)) return 4;
+      if (fuzzyEveryWord(hint)) return 5;
+      if (fuzzyEveryWord(keywords)) return 6;
+      return 7;
+    };
+    // Ranking moves rows only when an exact-looking match could be buried: a keywords-only
+    // match, a loose match in a label, hint or keywords, or a whole-phrase match beside a
+    // words-in-the-label match. Every other search keeps the caller's order exactly (a
+    // status line the group name alone matched stays where the caller put it).
+    const ranks = matched.map(rank);
+    const needsRank =
+      ranks.some((r) => r === 3 || (r >= 4 && r <= 6)) || (ranks.includes(0) && ranks.includes(1));
+    if (!needsRank) return matched;
     const groupOrder = [...new Set(matched.map((c) => c.group))];
     return matched.sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group) || rank(a) - rank(b));
   }, [commands, query]);

@@ -18,7 +18,7 @@ export interface MatchResult {
 }
 
 /** Splits a query into words. */
-function words(query: string): string[] {
+export function words(query: string): string[] {
   return query
     .toLowerCase()
     .split(/[^a-z0-9]+/i)
@@ -29,7 +29,7 @@ function words(query: string): string[] {
  * Finds a word in the text: exactly, with one letter wrong, or as a loose run of letters.
  * Returns the range it covers.
  */
-function fuzzyFind(text: string, word: string): [number, number] | null {
+export function fuzzyFind(text: string, word: string): [number, number] | null {
   if (word.length === 0) return null;
 
   const exact = text.indexOf(word);
