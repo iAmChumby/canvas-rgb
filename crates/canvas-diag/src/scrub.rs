@@ -53,6 +53,7 @@ const COMMON_WORDS: &[&str] = &[
 /// error message interpolates it, so `ble` is deliberately absent here (H3).
 pub const ADAPTER_PREFIXES: &[&str] = &[
     "openrgb", "ring", "chione", "royuan", "attack-shark-x6", "eightbitdo-ultimate-2", "hid", "usb", "fake", "cpu",
+    "untested",
 ];
 
 /// Replaces every device-shaped token in text a person may read. Used on error bodies (P6) and
@@ -547,6 +548,7 @@ mod tests {
             "[openrgb:ABC]",
             "id=\"hid:VID_1234&PID_5678\"",
             "royuan:3151:4015 refused",
+            "untested:ABC-kb refused",
             "openrgb:ABC.",
             "openrgb:ABC",
             "openrgb:ABC; next",
@@ -559,6 +561,7 @@ mod tests {
         }
         assert_eq!(scrub_device_ids("royuan:3151:4015 refused"), "the device refused");
         assert_eq!(scrub_device_ids("openrgb:ABC."), "the device.");
+        assert_eq!(scrub_device_ids("This driver is untested: try it"), "This driver is untested: try it");
         assert_eq!(scrub_device_ids("openrgb:ABC"), "the device");
         assert_eq!(scrub_device_ids("failed on openrgb:ABC: timeout"), "failed on the device: timeout");
         assert_eq!(scrub_device_ids("openrgb:ABC:"), "the device:");
