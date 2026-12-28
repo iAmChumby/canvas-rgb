@@ -1188,3 +1188,191 @@ async fn import_rolls_back_only_new_files_on_mid_write_failure() {
     assert_eq!(std::fs::read_to_string(folder.join("keep.html")).unwrap(), VALID_SKY);
     assert!(app.stacks.get("stack:TwoEffects").is_none());
 }
+
+// ---------------------------------------------------------------- the security review (#1165)
+
+fn one_layer_stack(name: &str, effect: &str) -> Stack {
+    Stack {
+        id: format!("stack:{name}"),
+        rev: 0,
+        layers: vec![StackLayer {
+            id: "l1".into(),
+            name: "Mine".into(),
+            effect: effect.into(),
+            props: Default::default(),
+            area: LayerArea::Canvas,
+            blend: Default::default(),
+            opacity: 100,
+            visible: true,
+            mask: None,
+            extra: Default::default(),
+        }],
+        extra: Default::default(),
+    }
+}
+
+async fn post_import(router: axum::Router, path: &str, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let resp = router.oneshot(req_post(path, &body.to_string())).await.unwrap();
+    (resp.status(), read_json(resp).await)
+}
+
+fn sky_pack_with_preset(stack: &str, html: &str, speed: f64) -> serde_json::Value {
+    let mut pack = basic_pack(stack, "html:sky", serde_json::json!([{ "file_name": "sky.html", "html": html }]));
+    pack["presets"] = serde_json::json!({ "html:sky": [{ "name": "Bright", "props": number_props(speed) }] });
+    pack
+}
+
+fn number_props(speed: f64) -> canvas_proto::props::Props {
+    [("speed".to_string(), canvas_proto::props::PropValue::Number(speed))].into_iter().collect()
+}
+
+async fn speeds(app: &App) -> Vec<(String, canvas_proto::props::PropValue)> {
+    let store = app.store.read().await;
+    store
+        .effects
+        .presets
+        .iter()
+        .filter(|(id, _)| id.eq_ignore_ascii_case("html:sky"))
+        .flat_map(|(_, list)| list.iter())
+        .map(|p| (p.name.clone(), p.props["speed"].clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_replaced_stack_comes_back_when_the_preset_save_fails() {
+    let (router, app, home, folder, _engine) = build();
+    seed_stack(&app, one_layer_stack("Sunset", "solid"));
+    // A folder where `effects.json` goes: the preset save, which comes after the stack, fails.
+    std::fs::create_dir_all(home.path.join("effects.json")).unwrap();
+    let body = serde_json::json!({ "pack": sky_pack_with_preset("Sunset", VALID_SKY, 10.0), "replace_stack": true });
+    let (status, answer) = post_import(router, "/api/v1/stacks/import", body).await;
+    assert!(!status.is_success(), "the preset save must fail: {answer}");
+    let stack = app.stacks.get("stack:Sunset").expect("the person's stack is still there");
+    assert_eq!(stack.layers[0].effect, "solid");
+    assert_eq!(stack.layers[0].name, "Mine");
+    assert!(!folder.join("sky.html").exists());
+    let _ = std::fs::remove_dir_all(home.path.join("effects.json"));
+}
+
+#[tokio::test]
+async fn replacing_an_effect_keeps_the_persons_presets() {
+    let (router, app, _home, folder, _engine) = build();
+    seed_user_effect(&app, &folder, "sky.html", VALID_SKY);
+    app.store.write().await.effects.presets.insert(
+        "html:sky".into(),
+        vec![canvas_proto::props::Preset {
+            name: "Bright".into(),
+            props: number_props(90.0),
+            extra: Default::default(),
+        }],
+    );
+    let body = serde_json::json!({
+        "pack": sky_pack_with_preset("Shared", VALID_SKY_V2, 10.0),
+        "replace_effects": true
+    });
+    let (status, preview) = post_import(router.clone(), "/api/v1/stacks/import?dry_run=true", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["added_presets"][0]["saved_as"], "Bright 2", "the preview says what comes in: {preview}");
+    let (status, answer) = post_import(router.clone(), "/api/v1/stacks/import", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    use canvas_proto::props::PropValue::Number;
+    let expected = vec![("Bright".to_string(), Number(90.0)), ("Bright 2".to_string(), Number(10.0))];
+    assert_eq!(speeds(&app).await, expected);
+    // The same file again adds nothing.
+    let mut again = body;
+    again["rename_to"] = serde_json::json!("Shared again");
+    let (status, answer) = post_import(router, "/api/v1/stacks/import", again).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(speeds(&app).await, expected);
+}
+
+/// Waits until the import has saved its stack and its preset, or gives up after ten seconds.
+async fn saved_with_its_preset(app: &App, stack: &str) {
+    for _ in 0..200 {
+        if app.stacks.get(stack).is_some() && !speeds(app).await.is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_import_finishes_after_the_request_is_gone() {
+    let (router, app, _home, folder, _engine) = build();
+    let body = serde_json::json!({ "pack": sky_pack_with_preset("Left", VALID_SKY, 10.0) }).to_string();
+    let held = app.scene.lock().await;
+    let request = router.oneshot(req_post("/api/v1/stacks/import", &body));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), request).await.is_err(),
+        "the import waits for the scene lock"
+    );
+    drop(held);
+    saved_with_its_preset(&app, "stack:Left").await;
+    assert!(app.stacks.get("stack:Left").is_some(), "the stack was saved");
+    assert_eq!(speeds(&app).await.len(), 1);
+    assert!(folder.join("sky.html").exists());
+}
+
+#[tokio::test]
+async fn an_effect_id_takes_the_name_of_the_file_on_disk() {
+    let (router, app, _home, folder, _engine) = build();
+    seed_user_effect(&app, &folder, "Sky.html", VALID_SKY);
+    for (stack, html, replace) in [("Reused", VALID_SKY, false), ("Replaced", VALID_SKY_V2, true)] {
+        let pack = basic_pack(stack, "html:sky", serde_json::json!([{ "file_name": "sky.html", "html": html }]));
+        let body = serde_json::json!({ "pack": pack, "replace_effects": replace });
+        let (status, answer) = post_import(router.clone(), "/api/v1/stacks/import", body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(app.stacks.get(&format!("stack:{stack}")).unwrap().layers[0].effect, "html:Sky", "{stack}");
+    }
+}
+
+#[tokio::test]
+async fn an_edited_copy_of_a_built_in_effect_travels_under_its_own_name() {
+    let (router, app, _home, folder, _engine) = build();
+    let edited = VALID_SKY.replace("<title>My Sky</title>", "<title>Ink Drop</title>");
+    seed_user_effect(&app, &folder, "ink-drop.html", &edited);
+    seed_stack(&app, one_layer_stack("Inky", "html:ink-drop"));
+    let resp = router.oneshot(req_get("/api/v1/stacks/stack%3AInky/export")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let pack = read_json(resp).await;
+    assert_eq!(pack["effects"][0]["file_name"], "my-ink-drop.html", "{pack}");
+    assert_eq!(pack["stack"]["layers"][0]["effect"], "html:my-ink-drop");
+
+    let (router, app, _home, folder, _engine) = build();
+    let (status, answer) = post_import(router, "/api/v1/stacks/import", serde_json::json!({ "pack": pack })).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(std::fs::read_to_string(folder.join("my-ink-drop.html")).unwrap().contains("#50aaff"));
+    assert_eq!(app.stacks.get("stack:Inky").unwrap().layers[0].effect, "html:my-ink-drop");
+}
+
+#[tokio::test]
+async fn export_refuses_a_file_that_import_would_refuse() {
+    let (router, app, _home, folder, _engine) = build();
+    seed_user_effect(&app, &folder, "Rain (v2).html", VALID_SKY);
+    seed_stack(&app, one_layer_stack("Wet", "html:Rain (v2)"));
+    let resp = router.oneshot(req_get("/api/v1/stacks/stack%3AWet/export")).await.unwrap();
+    let status = resp.status();
+    let answer = read_json(resp).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer["message"].as_str().unwrap_or_default().contains("Rain (v2).html"), "{answer}");
+}
+
+#[tokio::test]
+async fn the_preview_of_a_taken_name_shows_the_errors_import_would_give() {
+    let (router, app, _home, _folder, _engine) = build();
+    seed_stack(&app, one_layer_stack("Sunset", "solid"));
+    let mut pack = basic_pack("Sunset", "solid", serde_json::json!([]));
+    let layer = pack["stack"]["layers"][0].clone();
+    pack["stack"]["layers"] = (1..=20)
+        .map(|n| {
+            let mut l = layer.clone();
+            l["id"] = serde_json::json!(format!("l{n}"));
+            l["area"] = serde_json::json!({ "kind": "device", "device_kind": "keyboard" });
+            l
+        })
+        .collect();
+    let (status, answer) =
+        post_import(router, "/api/v1/stacks/import?dry_run=true", serde_json::json!({ "pack": pack })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer.to_string().contains("at most 8 layers"), "{answer}");
+}
