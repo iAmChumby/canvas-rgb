@@ -28,6 +28,8 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/EffectsView.tsx", "could not be put back", 4, "undo of a delete: the effect, stack or pattern is back, its old row is gone"],
   ["views/EffectsView.tsx", "removed.note", 1, "a deleted stack was playing and its group went dark: the panel has moved on"],
   ["views/EffectsView.tsx", "saved.startError", 1, "the code editor that saved has closed"],
+  ["views/FansView.tsx", 'messageOf(e), "down"', 1, "undo of a delete: the fan profile is gone"],
+  ["views/DisplaysView.tsx", 'messageOf(e), "down"', 1, "undo of a removed setup: the person may have left the page"],
   ["views/FanBulk.tsx", "summaryOf", 1, "the selection bar has left the page"],
   ["views/SettingsView.tsx", "CONFLICT_MESSAGE", 1, "another window's change; this one was saved"],
   ["views/effects/useSaveAndLeave.ts", "did not start", 1, "Save and leave: the builder is closing"],
