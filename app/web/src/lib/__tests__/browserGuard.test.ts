@@ -195,6 +195,20 @@ describe("the browser guard in the Tauri host", () => {
     expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }))).toBe(false);
     popover.setAttribute("inert", "");
     expect(canTakeEditorKey(keyOn(plain, { key: "z", ctrlKey: true }))).toBe(true);
+
+    // An editor panel on the page's own undo stack carries role="dialog" for its focus trap;
+    // a field, select or popover inside it still keeps its own keys.
+    const panel = document.createElement("section");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("data-page-undo", "true");
+    const panelKey = document.createElement("button");
+    const panelSelect = document.createElement("select");
+    panel.append(panelKey, panelSelect);
+    host.append(panel);
+    expect(canTakeEditorKey(keyOn(panelKey, { key: "z", ctrlKey: true }))).toBe(true);
+    expect(canTakeEditorKey(keyOn(panelSelect, { key: "z", ctrlKey: true }))).toBe(false);
+    popover.removeAttribute("inert");
+    expect(canTakeEditorKey(keyOn(panelKey, { key: "z", ctrlKey: true }))).toBe(false);
   });
 
   it("installs nothing when the editor runs in a plain browser", () => {

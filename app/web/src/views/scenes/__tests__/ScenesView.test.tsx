@@ -906,6 +906,26 @@ describe("the Scenes page", () => {
     expect(use.calls.undo).toEqual([[]]);
   });
 
+  it("Ctrl+Z undoes from the group panel, but a popover opened from it keeps its own keys", async () => {
+    const use = fake();
+    mount(use);
+    const first = (use.scene as Scene).groups[0]!;
+    fireEvent.click(screen.getByRole("button", { name: `${first.name}, edit group` }));
+    const sheet = await screen.findByTestId("group-sheet");
+    const more = within(sheet).getByRole("button", { name: "More about this group" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "z", ctrlKey: true });
+    expect(use.calls.undo ?? []).toHaveLength(1);
+
+    fireEvent.click(more);
+    const popover = await screen.findByText("Rename");
+    const inside = popover.closest(".popover") as HTMLElement;
+    const rename = within(inside).getByRole("button", { name: "Rename" });
+    rename.focus();
+    fireEvent.keyDown(rename, { key: "z", ctrlKey: true });
+    expect(use.calls.undo ?? []).toHaveLength(1);
+  });
+
   it("no control is labelled Save or Revert: every change is undoable", () => {
     mount(fake());
     const names = [...document.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());

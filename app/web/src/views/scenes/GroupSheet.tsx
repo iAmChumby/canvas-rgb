@@ -107,6 +107,7 @@ export function Sheet({
         role="dialog"
         aria-label={title}
         data-testid="group-sheet"
+        data-page-undo="true"
         data-f6-region="sheet"
         ref={panel}
       >
@@ -297,6 +298,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
         role="dialog"
         aria-label={title}
         data-testid="group-sheet"
+        data-page-undo="true"
         data-step={step}
         data-f6-region="group-sheet"
         ref={panel}
