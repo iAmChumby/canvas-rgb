@@ -34,6 +34,7 @@ HTML effect format. Every page has a Markdown twin at the same URL with `.md` ap
 - [Effect thumbnail](https://iamchumby.github.io/canvas-rgb/docs/api/effects-id-thumbnail.md): Returns the effect's thumbnail as bytes: three 16-bit little-endian counts (width, height, frame count) followed by raw RGB frames, rendered without touching the devices. The answer is sent as application/octet-stream.
 - [Effect draft](https://iamchumby.github.io/canvas-rgb/docs/api/effects-draft.md): Reports the effect draft playing on the lights and its remaining lease.
 - [Import effect](https://iamchumby.github.io/canvas-rgb/docs/api/effects-import.md): Validates an effect file and installs it in the library.
+- [Inspect effect](https://iamchumby.github.io/canvas-rgb/docs/api/effects-inspect.md): Checks an HTML effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash.
 - [Effect preview](https://iamchumby.github.io/canvas-rgb/docs/api/effects-preview.md): Renders a draft HTML effect with the given property values.
 - [Patterns](https://iamchumby.github.io/canvas-rgb/docs/api/patterns.md): Lists the saved patterns.
 - [Pattern](https://iamchumby.github.io/canvas-rgb/docs/api/patterns-id.md): Returns one pattern's frames and transitions.
@@ -218,7 +219,7 @@ HTML effect format. Every page has a Markdown twin at the same URL with `.md` ap
 
 ## Machine-readable data
 
-- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 81 routes, their methods, bodies, answers, parameters and tested examples.
+- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 82 routes, their methods, bodies, answers, parameters and tested examples.
 - [Search index](https://iamchumby.github.io/canvas-rgb/docs/search-index.json): titles and URLs for the docs search.
 
 ## Full text
