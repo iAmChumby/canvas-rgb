@@ -2160,8 +2160,12 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       return { effects: list, active: s.activeEffect, failed: s.failedEffects };
     }
     if (seg[1] === "inspect" && method === "POST") {
-      void (body as EffectInspectRequest);
       const sc = scenario();
+      // `?state=import-refused`: `full.html` passes the check and its import is refused.
+      if (sc.has("import-refused") && (body as EffectInspectRequest).file_name === "full.html") {
+        const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0 };
+        return answer;
+      }
       if (sc.has("import-findings")) {
         const answer: EffectInspectResponse = {
           ok: true,
@@ -2234,6 +2238,9 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       });
       if (req.html.length > IMPORT_MAX_BYTES) {
         fail(422, "validation", `the effect is ${req.html.length} bytes; the limit is ${IMPORT_MAX_BYTES}`);
+      }
+      if (scenario().has("import-refused") && req.file_name === "full.html") {
+        fail(422, "validation", "the effects folder already holds 500 files; delete one first");
       }
       const id = `html:${fileName.slice(0, fileName.length - ".html".length)}`;
       const existing = s.effects[id];

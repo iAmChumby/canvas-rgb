@@ -60,7 +60,8 @@ export function ImportCheckPanel({
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          onCancel();
+          // The file is on its way: nothing can take it back.
+          if (!busy) onCancel();
         }
       }}
     >
@@ -110,7 +111,9 @@ export function ImportCheckPanel({
               onEnter={() => {
                 if (canSubmit && !busy) onImportAnyway();
               }}
-              onEscape={onCancel}
+              onEscape={() => {
+                if (!busy) onCancel();
+              }}
             />
           )}
         </div>
@@ -133,6 +136,7 @@ export function ImportCheckPanel({
         <Button
           variant="ghost"
           size="sm"
+          disabled={busy}
           data-access-key="c"
           aria-keyshortcuts="Alt+C"
           onClick={onCancel}

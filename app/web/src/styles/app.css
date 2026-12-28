@@ -6917,6 +6917,26 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   max-width: 100%;
 }
 
+/* Refused imports (#1182): one row per file, its words and the key that closes it. */
+.import-note[data-refused] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.import-refusal {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.import-refusal > .fig {
+  max-width: calc(var(--s8) * 6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Pre-import check panel (#1182): findings first, optional before/after diffs, clash field, keys. */
 .import-note[data-check] {
   flex-direction: column;

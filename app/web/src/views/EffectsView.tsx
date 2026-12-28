@@ -76,6 +76,7 @@ import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
 import type { EffectImportClash } from "@/proto/EffectImportClash";
+import type { EffectInspectResponse } from "@/proto/EffectInspectResponse";
 import type { Stack } from "@/proto/Stack";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
@@ -173,6 +174,12 @@ function stackUse(names: string[] | null): string {
 
 /** How often the check is asked while another one runs; the waits add up to about 15 s. */
 const INSPECT_TRIES = 6;
+
+/** The refusal of a file the check says does not load. */
+function loadRefusal(inspect: EffectInspectResponse): Failure {
+  const finding = inspect.diagnostics.find((d) => d.severity === "error");
+  return new Error(finding ? finding.message : "The effect does not load.");
+}
 
 export function EffectsView() {
   const effects = useSnap((s) => s.effects);
@@ -319,8 +326,11 @@ export function EffectsView() {
   // The import: what is being sent, what the daemon said, and the file that is waiting for a
   // replace.
   const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<Failure | null>(null);
-  const [replaceWith, setReplaceWith] = useState<{ fileName: string; html: string } | null>(null);
+  // Refused imports, one per file. Each stays until it is closed or its file is picked again.
+  const [refusals, setRefusals] = useState<{ fileName: string; why: Failure }[]>([]);
+  const refuse = (fileName: string, why: Failure) =>
+    setRefusals((list) => [...list.filter((r) => r.fileName !== fileName), { fileName, why }]);
+  const [replaceWith, setReplaceWith] = useState<{ fileName: string; html: string; why: Failure } | null>(null);
   // Pre-import inspection panel (#1182): combines findings, safe fixes, and any name clash in one panel.
   const [checkDraft, setCheckDraft] = useState<ImportCheckDraft | null>(null);
   // A file is over the page: the drop overlay shows.
@@ -786,9 +796,6 @@ export function EffectsView() {
   const previewStackPack = async (file: File) => {
     const seq = importSeq.current;
     setImporting(true);
-    setRenaming(null);
-    setReplaceWith(null);
-    setImportError(null);
     setStackPack(null);
     try {
       checkStackPackSize(file.name, file.size);
@@ -821,7 +828,7 @@ export function EffectsView() {
         error: null,
       });
     } catch (e) {
-      if (seq === importSeq.current) setImportError(caught(e));
+      refuse(file.name, caught(e));
     } finally {
       if (seq === importSeq.current) setImporting(false);
     }
@@ -829,6 +836,8 @@ export function EffectsView() {
 
   const confirmStackPack = async () => {
     if (!stackPack) return;
+    const seq = importSeq.current;
+    const stale = () => seq !== importSeq.current;
     setImporting(true);
     setStackPack({ ...stackPack, error: null });
     try {
@@ -851,26 +860,33 @@ export function EffectsView() {
         remap_missing_areas: stackPack.remapMissingAreas,
       });
       await refreshAll();
-      setStackPack(null);
-      setImportError(null);
-      setPicked(result.stack_id);
       notify(`Imported stack "${result.stack_name}"`);
+      if (stale()) return;
+      setStackPack(null);
+      setPicked(result.stack_id);
     } catch (e) {
-      setStackPack({ ...stackPack, error: caught(e) });
+      if (stale()) refuse(stackPack.fileName, caught(e));
+      else setStackPack({ ...stackPack, error: caught(e) });
     } finally {
-      setImporting(false);
+      if (!stale()) setImporting(false);
     }
   };
 
-  /** The check, asked again a few times while the service is checking another file. */
+  /**
+   * The check, asked again a few times while the service is checking another file; `null` when
+   * another pick made the question moot.
+   */
   const inspectWhenFree = async (body: { file_name: string; html: string }, stale: () => boolean) => {
     for (let tries = 1; ; tries += 1) {
       try {
         return await api.inspectEffect(body);
       } catch (e) {
         const busy = e instanceof ApiFailure && e.status === 503;
-        if (!busy || tries >= INSPECT_TRIES || stale()) throw e;
+        if (!busy) throw e;
+        if (stale()) return null;
+        if (tries >= INSPECT_TRIES) throw e;
         await new Promise((resolve) => setTimeout(resolve, (e.retryAfterMs ?? 1000) * tries));
+        if (stale()) return null;
       }
     }
   };
@@ -884,6 +900,18 @@ export function EffectsView() {
     importSeq.current += 1;
     const seq = importSeq.current;
     const stale = () => seq !== importSeq.current;
+    // A refusal on screen stays: it moves out of the question this pick takes away.
+    if (renaming) refuse(renaming.file.name, renaming.why);
+    if (replaceWith) refuse(replaceWith.fileName, replaceWith.why);
+    if (checkDraft) {
+      const failed = checkDraft.inspect.ok ? null : loadRefusal(checkDraft.inspect);
+      const why = checkDraft.error ?? failed;
+      if (why) refuse(checkDraft.fileName, why);
+    }
+    if (stackPack?.error) refuse(stackPack.fileName, stackPack.error);
+    setRefusals((list) => list.filter((r) => r.fileName !== file.name));
+    setRenaming(null);
+    setReplaceWith(null);
     setCheckDraft(null);
     if (isStackPackFileName(file.name)) {
       await previewStackPack(file);
@@ -894,14 +922,18 @@ export function EffectsView() {
     try {
       const html = await file.text();
       const inspect = await inspectWhenFree({ file_name: file.name, html }, stale);
-      if (stale()) return;
+      if (!inspect) return;
+      if (stale()) {
+        // Another file was picked meanwhile; a file that does not load is still said.
+        if (!inspect.ok) refuse(file.name, loadRefusal(inspect));
+        return;
+      }
       const needsReview =
         !inspect.ok ||
         inspect.diagnostics.length > 0 ||
         inspect.omitted > 0 ||
         !!inspect.clash;
       if (!needsReview) {
-        setCheckDraft(null);
         await sendImport(file, false, undefined, html);
         return;
       }
@@ -910,15 +942,9 @@ export function EffectsView() {
         clash?.kind === "name_taken"
           ? freeName(titleOf(html) || fileStem(file.name), getSnap().effects ?? [])
           : "";
-      setRenaming(null);
-      setReplaceWith(null);
-      setImportError(null);
       setCheckDraft({ file, fileName: file.name, html, inspect, rename: suggested, clash, error: null });
     } catch (e) {
-      if (stale()) return;
-      setRenaming(null);
-      setReplaceWith(null);
-      setImportError(caught(e));
+      refuse(file.name, caught(e));
     } finally {
       if (!stale()) setImporting(false);
     }
@@ -935,13 +961,6 @@ export function EffectsView() {
       const html = preReadHtml ?? (await file.text());
       const r = await api.importEffect({ file_name: file.name, html, replace, ...(name !== undefined && { name }) });
       await refreshAll();
-      // Another file was picked meanwhile: what is on screen is about that one.
-      if (seq !== importSeq.current) return;
-      setCheckDraft(null);
-      setRenaming(null);
-      setPicked(r.effect.id);
-      setReplaceWith(null);
-      setImportError(null);
       // When the load took too long the reply carries its own sentence (saved, will be
       // tried again) in place of the effect's description, so the library entry, if any, does
       // not match it. That sentence is in no list anywhere, so it is said; an effect that
@@ -950,10 +969,15 @@ export function EffectsView() {
         (e) => e.id === r.effect.id && e.description === r.effect.description,
       );
       if (!inLibrary) notify(r.effect.description);
+      // Another file was picked meanwhile: what is on screen is about that one.
+      if (seq !== importSeq.current) return;
+      setCheckDraft(null);
+      setRenaming(null);
+      setReplaceWith(null);
+      setPicked(r.effect.id);
     } catch (e) {
       if (seq !== importSeq.current) {
-        // Said in the note once what is there now is answered.
-        setImportError(caught(e));
+        refuse(file.name, caught(e));
         return;
       }
       const taken = e instanceof ApiFailure && e.code === "name_taken";
@@ -973,12 +997,10 @@ export function EffectsView() {
           });
           setRenaming(null);
           setReplaceWith(null);
-          setImportError(null);
           return;
         }
         setRenaming({ file, name: suggested, why: caught(e) });
         setReplaceWith(null);
-        setImportError(null);
         return;
       }
       if (e instanceof ApiFailure && e.status === 409) {
@@ -990,17 +1012,15 @@ export function EffectsView() {
           });
           setRenaming(null);
           setReplaceWith(null);
-          setImportError(null);
           return;
         }
         setRenaming(null);
-        setReplaceWith({ fileName: file.name, html });
-        setImportError(null);
+        setReplaceWith({ fileName: file.name, html, why: caught(e) });
       } else {
         setCheckDraft(null);
         setRenaming(null);
         setReplaceWith(null);
-        setImportError(caught(e));
+        refuse(file.name, caught(e));
       }
     } finally {
       if (seq === importSeq.current) setImporting(false);
@@ -2612,10 +2632,28 @@ export function EffectsView() {
         </Popover>
       </div>
 
-      {(stackPack || checkDraft || renaming || replaceWith || importError) && (
+      {refusals.length > 0 && (
+        <div className="import-note" data-tone="down" data-refused="">
+          {refusals.map((r) => (
+            <div key={r.fileName} className="import-refusal">
+              <span className="fig dim">{r.fileName}</span>
+              <ErrorState compact error={r.why} />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setRefusals((list) => list.filter((other) => other !== r))}
+              >
+                Close
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(stackPack || checkDraft || renaming || replaceWith) && (
         <div
           className="import-note"
-          data-tone={stackPack ? "ask" : checkDraft ? (checkDraft.inspect.ok ? "ask" : "down") : renaming || replaceWith ? "ask" : "down"}
+          data-tone={!stackPack && checkDraft && !checkDraft.inspect.ok ? "down" : "ask"}
           data-name={renaming ? "" : undefined}
           data-check={checkDraft ? "" : undefined}
           data-stack-pack={stackPack ? "" : undefined}
@@ -2655,7 +2693,9 @@ export function EffectsView() {
                   onEnter={() => {
                     if (renaming.name.trim()) void sendImport(renaming.file, false, renaming.name);
                   }}
-                  onEscape={() => setRenaming(null)}
+                  onEscape={() => {
+                    if (!importing) setRenaming(null);
+                  }}
                 />
                 <Button
                   variant="primary"
@@ -2668,7 +2708,7 @@ export function EffectsView() {
                 >
                   <KeyLabel text="Import" letter="i" />
                 </Button>
-                <Button variant="ghost" size="sm" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setRenaming(null)}>
+                <Button variant="ghost" size="sm" disabled={importing} data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setRenaming(null)}>
                   <KeyLabel text="Cancel" letter="c" />
                 </Button>
               </AccessKeyRow>
@@ -2687,14 +2727,12 @@ export function EffectsView() {
                 >
                   <KeyLabel text="Replace" letter="r" />
                 </Button>
-                <Button variant="ghost" size="sm" data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setReplaceWith(null)}>
+                <Button variant="ghost" size="sm" disabled={importing} data-access-key="c" aria-keyshortcuts="Alt+C" onClick={() => setReplaceWith(null)}>
                   <KeyLabel text="Cancel" letter="c" />
                 </Button>
               </AccessKeyRow>
             </>
-          ) : (
-            <ErrorState compact error={importError} />
-          )}
+          ) : null}
         </div>
       )}
 

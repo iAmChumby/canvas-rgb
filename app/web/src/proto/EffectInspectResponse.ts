@@ -7,7 +7,8 @@ import type { EffectImportClash } from "./EffectImportClash";
  */
 export type EffectInspectResponse = { 
 /**
- * True when the file loaded; only a failed load blocks importing.
+ * False when the file failed to load, which blocks importing. Also true when the load
+ * outlasted the check (`slow_load`): the import decides then.
  */
 ok: boolean, diagnostics: Array<EffectDiagnostic>, 
 /**
