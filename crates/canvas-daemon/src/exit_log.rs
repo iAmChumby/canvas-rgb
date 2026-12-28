@@ -230,7 +230,9 @@ fn install_hook(write_direct: DirectWrite) {
         let thread = std::thread::current();
         let message = panic_message(info);
         let thread_name = thread.name().unwrap_or("<unnamed>");
-        match panic_handling(canvas_core::effect_guard::in_guarded_call(), thread.id() == main_thread) {
+        // A panic on an effect's own thread is caught there too.
+        let caught = canvas_core::effect_guard::in_guarded_call() || thread_name == canvas_html::EFFECT_THREAD_NAME;
+        match panic_handling(caught, thread.id() == main_thread) {
             PanicHandling::CaughtEffectPanic => {
                 // A caught effect panic: it never ends the process, so logging stays
                 // open, and the engine logs its own error line too.
@@ -592,6 +594,25 @@ pub(crate) mod tests {
         assert_eq!(panic_handling(true, false), PanicHandling::CaughtEffectPanic);
         assert_eq!(panic_handling(false, true), PanicHandling::FatalMainThread);
         assert_eq!(panic_handling(false, false), PanicHandling::OtherThread);
+    }
+
+    /// #1150: a panic on an effect's own thread is caught there, so it reads as a caught effect
+    /// panic, not as the daemon's.
+    #[test]
+    fn a_panic_on_an_effects_thread_is_a_caught_effect_panic() {
+        let _serial = real_hook_lock();
+        let (joined, text) = capture(|| {
+            install_panic_hook();
+            let log = tracing::dispatcher::get_default(Clone::clone);
+            std::thread::Builder::new()
+                .name(canvas_html::EFFECT_THREAD_NAME.to_string())
+                .spawn(move || tracing::dispatcher::with_default(&log, || panic!("a drawing call failed")))
+                .expect("a thread")
+                .join()
+        });
+        assert!(joined.is_err());
+        assert!(text.contains("WARN") && text.contains("an effect panicked (caught)"), "{text}");
+        assert!(!text.contains("the daemon panicked"), "{text}");
     }
 
     /// The marker the hook asks is set inside a guarded call, and cleared after.
