@@ -252,6 +252,7 @@ export const FAN_TEST_READY = "fan-test-ready";
 export const FAN_TEST_MEASURING = "fan-test-measuring";
 export const FAN_TEST_SPINNING = "fan-test-spinning";
 export const FAN_TEST_RESTORING = "fan-test-restoring";
+export const FAN_TEST_FINAL_WATCH = "fan-test-final-watch";
 export const FAN_TEST_ASKING = "fan-test-asking";
 export const FAN_TEST_DONE = "fan-test-done";
 export const FAN_TEST_DONE_NONE = "fan-test-done-none";
@@ -274,6 +275,9 @@ function fanTestScenario(): FanTestStatus | null {
     return { phase: "spinning", step: 2, steps: 8, message: null, results: [] };
   }
   if (has(FAN_TEST_RESTORING)) return { phase: "restoring", step: 2, steps: 8, message: null, results: [] };
+  if (has(FAN_TEST_FINAL_WATCH)) {
+    return { phase: "restoring", step: 8, steps: 8, message: "Checking that every fan is back", results: [] };
+  }
   if (has(FAN_TEST_ASKING)) return { phase: "asking", step: 2, steps: 8, message: null, results: [] };
   if (has(FAN_TEST_DONE)) {
     return {

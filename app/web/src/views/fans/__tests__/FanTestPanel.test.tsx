@@ -234,4 +234,20 @@ describe("FanTestPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Fans" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("shows the final watch message and Cancel during restoring after the last round", () => {
+    const { onCancel } = renderPanel({
+      test: {
+        phase: "restoring",
+        step: 8,
+        steps: 8,
+        message: "Checking that every fan is back",
+        results: [],
+      },
+    });
+    expect(screen.getByText("Checking that every fan is back")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Returning the fan to your BIOS.");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });

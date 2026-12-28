@@ -29,6 +29,8 @@ export const FAN_TEST_RESTART_HINT = "If a fan is silent or has stopped, restart
 export const FAN_TEST_BIOS_AND_RESTART =
   "Your BIOS controls your fans again. If one is silent or has stopped, restart your PC.";
 
+export const FAN_TEST_FINAL_WATCH_MESSAGE = "Checking that every fan is back";
+
 const ANSWER_KEYS: ReadonlyArray<{ label: string; answer: FanTestAnswer }> = [
   { label: "CPU cooler", answer: "cpu_cooler" },
   { label: "Case fan", answer: "case_fan" },
@@ -195,15 +197,27 @@ export function FanTestPanel({
           </div>
         </>
       ) : test.phase === "restoring" ? (
-        <>
-          <StateDot tone="work">Returning</StateDot>
-          <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Returning the fan to your BIOS.`}</p>
-          <div className={s.actions}>
-            <Button busy={busy} onClick={() => void onCancel()}>
-              Cancel
-            </Button>
-          </div>
-        </>
+        test.message === FAN_TEST_FINAL_WATCH_MESSAGE ? (
+          <>
+            <StateDot tone="work">Checking</StateDot>
+            <p className={s.prompt}>{FAN_TEST_FINAL_WATCH_MESSAGE}</p>
+            <div className={s.actions}>
+              <Button busy={busy} onClick={() => void onCancel()}>
+                Cancel
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <StateDot tone="work">Returning</StateDot>
+            <p className={s.prompt}>{`Fan ${test.step} of ${test.steps}. Returning the fan to your BIOS.`}</p>
+            <div className={s.actions}>
+              <Button busy={busy} onClick={() => void onCancel()}>
+                Cancel
+              </Button>
+            </div>
+          </>
+        )
       ) : test.phase === "asking" ? (
         <>
           <p className={s.prompt}>Which fan sped up?</p>

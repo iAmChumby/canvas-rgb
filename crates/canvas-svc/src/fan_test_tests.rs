@@ -158,9 +158,20 @@ impl Rig {
         self.ready();
         for _ in 0..20 {
             if self.phase() != TestPhase::Ready {
-                return;
+                break;
             }
             self.round(answer);
+        }
+        if self.phase() == TestPhase::Restoring {
+            for _ in 0..40 {
+                if self.phase() != TestPhase::Restoring {
+                    return;
+                }
+                self.step();
+            }
+        }
+        if matches!(self.phase(), TestPhase::Done | TestPhase::Stopped) {
+            return;
         }
         panic!("the test never ended: {:?}", self.status());
     }
@@ -208,7 +219,10 @@ fn a_correctly_wired_board_passes_every_header_and_is_saved_once_at_the_end() {
         r.round(Rig::right_answer);
         asked += 1;
     }
-    assert_eq!((asked, r.phase()), (9, TestPhase::Done));
+    assert_eq!((asked, r.phase()), (9, TestPhase::Restoring));
+    assert!(r.saved().is_none(), "not saved before the final watch completes");
+    assert_eq!(r.message(), "Checking that every fan is back");
+    r.until(TestPhase::Done);
     assert_eq!(r.passed(), HEADERS);
     let saved = r.saved().unwrap();
     assert_eq!(saved.board, LISTED.to_ascii_lowercase());
@@ -623,6 +637,9 @@ fn a_result_that_cannot_be_saved_unlocks_nothing() {
     while r.phase() == TestPhase::Ready {
         r.round(Rig::right_answer);
         asked_bound(&r);
+    }
+    if r.phase() == TestPhase::Restoring {
+        r.until(TestPhase::Stopped);
     }
     r.assert_stopped("could not be saved");
     assert!(!r.fans.may_write(2));
@@ -1293,4 +1310,78 @@ fn review3_finding1_stop_kind_distinguishes_before_after_and_fan_fault() {
     r.fans.test_answer(TestAnswer::SomethingSlowed, r.now).unwrap();
     assert_eq!(r.phase(), TestPhase::Stopped);
     assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+}
+
+#[test]
+fn review3_finding2_last_handback_failing_and_coasting_stops_during_final_watch() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.ready();
+    // Complete rounds 1..8 normally. With seed u64::MAX, round 9 (index 8) is sys_fan6 (ch 7).
+    for _ in 0..8 {
+        r.round(Rig::right_answer);
+    }
+    assert_eq!((r.phase(), r.status().step), (TestPhase::Ready, 9));
+    // Start round 9 (sys_fan6), let pulse 1 finish normally, then pulse 2 spin up.
+    r.spin_up();
+    let ch = r.manual()[0];
+    assert_eq!(HEADERS[ch], "sys_fan6");
+    let baseline_rpm = r.chip.rpm(ch) as f32;
+    r.until(TestPhase::Restoring);
+    r.until(TestPhase::Measuring);
+    r.until(TestPhase::Spinning);
+    // Give an early answer while spinning, like a quick user.
+    r.steps(2);
+    r.fans.test_answer(TestAnswer::CaseFan, r.now).unwrap();
+    r.until(TestPhase::Restoring);
+    // Second handback fails on the BIOS side: sys_fan6 coasts through its old speed (1.1x -> 0.95x
+    // for 2+ readings after MIN_RESTORE_TIME), then continues down to 0 rpm.
+    r.chip.set_fan(ch, baseline_rpm * 1.1, 2000.0);
+    r.steps(2);
+    r.chip.set_fan(ch, baseline_rpm * 0.95, 2000.0);
+    r.steps(2);
+    r.chip.set_fan(ch, 0.0, 2000.0);
+    r.steps(35);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert!(r.saved().is_none(), "nothing saved when the last fan stops during the final watch");
+    assert!(r.status().results.is_empty(), "nothing of a stopped test counts");
+}
+
+#[test]
+fn review3_finding2_chip_kept_busy_through_final_watch_stops_test() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.ready();
+    for _ in 0..9 {
+        r.round(Rig::right_answer);
+    }
+    assert_eq!(r.phase(), TestPhase::Restoring, "{:?}", r.status());
+    assert!(r.saved().is_none(), "not saved before the final watch completes");
+    r.lock.set_other_holds(true);
+    r.steps(35);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert!(r.saved().is_none(), "a busy chip must never pass the final watch");
+}
+
+#[test]
+fn review3_finding2_cancel_works_during_final_watch() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.ready();
+    for _ in 0..9 {
+        r.round(Rig::right_answer);
+    }
+    assert_eq!(r.phase(), TestPhase::Restoring, "{:?}", r.status());
+    assert_eq!(r.message(), "Checking that every fan is back");
+    assert!(r.saved().is_none());
+    r.steps(10);
+    r.fans.test_cancel(r.now);
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::AfterWrite));
+    assert!(r.saved().is_none());
 }
