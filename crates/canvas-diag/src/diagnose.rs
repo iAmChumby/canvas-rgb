@@ -113,6 +113,8 @@ pub struct DaemonFacts {
     pub reset_files: Vec<String>,
     /// Saved files from a newer version, left as they are (#1103).
     pub newer_files: Vec<String>,
+    /// The background service stopped answering canvas-rgb.
+    pub service_down: bool,
     /// The background service's files were read too.
     pub service_files_checked: bool,
     /// What the fan service said about the fans; `None` when it was not read.
@@ -379,6 +381,12 @@ fn service(daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
         return port_taken(name.as_deref());
     }
     let down = |answer: Answer| with_history(answer, machine);
+    // Windows still says "running" of a service that hangs; canvas-rgb knows that it does not answer.
+    if daemon.is_some_and(|d| d.service_down) && matches!(state, Ok(ServiceState::Running) | Err(Unreadable)) {
+        return Answer::found("canvas-rgb is running, but its background service is not answering.")
+            .next("Wait a few seconds and try again. If it stays like this, restart the PC.")
+            .fix(FixAction::Retry);
+    }
     match state {
         Err(Unreadable) => Answer::unknown("Could not check the background service.").fix(FixAction::Retry),
         Ok(ServiceState::Missing) => Answer::found("The canvas-rgb background service is not installed.")

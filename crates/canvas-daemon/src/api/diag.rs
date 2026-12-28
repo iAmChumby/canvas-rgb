@@ -178,6 +178,7 @@ async fn facts(app: &Arc<App>) -> DaemonFacts {
         devices_total,
         reset_files,
         newer_files,
+        service_down: !service_up,
         service_files_checked: service_up && fans.is_some(),
         fans: fans.as_ref().filter(|_| service_up).map(fan_facts),
     }

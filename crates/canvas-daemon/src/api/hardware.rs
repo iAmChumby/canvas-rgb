@@ -868,6 +868,7 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
         devices_total: devices.len() as u32,
         reset_files: Vec::new(),
         newer_files: Vec::new(),
+        service_down: !service_up,
         service_files_checked: service_up && fans.is_some(),
         fans: fans.as_ref().filter(|_| service_up).map(|f| FanFacts {
             chip_checked: f.chip_checked,
