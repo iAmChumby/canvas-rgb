@@ -1,0 +1,1 @@
+- Scenes, Lights and Chains now say in plain words when the service has no routes for them, as Displays already did. (#473)

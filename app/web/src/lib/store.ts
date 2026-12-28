@@ -442,6 +442,15 @@ export async function refreshPatterns(n?: number): Promise<void> {
   }
 }
 
+/**
+ * The one sentence every page says when the daemon is older than the routes it needs: a 404
+ * there is not a failure to read, and the raw route text helps nobody. Scenes, lights, chains
+ * and displays all say it, with their own support named.
+ */
+function noRoutesMessage(kind: string): string {
+  return `This service is older than the ${kind} support: it has no ${kind} routes. Update canvas-rgb and the tray app.`;
+}
+
 export async function refreshScenes(n?: number): Promise<void> {
   // A daemon without the scene routes is not asked again until its version changes. A Try
   // again brings its own number: the user asked for it, so it goes out.
@@ -455,8 +464,9 @@ export async function refreshScenes(n?: number): Promise<void> {
   } catch (e) {
     if (!isNewest("scenes", req)) return;
     markAnswered("scenes", req);
-    if (e instanceof ApiFailure && e.status === 404) scenesUnsupported = true;
-    patchSnap({ scenesError: messageOf(e) });
+    const unsupported = e instanceof ApiFailure && e.status === 404;
+    if (unsupported) scenesUnsupported = true;
+    patchSnap({ scenesError: unsupported ? noRoutesMessage("scene") : messageOf(e) });
   }
 }
 
@@ -473,8 +483,9 @@ export async function refreshLights(n?: number): Promise<void> {
   } catch (e) {
     if (!isNewest("lights", req)) return;
     markAnswered("lights", req);
-    if (e instanceof ApiFailure && e.status === 404) lightsUnsupported = true;
-    patchSnap({ lightsError: messageOf(e) });
+    const unsupported = e instanceof ApiFailure && e.status === 404;
+    if (unsupported) lightsUnsupported = true;
+    patchSnap({ lightsError: unsupported ? noRoutesMessage("light") : messageOf(e) });
   }
 }
 
@@ -491,8 +502,9 @@ export async function refreshChains(n?: number): Promise<void> {
   } catch (e) {
     if (!isNewest("chains", req)) return;
     markAnswered("chains", req);
-    if (e instanceof ApiFailure && e.status === 404) chainsUnsupported = true;
-    patchSnap({ chainsError: messageOf(e) });
+    const unsupported = e instanceof ApiFailure && e.status === 404;
+    if (unsupported) chainsUnsupported = true;
+    patchSnap({ chainsError: unsupported ? noRoutesMessage("chain") : messageOf(e) });
   }
 }
 
@@ -533,9 +545,7 @@ export async function refreshDisplays(n?: number): Promise<void> {
     // A daemon that is older than the display routes answers 404. That is not a failure to read
     // the displays: the page says the daemon is old and what to do about it.
     const unsupported = e instanceof ApiFailure && e.status === 404;
-    const message = unsupported
-      ? "This service is older than the display support: it has no display routes. Update canvas-rgb and the tray app."
-      : messageOf(e);
+    const message = unsupported ? noRoutesMessage("display") : messageOf(e);
     patchSnap({ displaysError: message, displaysUnsupported: unsupported });
   }
 }
