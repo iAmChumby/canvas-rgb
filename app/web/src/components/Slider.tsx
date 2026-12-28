@@ -57,10 +57,11 @@ export function Slider({
   onCommit?: (v: number) => void;
   /**
    * A gesture began: the `onChange` calls until `onEnd` are one edit. Callers that keep a history
-   * bracket a pointer drag or a key step here, so one drag is one undo entry (#491).
+   * bracket a pointer drag or a key step here, so one drag is one undo entry (#491). `canceled`
+   * says the drag was interrupted and the value went back: it leaves no entry (#473).
    */
   onBegin?: () => void;
-  onEnd?: () => void;
+  onEnd?: (canceled?: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const disabled = disabledProp || busy;
@@ -89,9 +90,9 @@ export function Slider({
     inputs.current.add(input);
     if (first) onBegin?.();
   };
-  const release = (input: string) => {
+  const release = (input: string, canceled = false) => {
     if (!inputs.current.delete(input)) return;
-    if (inputs.current.size === 0) onEnd?.();
+    if (inputs.current.size === 0) onEnd?.(canceled);
   };
   // A slider that goes away mid-gesture still ends it: the history must not be left inside one.
   useEffect(
@@ -186,7 +187,7 @@ export function Slider({
     if (e.pointerId !== owner.current) return;
     end(e);
     if (sent.current !== before.current) onChange(before.current);
-    release("pointer");
+    release("pointer", true);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

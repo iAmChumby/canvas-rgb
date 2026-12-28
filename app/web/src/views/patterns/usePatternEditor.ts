@@ -118,7 +118,7 @@ export interface PatternEditorState {
   gradient: GradientState | null;
   /** A slider press, key step or drag has begun: the motion changes until its end are one entry (#491). */
   beginMotionDrag(): void;
-  endMotionDrag(): void;
+  endMotionDrag(canceled?: boolean): void;
   selectStop(index: number): void;
   /** Moves a stop to a position and writes the new blend. One drag is one history entry. */
   moveStop(index: number, at: number): void;
@@ -429,7 +429,12 @@ export function usePatternEditor(
     inMotionDrag.current = true;
     motionPushed.current = false;
   }, []);
-  const endMotionDrag = useCallback(() => {
+  const endMotionDrag = useCallback((canceled = false) => {
+    // An interrupted drag put the motion back: its entry would be an undo that does nothing.
+    if (canceled && motionPushed.current) {
+      undoRef.current = undoRef.current.slice(0, -1);
+      setUndoStack(undoRef.current);
+    }
     inMotionDrag.current = false;
     motionPushed.current = false;
   }, []);

@@ -317,7 +317,7 @@ describe("#491 the spin slider's history gate", () => {
     expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a pointer cancel ends the drag and leaves exactly one entry", async () => {
+  it("a pointer cancel puts the speed back and leaves no entry (#473)", async () => {
     show(blank(12, "ring", spin(0.25)));
     await settle();
     const slider = sliderOf();
@@ -326,29 +326,17 @@ describe("#491 the spin slider's history gate", () => {
       fireEvent.pointerCancel(slider, { pointerId: 1 });
     });
     await frames();
-    expect((draft().motion as unknown as { turns_per_s: number }).turns_per_s).toBeGreaterThan(0.25);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
-    });
-    await frames();
     expect(draft().motion).toEqual(spin(0.25));
     expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("a lost pointer capture ends the drag and leaves exactly one entry", async () => {
+  it("a lost pointer capture puts the speed back and leaves no entry (#473)", async () => {
     show(blank(12, "ring", spin(0.25)));
     await settle();
     const slider = sliderOf();
     await act(async () => {
       drag(slider);
       slider.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1 }));
-    });
-    await frames();
-    expect((draft().motion as unknown as { turns_per_s: number }).turns_per_s).toBeGreaterThan(0.25);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
     });
     await frames();
     expect(draft().motion).toEqual(spin(0.25));
