@@ -1,1 +1,0 @@
-- Renaming a fan profile works whole or changes nothing. A failure halfway could leave two profiles. `canvas-rgb fans profile-rename` does the same on the command line. (#473)

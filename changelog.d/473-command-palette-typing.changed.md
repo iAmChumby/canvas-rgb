@@ -1,1 +1,0 @@
-- The command palette finds a command with one letter wrong, and with its words in another order. (#473)

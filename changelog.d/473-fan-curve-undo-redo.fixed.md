@@ -1,1 +1,0 @@
-- Ctrl+Z and Ctrl+Y undo and redo changes to a fan curve, up to 100 steps back. (#473)

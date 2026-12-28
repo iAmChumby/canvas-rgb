@@ -6,6 +6,30 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-28
+
+### Changed
+
+- The command palette finds a command with one letter wrong, and with its words in another order. (#473)
+
+### Fixed
+
+- "Fans aren't working" in Help now says when the PawnIO driver is missing or the motherboard is not supported, and what to do. It said that nothing was wrong. (#559)
+- When something interrupts a drag, a fan curve, slider, dial or layer goes back to where it was. It could save half a move or show a value that was never saved. (#473)
+- Undo puts back a pattern, a fan profile or a display setup you deleted. A newer one with the same name is left alone. (#473)
+- Saving a display or a temperature limit that another window changed first now says so. It used to overwrite the other change without a word. (#473)
+- Ctrl+Z and Ctrl+Y undo and redo changes to a fan curve, up to 100 steps back. (#473)
+- Renaming a fan profile works whole or changes nothing. A failure halfway could leave two profiles. `canvas-rgb fans profile-rename` does the same on the command line. (#473)
+- Deleting an effect a scene plays now names the scenes first. "Delete anyway" (or `--force` on the command line) goes ahead, and those groups go dark. (#473)
+- Closing the window while you try an effect on your lights gives the lights back at once. It could take 15 seconds. (#473)
+- A small slip while pressing the grip of a device no longer moves it in its group. Screen readers say where a device went. (#473)
+- A second copy of a scene is named "X copy 2". Both copies used to have the same name. (#473)
+- The preview of a group keeps trying to connect again. It used to give up after three tries. (#473)
+- AltGr+Z, and keys over a select, popover, menu or dialog, no longer undo the page in Scenes, the stack builder or Patterns. (#473)
+- Saving a preset with no name in the builder now says "Give the preset a name." instead of doing nothing. (#473)
+- When a light cannot be flashed from the group device list, the editor says so once for that light. (#473)
+- Scenes and lights say in plain words when the background app is older than the window, as Displays already did. (#473)
+
 ## [0.27.0] - 2026-12-28
 
 ### Added
@@ -1276,7 +1300,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...v0.26.0
 [0.25.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...v0.25.3

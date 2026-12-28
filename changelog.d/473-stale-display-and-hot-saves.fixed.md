@@ -1,1 +1,0 @@
-- Saving a display or a temperature limit that another window changed first now says so. It used to overwrite the other change without a word. (#473)

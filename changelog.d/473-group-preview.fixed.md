@@ -1,1 +1,0 @@
-- The preview of a group keeps trying to connect again. It used to give up after three tries. (#473)

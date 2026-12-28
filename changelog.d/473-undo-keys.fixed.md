@@ -1,1 +1,0 @@
-- AltGr+Z and keys over a select, popover, menu or dialog no longer undo the page in Scenes, the stack builder or Patterns. (#473)
