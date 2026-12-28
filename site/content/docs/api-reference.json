@@ -1743,6 +1743,152 @@
       "queryType": {}
     },
     {
+      "path": "/api/v1/drivers",
+      "title": "Untested drivers",
+      "area": "Other",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Lists untested drivers whose HID device is currently present in Windows' read-only HID enumeration. Off means unopened; empty when no shipped driver matches."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/drivers\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "DriversResponse"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "DriversResponse",
+          "fields": [
+            {
+              "name": "drivers",
+              "type": "array of UntestedDriverInfo",
+              "meaning": "Untested drivers whose HID device is currently present."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {}
+    },
+    {
+      "path": "/api/v1/drivers/{id}",
+      "title": "Switch untested driver",
+      "area": "Other",
+      "methods": [
+        "PUT"
+      ],
+      "pathParams": [
+        {
+          "name": "id",
+          "type": "string",
+          "meaning": "The id of the item the route names."
+        }
+      ],
+      "descriptions": {
+        "PUT": "Switches an untested driver on or off for the device's current firmware release. Refuses with 409 when OpenRGB has a device of the same maker that cannot be told apart."
+      },
+      "examples": {
+        "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"on\":true}' \"http://127.0.0.1:9430/api/v1/drivers/<id>\""
+      },
+      "requestType": {
+        "PUT": "SetDriverRequest"
+      },
+      "responseType": {
+        "PUT": "UntestedDriverInfo"
+      },
+      "requestShape": {
+        "PUT": {
+          "label": "SetDriverRequest",
+          "fields": [
+            {
+              "name": "on",
+              "type": "boolean",
+              "meaning": "True to switch the driver on for the current firmware release, false to switch it off."
+            }
+          ]
+        }
+      },
+      "responseShape": {
+        "PUT": {
+          "label": "UntestedDriverInfo",
+          "fields": [
+            {
+              "name": "id",
+              "type": "string",
+              "meaning": "Stable id of the untested driver."
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "meaning": "Human-readable name of the device."
+            },
+            {
+              "name": "vendor",
+              "type": "string",
+              "meaning": "Maker name used to detect unmatched OpenRGB devices."
+            },
+            {
+              "name": "vid",
+              "type": "number",
+              "meaning": "The USB vendor id."
+            },
+            {
+              "name": "pid",
+              "type": "number",
+              "meaning": "The USB product id."
+            },
+            {
+              "name": "release",
+              "type": "number",
+              "meaning": "Current firmware release number reported by Windows HID enumeration"
+            },
+            {
+              "name": "on",
+              "type": "boolean",
+              "meaning": "True only when this driver is switched on for this exact firmware release"
+            },
+            {
+              "name": "changed_from_release",
+              "type": "number or null",
+              "meaning": "Previous saved firmware release when the device's release changed since it was turned on",
+              "optional": true
+            },
+            {
+              "name": "tested",
+              "type": "boolean",
+              "meaning": "True when this release is listed as tested by a user"
+            },
+            {
+              "name": "blocked_reason",
+              "type": "string or null",
+              "meaning": "Why turning on is currently refused (for example an unmatched OpenRGB device of the same maker)",
+              "optional": true
+            },
+            {
+              "name": "last_error",
+              "type": "string or null",
+              "meaning": "Last error from opening the driver, sending a packet, or saving state",
+              "optional": true
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "PUT": []
+      },
+      "queryType": {}
+    },
+    {
       "path": "/api/v1/effects",
       "title": "Effects",
       "area": "Effects",
@@ -6789,6 +6935,96 @@
           "type": "number or null",
           "optional": false,
           "meaning": "The number to show on the display."
+        }
+      ]
+    },
+    "DriversResponse": {
+      "fields": [
+        {
+          "name": "drivers",
+          "type": "array of UntestedDriverInfo",
+          "optional": false,
+          "meaning": "Untested drivers whose HID device is currently present."
+        }
+      ]
+    },
+    "SetDriverRequest": {
+      "fields": [
+        {
+          "name": "on",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True to switch the driver on for the current firmware release, false to switch it off."
+        }
+      ]
+    },
+    "UntestedDriverInfo": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "optional": false,
+          "meaning": "Stable id of the untested driver."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "Human-readable name of the device."
+        },
+        {
+          "name": "vendor",
+          "type": "string",
+          "optional": false,
+          "meaning": "Maker name used to detect unmatched OpenRGB devices."
+        },
+        {
+          "name": "vid",
+          "type": "number",
+          "optional": false,
+          "meaning": "The USB vendor id."
+        },
+        {
+          "name": "pid",
+          "type": "number",
+          "optional": false,
+          "meaning": "The USB product id."
+        },
+        {
+          "name": "release",
+          "type": "number",
+          "optional": false,
+          "meaning": "Current firmware release number reported by Windows HID enumeration"
+        },
+        {
+          "name": "on",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True only when this driver is switched on for this exact firmware release"
+        },
+        {
+          "name": "changed_from_release",
+          "type": "number or null",
+          "optional": true,
+          "meaning": "Previous saved firmware release when the device's release changed since it was turned on"
+        },
+        {
+          "name": "tested",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when this release is listed as tested by a user"
+        },
+        {
+          "name": "blocked_reason",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Why turning on is currently refused (for example an unmatched OpenRGB device of the same maker)"
+        },
+        {
+          "name": "last_error",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Last error from opening the driver, sending a packet, or saving state"
         }
       ]
     },

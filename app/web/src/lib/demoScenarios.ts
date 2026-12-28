@@ -34,6 +34,7 @@ import type { Scene } from "@/proto/Scene";
 import type { ScenesResponse } from "@/proto/ScenesResponse";
 import type { Status } from "@/proto/Status";
 import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
+import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
 import { SEEN_LIGHTS_KEY } from "@/lib/seenLights";
 
 /** Why a header was handed back: the chip's own safety, not a request. */
@@ -729,4 +730,43 @@ export function unknownDevicesScenario(): UnknownDevicesResponse {
     };
   }
   return { devices: [], other: [] };
+}
+
+/** Demo untested drivers for `?state=untested-*` (#1168). Empty by default. */
+export function untestedDriversScenario(): UntestedDriverInfo[] {
+  const base: UntestedDriverInfo = {
+    id: "example-kb",
+    name: "Example Mechanical Keyboard",
+    vendor: "ExampleCorp",
+    vid: 0xcafe,
+    pid: 0x1234,
+    release: 0x0200,
+    on: false,
+    changed_from_release: null,
+    tested: false,
+    blocked_reason: null,
+    last_error: null,
+  };
+  if (has("untested-on")) {
+    return [{ ...base, on: true }];
+  }
+  if (has("untested-blocked")) {
+    return [
+      {
+        ...base,
+        blocked_reason:
+          "OpenRGB also lists an ExampleCorp device (Example Board) that canvas-rgb cannot tell apart from this one, so it stayed off to avoid both sending commands at once.",
+      },
+    ];
+  }
+  if (has("untested-changed")) {
+    return [{ ...base, changed_from_release: 0x0100 }];
+  }
+  if (has("untested-error")) {
+    return [{ ...base, last_error: "Blocked an unexpected feature report for example-kb (report 0x00, 9 bytes); nothing was sent." }];
+  }
+  if (has("untested-off")) {
+    return [base];
+  }
+  return [];
 }

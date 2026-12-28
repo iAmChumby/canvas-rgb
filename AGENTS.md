@@ -83,7 +83,7 @@ Every operation of the local API has a command.
 
 Never switch the person's lights without their yes in the conversation. A scene you build is
 saved and not playing. These show on the lights at once: `scenes set`, `effects activate`,
-`effects draft set`, `effects draft clear`, `output`, `lights flash`, `devices identify` and `chains setup`. Do not run them
+`effects draft set`, `effects draft clear`, `output`, `lights flash`, `devices identify`, `devices driver` and `chains setup`. Do not run them
 unless they ask you to, and put back what they had when you are done.
 
 ## Other rules

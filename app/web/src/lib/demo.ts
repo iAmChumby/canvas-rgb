@@ -40,6 +40,7 @@ import {
   openRgbConnecting,
   saveError,
   unknownDevicesScenario,
+  untestedDriversScenario,
   wakingMs,
 } from "@/lib/demoScenarios";
 import {
@@ -228,6 +229,8 @@ interface DemoState {
   displayApiValue: number | null;
   /** The peripherals the adapters see, with what they hold. */
   peripherals: DemoPeripheral[];
+  /** Untested drivers matching a demo scenario (#1168). Empty by default. */
+  drivers: import("@/proto/UntestedDriverInfo").UntestedDriverInfo[];
   /** What the daemon may do with each peripheral. Nothing is on until the owner says so. */
   peripheralAccess: Record<string, PeripheralAccess>;
   /** Tracks whether a demo controller with `pad-no-profile` has had a profile created (#1172). */
@@ -479,6 +482,7 @@ function initialState(): DemoState {
     displayApiValue: null,
     // The daemon never opens a device it was not told to: both start with reads off.
     peripherals: PERIPHERALS.map((p) => ({ ...p, values: { ...p.values } })),
+    drivers: untestedDriversScenario(),
     // `?state=reads-on` starts with reads allowed for every device, as a configured PC has.
     peripheralAccess: s.has("writes-on")
       ? Object.fromEntries(PERIPHERALS.map((p) => [p.info.id, { reads: true, writes: true }]))
@@ -2026,6 +2030,24 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     return bad();
   }
 
+
+  if (head === "drivers") {
+    if (seg.length === 1 && method === "GET") {
+      return { drivers: s.drivers.map((d) => ({ ...d })) };
+    }
+    if (seg.length === 2 && method === "PUT") {
+      const id = seg[1] ?? "";
+      const driver = s.drivers.find((d) => d.id === id);
+      if (!driver) fail(404, "not_found", `no untested driver with the id ${id}`);
+      const on = Boolean((body as { on?: boolean }).on);
+      if (on && driver.blocked_reason) fail(409, "conflict", driver.blocked_reason);
+      driver.on = on;
+      driver.changed_from_release = null;
+      driver.last_error = null;
+      return { ...driver };
+    }
+    return bad();
+  }
 
   if (head === "devices") {
     if (seg.length === 2 && seg[1] === "unknown" && method === "GET") {

@@ -14,6 +14,7 @@ pub mod openrgb;
 mod protocol;
 pub mod resume;
 pub mod royuan;
+pub mod untested;
 pub mod write_failure;
 
 #[cfg(test)]

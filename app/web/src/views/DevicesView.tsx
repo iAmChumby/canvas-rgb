@@ -45,11 +45,13 @@ import type { LightView } from "@/proto/LightView";
 import type { WhiteBalance } from "@/proto/WhiteBalance";
 import type { WhiteBalances } from "@/proto/WhiteBalances";
 import type { ZoneInfo } from "@/proto/ZoneInfo";
+import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { ChainOverlay } from "@/views/chain/ChainOverlay";
 import { PART_COLOURS } from "@/views/chain/partColours";
 import { LampWindow } from "@/views/devices/LampWindow";
 import { LightDetails } from "@/views/devices/LightDetails";
+import { UntestedDriverBlock, driverMatchesDevice } from "@/views/devices/UntestedDriversBlock";
 import { NEUTRAL, WhiteBalanceBlock, swatchOf, type UndoStep } from "@/views/devices/WhiteBalanceBlock";
 import { PageActions, PageTitle } from "@/shell/PageHeader";
 import { ErrorState } from "@/components/ErrorState";
@@ -248,6 +250,32 @@ export function DevicesView() {
 
   // The white balances, read once when the view mounts (#50); a device not listed is neutral.
   const [whiteBalances, setWhiteBalances] = useState<WhiteBalances | null>(null);
+  // Untested drivers whose device is present (#1168). Empty until a shipped driver matches.
+  const [untestedDrivers, setUntestedDrivers] = useState<UntestedDriverInfo[]>([]);
+  const driversRead = useRef(0);
+  const readDrivers = useCallback(() => {
+    const n = ++driversRead.current;
+    api
+      .drivers()
+      .then((res) => {
+        if (driversRead.current === n) setUntestedDrivers(res.drivers);
+      })
+      .catch(() => {
+        // Leave empty when an older daemon does not expose `/api/v1/drivers`.
+      });
+  }, []);
+  useEffect(() => {
+    const reads = driversRead;
+    readDrivers();
+    return () => {
+      reads.current++;
+    };
+  }, [readDrivers]);
+  const onDriverChanged = useCallback((updated: UntestedDriverInfo) => {
+    setUntestedDrivers((cur) => cur.map((d) => (d.id === updated.id ? updated : d)));
+    void retryDevices();
+    readDrivers();
+  }, [readDrivers]);
   // Every light's id: the set that goes white while a white-balance panel is comparing.
   const allLights = (lights ?? []).map((l) => l.light.id);
   const [wbDrafts, setWbDrafts] = useState<Record<string, WhiteBalance>>({});
@@ -868,6 +896,13 @@ export function DevicesView() {
         }
       >
         <div className={`rd-dev-list panel ${s.list}`}>
+          {untestedDrivers
+            .filter((driver) => !(devices ?? []).some((d) => driverMatchesDevice(driver, d)))
+            .map((driver) => (
+              <section key={`untested:${driver.id}`} className="rd-dev" aria-label={driver.name}>
+                <UntestedDriverBlock driver={driver} onChanged={onDriverChanged} />
+              </section>
+            ))}
           {groups.map(({ device: d, rows }) => {
             const head = rows[0]!;
             const only = d.zones.length === 1 ? d.zones[0]! : null;
@@ -1146,11 +1181,28 @@ export function DevicesView() {
                     ))}
                   </>
                 )}
+                {untestedDrivers
+                  .filter((driver) => driverMatchesDevice(driver, d))
+                  .map((driver) => (
+                    <UntestedDriverBlock
+                      key={driver.id}
+                      driver={driver}
+                      embedded
+                      onChanged={onDriverChanged}
+                    />
+                  ))}
               </section>
             );
           })}
         </div>
       </LoadFrame>
+      {loadState === "empty" && untestedDrivers.length > 0 && (
+        <div className={`panel ${s.list}`}>
+          {untestedDrivers.map((driver) => (
+            <UntestedDriverBlock key={driver.id} driver={driver} onChanged={onDriverChanged} />
+          ))}
+        </div>
+      )}
       {narrow && stale}
       {setupChain && <ChainOverlay chain={setupChain} onClose={closeSetup} />}
     </div>
