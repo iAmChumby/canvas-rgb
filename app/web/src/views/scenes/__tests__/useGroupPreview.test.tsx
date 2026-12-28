@@ -179,45 +179,37 @@ describe("the per-group preview", () => {
     expect(feed.result.current.state).toBe("connecting");
   });
 
-  it("tries a closed socket again, and gives up with the preview stopped", async () => {
+  it("keeps retrying a refused socket after the third refusal, with the same growing wait", async () => {
     const feed = renderHook(() => useGroupPreview({ groupId: "g-one", saved: true }));
     await settle();
     expect(FakeSocket.opened).toHaveLength(1);
 
-    // The first close: the socket is tried again after the light feed's wait.
-    act(() => {
-      FakeSocket.opened[0]!.onclose?.({ code: 1006 } as CloseEvent);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1300);
-    });
-    expect(FakeSocket.opened).toHaveLength(2);
+    // The same growing wait as the other previews: 1.2 s, 2.4 s, 4.8 s, 9.6 s, 15 s.
+    const waits = [1300, 2500, 4900, 9700, 15100];
+    for (let i = 0; i < waits.length; i += 1) {
+      act(() => {
+        FakeSocket.opened[i]!.onclose?.({ code: 1006 } as CloseEvent);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(waits[i]!);
+      });
+      expect(FakeSocket.opened).toHaveLength(i + 2);
+    }
+    expect(feed.result.current.state).not.toBe("stopped");
 
+    // A hidden page still does not try: the pending wait is cleared until it is shown again.
     act(() => {
-      FakeSocket.opened[1]!.onclose?.({ code: 1006 } as CloseEvent);
+      FakeSocket.opened[5]!.onclose?.({ code: 1006 } as CloseEvent);
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2500);
-    });
-    expect(FakeSocket.opened).toHaveLength(3);
-
-    act(() => {
-      FakeSocket.opened[2]!.onclose?.({ code: 1006 } as CloseEvent);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4900);
-    });
-    expect(FakeSocket.opened).toHaveLength(4);
-
-    // The tries are spent: the stage says the preview stopped.
-    act(() => {
-      FakeSocket.opened[3]!.onclose?.({ code: 1006 } as CloseEvent);
-    });
+    visibility("hidden");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20000);
     });
-    expect(feed.result.current.state).toBe("stopped");
-    expect(FakeSocket.opened).toHaveLength(4);
+    expect(FakeSocket.opened).toHaveLength(6);
+    visibility("visible");
+    await settle();
+    expect(FakeSocket.opened).toHaveLength(7);
+    expect(feed.result.current.state).not.toBe("stopped");
   });
 
   it("closes the first socket before the second one is made when the group changes", async () => {

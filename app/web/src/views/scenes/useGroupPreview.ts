@@ -9,7 +9,7 @@
 // the stage goes, when the sheet closes and when the window is hidden. A close with 1013 (a
 // newer group preview took over) is not tried again: the stage says the preview stopped and
 // offers a key to start it by hand. Any other close is tried again with the light feed's
-// backoff; after the last try the stage says the preview stopped.
+// backoff while the window is visible; the stage never gives up on its own.
 //
 // A group the daemon has not saved yet gets no socket at all: the daemon answers 404 for a
 // group it does not hold, so the stage waits for the save to land and opens the socket then.
@@ -31,9 +31,6 @@ import { retryWait } from "@/lib/retryWait";
 import { getSnap } from "@/lib/store";
 import { GROUP_PREVIEW_QUERY, PREVIEW_TOKEN_QUERY } from "@/proto/consts";
 import { routes } from "@/proto/routes";
-
-/** How many times a refused socket is tried again before the stage gives up. */
-export const GROUP_PREVIEW_RETRIES = 3;
 
 /** The pictures the daemon sends, at most this many a second (`PREVIEW_MAX_FPS`). */
 const GROUP_PREVIEW_FPS = 15;
@@ -156,10 +153,6 @@ function openGroupFeed(
 
   const schedule = () => {
     if (stopped || retry || !visible()) return;
-    if (failures >= GROUP_PREVIEW_RETRIES) {
-      handlers.onState("stopped");
-      return;
-    }
     retry = setTimeout(() => {
       retry = null;
       void connect();
