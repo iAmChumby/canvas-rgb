@@ -213,6 +213,10 @@ async fn build() -> (axum::Router, Arc<App>, TempHome, tokio::sync::mpsc::Unboun
     // Every pipe request stays in this process: the fan, fail-sensor, quit and install examples
     // must never reach the real service pipe.
     app.pipe = Arc::new(ExamplePipe::default());
+    // No untested driver ships yet, so the example switches on the one the driver tests use.
+    let (drivers, listing) = crate::untested_drivers::plugged_in_driver(&home.path);
+    app.untested = drivers;
+    app.hid_listing = listing;
     // Effect reads and writes stay inside the temp home.
     let effects_dir = home.path.join("effects");
     std::fs::create_dir_all(&effects_dir).expect("the effects folder is created");
@@ -281,6 +285,7 @@ fn fixture(url: &str, method: &str, name: &str, lease: Option<&str>) -> String {
         "name" if path.contains("/fans/profiles/") => "Default",
         "name" => "Warm",
         "stack" => "stack:example",
+        "id" if path.starts_with("/api/v1/drivers/") => "fake-kb",
         "id" if path.starts_with("/api/v1/displays/") => "display:2b1c:3d4e",
         "id" if path.starts_with("/api/v1/lights/") => "openrgb:2a3b4c5d%23z0",
         "id" if path.starts_with("/api/v1/scenes/") => "everything",
