@@ -6962,6 +6962,17 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   line-height: 1.4;
 }
 
+/* A long word of the file's wraps instead of scrolling the list sideways. */
+.import-check-item > span,
+.import-check-clash-msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-check-panel:focus {
+  outline: none;
+}
+
 .import-check-icon-warn {
   flex: 0 0 auto;
   margin-top: var(--s05);

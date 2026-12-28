@@ -33,6 +33,10 @@ openrgb.org
 schema.tauri.app
 
 [constructors]
+# Not a network call: the word the import check looks for in an effect file
+XMLHttpRequest = crates/canvas-html/src/lint.rs
+# The same word in the browser demo's sample findings
+XMLHttpRequest = app/web/src/lib/demo.ts
 # Local daemon API clients (loopback only)
 ureq::Agent::config_builder = app/src-tauri/src/api.rs
 ureq::Agent::config_builder = app/src-tauri/src/update/mod.rs

@@ -241,7 +241,7 @@ pub fn check_source_with(source: &str, png: Option<&str>, prop_args: &[String]) 
 fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> Result<CheckReport, String> {
     let pairs = parse_prop_args(prop_args)?;
     let mut effect = canvas_html::HtmlEffect::from_source("check", source, &canvas_proto::props::Props::new())
-        .map_err(|e| load_failure(source, &e.to_string()))?;
+        .map_err(|e| canvas_html::shown_text(&load_failure(source, &e.to_string())))?;
     let schema = effect.schema();
     let mut props = schema.defaults();
     props.extend(typed_props(&pairs, |key| {
@@ -317,8 +317,12 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
 
     let mut diagnostics: Vec<Diagnostic> =
         effect.errors().iter().map(|e| script_diagnostic(source, e)).collect();
-    let errors = diagnostics.iter().map(|d| d.message.clone()).collect();
     let mut warned = warning_diagnostics(&effect);
+    // The file's own words, held to the same cut as `effects inspect`.
+    for d in diagnostics.iter_mut().chain(warned.iter_mut()) {
+        d.message = canvas_html::shown_text(&d.message);
+    }
+    let errors = diagnostics.iter().map(|d| d.message.clone()).collect();
     // Shared static import scanner (#1182): same grouped findings as POST /api/v1/effects/inspect.
     let lint = canvas_html::lint::inspect(source);
     for finding in lint.findings {

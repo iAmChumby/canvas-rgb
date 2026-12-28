@@ -44,6 +44,23 @@ fn stock_sample_and_repo_effects_have_no_lint_findings() {
         }
     }
 
+    // The starting points of the editor.
+    let starters = repo.join("app/web/src/views/effects/starters");
+    for entry in std::fs::read_dir(&starters).expect("read starters") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|s| s.to_str()) == Some("html") {
+            let html = std::fs::read_to_string(&path).expect("read starter html");
+            let report = canvas_html::lint::inspect(&html);
+            assert!(
+                report.findings.is_empty(),
+                "{} produced findings: {:?}",
+                path.display(),
+                report.findings
+            );
+            checked += 1;
+        }
+    }
+
     // 3. The complete sample effect documented in docs/effects.md.
     let effects_doc = std::fs::read_to_string(repo.join("docs/effects.md")).expect("read docs/effects.md");
     let section = effects_doc

@@ -1183,3 +1183,96 @@ ctx.fillText("hi", 10, 10);
         "{body}"
     );
 }
+
+fn page(script: &str) -> String {
+    format!(
+        "<head><title>Probe</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\n{script}\n</script>"
+    )
+}
+
+async fn inspect_page(router: &axum::Router, html: &str) -> (StatusCode, serde_json::Value) {
+    inspect_raw(router, serde_json::json!({ "file_name": "probe.html", "html": html })).await
+}
+
+/// #1182: a file the import takes with its longer load is never refused by the check.
+#[tokio::test]
+async fn inspect_gives_a_slow_load_the_time_the_import_gives_it() {
+    let (router, _app, _home, _folder) = build();
+    let html = page("var t = Date.now(); while (Date.now() - t < 3000) {}");
+    let (status, body) = inspect_page(&router, &html).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(body["diagnostics"], serde_json::json!([]), "{body}");
+}
+
+/// #1182: when only the check's own time ran out, it warns and leaves the import to decide.
+#[tokio::test]
+async fn inspect_warns_about_a_load_that_outlasts_the_check() {
+    let (router, _app, _home, _folder) = build();
+    let (status, body) = inspect_page(&router, &page("while (true) {}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(body["diagnostics"][0]["severity"], "warning", "{body}");
+    assert_eq!(body["diagnostics"][0]["message"], "This effect takes long to load.", "{body}");
+}
+
+/// #1182: a frame that was only slow is no error of the file.
+#[tokio::test]
+async fn inspect_leaves_a_slow_frame_out() {
+    let (router, _app, _home, _folder) = build();
+    let html = page(
+        "function draw() { var t = Date.now(); while (Date.now() - t < 300) {} requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);",
+    );
+    let (status, body) = inspect_page(&router, &html).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["diagnostics"], serde_json::json!([]), "{body}");
+}
+
+/// #1182: what the file says is shown short, on one line, with nothing invisible in it.
+#[tokio::test]
+async fn inspect_cuts_and_cleans_the_words_of_the_file() {
+    let (router, _app, _home, _folder) = build();
+    let thrown = r#"throw new Error("a\u202Eb\u200Bc\u001b[2J\nImport me " + "x".repeat(4000));"#;
+    let in_frame = format!("requestAnimationFrame(function () {{ {thrown} }});");
+    for script in [thrown, in_frame.as_str()] {
+        let (status, body) = inspect_page(&router, &page(script)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let diagnostics = body["diagnostics"].as_array().expect("diagnostics");
+        assert!(!diagnostics.is_empty(), "{body}");
+        for d in diagnostics {
+            let message = d["message"].as_str().expect("a message");
+            assert!(message.chars().count() <= 200, "{} characters", message.chars().count());
+            assert!(
+                !message.chars().any(|c| c.is_control() || canvas_proto::text::is_format_char(c)),
+                "{message:?}"
+            );
+        }
+    }
+}
+
+/// #1182: one inspection at a time; a second one is told to come back.
+#[tokio::test]
+async fn a_second_inspection_is_told_to_come_back() {
+    let (router, _app, _home, _folder) = build();
+    let slow = page("var t = Date.now(); while (Date.now() - t < 1500) {}");
+    let first_router = router.clone();
+    let first = tokio::spawn(async move { inspect_page(&first_router, &slow).await });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let (status, body) = inspect_page(&router, &page("var a = 1;")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(first.await.expect("the first inspection").0, StatusCode::OK);
+    let (status, body) = inspect_page(&router, &page("var a = 1;")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// #1182: `effects check` cuts the same words the same way.
+#[test]
+fn check_cuts_and_cleans_the_words_of_the_file() {
+    let thrown = r#"requestAnimationFrame(function () { throw new Error("a\u202Eb\u001b[2J\n" + "x".repeat(4000)); });"#;
+    let report = canvas_daemon::cli::check_source(&page(thrown), None).expect("the effect checks");
+    assert!(!report.errors.is_empty());
+    for message in report.errors.iter().chain(&report.warnings) {
+        assert!(message.chars().count() <= 200, "{} characters", message.chars().count());
+        assert!(!message.chars().any(char::is_control), "{message:?}");
+    }
+}

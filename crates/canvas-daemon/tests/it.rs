@@ -26,6 +26,7 @@ mod diag_check_route;
 mod devices_rescan;
 mod effects_cli;
 mod effects_editor;
+mod effects_flash;
 mod effects_import;
 mod error_codes;
 mod exit_lines;

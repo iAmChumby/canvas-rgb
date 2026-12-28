@@ -706,6 +706,8 @@ pub struct App {
     /// The preview render slots. A preview renders up to 30 s of a blocking thread, so at most
     /// [`crate::api::editor::PREVIEW_CONCURRENT`] run at once and the rest answer 503.
     pub preview_slots: Arc<tokio::sync::Semaphore>,
+    /// Held while `POST /api/v1/effects/inspect` runs a file: one inspection at a time.
+    pub inspect_slot: Arc<tokio::sync::Semaphore>,
     /// The request bounds' slots (#636): at most [`crate::api::bounds::MAX_CONCURRENT_REQUESTS`]
     /// requests run at once and the rest are answered `daemon_busy` at once, never queued.
     pub request_slots: Arc<tokio::sync::Semaphore>,
@@ -825,6 +827,7 @@ impl App {
             intent_mark_failure: AtomicBool::new(false),
             input_source: Mutex::new(None),
             preview_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
+            inspect_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             draft_slots: Arc::new(tokio::sync::Semaphore::new(crate::api::editor::PREVIEW_CONCURRENT)),
             request_slots: Arc::new(tokio::sync::Semaphore::new(
                 crate::api::bounds::MAX_CONCURRENT_REQUESTS,

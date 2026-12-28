@@ -395,6 +395,8 @@ describe("the deadlines of the routes", () => {
     expect(deadlineFor("/api/v1/peripherals/x6")).toBe(PERIPHERAL_TIMEOUT_MS);
     expect(deadlineFor("/api/v1/peripherals/x6/access")).toBe(PERIPHERAL_TIMEOUT_MS);
     expect(deadlineFor("/api/v1/effects/import")).toBe(EFFECT_IMPORT_TIMEOUT_MS);
+    // The check loads the file as the import does (#1182).
+    expect(deadlineFor("/api/v1/effects/inspect")).toBe(EFFECT_IMPORT_TIMEOUT_MS);
     // The thumbnail: one render inside the renderer's budget plus the queue ahead of it.
     expect(deadlineFor("/api/v1/effects/wet%20smear/thumbnail")).toBe(THUMBNAIL_TIMEOUT_MS);
     expect(deadlineFor("/api/v1/config/export")).toBe(CONFIG_TRANSFER_TIMEOUT_MS);

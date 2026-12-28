@@ -131,6 +131,7 @@ const SCROLL_PANES = [
   ".rd-credits .rd-credits-scroll", // the Credits page scrolls inside its own pane (#596)
   ".dialog", // the unsupported-device request dialog (#1162)
   ".scroll", // the unsupported-device list pane (#1162)
+  ".import-check-scroll", // the import check's findings (#1182)
 ];
 
 /**

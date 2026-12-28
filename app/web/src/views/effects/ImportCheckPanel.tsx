@@ -6,6 +6,7 @@
 // Every string from the file renders strictly as React text (never HTML).
 
 import { Warning } from "@phosphor-icons/react";
+import { useEffect, useRef } from "react";
 import { AccessKeyRow, KeyLabel } from "@/components/AccessKeyRow";
 import { Button } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
@@ -45,8 +46,14 @@ export function ImportCheckPanel({
   const importKey = fileExists ? "r" : "i";
   const importShortcut = fileExists ? "Alt+R" : "Alt+I";
 
+  // A drop leaves the focus on the page: the panel takes it, so Escape reaches it.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => panel.current?.focus(), [draft.file]);
+
   return (
     <div
+      ref={panel}
+      tabIndex={-1}
       className="import-check-panel"
       data-testid="import-check-panel"
       onKeyDown={(e) => {
@@ -93,7 +100,7 @@ export function ImportCheckPanel({
 
       {clash && (
         <div className="import-check-clash">
-          <p className="import-check-clash-msg">{clash.message}</p>
+          {clash.message && <p className="import-check-clash-msg">{clash.message}</p>}
           {nameTaken && inspect.ok && (
             <NameField
               label="Name for yours"
