@@ -4,7 +4,9 @@ use crate::common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use canvas_daemon::api;
-use canvas_daemon::api::hardware::{build_hardware_report, DisplayHardware, HardwareInput};
+use canvas_daemon::api::hardware::{
+    build_hardware_report, needs_diag_checks, DisplayHardware, HardwareInput,
+};
 use canvas_daemon::state::App;
 use canvas_proto::api::{routes, LinkState};
 use canvas_proto::device::{
@@ -12,7 +14,8 @@ use canvas_proto::device::{
 };
 use canvas_proto::fans::{
     ChipProblem, FanHeaderStatus, FanMode, FanTestHeaderResult, FanTestPhase, FanTestResult,
-    FanTestStatus, FansStatus, TempReading, TempSource,
+    FanTestStatus, FansStatus, TempReading, TempSource, DID_NOT_PASS_REASON, NO_CPU_REASON,
+    RUN_TEST_REASON, UNLISTED_REASON,
 };
 use canvas_proto::hardware::{HardwareKind, HardwareReport, HardwareState};
 use canvas_proto::peripheral::{
@@ -42,6 +45,7 @@ fn empty_input<'a>() -> HardwareInput<'a> {
         fans: None,
         peripherals: &[],
         drivers: &[],
+        drivers_error: false,
         displays: &[],
         diag_checks: &[],
     }
@@ -153,13 +157,60 @@ fn confirmed_owner_board_works() {
 }
 
 #[test]
+fn confirmed_owner_board_with_no_headers_is_unknown() {
+    let mut fans = base_fans();
+    fans.headers.clear();
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(OWNER_BOARD.into()), fans: Some(&fans), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert_eq!(fan.can, "No fan headers reported.");
+}
+
+#[test]
+fn confirmed_owner_board_read_only_reports_service_reason() {
+    let mut fans = base_fans();
+    fans.read_only = true;
+    fans.headers = vec![header("cpu_fan", Some("Waiting for the fan service."))];
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(OWNER_BOARD.into()), fans: Some(&fans), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert_eq!(fan.cannot.as_deref(), Some("Waiting for the fan service."));
+    assert!(
+        !fan.cannot.as_deref().unwrap_or("").contains("can't control fans on this motherboard"),
+        "must not blame the owner board: {:?}",
+        fan.cannot
+    );
+
+    let mut no_reason = base_fans();
+    no_reason.read_only = true;
+    no_reason.headers = vec![header("cpu_fan", None)];
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(OWNER_BOARD.into()), fans: Some(&no_reason), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert!(
+        !fan.cannot.as_deref().unwrap_or("").contains("can't control fans on this motherboard"),
+        "must not blame the owner board: {:?}",
+        fan.cannot
+    );
+}
+
+#[test]
 fn listed_board_before_fan_test_is_read_only_and_asks_for_test() {
     let mut fans = base_fans();
     fans.read_only = true;
     fans.can_test = true;
     fans.headers = vec![
-        header("cpu_fan", Some("Run the fan test to control this fan.")),
-        header("sys_fan1", Some("Run the fan test to control this fan.")),
+        header("cpu_fan", Some(RUN_TEST_REASON)),
+        header("sys_fan1", Some(RUN_TEST_REASON)),
     ];
     let input = HardwareInput {
         board: Some(LISTED_BOARD.into()),
@@ -173,13 +224,65 @@ fn listed_board_before_fan_test_is_read_only_and_asks_for_test() {
 }
 
 #[test]
-fn listed_board_after_fan_test_reports_partial_and_full_results() {
+fn listed_board_with_no_headers_is_unknown_whether_read_only_or_writable() {
+    let mut ro = base_fans();
+    ro.read_only = true;
+    ro.headers.clear();
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&ro), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert_eq!(fan.can, "No fan headers reported.");
+
+    let mut rw = base_fans();
+    rw.read_only = false;
+    rw.headers.clear();
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&rw), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert_eq!(fan.can, "No fan headers reported.");
+}
+
+#[test]
+fn listed_board_after_fan_test_reports_all_partial_and_none_results() {
+    let mut all_passed = base_fans();
+    all_passed.read_only = false;
+    all_passed.can_test = true;
+    all_passed.headers = vec![header("cpu_fan", None), header("sys_fan1", None)];
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&all_passed), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Works);
+    assert_eq!(fan.can, "2 fans can be controlled.");
+    assert_eq!(fan.cannot, None);
+
+    let mut all_passed_no_cpu = all_passed.clone();
+    all_passed_no_cpu.headers = vec![header("cpu_fan", Some(NO_CPU_REASON)), header("sys_fan1", None)];
+    let report = build_hardware_report(
+        &HardwareInput {
+            board: Some(LISTED_BOARD.into()),
+            fans: Some(&all_passed_no_cpu),
+            ..empty_input()
+        },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Works);
+    assert_eq!(fan.cannot.as_deref(), Some(NO_CPU_REASON));
+
     let mut partial = base_fans();
     partial.read_only = false;
     partial.can_test = true;
     partial.headers = vec![
         header("cpu_fan", None),
-        header("sys_fan1", Some("This fan did not pass the test, so your BIOS controls it.")),
+        header("sys_fan1", Some(DID_NOT_PASS_REASON)),
     ];
     partial.test = Some(FanTestStatus {
         phase: FanTestPhase::Done,
@@ -200,13 +303,11 @@ fn listed_board_after_fan_test_reports_partial_and_full_results() {
     assert_eq!(fan.state, HardwareState::Partly);
     assert_eq!(fan.can, "1 of 2 fans can be controlled.");
 
-    let mut none_passed = base_fans();
-    none_passed.read_only = true;
-    none_passed.can_test = true;
-    none_passed.headers = vec![
-        header("cpu_fan", Some("This fan did not pass the test, so your BIOS controls it.")),
-    ];
-    none_passed.test = Some(FanTestStatus {
+    let mut none_passed_ro = base_fans();
+    none_passed_ro.read_only = true;
+    none_passed_ro.can_test = true;
+    none_passed_ro.headers = vec![header("cpu_fan", Some(DID_NOT_PASS_REASON))];
+    none_passed_ro.test = Some(FanTestStatus {
         phase: FanTestPhase::Done,
         step: 1,
         steps: 1,
@@ -217,7 +318,25 @@ fn listed_board_after_fan_test_reports_partial_and_full_results() {
         stop: None,
     });
     let report = build_hardware_report(
-        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&none_passed), ..empty_input() },
+        &HardwareInput {
+            board: Some(LISTED_BOARD.into()),
+            fans: Some(&none_passed_ro),
+            ..empty_input()
+        },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert!(fan.can.contains("No fan passed"), "{}", fan.can);
+
+    let mut none_passed_rw = none_passed_ro;
+    none_passed_rw.read_only = false;
+    let report = build_hardware_report(
+        &HardwareInput {
+            board: Some(LISTED_BOARD.into()),
+            fans: Some(&none_passed_rw),
+            ..empty_input()
+        },
         &no_scrub,
     );
     let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
@@ -226,20 +345,99 @@ fn listed_board_after_fan_test_reports_partial_and_full_results() {
 }
 
 #[test]
-fn unlisted_board_is_read_only() {
+fn unlisted_board_read_only_and_not_read_only_never_claim_works() {
     let mut fans = base_fans();
     fans.read_only = true;
-    fans.headers = vec![header(
-        "cpu_fan",
-        Some("canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown."),
-    )];
+    fans.headers = vec![header("cpu_fan", Some(UNLISTED_REASON))];
     let report = build_hardware_report(
         &HardwareInput { board: Some(UNLISTED_BOARD.into()), fans: Some(&fans), ..empty_input() },
         &no_scrub,
     );
     let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
     assert_eq!(fan.state, HardwareState::ReadOnly);
-    assert!(fan.cannot.as_deref().unwrap_or("").contains("can't control fans"));
+    assert_eq!(fan.cannot.as_deref(), Some(UNLISTED_REASON));
+
+    let mut writable = base_fans();
+    writable.read_only = false;
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(UNLISTED_BOARD.into()), fans: Some(&writable), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert_eq!(fan.cannot.as_deref(), Some("This motherboard is not on the supported list."));
+
+    let report = build_hardware_report(
+        &HardwareInput { board: None, fans: Some(&writable), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert_eq!(fan.cannot.as_deref(), Some("Motherboard name could not be read."));
+}
+
+#[test]
+fn connected_light_with_zero_leds_is_unknown() {
+    let devices = vec![DeviceInfo {
+        id: DeviceId("openrgb:empty".into()),
+        name: "Empty Controller".into(),
+        vendor: "Test".into(),
+        kind: DeviceKind::LedStrip,
+        adapter: "openrgb".into(),
+        adapter_index: 0,
+        serial: String::new(),
+        location: String::new(),
+        zones: vec![ZoneInfo {
+            index: 0,
+            name: "Main".into(),
+            kind: ZoneKind::Linear,
+            led_count: 0,
+            min_leds: 0,
+            max_leds: 10,
+            resizable: false,
+        }],
+        connected: true,
+    }];
+    let report = build_hardware_report(
+        &HardwareInput { devices: &devices, ..empty_input() },
+        &no_scrub,
+    );
+    let light = report.rows.iter().find(|r| r.name == "Empty Controller").unwrap();
+    assert_eq!(light.state, HardwareState::Unknown);
+    assert_eq!(light.can, "Connected, no LEDs reported.");
+}
+
+#[test]
+fn untested_drivers_listing_error_shows_an_unknown_row() {
+    let report = build_hardware_report(
+        &HardwareInput { drivers_error: true, ..empty_input() },
+        &no_scrub,
+    );
+    let row = report.rows.iter().find(|r| r.name == "Untested drivers").unwrap();
+    assert_eq!(row.kind, HardwareKind::Lights);
+    assert_eq!(row.state, HardwareState::Unknown);
+    assert_eq!(row.can, "Could not list untested drivers right now.");
+}
+
+#[test]
+fn diag_checks_run_only_when_a_row_needs_a_sentence() {
+    let healthy = base_fans();
+    assert!(!needs_diag_checks(LinkState::Connected, true, Some(&healthy)));
+    assert!(!needs_diag_checks(LinkState::Connecting, true, Some(&healthy)));
+    assert!(!needs_diag_checks(LinkState::Connected, true, None));
+
+    let mut no_chip = base_fans();
+    no_chip.chip = None;
+    no_chip.chip_problem = Some(ChipProblem::ChipNotFound);
+    assert!(!needs_diag_checks(LinkState::Connected, true, Some(&no_chip)));
+
+    assert!(needs_diag_checks(LinkState::Down, true, Some(&healthy)));
+    assert!(needs_diag_checks(LinkState::Connected, false, Some(&healthy)));
+
+    let mut no_pawnio = base_fans();
+    no_pawnio.chip = None;
+    no_pawnio.chip_problem = Some(ChipProblem::PawnIoUnavailable);
+    assert!(needs_diag_checks(LinkState::Connected, true, Some(&no_pawnio)));
 }
 
 #[test]
@@ -469,7 +667,14 @@ async fn hardware_route_answers_with_valid_report_and_no_secrets() {
     app.service_down_ms.store(0, Ordering::SeqCst);
     *app.fans.write().await = Some(base_fans());
 
+    let started = std::time::Instant::now();
     let report = get_hardware(&app).await;
+    let elapsed = started.elapsed();
+    eprintln!("healthy GET /api/v1/hardware on fakes took {elapsed:?}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "healthy GET /api/v1/hardware should skip diagnostic checks and answer promptly; took {elapsed:?}"
+    );
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("SERIAL-SECRET-999"), "{json}");
     assert!(!json.contains("AA:BB:CC:DD:EE:FF"), "{json}");

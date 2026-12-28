@@ -1498,7 +1498,7 @@ const ENUM_VALUE_MEANINGS = {
   "HardwareState.works": "Found and controlled by canvas-rgb.",
   "HardwareState.partly": "Works in part; the row says what is limited.",
   "HardwareState.read_only": "Speeds or readings are shown, without control.",
-  "HardwareState.not_controlled": "Found, but canvas-rgb cannot control it right now.",
+  "HardwareState.not_controlled": "Not controlled by canvas-rgb right now.",
   "HardwareState.unknown": "No answer yet, or not connected right now.",
   "FanTestAction.start": "Start the fan test. Requires a single-use administrator ticket.",
   "FanTestAction.run_next": "Speed up the fan for the current round.",

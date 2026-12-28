@@ -39,7 +39,7 @@ impl HardwareState {
             HardwareState::Works => "Works",
             HardwareState::Partly => "Partly",
             HardwareState::ReadOnly => "Read only",
-            HardwareState::NotControlled => "Cannot be controlled",
+            HardwareState::NotControlled => "Not controlled",
             HardwareState::Unknown => "Not known",
         }
     }
@@ -94,7 +94,7 @@ mod tests {
             (HardwareState::Works, "\"works\"", "Works"),
             (HardwareState::Partly, "\"partly\"", "Partly"),
             (HardwareState::ReadOnly, "\"read_only\"", "Read only"),
-            (HardwareState::NotControlled, "\"not_controlled\"", "Cannot be controlled"),
+            (HardwareState::NotControlled, "\"not_controlled\"", "Not controlled"),
             (HardwareState::Unknown, "\"unknown\"", "Not known"),
         ] {
             let encoded = serde_json::to_string(&state).unwrap();

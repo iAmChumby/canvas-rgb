@@ -28,7 +28,8 @@ use canvas_proto::fans::{
     curve_temp_ok, floor_for, hot_limit_status, rated_cpu_max_c, repaired_fan_mode, runtime_floor_at,
     validate_hot_limits, validate_mode, validate_profile, ChipProblem, CurvePoint, FanHeaderStatus, FanMode,
     FanProfile, FanValidationError, FansStatus, HotKind, HotLimitStatus, HotLimits, TempReading, TempSource,
-    HOT_LIMIT_MIN_C, SENSOR_LOSS_TIMEOUT_MS,
+    HOT_LIMIT_MIN_C, NO_CPU_REASON, RUN_TEST_REASON, SENSOR_LOSS_TIMEOUT_MS, DID_NOT_PASS_REASON,
+    UNLISTED_REASON,
 };
 use canvas_proto::Rgb8;
 use std::collections::{BTreeMap, BTreeSet};
@@ -508,14 +509,7 @@ impl ChipFault {
 /// What a header that waits for the chip says once it has waited as long as a lost sensor.
 const BUSY_REASON: &str = "another program is using the fan chip";
 
-/// Why a header may not be written (#1145), in the person's words.
-pub const RUN_TEST_REASON: &str = "Run the fan test to control this fan.";
-pub const DID_NOT_PASS_REASON: &str = "This fan did not pass the test, so your BIOS controls it.";
-pub const UNLISTED_REASON: &str =
-    "canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown.";
 pub const GPU_WAITS_REASON: &str = "Your graphics card controls this fan until a motherboard fan passes the fan test.";
-/// Why a header on a listed board is not driven without a CPU temperature (#1145).
-pub const NO_CPU_REASON: &str = "No CPU temperature, so this fan stays with your BIOS.";
 
 /// Issue #925: the reason the graphics fans report while there is no motherboard fan chip and
 /// the advanced setting is off.
