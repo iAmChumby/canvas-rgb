@@ -138,6 +138,43 @@ fn a_gradient_of_very_many_stops_over_the_largest_canvas_is_refused() {
 }
 
 #[test]
+fn a_shadow_of_a_gradient_shape_off_the_canvas_counts_toward_the_same_limit() {
+    let errors = limited(10, || {
+        let script = "requestAnimationFrame(function () { c.width = 4096; c.height = 4096; \
+             var g = ctx.createLinearGradient(0, 0, 4096, 4096); for (var i = 0; i < 4000; i++) { g.addColorStop(i / 3999, '#f00'); } \
+             ctx.fillStyle = g; ctx.shadowColor = '#000'; ctx.shadowOffsetX = 5000; ctx.fillRect(-4000, 0, 2000, 2000); });";
+        frames_of(&page(8, 8, script), 8, 8, 1).0
+    });
+    assert_error(&errors, "color stops");
+}
+
+#[test]
+fn a_canvas_kept_by_its_context_alone_still_counts_its_pixels() {
+    let errors = limited(10, || {
+        let script = "var keep = []; requestAnimationFrame(function () { for (var n = 0; n < 40; n++) { \
+             var o = document.createElement('canvas'); o.width = 1024; o.height = 1024; keep.push(o.getContext('2d')); \
+             delete o.__canvasData; o.__canvasData = null; } });";
+        frames_of(&page(8, 8, script), 8, 8, 1).0
+    });
+    assert_error(&errors, "offscreen canvas limit");
+}
+
+#[test]
+fn a_canvas_that_fails_to_be_wired_gives_its_pixels_back_once() {
+    let errors = limited(10, || {
+        let script = "var keep = []; var wire = window.__wireCanvas || __wireCanvas; requestAnimationFrame(function () { \
+             for (var n = 0; n < 7; n++) { var o = document.createElement('canvas'); o.width = 1024; o.height = 1024; keep.push(o); } \
+             __wireCanvas = function () { throw new Error('no'); }; \
+             for (var i = 0; i < 50; i++) { try { document.createElement('canvas'); } catch (e) {} } \
+             __wireCanvas = wire; \
+             var made = 0; try { for (; made < 3; made++) { var p = document.createElement('canvas'); p.width = 1024; p.height = 1024; keep.push(p); } } catch (e) {} \
+             if (made !== 1) { throw new Error('room for ' + made + ' more, not 1'); } });";
+        frames_of(&page(8, 8, script), 8, 8, 1).0
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn an_ordinary_gradient_over_a_large_canvas_is_still_painted() {
     let (errors, canvas) = limited(10, || {
         let script = "var g = ctx.createLinearGradient(0, 0, 2048, 0); \
@@ -186,6 +223,16 @@ fn a_shadow_placed_out_of_reach_is_left_out_and_the_drawing_goes_on() {
         assert!(errors.is_empty(), "{offset}: {errors:?}");
         assert_eq!(pixel(&canvas, 25, 25), [0, 255, 0], "{offset}");
     }
+}
+
+#[test]
+fn a_color_text_of_millions_of_parts_is_not_a_color() {
+    let (errors, canvas) = limited(5, || {
+        let script = "ctx.fillStyle = '#0f0'; ctx.fillStyle = 'rgb(' + ' '.repeat(300) + '255, 0, 0)'; ctx.fillRect(0, 0, 8, 8);";
+        frames_of(&page(8, 8, script), 8, 8, 1)
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(pixel(&canvas, 4, 4), [0, 255, 0], "the color before it stays");
 }
 
 #[test]

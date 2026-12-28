@@ -350,6 +350,19 @@ pub struct Context {
     stack_bytes: usize,
     /// Why the last paint was refused, for the script to be told.
     refused: Option<String>,
+    /// An offscreen canvas's share of the pixel limit, given back when its pixels are freed.
+    pub(crate) pixel_charge: Option<crate::js::PixelCharge>,
+}
+
+/// The scratch picture a shadow is rendered in, and how far it is then moved.
+struct ShadowRegion {
+    min_x: i32,
+    min_y: i32,
+    width: usize,
+    height: usize,
+    radius: usize,
+    ox: i32,
+    oy: i32,
 }
 
 impl Drop for Context {
@@ -453,6 +466,7 @@ impl Context {
             charged: 0,
             stack_bytes: 0,
             refused: None,
+            pixel_charge: None,
         }
     }
 
@@ -1451,14 +1465,8 @@ impl Context {
         self.pixmap.stroke_path(path, paint, stroke, t, mask);
     }
 
-    /// Renders a cropped shadow alpha mask for `bounds` (device coords), applies a
-    /// separable 2-pass box blur when `shadow_blur > 0`, tints with `shadow_color`,
-    /// and composites onto `self.pixmap` shifted by the logical shadow offsets.
-    fn draw_shadow_for_region(
-        &mut self,
-        bounds: tiny_skia::Rect,
-        draw_fn: impl FnOnce(&mut Pixmap, Transform),
-    ) {
+    /// Where the shadow of `bounds` (device coords) is rendered, or `None` when it has none.
+    fn shadow_region(&self, bounds: tiny_skia::Rect) -> Option<ShadowRegion> {
         let scale_x = self.scale_x();
         let scale_y = self.scale_y();
         let scale_avg = ((scale_x + scale_y) * 0.5).max(0.0);
@@ -1472,7 +1480,7 @@ impl Context {
         let ox = self.state.shadow_offset_x * scale_x;
         let oy = self.state.shadow_offset_y * scale_y;
         if !(in_reach(ox) && in_reach(oy)) {
-            return;
+            return None;
         }
         let ox_i = ox.round() as i32;
         let oy_i = oy.round() as i32;
@@ -1483,13 +1491,29 @@ impl Context {
         let max_x = (bounds.right().ceil() as i32).saturating_add(pad_i).min((self.width as i32).saturating_sub(ox_i).saturating_add(pad_i));
         let max_y = (bounds.bottom().ceil() as i32).saturating_add(pad_i).min((self.height as i32).saturating_sub(oy_i).saturating_add(pad_i));
         if min_x >= max_x || min_y >= max_y {
-            return;
+            return None;
         }
         let bw = (max_x - min_x) as usize;
         let bh = (max_y - min_y) as usize;
         if bw.checked_mul(bh).is_none_or(|p| p == 0 || p > MAX_SHADOW_PIXELS) {
-            return;
+            return None;
         }
+        Some(ShadowRegion { min_x, min_y, width: bw, height: bh, radius, ox: ox_i, oy: oy_i })
+    }
+
+    /// Renders a cropped shadow alpha mask for `bounds` (device coords), applies a
+    /// separable 2-pass box blur when `shadow_blur > 0`, tints with `shadow_color`,
+    /// and composites onto `self.pixmap` shifted by the logical shadow offsets.
+    fn draw_shadow_for_region(
+        &mut self,
+        bounds: tiny_skia::Rect,
+        draw_fn: impl FnOnce(&mut Pixmap, Transform),
+    ) {
+        let Some(ShadowRegion { min_x, min_y, width: bw, height: bh, radius, ox: ox_i, oy: oy_i }) =
+            self.shadow_region(bounds)
+        else {
+            return;
+        };
         let Some(mut scratch) = Pixmap::new(bw as u32, bh as u32) else {
             return;
         };
@@ -1894,6 +1918,8 @@ impl Context {
         } as u64;
         if stops > FREE_STOPS {
             let pixels = self.paint_area(path, extra_grow).map_or(0, |(x0, y0, x1, y1)| u64::from(x1 - x0) * u64::from(y1 - y0));
+            // A shadow paints the shape a second time, also where the shape itself is off the canvas.
+            let pixels = pixels + self.shadow_pixels(path, extra_grow);
             if pixels.saturating_mul(stops) > MAX_STOP_PIXELS {
                 self.refused = Some(format!(
                     "a gradient of {stops} color stops over {pixels} pixels is not painted: use fewer stops"
@@ -1916,6 +1942,20 @@ impl Context {
         let x1 = (bounds.right() + grow).ceil().min(self.width as f32).max(0.0) as u32;
         let y1 = (bounds.bottom() + grow).ceil().min(self.height as f32).max(0.0) as u32;
         (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+    }
+
+    /// The pixels the shadow of a paint of `path` is rendered over.
+    fn shadow_pixels(&self, path: &tiny_skia::Path, extra_grow: f32) -> u64 {
+        if !self.has_shadow() {
+            return 0;
+        }
+        let t = self.device_transform();
+        let grow = extra_grow * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        path.bounds()
+            .transform(t)
+            .and_then(|b| tiny_skia::Rect::from_ltrb(b.left() - grow, b.top() - grow, b.right() + grow, b.bottom() + grow))
+            .and_then(|b| self.shadow_region(b))
+            .map_or(0, |r| r.width as u64 * r.height as u64)
     }
 
     fn conic_gradient_pixmap(
