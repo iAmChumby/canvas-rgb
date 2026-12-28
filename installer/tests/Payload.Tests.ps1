@@ -172,6 +172,40 @@ try {
         Assert-True (($a -ge 0) -and ($a -lt $b) -and ($b -lt $c)) "both launches follow the guard, --after-update first ($a $b $c)"
         Assert-True ($iss -match 'Parameters: "--onboard"[^\r\n]*skipifsilent') 'the wizard launch is unchanged'
     }
+    Test-Case 'iss: Setup started as administrator by a person ends before anything, every token kind (#1166)' {
+        $fn = Get-IssFunction 'function RefuseRaisedStart(' $iss
+        $m = [regex]::Match($fn, '(?s)Result\s*:=\s*([^;]+);')
+        Assert-True $m.Success 'RefuseRaisedStart must set Result'
+        $names = 'SilentRun', 'UpdateRun', 'ServiceUpdateRun', 'RaisedBySetup', 'Kind', 'Elevated', 'UacOn', 'BuiltInAdmin', 'IsSystem'
+        $ps = [regex]::Replace($m.Groups[1].Value, '\b(and|or|not)\b', { param($x) '-' + $x.Groups[1].Value }, 'IgnoreCase')
+        $ps = [regex]::Replace($ps, '\b(' + ($names -join '|') + ')\b', { param($x) '$' + $x.Groups[1].Value }) -replace '\$Kind = (\d)', '$$Kind -eq $1'
+        $ps = $ps -replace '\s+', ' '  # PowerShell ends a statement at a line break that Pascal does not
+        $decide = [scriptblock]::Create("param(`$" + ($names -join ', $') + ") $ps")
+        # Kind, Elevated, UacOn, BuiltInAdmin, IsSystem, refused: the table of canvas_proto::elevation::must_refuse.
+        $tokens = @(
+            @(3, $false, $true,  $false, $false, $false), # administrator, normal start
+            @(2, $true,  $true,  $false, $false, $true),  # administrator, Run as administrator
+            @(1, $false, $true,  $false, $false, $false), # standard user, normal start
+            @(1, $true,  $false, $false, $false, $false), # UAC off, administrator
+            @(1, $false, $false, $false, $false, $false), # UAC off, standard user
+            @(1, $true,  $true,  $true,  $false, $false), # built-in Administrator
+            @(1, $true,  $false, $true,  $false, $false), # built-in Administrator, UAC off
+            @(2, $true,  $true,  $true,  $false, $true),  # built-in Administrator with UAC on for it, raised
+            @(1, $true,  $true,  $false, $true,  $true),  # SYSTEM
+            @(1, $true,  $true,  $false, $false, $true)   # an unsplit administrator token with UAC on
+        )
+        foreach ($r in $tokens) {
+            Assert-Equal (& $decide $false $false $false $false $r[0] $r[1] $r[2] $r[3] $r[4]) $r[5] "by hand: $($r -join ', ')"
+            foreach ($skip in 0..3) { # a silent run, an update, a service update and Inno's own raised copy never refuse
+                $flags = @($false, $false, $false, $false); $flags[$skip] = $true
+                Assert-Equal (& $decide $flags[0] $flags[1] $flags[2] $flags[3] $r[0] $r[1] $r[2] $r[3] $r[4]) $false "skip $skip`: $($r -join ', ')"
+            }
+        }
+        $raised = Get-IssFunction 'function IsRaisedBySetup:' $iss
+        Assert-True ($raised -match 'GetCmdTail' -and $raised -notmatch 'ParamStr\(') 'Inno hides /SPAWNWND= from ParamStr, so the command line is read'
+        $init = Get-IssFunction 'function InitializeSetup:' $iss
+        Assert-True ($init -match '(?s)else if StartedAsAdministrator then\s+begin\s+SuppressibleMsgBox\(.*?Nothing was installed or changed\..*?Result := False;') 'InitializeSetup ends the run'
+    }
     Test-Case 'iss: the tray relaunch decision, every input combination (#552)' {
         # Inno's Pascal cannot be run here without ISCC, so the decision is taken from the script's own
         # function and evaluated for every combination of its four inputs. A change to the expression
