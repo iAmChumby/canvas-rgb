@@ -44,6 +44,7 @@ import type { FanMode } from "@/proto/FanMode";
 import type { FanProfile } from "@/proto/FanProfile";
 import type { FansStatus } from "@/proto/FansStatus";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
+import type { FanTestPhase } from "@/proto/FanTestPhase";
 import type { HotKind } from "@/proto/HotKind";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { TempSource } from "@/proto/TempSource";
@@ -161,6 +162,9 @@ function writeKnownHeaders(list: KnownHeader[]): void {
     // Storage can be blocked; the page still works without the memory.
   }
 }
+
+/** The phases in which the speeds would give the answer away: a pass needs the person's own (#1146). */
+const JUDGING: ReadonlySet<FanTestPhase> = new Set(["spinning", "restoring", "asking"]);
 
 export function FansView() {
   const fans = useSnap((s) => s.fans);
@@ -450,7 +454,13 @@ export function FansView() {
             onCancel={() => void cancelFanTest()}
             onClose={closeFanTest}
           />
-          <FanLiveCards headers={fans.headers} rpm={rpm} title="Live fan speeds" />
+          {currentTest && JUDGING.has(currentTest.phase) ? (
+            <Panel title="Live fan speeds">
+              <p className="mute">Hidden until you answer, so you go by what you hear and see in your PC.</p>
+            </Panel>
+          ) : (
+            <FanLiveCards headers={fans.headers} rpm={rpm} title="Live fan speeds" />
+          )}
         </div>
       ) : fans && (
       <div className="rd-fans-grid">
@@ -874,8 +884,8 @@ function FanCard({
 }
 
 /**
- * Read-only fan speed cards shown beneath the fan test panel in every phase (#1173).
- * Never marks any fan as the active or blind round.
+ * Read-only fan speed cards shown beneath the fan test panel (#1173). Never marks any fan as the
+ * active or blind round, and stays away while the person has to judge (`JUDGING`).
  */
 function FanLiveCards({
   headers,
