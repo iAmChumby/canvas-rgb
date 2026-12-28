@@ -97,6 +97,8 @@ pub struct AdapterCapabilities {
 pub enum DeviceBus {
     Usb,
     Bluetooth,
+    /// Windows did not say, or named another bus. The device may be Bluetooth.
+    Unknown,
 }
 
 /// One HID interface (interface number, usage page and usage) reported by Windows (#1162).

@@ -1321,6 +1321,7 @@ const ENUM_VALUE_MEANINGS = {
   "FixAction.open_open_rgb_devices": "Open OpenRGB's list of supported devices.",
   "DeviceBus.usb": "Connected over USB.",
   "DeviceBus.bluetooth": "Connected over Bluetooth.",
+  "DeviceBus.unknown": "Windows did not say how it is connected. It may be Bluetooth.",
   "FaultKind.fan_chip": "The note is about the fan chip.",
   "FaultKind.open_rgb_down": "The note is about lights reached through OpenRGB.",
   "FaultKind.saved_file_set_aside": "The note is about a saved file that could not be read and was copied aside.",

@@ -147,6 +147,16 @@ fn product_name_goes_through_scrubber_and_has_no_serial_path_or_container_id() {
 }
 
 #[test]
+fn a_hostile_name_is_cleaned_before_it_is_scrubbed() {
+    let name = "Al\u{200B}ice\u{1b}]0;x\u{7} Key\u{202E}board\n9. Fake";
+    let listed = vec![seen(0x1234, 0x5678, 0x0100, (0, 0x0001, 0x0006), name, DeviceBus::Unknown)];
+    let got = unknown_devices_with(&listed, &[], &[], &|s| s.replace("Alice", "<user>"));
+    let entry = got.devices.iter().chain(&got.other).next().expect("listed");
+    assert_eq!(entry.product, "<user> ]0;x Keyboard 9. Fake");
+    assert_eq!(entry.bus, DeviceBus::Unknown);
+}
+
+#[test]
 fn inventory_source_never_opens_writes_or_reads_serials_or_paths() {
     let source = include_str!("../src/inventory.rs");
     let prod = source.split("#[cfg(test)]").next().unwrap();

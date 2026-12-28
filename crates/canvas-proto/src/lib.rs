@@ -21,6 +21,7 @@ pub mod props;
 pub mod rev;
 pub mod scene;
 pub mod stack;
+pub mod text;
 pub mod tauri;
 pub mod traits;
 

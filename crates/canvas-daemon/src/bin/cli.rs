@@ -5,6 +5,7 @@
 
 use canvas_daemon::cli::{self, Cli, CliError, Command, DiagCommand, EffectsCommand};
 use clap::Parser;
+use std::io::IsTerminal as _;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -22,7 +23,12 @@ fn main() -> ExitCode {
                     print_json(&cli, body);
                 }
             }
-            eprintln!("{}", e.stderr_text());
+            let text = e.stderr_text();
+            if std::io::stderr().is_terminal() {
+                eprintln!("{}", canvas_proto::text::for_terminal(&text));
+            } else {
+                eprintln!("{text}");
+            }
             ExitCode::from(e.exit_code() as u8)
         }
     }
@@ -72,8 +78,13 @@ fn run(cli: &Cli) -> Result<(), CliError> {
 }
 
 /// Writes text to stdout, treating a closed pipe as a clean end instead of panicking.
+///
+/// A window gets [`canvas_proto::text::for_terminal`]; a file or another program gets the text as
+/// it is.
 fn write_stdout(text: &str) {
     use std::io::Write;
+    let shown = std::io::stdout().is_terminal().then(|| canvas_proto::text::for_terminal(text));
+    let text = shown.as_deref().unwrap_or(text);
     let mut out = std::io::stdout().lock();
     if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         if e.kind() != std::io::ErrorKind::BrokenPipe {

@@ -93,10 +93,6 @@ impl HidListing for RealHidListing {
             {
                 continue;
             }
-            let bus = match hid_bus {
-                HidBus::Bluetooth => DeviceBus::Bluetooth,
-                HidBus::Usb | HidBus::I2c | HidBus::Spi | HidBus::Unknown => DeviceBus::Usb,
-            };
             out.push(HidSeen {
                 vid: info.vendor_id(),
                 pid: info.product_id(),
@@ -105,7 +101,7 @@ impl HidListing for RealHidListing {
                 usage_page,
                 usage,
                 product: info.product_string().unwrap_or_default().to_string(),
-                bus,
+                bus: device_bus_of(hid_bus),
             });
         }
         Ok(out)
@@ -141,6 +137,16 @@ fn hid_bus_of(bus: hidapi::BusType) -> HidBus {
         hidapi::BusType::I2c => HidBus::I2c,
         hidapi::BusType::Spi => HidBus::Spi,
         hidapi::BusType::Unknown => HidBus::Unknown,
+    }
+}
+
+/// The bus the person is told. Only a bus Windows named USB is USB: the name of a device that may be
+/// Bluetooth can hold a person's name, so the request asks them to check it.
+fn device_bus_of(bus: HidBus) -> DeviceBus {
+    match bus {
+        HidBus::Usb => DeviceBus::Usb,
+        HidBus::Bluetooth => DeviceBus::Bluetooth,
+        HidBus::I2c | HidBus::Spi | HidBus::Unknown => DeviceBus::Unknown,
     }
 }
 
@@ -391,9 +397,10 @@ pub fn unknown_devices_with(
         let key = (seen.vid, seen.pid, seen.release, seen.bus);
         let entry = grouped.entry(key).or_insert_with(|| (String::new(), BTreeSet::new()));
         if entry.0.is_empty() {
-            let cleaned = seen.product.trim();
+            // Cleaned before the scrub: an invisible character inside a name would hide it from it.
+            let cleaned = canvas_proto::text::device_name(&seen.product);
             if !cleaned.is_empty() {
-                entry.0 = scrub(cleaned);
+                entry.0 = scrub(&cleaned);
             }
         }
         entry.1.insert(HidInterface {
@@ -411,6 +418,7 @@ pub fn unknown_devices_with(
         let hid_bus = match bus {
             DeviceBus::Usb => HidBus::Usb,
             DeviceBus::Bluetooth => HidBus::Bluetooth,
+            DeviceBus::Unknown => HidBus::Unknown,
         };
         let class = classify_device_with_vid(Some(vid), &product, &interfaces, hid_bus);
         if class == CandidateClass::Excluded {
@@ -420,6 +428,7 @@ pub fn unknown_devices_with(
             let bus_label = match bus {
                 DeviceBus::Usb => "USB",
                 DeviceBus::Bluetooth => "Bluetooth",
+                DeviceBus::Unknown => "HID",
             };
             format!("{bus_label} device {vid:04X}:{pid:04X}")
         } else {
@@ -467,6 +476,20 @@ pub fn unknown_devices(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_bus_windows_named_usb_is_usb() {
+        use super::{device_bus_of, hid_bus_of, DeviceBus};
+        for (bus, want) in [
+            (hidapi::BusType::Usb, DeviceBus::Usb),
+            (hidapi::BusType::Bluetooth, DeviceBus::Bluetooth),
+            (hidapi::BusType::Unknown, DeviceBus::Unknown),
+            (hidapi::BusType::I2c, DeviceBus::Unknown),
+            (hidapi::BusType::Spi, DeviceBus::Unknown),
+        ] {
+            assert_eq!(device_bus_of(hid_bus_of(bus)), want);
+        }
+    }
+
     use super::*;
 
     #[test]

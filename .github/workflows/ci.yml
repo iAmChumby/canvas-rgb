@@ -101,8 +101,9 @@ jobs:
               - 'crates/canvas-daemon/src/thumbnail.rs'
               # The minimum-window guard test reads the window size from the editor shell (#934).
               - 'app/src-tauri/src/editor.rs'
-              # reportUrl.test.ts checks the bug report form matches the prefill URL (#1120).
+              # reportUrl.test.ts checks both forms match the prefill URLs (#1120, #1162).
               - '.github/ISSUE_TEMPLATE/bug_report.yml'
+              - '.github/ISSUE_TEMPLATE/device_support.yml'
             rust:
               # Every crate, the Tauri shell, the workspace's manifests and lock file, the
               # advisory and licence policy and the workspace member under tools/.

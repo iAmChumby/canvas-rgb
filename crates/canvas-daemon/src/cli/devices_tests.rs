@@ -538,8 +538,16 @@ fn devices_unknown_and_request_parse_and_format_without_serials_or_paths() {
     // A Bluetooth name may hold a person's name, so it is shown and not sent.
     let text = text_of(devices_request(&api, 2, false, false, &|_| panic!("must not open")).unwrap());
     assert!(text.contains("device: Desk Media Dial"), "{text}");
-    assert!(text.contains("Not opened: a Bluetooth name"), "{text}");
+    assert!(text.contains("Not opened: the name of a Bluetooth device"), "{text}");
     assert!(text.contains("VID_4321%26PID_8765"), "{text}");
+
+    // Nor is the name of a device whose connection Windows does not tell.
+    let api = DevicesRecordingApi::new(serde_json::json!({"devices": [{
+        "vid": 1, "pid": 2, "release": 3, "interfaces": [], "product": "Dial", "bus": "unknown"
+    }]}));
+    let text = text_of(devices_request(&api, 1, false, false, &|_| panic!("must not open")).unwrap());
+    assert!(text.contains("Connection: not known"), "{text}");
+    assert!(text.contains("Not opened:"), "{text}");
 
     // --json opens nothing and says so.
     let Output::Json(got) = devices_request(&api, 1, false, true, &|_| panic!("must not open")).unwrap() else {
