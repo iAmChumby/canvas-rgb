@@ -301,7 +301,7 @@ Test-Case 'exit codes: 0 and 1638 are done, 3010 wants a restart, the rest fail'
 # Runs install-vcredist.ps1 with the download, the signature and the installer replaced: nothing is
 # downloaded or run. What happened is written to events.txt.
 $vcDlls = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_codecvt_ids.dll'
-function Invoke-VcSandbox([string]$Name, [string]$Signature = 'Valid', [int]$RunCode = 0, [switch]$Present, [switch]$NoDownload, [switch]$TimesOut, [string]$StillMissing = '') {
+function Invoke-VcSandbox([string]$Name, [string]$Signature = 'Valid', [int]$RunCode = 0, [switch]$Present, [switch]$NoDownload, [int]$BadTries = 0, [switch]$TimesOut, [string]$StillMissing = '') {
     $d = New-TestDir
     $installs = @($vcDlls | Where-Object { $_ -ne $StillMissing }) -join "','"
     $sys = Join-Path $d 'System32'; New-Item -ItemType Directory -Path $sys | Out-Null
@@ -309,8 +309,9 @@ function Invoke-VcSandbox([string]$Name, [string]$Signature = 'Valid', [int]$Run
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\install-vcredist.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1') -Destination $d
     Add-Content -LiteralPath (Join-Path $d 'lib.ps1') -Value @"
 function Get-SystemDir { '$sys' }
+`$script:DownloadWaits = @(0, 0)
 function Get-VcRedistDownload { param([string]`$Path) Add-Content '$d\events.txt' 'download'; if ($([int][bool]$NoDownload)) { throw 'no network' }; Set-Content -LiteralPath `$Path -Value 'genuine' }
-function Get-VcRedistFileSignature { param([string]`$Path) Add-Content '$d\events.txt' "verify `$Path"; [pscustomobject]@{ Status = '$Signature'; Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation' } }
+function Get-VcRedistFileSignature { param([string]`$Path) Add-Content '$d\events.txt' "verify `$Path"; `$n = @(Get-Content '$d\events.txt' | Where-Object { `$_ -like 'verify *' }).Count; [pscustomobject]@{ Status = `$(if (`$n -le $BadTries) { 'NotSigned' } else { '$Signature' }); Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation' } }
 function Invoke-VcRedist {
     param([string]`$Path)
     Add-Content '$d\events.txt' "run `$Path"
@@ -346,7 +347,34 @@ Test-Case 'a download that is not signed by Microsoft is never run' {
         $r = Invoke-VcSandbox 'bad' -Signature $s
         Assert-Equal $r.Code 20002 $r.Out
         Assert-True (@($r.Events | Where-Object { $_ -like 'run *' }).Count -eq 0) ($r.Events -join '; ')
+        Assert-Equal @($r.Events | Where-Object { $_ -eq 'download' }).Count 3 'three tries, then it stops'
+        Assert-True ($r.Out -match "the download failed: the file \(\d+ bytes\) was refused and not run: the signature is $s") $r.Out
     }
+}
+
+Test-Case 'a download that arrives broken is fetched again, and only the checked file runs (#1170)' {
+    $r = Invoke-VcSandbox 'again' -BadTries 2
+    Assert-Equal $r.Code 0 "$($r.Out) $($r.Events)"
+    Assert-Equal (($r.Events | ForEach-Object { ($_ -split ' ')[0] }) -join ',') 'download,verify,download,verify,download,verify,run' ($r.Events -join '; ')
+}
+
+Test-Case 'the OpenRGB download is tried three times, and the setup log says why it failed (#1170)' {
+    $d = New-TestDir
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\fetch-openrgb.ps1'), (Join-Path $PSScriptRoot '..\lib.ps1'), (Join-Path $PSScriptRoot '..\openrgb.lock.json') -Destination $d
+    Add-Content -LiteralPath (Join-Path $d 'lib.ps1') -Value @"
+`$script:DownloadWaits = @(0, 0)
+function Invoke-WebRequest { param([string]`$Uri, [string]`$OutFile, [switch]`$UseBasicParsing) Add-Content '$d\events.txt' 'download'; Set-Content -LiteralPath `$OutFile -Value 'half a file' }
+"@
+    $out = & powershell.exe -NoProfile -File (Join-Path $d 'fetch-openrgb.ps1') -OutDir (Join-Path $d 'dl') -LogFile (Join-Path $d 'p.log') 2>&1 | Out-String
+    Assert-Equal $LASTEXITCODE 1 $out
+    Assert-Equal @(Get-Content (Join-Path $d 'events.txt')).Count 3 'three tries'
+    Assert-True ((Get-Content -LiteralPath (Join-Path $d 'p.log') -Raw) -match 'FAILED: the OpenRGB download: OpenRGB SHA-256 mismatch') 'the cause is in the log'
+    Assert-Equal @(Get-ChildItem (Join-Path $d 'dl') -File).Count 0 'the refused file is gone'
+    Remove-Item -LiteralPath $d -Recurse -Force
+}
+
+Test-Case 'iss: the OpenRGB download writes to the setup log (#1170)' {
+    Assert-True ((Get-IssFunction 'function PrepareToInstall') -match "fetch-openrgb\.ps1'\), '-OutDir ""' \+ Dl \+ '"" -LogFile ""' \+ Log") 'the log is handed over'
 }
 
 Test-Case 'no network, a failed installer and a restart request each come back as their own exit code' {

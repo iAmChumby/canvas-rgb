@@ -1585,10 +1585,29 @@ function Stop-CanvasRgbRunning {
     return $out
 }
 
+# Seconds to wait before the second and the third try of a download.
+$script:DownloadWaits = @(2, 5)
+
+# Runs a download with its check, up to three times (#1170). A connection that drops can leave part of a
+# file or a provider's own page behind, so a file that fails its check is downloaded again too. Every
+# failure goes to the log; the last one is thrown.
+function Invoke-DownloadTries {
+    param([scriptblock]$Action, [string]$LogFile)
+    for ($i = 0; ; $i++) {
+        try { return (& $Action) }
+        catch {
+            if ($i -ge $script:DownloadWaits.Count) { throw }
+            Write-Step "the download did not work, trying again: $($_.Exception.Message)" $LogFile
+            Start-Sleep -Seconds $script:DownloadWaits[$i]
+        }
+    }
+}
+
 # Downloads the locked OpenRGB zip into OutDir and verifies its SHA-256. On a mismatch the file is deleted
 # and this throws; nothing is extracted or run. Returns the zip path.
 function Get-VerifiedOpenRgbZip {
     param($Lock, [string]$OutDir)
+    $ProgressPreference = 'SilentlyContinue'   # the progress bar slows a download to a crawl in PowerShell 5.1
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
     $zip = Join-Path $OutDir $Lock.File
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -1743,17 +1762,25 @@ function Install-VcRuntime {
     New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
     $exe = Join-Path $OutDir 'vc_redist.x64.exe'
     Write-Step "downloading $script:VcRedistUrl" $LogFile
-    try { Get-VcRedistDownload -Path $exe }
-    catch { Write-Step "the download failed: $($_.Exception.Message)" $LogFile; return 20001 }
     # Held from the check to the end of the run: nobody can write to or delete it, so the file
     # that was checked is the file that runs.
-    $held = [System.IO.File]::Open($exe, 'Open', 'Read', 'Read')
+    $try = @{ Held = $null; Code = 20001 }
     try {
-        $sig = Get-VcRedistFileSignature -Path $exe
-        $v = Test-VcRedistSignature -Status $sig.Status -Subject $sig.Subject
-        if (-not $v.Ok) { Write-Step "the download was refused and not run: $($v.Reason)" $LogFile; return 20002 }
-        $code = Invoke-VcRedist -Path $exe
-    } finally { $held.Dispose() }
+        Invoke-DownloadTries -LogFile $LogFile -Action {
+            $try.Code = 20001
+            Get-VcRedistDownload -Path $exe
+            $try.Code = 1
+            $try.Held = [System.IO.File]::Open($exe, 'Open', 'Read', 'Read')
+            $ok = $false
+            try {
+                $sig = Get-VcRedistFileSignature -Path $exe
+                $v = Test-VcRedistSignature -Status $sig.Status -Subject $sig.Subject
+                $ok = $v.Ok
+                if (-not $ok) { $try.Code = 20002; throw "the file ($($try.Held.Length) bytes) was refused and not run: $($v.Reason)" }
+            } finally { if (-not $ok) { $try.Held.Dispose() } }
+        } | Out-Null
+    } catch { Write-Step "the download failed: $($_.Exception.Message)" $LogFile; return $try.Code }
+    try { $code = Invoke-VcRedist -Path $exe } finally { $try.Held.Dispose() }
     if ($null -eq $code) { Write-Step "Microsoft's installer did not finish in 15 minutes and was left running" $LogFile; return 20003 }
     Write-Step "Visual C++ runtime installer exit code $code" $LogFile
     # A success code is not the files: they are looked for again.

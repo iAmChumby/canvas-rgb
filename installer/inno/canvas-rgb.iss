@@ -791,7 +791,7 @@ begin
 
   WizardForm.PreparingLabel.Caption := 'Downloading the lighting component (OpenRGB) and checking it is genuine...';
   Dl := ExpandConstant('{tmp}\openrgb-dl');
-  if not RunPs(ExpandConstant('{tmp}\fetch-openrgb.ps1'), '-OutDir "' + Dl + '"', False, Code) or (Code <> 0) then
+  if not RunPs(ExpandConstant('{tmp}\fetch-openrgb.ps1'), '-OutDir "' + Dl + '" -LogFile "' + Log + '"', False, Code) or (Code <> 0) then
   begin
     Result := PrepFail('Setup could not download the lighting component (OpenRGB), or it did not pass its safety check (code ' + IntToStr(Code) + '). canvas-rgb was not installed or changed. Check your internet connection and run setup again.');
     Exit;
