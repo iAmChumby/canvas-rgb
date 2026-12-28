@@ -62,11 +62,24 @@ export function groupOf(scene: Scene | null, lightId: string): { id: string; nam
   return null;
 }
 
+/** Lights whose failed flash was already said: hovering fires again and again, so a refusal is
+ *  told once per light until a flash of that light works again. */
+const toldAboutFailedFlash = new Set<string>();
+
 /** Flashes one light on the hardware, and stops it again. */
 export function flash(lightId: string, stop: boolean): void {
-  void api.lights.flash({ lights: [lightId], stop }).catch(() => {
-    // The daemon is not answering: the light does not flash, and nothing else changes.
-  });
+  void api.lights
+    .flash({ lights: [lightId], stop })
+    .then(() => {
+      if (!stop) toldAboutFailedFlash.delete(lightId);
+    })
+    .catch(() => {
+      // A refused flash is said, once per light (above): until then the hover gave no sign at
+      // all that the light would not flash. Stopping a flash that never started stays quiet.
+      if (stop || toldAboutFailedFlash.has(lightId)) return;
+      toldAboutFailedFlash.add(lightId);
+      notify("That light could not be flashed.");
+    });
 }
 
 export function AddDevices({ groupId, lights, use, onClose, selected: picked, onToggleLight, onEmptied }: AddDevicesProps) {
