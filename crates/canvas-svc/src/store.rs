@@ -145,16 +145,22 @@ pub struct TestedBoard {
     /// The BIOS the test ran on. A result stands for that one only.
     #[serde(default)]
     pub bios_version: String,
+    /// Version of the header-to-register table the test ran with. Another version asks for a new
+    /// test; `app_version` is kept for information only and never compared.
+    #[serde(default)]
+    pub map_version: u32,
     pub app_version: String,
     pub at_ms: u64,
 }
 
 impl TestedBoard {
-    /// Whether this result is about the board and BIOS named here.
-    pub fn stands_for(&self, board: Option<&str>, bios_version: Option<&str>) -> bool {
+    /// Whether this result is about the board, BIOS and register-table version named here.
+    pub fn stands_for(&self, board: Option<&str>, bios_version: Option<&str>, map_version: u32) -> bool {
         board.is_some_and(|board| normalize_board(&self.board) == normalize_board(board))
             && !self.bios_version.is_empty()
             && bios_version == Some(self.bios_version.as_str())
+            && map_version != 0
+            && self.map_version == map_version
     }
 }
 

@@ -1417,6 +1417,7 @@ const LISTED_BOARD: &str = "MAG X870 TOMAHAWK WIFI (MS-7E51)";
 fn passed(headers: &[&str]) -> Option<store::TestedBoard> {
     Some(store::TestedBoard {
         bios_version: crate::fakes::FAKE_BIOS.into(),
+        map_version: MSI_ALT1_MAP.version,
         board: LISTED_BOARD.to_ascii_lowercase(),
         headers: headers.iter().map(|h| h.to_string()).collect(),
         app_version: "1".into(),

@@ -34,7 +34,7 @@ use crate::isa_lock::is_busy;
 use crate::paths;
 use crate::store::{self, SavedHeader, TestedBoard};
 use canvas_proto::fan_boards::{board_class, normalize_board, BoardClass};
-use canvas_proto::fans::{TempSource, SENSOR_LOSS_TIMEOUT_MS};
+use canvas_proto::fans::{hot_limit_status, FanMode, HotKind, TempSource, SENSOR_LOSS_TIMEOUT_MS};
 use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -58,6 +58,8 @@ const SAMPLES: usize = 3;
 const PULSES: usize = 2;
 /// Readings in a row that show a rise, or show a fan back.
 const IN_A_ROW: u8 = 2;
+/// Consecutive readings at the end of a pulse that must be above baseline.
+const END_UP_READINGS: u8 = 3;
 /// How long fans this service was driving get to reach their BIOS speed before the baseline.
 pub const OWN_FAN_SETTLE: Duration = Duration::from_secs(10);
 /// The test ends when the person has asked for nothing this long.
@@ -151,7 +153,8 @@ struct Baseline {
 struct Pulse {
     /// The highest speed of the round's header while it was at full speed.
     peak: u32,
-    /// Readings in a row above the pulse's baseline, per header.
+    /// Readings in a row above the pulse's baseline, per header. For the pulsed header,
+    /// `watch_return` does not call `look`, so this stays at the end-of-pulse count.
     run: Vec<u8>,
     /// Which headers did that [`IN_A_ROW`] times.
     rose: Vec<bool>,
@@ -205,6 +208,12 @@ pub(super) struct Session {
     busy_since: Option<Instant>,
     results: Vec<(usize, TestResult)>,
     message: Option<String>,
+    /// Whether the CPU temperature was readable when the test began.
+    had_cpu_temp: bool,
+    /// Non-GPU headers this service was driving before release, with their RPM then.
+    released: Vec<(usize, u32)>,
+    /// Temperature sensors followed by fans this service released for the test.
+    released_sources: BTreeSet<TempSource>,
 }
 
 impl Session {
@@ -258,6 +267,13 @@ fn slowed(base: u32, rpm: u32) -> bool {
 /// which a BIOS curve moving is not.
 fn held_high(base: u32, pulse_peak: u32, rpm: u32) -> bool {
     rpm >= (base.saturating_mul(3) / 2).max(base + 500) && u64::from(rpm) * 10 >= u64::from(pulse_peak) * 9
+}
+
+/// Whether two pulse peaks agree within 10 %.
+fn peaks_agree(a: u32, b: u32) -> bool {
+    let high = a.max(b);
+    let low = a.min(b);
+    high > 0 && u64::from(low) * 10 >= u64::from(high) * 9
 }
 
 fn baseline_of(samples: &[Reading]) -> Baseline {
@@ -450,6 +466,25 @@ impl FanController {
         let path = paths::chip_path(&self.home);
         store::load_chip_state(&path).and_then(|state| store::save_chip_state(&path, &state))?;
 
+        let released: Vec<(usize, u32)> = ours
+            .iter()
+            .copied()
+            .filter(|&ch| !is_gpu_header(self.header_id(ch)))
+            .map(|ch| (ch, reading.rpm[ch]))
+            .collect();
+        let released_sources: BTreeSet<TempSource> = ours
+            .iter()
+            .filter_map(|&ch| match self.desired(ch) {
+                FanMode::Curve { source, .. } => Some(source),
+                FanMode::Fixed { .. } => Some(self.fixed_source()),
+                FanMode::Bios => None,
+            })
+            .collect();
+        if let Some(why) = self.released_source_hot(&released_sources) {
+            return Err(conflict(why));
+        }
+        let had_cpu_temp = self.cpu_c().is_some();
+
         self.test = Some(Session {
             phase: TestPhase::Ready,
             rounds: Vec::new(),
@@ -462,6 +497,9 @@ impl FanController {
             busy_since: None,
             results: Vec::new(),
             message: None,
+            had_cpu_temp,
+            released,
+            released_sources,
         });
         // Fans this service drives go back to the BIOS: the test measures against it. With the
         // session in place, nothing takes them again until the test ends.
@@ -493,6 +531,11 @@ impl FanController {
             test.message = None;
         }
         self.refresh_temps(now);
+        if self.test.as_ref().is_some_and(|t| t.had_cpu_temp) && self.cpu_c().is_none() {
+            let why = "The CPU temperature could not be read.";
+            self.test_stop(why, now);
+            return Err(conflict(why));
+        }
         if self.cpu_c().is_some_and(|t| t >= START_CPU_C) {
             return Err(conflict(WARM_MESSAGE));
         }
@@ -505,6 +548,12 @@ impl FanController {
                 return Err(conflict(&why));
             }
         };
+        if let Some(baseline) = self.test.as_ref().and_then(|t| t.baseline.as_ref()) {
+            if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(baseline.rpm[ch], rpm)) {
+                self.test_stop("A fan slowed down or stopped.", now);
+                return Err(conflict("A fan slowed down or stopped."));
+            }
+        }
         let idle = self.chip.as_mut().map_or(Ok(true), |c| c.config_idle());
         let modes = self.test.as_ref().and_then(|t| t.baseline.as_ref()).map(|b| &b.modes);
         if reading.manual.iter().any(|&m| m) || !matches!(idle, Ok(true)) || modes != Some(&reading.modes) {
@@ -570,6 +619,10 @@ impl FanController {
             return false;
         }
         self.refresh_temps(now);
+        if self.test.as_ref().is_some_and(|t| t.had_cpu_temp) && self.cpu_c().is_none() {
+            self.test_stop("The CPU temperature could not be read.", now);
+            return false;
+        }
         if self.cpu_c().is_some_and(|t| t >= START_CPU_C) {
             self.abort_round(WARM_MESSAGE);
             return false;
@@ -746,11 +799,34 @@ impl FanController {
         }
     }
 
+    /// Whether a sensor followed by a released fan has reached its hot limit.
+    fn released_source_hot(&self, sources: &BTreeSet<TempSource>) -> Option<&'static str> {
+        for source in sources {
+            let Some(&temp) = self.temp_cache.get(source) else { continue };
+            let kind = source.hot_kind();
+            let limit_c = hot_limit_status(kind, &self.config.hot_limits, self.rated_for(kind)).limit_c;
+            if temp >= limit_c {
+                return Some(match kind {
+                    HotKind::Cpu => "The CPU reached its hot limit.",
+                    HotKind::Gpu => "The GPU reached its hot limit.",
+                    HotKind::Board => "A board temperature reached its hot limit.",
+                });
+            }
+        }
+        None
+    }
+
     /// The stops that need no reading of the chip.
     fn must_stop(&self, now: Instant) -> Option<&'static str> {
         let test = self.test.as_ref()?;
+        if test.had_cpu_temp && self.cpu_c().is_none() {
+            return Some("The CPU temperature could not be read.");
+        }
         if self.cpu_c().is_some_and(|t| t >= STOP_CPU_C) {
             return Some("The CPU got too hot.");
+        }
+        if let Some(why) = self.released_source_hot(&test.released_sources) {
+            return Some(why);
         }
         if now.saturating_duration_since(test.last_request) >= IDLE_LIMIT {
             return Some("Nothing was asked for 5 minutes.");
@@ -807,6 +883,14 @@ impl FanController {
         }
         let samples = std::mem::take(&mut test.samples);
         let baseline = baseline_of(&samples);
+        let released_slowed = test
+            .released
+            .iter()
+            .any(|&(ch, before)| baseline.rpm.get(ch).is_some_and(|&rpm| slowed(before, rpm)));
+        if released_slowed {
+            self.test_stop("A fan canvas-rgb was controlling slowed down or stopped on the BIOS.", now);
+            return;
+        }
         let Some(last) = samples.last() else { return };
         let (mut eligible, mut skipped) = self.testable(last);
         // A header that looked near full or unreadable in any sample is left out.
@@ -853,7 +937,12 @@ impl FanController {
             self.test_stop("A fan setting changed that the test did not change.", now);
             return;
         }
-        let Some(round) = test.round.as_ref() else { return };
+        let Some(round) = test.round.as_ref() else {
+            if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(initial.rpm[ch], rpm)) {
+                self.test_stop("A fan slowed down or stopped.", now);
+            }
+            return;
+        };
         // No fan may lose speed while a round is in hand, the question included. The header being
         // pulsed is left out only while it is up or on its way down.
         let pulsing = matches!(round.step, Step::Full(_) | Step::Returning(_));
@@ -953,6 +1042,11 @@ impl FanController {
             }
         } else if elapsed >= RETURN_TIME {
             // The pulse is not kept, so the header cannot pass.
+            // Stop whenever the pulsed fan came back slowed or stopped, early answer or not.
+            if current.is_some_and(|ch| slowed(base.rpm[ch], reading.rpm[ch])) {
+                self.test_stop("A fan slowed down or stopped.", now);
+                return;
+            }
             // The chip has taken the return. A header far above its speed with no other fan up is
             // one that did not come down; anything else is the fans moving on their own.
             let alone = !round.pulse.rose.iter().enumerate().any(|(ch, &up)| up && current != Some(ch));
@@ -995,12 +1089,14 @@ impl FanController {
                 // stopped (see `watch_full`).
                 let told = round.done.len() == PULSES;
                 let rises = round.done.iter().filter(|p| p.rose[ch]).count();
+                let ended_up = told && round.done.iter().all(|p| p.run[ch] >= END_UP_READINGS);
+                let agree = told && peaks_agree(round.done[0].peak, round.done[1].peak);
                 let with = (0..channels.len()).find(|&other| other != ch && round.done.iter().all(|p| p.rose[other]));
                 let result = if !told {
                     TestResult::CouldNotTell
                 } else if rises == 0 {
                     TestResult::NoRise
-                } else if rises < PULSES {
+                } else if rises < PULSES || !ended_up || !agree {
                     TestResult::CouldNotTell
                 } else if let Some(other) = with {
                     TestResult::MovedTogether(channels[other].id)
@@ -1040,7 +1136,13 @@ impl FanController {
         let mut headers = self
             .tested
             .as_ref()
-            .filter(|tested| tested.stands_for(self.board_product.as_deref(), self.bios_version.as_deref()))
+            .filter(|tested| {
+                tested.stands_for(
+                    self.board_product.as_deref(),
+                    self.bios_version.as_deref(),
+                    MSI_ALT1_MAP.version,
+                )
+            })
             .map_or_else(BTreeSet::new, |tested| tested.headers.clone());
         for &(ch, result) in &test.results {
             match result {
@@ -1056,6 +1158,7 @@ impl FanController {
             board,
             headers,
             bios_version: self.bios_version.clone().unwrap_or_default(),
+            map_version: MSI_ALT1_MAP.version,
             app_version: env!("CARGO_PKG_VERSION").into(),
             at_ms: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
         };

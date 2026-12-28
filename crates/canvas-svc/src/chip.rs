@@ -73,6 +73,8 @@ impl Channel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegisterMap {
     pub name: &'static str,
+    /// Bumped whenever a header-to-register mapping changes, so saved fan test results re-run.
+    pub version: u32,
     /// `false` while the table is not checked against LibreHardwareMonitor on the board.
     pub confirmed: bool,
     pub channels: &'static [Channel],
@@ -121,6 +123,7 @@ pub const BOARD_SENSORS: [&str; 4] = [
 /// fan and fan 2 the pump by that driver's convention.
 pub const DEFAULT_MAP: RegisterMap = RegisterMap {
     name: "default",
+    version: 1,
     confirmed: true,
     channels: &[
         Channel { id: "cpu_fan", label: "CPU fan", rpm_reg: 0x140, pwm_read_reg: Some(0x160), pwm_write_reg: Some(0xA28), mode_reg: MODE_REG, mode_bit: Some(0) },
@@ -140,6 +143,7 @@ pub const DEFAULT_MAP: RegisterMap = RegisterMap {
 /// The ninth tach-only fan (`pump_fan2`) has RPM only.
 pub const MSI_ALT1_MAP: RegisterMap = RegisterMap {
     name: "msi_alt1",
+    version: 1,
     confirmed: false,
     channels: &[
         Channel { id: "cpu_fan", label: "CPU fan", rpm_reg: 0x140, pwm_read_reg: Some(0x160), pwm_write_reg: Some(0xA28), mode_reg: MODE_REG, mode_bit: Some(0) },

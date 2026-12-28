@@ -518,6 +518,7 @@ fn tested_on(board: &str, header: &str) -> store::ChipState {
     let mut state = store::ChipState::unconfirmed();
     state.tested = Some(store::TestedBoard {
         bios_version: crate::fakes::FAKE_BIOS.into(),
+        map_version: crate::chip::MSI_ALT1_MAP.version,
         board: board.to_ascii_lowercase(),
         headers: [header.to_string()].into(),
         app_version: "1".into(),
