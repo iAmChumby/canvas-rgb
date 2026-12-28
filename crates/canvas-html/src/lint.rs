@@ -1002,7 +1002,7 @@ ctx.strokeText("hi", 0, 0);
 
     #[test]
     fn lint_ignores_image_smoothing_bom_and_window_inner_sizes() {
-        let html = "\u{feff}<head><title>Quiet</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\nvar w = window.innerWidth;\nvar h = window.innerHeight;\nctx.imageSmoothingEnabled = false;\n</script>";
+        let html = "\u{feff}<head><title>Quiet</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\nvar ctx = document.getElementById('c').getContext('2d');\nvar w = window.innerWidth;\nvar h = window.innerHeight;\nctx.imageSmoothingEnabled = false;\n</script>";
         let report = inspect(html);
         assert!(report.findings.is_empty(), "expected quiet file: {:?}", report.findings);
     }
@@ -1010,7 +1010,7 @@ ctx.strokeText("hi", 0, 0);
     #[test]
     fn lint_distinguishes_ignored_settings_from_missing_calls() {
         let html = format!(
-            "<head><title>T</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>\n{}\nctx.filter = \"blur(4px)\";\nctx.roundRect(0, 0, 10, 10, 2);\n</script>",
+            "<head><title>T</title></head>\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\n<script>var ctx = document.getElementById('c').getContext('2d');\n{}\nctx.filter = \"blur(4px)\";\nctx.roundRect(0, 0, 10, 10, 2);\n</script>",
             (4..14).map(|i| format!("// line {i}")).collect::<Vec<_>>().join("\n")
         );
         let report = inspect(&html);
@@ -1056,6 +1056,7 @@ var ws = new WebSocket("wss://example.com");
         let html = r#"<head><title>Clean</title></head>
 <body><canvas id="c" width="320" height="200"></canvas></body>
 <script>
+var ctx = document.getElementById('c').getContext('2d');
 // fetch("https://example.com");
 /* ctx.filter = "blur(4px)"; localStorage.getItem("k"); */
 var a = "ctx.strokeText('x', 0, 0)";
@@ -1076,7 +1077,7 @@ var re = /fetch\(|ctx\.fillText/;
 
     #[test]
     fn lint_crlf_line_numbers_match_editor() {
-        let html = "<head><title>CRLF</title></head>\r\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\r\n<script>\r\nvar a = 1;\r\nctx.fillText(\"hi\", 0, 0);\r\n</script>";
+        let html = "<head><title>CRLF</title></head>\r\n<body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\r\n<script>\r\nvar ctx = document.getElementById('c').getContext('2d');\r\nctx.fillText(\"hi\", 0, 0);\r\n</script>";
         let report = inspect(html);
         let f = report.findings.iter().find(|f| f.code == "text").expect("text");
         assert_eq!(f.lines, vec![5]);
