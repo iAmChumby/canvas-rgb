@@ -13,6 +13,7 @@ import { ArrowDown, ArrowUp, DotsSixVertical, X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
 import { Tooltip } from "@/components/Tooltip";
 import { dismissNotification, notify } from "@/components/Notify";
+import { cancelPress, DRAG_THRESHOLD, refuseDragStart } from "@/lib/pressDrag";
 import { shownWords } from "@/views/chain/limits";
 import { groupGoneMessage, takeLightOut } from "@/views/scenes/groupEdit";
 import type { FitKind } from "@/proto/FitKind";
@@ -48,11 +49,13 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
    */
   const [preview, setPreview] = useState<string[] | null>(null);
   const previewRef = useRef<string[] | null>(null);
-  const drag = useRef<{ id: string; pointerId: number } | null>(null);
+  const drag = useRef<{ id: string; pointerId: number; x: number; y: number } | null>(null);
   /** Takes the drag's listeners off the window: cleared when the drag ends or the list goes. */
   const stopListening = useRef<(() => void) | null>(null);
+  /** What the keyboard is told: where a device went, as on the group rows. */
+  const [status, setStatus] = useState("");
 
-  const byId = new Map(lights.map((l) => [l.light.id, l]));
+  const byId = useMemo(() => new Map(lights.map((l) => [l.light.id, l])), [lights]);
   const members = useMemo(() => group?.members ?? [], [group?.members]);
   /** What the list shows: the drag's preview while it lasts, the group's order otherwise. */
   const shown = preview ?? members;
@@ -97,8 +100,10 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
       order.splice(from, 1);
       order.splice(to, 0, id);
       saveOrder(order);
+      const name = byId.get(id)?.label ?? id;
+      setStatus(`${name}, position ${to + 1} of ${members.length}.`);
     },
-    [members, saveOrder],
+    [byId, members, saveOrder],
   );
 
   /**
@@ -122,10 +127,11 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
 
   const onGripDown = useCallback(
     (id: string, event: ReactPointerEvent<HTMLButtonElement>) => {
+      cancelPress(event);
       // One drag at a time: a second pointer (a second finger, a second button) neither takes
       // the held member nor ends the drag that is running.
       if (drag.current || event.button > 0) return;
-      drag.current = { id, pointerId: event.pointerId };
+      drag.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       setHeld(id);
       previewRef.current = [...members];
       setPreview(previewRef.current);
@@ -155,7 +161,16 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
         saveOrder(order);
       };
       const onMove = (e: PointerEvent) => {
-        if (e.pointerId !== drag.current?.pointerId) return;
+        const start = drag.current;
+        if (e.pointerId !== start?.pointerId) return;
+        // The pointer is not down any more: the button was let go of outside the window, or the
+        // drag was taken away. The drag ends here, without a write.
+        if (e.buttons === 0) {
+          finish(false);
+          return;
+        }
+        // A press is not a drag: the pointer travels past the usual threshold before anything moves.
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
         const at = indexAt(e.clientY, id);
         if (at === null) return;
         const current = previewRef.current;
@@ -260,6 +275,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
                   className={`${s.grip} ${s.handle}`}
                   aria-label={`Move ${name}`}
                   onPointerDown={(event) => onGripDown(id, event)}
+                  onDragStart={refuseDragStart}
                   onKeyDown={(event) => {
                     // Ctrl+Arrow moves the device one place, as on the group grip (#723); a bare
                     // arrow moves nothing, so looking around the list never reorders it.
@@ -326,6 +342,10 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
         })}
       </ul>
       {members.length === 0 && <p className={s.memberEmpty}>This group has no devices yet.</p>}
+      {/* What the keyboard is told: where a device went. */}
+      <span role="status" className="sr-only">
+        {status}
+      </span>
     </div>
   );
 }

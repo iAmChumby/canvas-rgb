@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The devices in one group: the drag previews its order and saves once on release, Escape calls
@@ -98,12 +98,43 @@ afterEach(() => {
 });
 
 describe("the devices in a group", () => {
+  it("a press that travels less than the drag threshold does not reorder", () => {
+    const { edits, rows } = setup();
+    const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
+    fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 58 });
+    // Three pixels crosses the next row's middle, below the usual lift threshold.
+    fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientY: 61 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(order()).toEqual(["a", "b", "c"]);
+    expect(edits).toHaveLength(0);
+  });
+
+  it("a drag whose buttons let go before release does not strand the order", () => {
+    const { edits, rows } = setup();
+    const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
+    fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 10 });
+    fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientY: 110 });
+    expect(order()).toEqual(["b", "c", "a"]);
+    fireEvent.pointerMove(window, { pointerId: 1, buttons: 0, clientY: 110 });
+    expect(order()).toEqual(["a", "b", "c"]);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(edits).toHaveLength(0);
+  });
+
+  it("Ctrl+ArrowDown announces the device's new place", () => {
+    const { rows } = setup();
+    const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
+    fireEvent.keyDown(grip, { key: "ArrowDown", ctrlKey: true });
+    expect(screen.getByRole("status").textContent).toContain("Strip A");
+    expect(screen.getByRole("status").textContent).toContain("position 2 of 3");
+  });
+
   it("a drag across rows is one change, saved on release", () => {
     const { edits, rows } = setup();
     const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
     fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 10 });
     // The pointer crosses into the third row: the list previews it, and nothing is written.
-    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110, buttons: 1 });
     expect(order()).toEqual(["b", "c", "a"]);
     expect(edits).toHaveLength(0);
     fireEvent.pointerUp(window, { pointerId: 1 });
@@ -115,7 +146,7 @@ describe("the devices in a group", () => {
     const { edits, rows } = setup();
     const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
     fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 10 });
-    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110, buttons: 1 });
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.pointerUp(window, { pointerId: 1 });
     expect(edits).toHaveLength(0);
@@ -152,7 +183,7 @@ describe("the devices in a group", () => {
     const { rows } = setup();
     const gripA = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
     fireEvent.pointerDown(gripA, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 10 });
-    fireEvent.pointerMove(window, { pointerId: 1, clientY: 70 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: 70, buttons: 1 });
     expect(order()).toEqual(["b", "a", "c"]);
     // A second pointer presses another row's grip: the held device does not change.
     const rowB = document.querySelector<HTMLElement>('[data-member="b"]') as HTMLElement;
@@ -166,7 +197,7 @@ describe("the devices in a group", () => {
     expect(rowB.getAttribute("data-held")).toBeNull();
     // Its release is not the drag's end: the first pointer still moves the order.
     fireEvent.pointerUp(window, { pointerId: 2 });
-    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110, buttons: 1 });
     expect(order()).toEqual(["b", "c", "a"]);
     fireEvent.pointerUp(window, { pointerId: 1 });
   });
@@ -175,7 +206,7 @@ describe("the devices in a group", () => {
     const { edits, rows, scene } = setup();
     const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
     fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 10 });
-    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: 110, buttons: 1 });
     // Another window took b out and added d while the drag lasted.
     const group = scene.groups[0];
     if (!group) throw new Error("the test scene lost its group");

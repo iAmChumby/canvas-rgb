@@ -1,0 +1,1 @@
+- Dragging a device inside a group waits for the usual lift threshold, clears cleanly if the pointer lets go, and keyboard moves announce the device's new place. (#473)
