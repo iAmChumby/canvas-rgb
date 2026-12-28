@@ -61,7 +61,12 @@ export function usePresets({
 
   const savePreset = async () => {
     const wanted = presetName?.trim() ?? "";
-    if (!wanted || !base) return;
+    if (!wanted) {
+      setPresetProblem("Give the preset a name.");
+      return;
+    }
+    if (!base) return;
+    setPresetProblem(null);
     setSaveFailure(null);
     try {
       const answer = await api.createPreset(base.id, { name: wanted, props: merged });
