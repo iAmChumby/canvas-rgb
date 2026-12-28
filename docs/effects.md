@@ -265,7 +265,7 @@ The host adds these:
 | --- | --- |
 | `window` | The global object. |
 | `window.innerWidth`, `window.innerHeight` | The effect canvas' logical width and height. |
-| `engine.audio` | PC sound levels while playing: `level` (`-100` to `0` dB), `density` (`0` to `1`), and `freq` (a `Float32Array` of 200 whole numbers from `0` to `100`). See [Audio (`engine.audio`)](#audio-engineaudio). |
+| `engine.audio` | PC sound levels while playing: `level` (`-100` to `0` dB), `density` (`0` to `1`), and `freq` (a `Float32Array` of 200 whole numbers from `0` to `100`). See [Audio](#audio). |
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
 | `document.getElementsByTagName(tag)` | An array holding the canvas element for `"canvas"`, or an empty array for any other tag. |
 | `document.querySelector(sel)`, `document.querySelectorAll(sel)` | Finds the canvas element for `"canvas"`, `"#<id>"`, or `"canvas#<id>"` (same object as `getElementById`). Any other selector returns `null` or `[]`. |
@@ -288,7 +288,7 @@ The host adds these:
 Scripts run in sloppy mode, like a browser page, so an undeclared `i` in a `for` loop
 is fine.
 
-### Audio (`engine.audio`)
+### Audio
 
 This effect listens to your PC's audio level and frequency bars while it plays. No sound
 is recorded or sent anywhere. If no audio device is connected, it sees silence.
