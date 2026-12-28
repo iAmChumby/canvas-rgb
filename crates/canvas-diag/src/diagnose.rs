@@ -652,7 +652,7 @@ fn pawnio(asked: About, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> 
                 }
             }
             if missing.is_empty() {
-                return if asked == About::Lights { there_for_lights(daemon) } else { fans(asked, daemon) };
+                return if asked == About::Lights { there_for_lights(daemon) } else { fans(asked, daemon, machine) };
             }
             let verb = if missing.len() == 1 { "this file is" } else { "these files are" };
             format!("PawnIO is installed, but {verb} missing: {}.", listed(&missing))
@@ -754,7 +754,7 @@ fn not_opened() -> Answer {
 }
 
 /// PawnIO and its files are there; whether the fans are driven is the fan service's answer.
-fn fans(asked: About, daemon: Option<&DaemonFacts>) -> Answer {
+fn fans(asked: About, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
     const THERE: &str = "PawnIO and its required files are installed";
     let Some(fans) = daemon.and_then(|d| d.fans.as_ref()) else {
         return Answer::unknown(format!("{THERE}. Whether the fans are driven cannot be checked right now."))
@@ -772,6 +772,14 @@ fn fans(asked: About, daemon: Option<&DaemonFacts>) -> Answer {
             // whose fans do not work, that is the answer.
             const NO_CHIP: &str = "canvas-rgb found no supported fan chip on this motherboard, so it cannot drive the motherboard fans.";
             if asked == About::Fans {
+                // The service says this of a chip that did not answer, too: a board that is known
+                // to work has one, so it is not called unsupported.
+                if supported_board(machine) == Ok(true) {
+                    return Answer::found(
+                        "canvas-rgb supports this motherboard, but the background service could not read its fan chip.",
+                    )
+                    .next("Restart the PC.");
+                }
                 return Answer::found(NO_CHIP).next(graphics.unwrap_or("Set these fans in the motherboard's BIOS."));
             }
             let answer = Answer::ok(format!("{THERE}. {NO_CHIP}"));
