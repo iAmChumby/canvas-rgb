@@ -1,1 +1,1 @@
-- The fan curve now undoes and redoes with Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (and a Redo button), with up to 100 steps instead of 10. (#473)
+- Ctrl+Z and Ctrl+Y undo and redo changes to a fan curve, up to 100 steps back. (#473)

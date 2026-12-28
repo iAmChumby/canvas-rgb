@@ -1,1 +1,1 @@
-- A display setup or a fan hot limit saved from another window's older copy is now refused with a "Changed in another window" message instead of silently winning. (#473)
+- Saving a display or a temperature limit that another window changed first now says so. It used to overwrite the other change without a word. (#473)

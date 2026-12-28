@@ -1,1 +1,1 @@
-- A deleted fan profile or a forgotten display setup now offers Undo, so it can be put back with one click. (#473)
+- Undo puts back a fan profile you deleted or a display setup you removed. (#473)

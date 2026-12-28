@@ -347,12 +347,14 @@ function DisplayCard({
     } catch (e) {
       // Nothing was saved, so nothing counts as sent.
       setSent(null);
-      // Another window saved this display first (#473): say so, and read the saved config
-      // back so the card shows what is in force.
+      // Another window saved this display first (#473). The edit stays on the card and is now
+      // made from what that window saved, so a second Save is the person's own choice. The list
+      // is read first: a config that changes clears what was said about the one before it.
       const stale = staleWriteOf<DisplayConfig>(e);
       if (stale) {
-        setError(new Error(stale.current ? CONFLICT_MESSAGE : removedMessage("that display's setup")));
         await refreshDisplays();
+        setDraft((prev) => ({ ...prev, rev: stale.current?.rev }));
+        setError(new Error(stale.current ? CONFLICT_MESSAGE : removedMessage("display setup")));
         return "failed";
       }
       setError(caught(e));
