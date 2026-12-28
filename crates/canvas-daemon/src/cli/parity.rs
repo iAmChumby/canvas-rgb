@@ -88,6 +88,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("GET", "FANS", "fans status"),
     ("PUT", "FAN_HOT", "fans hot"),
     ("PUT", "FAN_GPU_WITHOUT_BOARD", "fans gpu-without-board"),
+    ("POST", "FAN_TEST", "fans test"),
     ("PATCH", "FAN_HEADER", "fans set"),
     ("PUT", "FAN_HEADER_AVAILABILITY", "fans availability"),
     ("GET", "FAN_PROFILE", "fans profile"),

@@ -176,6 +176,93 @@ pub struct FansStatus {
     #[serde(default)]
     #[ts(as = "Option<BTreeMap<String, String>>", optional)]
     pub newer_files: BTreeMap<String, String>,
+    /// Issue #1173: the running or most recent fan test, when there is one. An older service sends
+    /// no field and reads `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub test: Option<FanTestStatus>,
+    /// Issue #1173: whether this board and fan chip may run the fan test. An older service sends
+    /// no field and reads `false`.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub can_test: bool,
+}
+
+/// What the person says they heard or saw during a fan test round (#1146, #1173).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FanTestAnswer {
+    CpuCooler,
+    CaseFan,
+    PumpOrRadiator,
+    Nothing,
+    NotSure,
+    SomethingSlowed,
+}
+
+/// The phase of a fan test session (#1146, #1173).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FanTestPhase {
+    Ready,
+    Measuring,
+    Spinning,
+    Asking,
+    Restoring,
+    Done,
+    Stopped,
+}
+
+/// The outcome of testing one fan header (#1146, #1173).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum FanTestResult {
+    Passed,
+    NoRise,
+    Mismatch,
+    NearFullSpeed,
+    DutyUnreadable,
+    CouldNotTell,
+    MovedTogether { other: String },
+}
+
+/// One header's result in a fan test status (#1146, #1173).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FanTestHeaderResult {
+    pub header: HeaderId,
+    pub result: FanTestResult,
+}
+
+/// Progress and results of the fan test (#1146, #1173).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FanTestStatus {
+    pub phase: FanTestPhase,
+    /// The round, from 1; 0 while reading the baseline.
+    pub step: u8,
+    pub steps: u8,
+    /// Why the test stopped, or why the last round could not be told.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub message: Option<String>,
+    /// Empty after a stop: nothing of a stopped test counts.
+    #[serde(default)]
+    pub results: Vec<FanTestHeaderResult>,
+}
+
+/// Body of `POST /api/v1/fans/test` and payload of `PipeRequest::FanTest` (#1173).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case", tag = "action", deny_unknown_fields)]
+pub enum FanTestAction {
+    Start,
+    RunNext,
+    Answer { answer: FanTestAnswer },
+    Cancel,
 }
 
 /// Why the fan chip cannot be reached (#580).
@@ -734,5 +821,30 @@ mod tests {
         assert_eq!(runtime_floor("sys_fan1", 120, None), 100);
         assert!(validate_mode("sys_fan1", &FanMode::Fixed { percent: 100 }, 120).is_ok());
         assert!(validate_mode("sys_fan1", &FanMode::Fixed { percent: 99 }, 120).is_err());
+    }
+
+    #[test]
+    fn fan_test_status_defaults_and_round_trips() {
+        let old = r#"{"chip":null,"hardware_watchdog":null,"headers":[],"temps":[],"active_profile":"Default","profiles":[],"floor_percent":20}"#;
+        let status: FansStatus = serde_json::from_str(old).expect("old status parses");
+        assert_eq!(status.test, None);
+        assert!(!status.can_test);
+        let full = FanTestStatus {
+            phase: FanTestPhase::Done,
+            step: 2,
+            steps: 2,
+            message: Some("ok".into()),
+            results: vec![
+                FanTestHeaderResult { header: "cpu_fan".into(), result: FanTestResult::Passed },
+                FanTestHeaderResult {
+                    header: "sys_fan1".into(),
+                    result: FanTestResult::MovedTogether { other: "sys_fan2".into() },
+                },
+            ],
+        };
+        let encoded = serde_json::to_value(&full).unwrap();
+        assert_eq!(encoded["phase"], "done");
+        assert_eq!(encoded["results"][1]["result"], serde_json::json!({ "kind": "moved_together", "other": "sys_fan2" }));
+        assert_eq!(serde_json::from_value::<FanTestStatus>(encoded).unwrap(), full);
     }
 }

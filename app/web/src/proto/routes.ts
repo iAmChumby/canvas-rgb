@@ -59,6 +59,8 @@ export const routes = {
   fanHot: "/api/v1/fans/hot",
   // PUT a PutGpuFansWithoutBoard: the advanced setting of #925.
   fanGpuWithoutBoard: "/api/v1/fans/gpu-without-board",
+  // POST a FanTestAction (#1173). Progress is in GET /api/v1/fans.
+  fanTest: "/api/v1/fans/test",
   fanHeader: (h: string) => `/api/v1/fans/headers/${h}`,
   fanHeaderAvailability: (h: string) => `/api/v1/fans/headers/${h}/availability`,
   fanProfile: "/api/v1/fans/profile",

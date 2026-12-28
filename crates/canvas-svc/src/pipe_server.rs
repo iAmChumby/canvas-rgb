@@ -676,6 +676,20 @@ pub async fn handle_client(
                     }
                 }
             }
+            Ok(PipeRequest::FanTest { .. }) => {
+                // #1173: only the daemon this service launched may drive the fan test over the
+                // pipe. `Start` also requires a single-use administrator ticket checked in `Core`.
+                let mut guard = core.lock().await;
+                let launched = guard.daemon.daemon_pid();
+                let readmit = admit_daemon(peer.as_ref(), launched, "FanTest");
+                match readmit {
+                    Ok(_) => (guard.handle(request.unwrap(), Instant::now()), false),
+                    Err(rejected) => {
+                        refusals.warn(rejected.pid, rejected.session, &format!("refused FanTest: {}", rejected.reason));
+                        (error(error_codes::UNAUTHORIZED, rejected.reason), true)
+                    }
+                }
+            }
             // `Hello` changes nothing; every other ordinary request is checked again under the
             // lock that acts on it.
             Ok(request @ PipeRequest::Hello { .. }) => (core.lock().await.handle(request, Instant::now()), false),
@@ -1595,6 +1609,56 @@ pub(crate) mod tests {
         let saved = crate::safe_start::load(&home, |_| true).persisted;
         assert_eq!(saved.unclean_streak, 2, "an enter keeps the streak");
         assert_eq!(saved.reason, Some(canvas_proto::api::SafeStartReason::UserChose));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_non_daemon_client_cannot_send_fan_test() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, processes) = test_core_with_processes(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        processes.exit_last_with(SESSION_END_CODE);
+        core.daemon.tick(Instant::now());
+        assert_eq!(core.daemon.daemon_pid(), None);
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("fan-test-refused");
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, 77))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        let response = round_trip(
+            &mut client,
+            &PipeRequest::FanTest { action: canvas_proto::fans::FanTestAction::Start },
+        )
+        .await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert!(!core.lock().await.fans.test_active());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_launched_daemon_without_a_ticket_is_refused_fan_test_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _processes) = test_core_with_processes(dir.path().to_path_buf());
+        core.daemon.start(Instant::now());
+        let daemon = core.daemon.daemon_pid().unwrap();
+        let core = Arc::new(Mutex::new(core));
+        let name = unique_name("fan-test-no-ticket");
+        let first = create_test_instance(&name, true).unwrap();
+        tokio::spawn(serve_test(Arc::clone(&core), name.clone(), first, peers(peer(CONSOLE, daemon))));
+        let mut client = connect(&name).await;
+        greet(&mut client).await;
+        let response = round_trip(
+            &mut client,
+            &PipeRequest::FanTest { action: canvas_proto::fans::FanTestAction::Start },
+        )
+        .await;
+        assert!(
+            matches!(&response, PipeResponse::Error { code, .. } if code == error_codes::UNAUTHORIZED),
+            "{response:?}"
+        );
+        assert!(!core.lock().await.fans.test_active());
     }
 
     #[test]

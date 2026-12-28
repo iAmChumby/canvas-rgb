@@ -182,6 +182,8 @@ fn valid_frames() -> Vec<Vec<u8>> {
                 gpu_fans_without_board: false,
                 read_only: false,
                 newer_files: Default::default(),
+            test: None,
+            can_test: false,
                 chip: Some("NCT6687D-R @ 0xA20".into()),
                 hardware_watchdog: None,
                 headers: Vec::new(),

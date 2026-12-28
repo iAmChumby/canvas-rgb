@@ -462,3 +462,83 @@ fn a_run_saving_over_its_own_changed_profile_needs_the_rev_it_read() {
     assert!(error.contains("changed since run r1 saved it"), "{error}");
     assert!(api.writes().is_empty(), "{:?}", api.writes());
 }
+
+#[test]
+fn fans_test_refuses_json_run_and_piped_input() {
+    for (json, run_id, is_tty) in [(true, None, true), (false, Some("r1"), true), (false, None, false)] {
+        let err = fans_test_refusal(json, run_id, is_tty).expect("must refuse");
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(err.to_string(), FAN_TEST_NEEDS_PERSON);
+    }
+    assert!(fans_test_refusal(false, None, true).is_none());
+}
+
+#[test]
+fn fans_test_status_and_cancel_reach_the_api() {
+    let api = Fake::new(|method, path| {
+        if method == "GET" && path == "/api/v1/fans" {
+            Ok(json!({
+                "test": {
+                    "phase": "asking",
+                    "step": 2,
+                    "steps": 4,
+                    "message": null,
+                    "results": []
+                }
+            }))
+        } else if method == "POST" && path == "/api/v1/fans/test" {
+            Ok(json!({ "ok": true }))
+        } else {
+            panic!("unexpected {method} {path}");
+        }
+    });
+    assert_eq!(text(&api, &["test", "status"]), "fan test: asking (step 2 of 4)\n");
+    assert_eq!(text(&api, &["test", "cancel"]), "fan test canceled; nothing was saved\n");
+    assert_eq!(api.body(1), json!({ "action": "cancel" }));
+}
+
+#[test]
+fn fans_test_interactive_loop_runs_and_stops_cleanly() {
+    let step = std::sync::Mutex::new(0usize);
+    let api = Fake::new(move |method, path| {
+        let mut n = step.lock().unwrap();
+        if method == "POST" && path == "/api/v1/fans/test" {
+            Ok(json!({ "ok": true }))
+        } else if method == "GET" && path == "/api/v1/fans" {
+            *n += 1;
+            let status = match *n {
+                1 => json!({ "test": { "phase": "ready", "step": 1, "steps": 1, "message": null, "results": [] } }),
+                2 => json!({ "test": { "phase": "asking", "step": 1, "steps": 1, "message": null, "results": [] } }),
+                _ => json!({
+                    "test": {
+                        "phase": "done",
+                        "step": 1,
+                        "steps": 1,
+                        "message": null,
+                        "results": [{ "header": "sys_fan1", "result": { "kind": "passed" } }]
+                    }
+                }),
+            };
+            Ok(status)
+        } else {
+            panic!("unexpected {method} {path}");
+        }
+    });
+    let mut answers = vec!["", "2"].into_iter();
+    let elevated = std::cell::Cell::new(false);
+    let out = run_interactive_fan_test(
+        &api,
+        || {
+            elevated.set(true);
+            Ok(())
+        },
+        &mut |_| Ok(answers.next().unwrap_or("q").to_string()),
+        || {},
+    )
+    .unwrap();
+    assert!(elevated.get(), "elevation must run before start");
+    assert_eq!(out, Output::Text("1 fans can now be controlled. The rest stay with your BIOS.\n".into()));
+    assert_eq!(api.body(0), json!({ "action": "start" }));
+    assert_eq!(api.body(2), json!({ "action": "run_next" }));
+    assert_eq!(api.body(4), json!({ "action": "answer", "answer": "case_fan" }));
+}

@@ -351,14 +351,14 @@ pub struct WinFs;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
 #[cfg(windows)]
-fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+pub(crate) fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     text.encode_wide().chain(Some(0)).collect()
 }
 
 /// [`SECURE_SDDL`] parsed into a self-relative security descriptor. Freed on drop.
 #[cfg(windows)]
-struct SddlDescriptor(*mut std::ffi::c_void);
+pub(crate) struct SddlDescriptor(pub(crate) *mut std::ffi::c_void);
 
 #[cfg(windows)]
 impl SddlDescriptor {
@@ -366,7 +366,7 @@ impl SddlDescriptor {
         Self::parse_sddl(SECURE_SDDL)
     }
 
-    fn parse_sddl(text: &str) -> io::Result<Self> {
+    pub(crate) fn parse_sddl(text: &str) -> io::Result<Self> {
         use std::ffi::c_void;
         use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 
@@ -639,7 +639,7 @@ pub(crate) const PARENT_NONROOT_MASK: u32 = PARENT_CONTROL_MASK | 0x0001_0000;
 
 /// The string form of a SID (`S-1-5-32-545`, ...).
 #[cfg(windows)]
-fn sid_string(sid: *mut std::ffi::c_void) -> io::Result<String> {
+pub(crate) fn sid_string(sid: *mut std::ffi::c_void) -> io::Result<String> {
     use std::ffi::c_void;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -667,7 +667,7 @@ fn sid_string(sid: *mut std::ffi::c_void) -> io::Result<String> {
 /// True if the ACL has an ALLOWED ACE that is not inherit-only, grants a right in `mask`, and names a
 /// SID other than SYSTEM, Administrators or TrustedInstaller.
 #[cfg(windows)]
-fn acl_grants_nonadmin(dacl: *mut windows_sys::Win32::Security::ACL, mask: u32) -> io::Result<bool> {
+pub(crate) fn acl_grants_nonadmin(dacl: *mut windows_sys::Win32::Security::ACL, mask: u32) -> io::Result<bool> {
     use std::ffi::c_void;
     use windows_sys::Win32::Security::{GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER};
 

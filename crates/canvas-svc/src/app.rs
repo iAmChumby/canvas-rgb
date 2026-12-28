@@ -432,6 +432,7 @@ pub fn build_core(boot: &Boot, deps: Deps) -> Core {
     let mut core = Core::new(fans, openrgb, daemon);
     if boot.secured() {
         core.updates = Some(deps.updates.unwrap_or_else(|| Arc::new(UpdateInstaller::production(home.to_path_buf(), deps.install_dir.clone()))));
+        core.fan_test_ticket = Some(Arc::new(crate::fan_test_ticket::TicketStore::real(paths::fan_test_ticket_path(home))));
     }
     core
 }
@@ -519,6 +520,20 @@ pub fn stash_boot(boot: Boot) {
 
 pub fn take_boot() -> Option<Boot> {
     PENDING_BOOT.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
+/// `--allow-fan-test`: elevated helper that writes the single-use fan test permission ticket (#1173).
+pub fn allow_fan_test(boot: &Boot) -> Result<(), String> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    crate::fan_test_ticket::issue_ticket(
+        &paths::fan_test_ticket_path(boot.home()),
+        boot.secured(),
+        crate::fan_test_ticket::is_elevated(),
+        &crate::fan_test_ticket::WinTicketFs,
+        now_ms,
+    )
 }
 
 /// `--confirm-channel-map <name>`: records the confirmation in `chip.toml` when `name` is the

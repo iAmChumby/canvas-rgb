@@ -11,6 +11,8 @@ use ts_rs::TS;
 pub const CMD_GET_API_CONFIG: &str = "get_api_config";
 /// Command: opens `%LOCALAPPDATA%\canvas-rgb\logs` in Explorer (G8).
 pub const CMD_OPEN_LOGS_FOLDER: &str = "open_logs_folder";
+/// Command: launches the elevated service exe with `--allow-fan-test` (#1173).
+pub const CMD_ALLOW_FAN_TEST: &str = "allow_fan_test";
 
 /// Event to the editor: navigate to a page, payload [`NavigatePayload`].
 pub const EVT_NAVIGATE: &str = "canvas://navigate";

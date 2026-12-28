@@ -34,6 +34,22 @@ pub fn open_logs_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     open_logs(&app).map_err(scrub_error)
 }
 
+/// `allow_fan_test`: launches `canvas-rgb-svc.exe --allow-fan-test` elevated so Windows asks the
+/// person for permission before the fan test starts (#1173).
+#[tauri::command]
+pub async fn allow_fan_test() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let exe = std::env::current_exe().map_err(|_| "Could not locate the app directory.".to_string())?;
+        let svc_exe = exe.parent().unwrap_or(std::path::Path::new(".")).join("canvas-rgb-svc.exe");
+        canvas_client::launch::run_allow_fan_test(&svc_exe).map_err(|e| match e {
+            canvas_client::launch::RunError::Declined => "Permission was declined.".to_string(),
+            canvas_client::launch::RunError::Failed(msg) => scrub_error(msg),
+        })
+    })
+    .await
+    .map_err(|_| "Could not ask Windows for permission.".to_string())?
+}
+
 /// The troubleshooting checks (#1126): the background service's answer when it gives one, the same
 /// checks run here when it does not.
 #[tauri::command]

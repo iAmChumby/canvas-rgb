@@ -376,6 +376,18 @@ An advanced setting, off by default, for a PC whose graphics card answers but wh
 
 Says whether a header is on your board. `hidden` is "not on my board", `shown` is "show anyway" and `auto` leaves it to the board's own list.
 
+`canvas-rgb fans test`
+
+Tests which fans canvas-rgb can control on a listed motherboard. Asks Windows for permission first, then speeds up one fan at a time and asks which one you heard. Refuses with exit code 2 when input is not a terminal, or with `--json` or `--run`.
+
+`canvas-rgb fans test status`
+
+Shows the progress and results of the running or most recent fan test.
+
+`canvas-rgb fans test cancel`
+
+Stops a running fan test and saves nothing.
+
 ## displays
 
 `canvas-rgb displays list`

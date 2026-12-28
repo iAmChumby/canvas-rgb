@@ -258,6 +258,12 @@
     "keywords": "fan profiles fans returns one saved fan profile with its `rev`, as the fan service holds it. an unknown name answers 404. /docs/api/fans-profiles-name"
   },
   {
+    "title": "Fan test",
+    "hint": "Fans",
+    "href": "/docs/api/fans-test",
+    "keywords": "fan test fans advances the fan test. starting requires a single-use administrator ticket written by the elevated service helper; canceling stops a running test and saves nothing. progress is reported under `test` in the fans status. /docs/api/fans-test"
+  },
+  {
     "title": "Chains",
     "hint": "Scenes and chains",
     "href": "/docs/api/chains",
@@ -946,6 +952,24 @@
     "hint": "fans",
     "href": "/docs/cli/fans-availability",
     "keywords": "set header availability fans says whether a header is on your board. `hidden` is \"not on my board\", `shown` is \"show anyway\" and `auto` leaves it to the board's own list. /docs/cli/fans-availability"
+  },
+  {
+    "title": "Test which fans respond",
+    "hint": "fans",
+    "href": "/docs/cli/fans-test",
+    "keywords": "test which fans respond fans tests which fans canvas-rgb can control on a listed motherboard. asks windows for permission first, then speeds up one fan at a time and asks which one you heard. refuses with exit code 2 when input is not a terminal, or with `--json` or `--run`. /docs/cli/fans-test"
+  },
+  {
+    "title": "Read fan test status",
+    "hint": "fans",
+    "href": "/docs/cli/fans-test-status",
+    "keywords": "read fan test status fans shows the progress and results of the running or most recent fan test. /docs/cli/fans-test-status"
+  },
+  {
+    "title": "Cancel a fan test",
+    "hint": "fans",
+    "href": "/docs/cli/fans-test-cancel",
+    "keywords": "cancel a fan test fans stops a running fan test and saves nothing. /docs/cli/fans-test-cancel"
   },
   {
     "title": "List displays",

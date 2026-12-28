@@ -62,6 +62,9 @@ pub enum CliError {
         message: String,
         body: serde_json::Value,
     },
+    /// The command requires a person at the terminal (e.g. `canvas-rgb fans test`, #1173).
+    #[error("{0}")]
+    NeedsPerson(String),
 }
 
 /// What an API error says: the status and the message, and for a `409` the current `rev` of
@@ -180,7 +183,7 @@ impl CliError {
     pub fn exit_code(&self) -> i32 {
         match self {
             CliError::NotRunning(_) | CliError::NotTrusted(_) | CliError::NoAnswer(_) => 2,
-            CliError::Choose { .. } => 2,
+            CliError::Choose { .. } | CliError::NeedsPerson(_) => 2,
             CliError::Api { .. } | CliError::Refused { .. } | CliError::SavedWithoutRecord(_) => 1,
             CliError::Other(_) => 1,
         }

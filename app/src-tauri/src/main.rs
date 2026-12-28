@@ -52,6 +52,7 @@ fn main() {
             close::editor_close_answer,
             commands::get_api_config,
             commands::open_logs_folder,
+            commands::allow_fan_test,
             commands::open_service_logs_folder,
             commands::diag_check,
             commands::diag_bundle_list,

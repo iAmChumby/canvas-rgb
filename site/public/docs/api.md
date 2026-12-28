@@ -87,6 +87,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST | `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ### Scenes and chains
 

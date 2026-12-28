@@ -57,6 +57,8 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `newer_files` | `object of string` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. |
+| `test` | `JSON object or null` | The running or most recent fan test, when there is one. Absent from older services. |
+| `can_test` | `boolean` | True when this motherboard and fan chip may run the fan test. Absent from older services. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -76,6 +78,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
