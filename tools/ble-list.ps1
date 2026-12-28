@@ -472,5 +472,9 @@ function Get-BleMain {
     }
 }
 
-$code = Get-BleMain
+# The function writes its lines to the pipeline and returns the exit code as the last item.
+$code = 1
+Get-BleMain | ForEach-Object {
+    if ($_ -is [int]) { $code = $_ } else { Write-Output $_ }
+}
 exit $code
