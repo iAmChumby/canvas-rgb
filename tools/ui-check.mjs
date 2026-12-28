@@ -169,12 +169,12 @@ const VIEWS = [
   { name: "updates-go-back-no-copy", url: "/updates/?update=go-back-no-copy", steps: [{ click: "Go back to 0.1.0", still: ".rd-updates-grid" }] },
   { name: "updates-go-back-down", url: "/updates/?state=daemon-down&update=go-back" },
   { name: "help", url: "/help/" },
-  { name: "help-found-typical", url: "/help/?state=hardware-typical" },
-  { name: "help-found-stranger", url: "/help/?state=hardware-stranger" },
-  { name: "help-found-many", url: "/help/?state=hardware-many" },
-  { name: "setup-found-typical", url: "/?preview=1&state=hardware-typical", steps: [{ click: "Continue to setup" }] },
-  { name: "setup-found-stranger", url: "/?preview=1&state=hardware-stranger", steps: [{ click: "Continue to setup" }] },
-  { name: "setup-found-many", url: "/?preview=1&state=hardware-many", steps: [{ click: "Continue to setup" }] },
+  { name: "help-found-typical", url: "/help/?state=hardware-typical#found-hardware" },
+  { name: "help-found-stranger", url: "/help/?state=hardware-stranger#found-hardware" },
+  { name: "help-found-many", url: "/help/?state=hardware-many#found-hardware" },
+  { name: "setup-found-typical", url: "/?state=hardware-typical", preStore: { "canvas-rgb.setup-offered": "ui-check", "canvas-rgb.hello-seen": "1", "canvas-rgb.chains-later": "ui-check" } },
+  { name: "setup-found-stranger", url: "/?state=hardware-stranger", preStore: { "canvas-rgb.setup-offered": "ui-check", "canvas-rgb.hello-seen": "1", "canvas-rgb.chains-later": "ui-check" } },
+  { name: "setup-found-many", url: "/?state=hardware-many", preStore: { "canvas-rgb.setup-offered": "ui-check", "canvas-rgb.hello-seen": "1", "canvas-rgb.chains-later": "ui-check" } },
   { name: "help-unknown-one", url: "/help/?state=unknown-one#checklist" },
   { name: "help-unknown-eight", url: "/help/?state=unknown-eight#checklist" },
   { name: "help-unknown-preview", url: "/help/?state=unknown-one#checklist", steps: [{ click: "Send a request" }] },
@@ -474,7 +474,8 @@ async function run() {
       await s("Page.enable");
       await s("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
       await s("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-      const store = `try{localStorage.setItem("canvas-rgb.theme","${scheme}");localStorage.setItem("canvas-rgb.demo-onboarded","1");sessionStorage.setItem("canvas-rgb.launch","ui-check");localStorage.setItem("canvas-rgb.onboarding-later","ui-check")}catch{}`;
+      const extraStore = Object.entries(view.preStore ?? {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)},${JSON.stringify(v)});`).join("");
+      const store = `try{localStorage.setItem("canvas-rgb.theme","${scheme}");localStorage.setItem("canvas-rgb.demo-onboarded","1");sessionStorage.setItem("canvas-rgb.launch","ui-check");localStorage.setItem("canvas-rgb.onboarding-later","ui-check");${extraStore}}catch{}`;
       await s("Page.addScriptToEvaluateOnNewDocument", { source: `${store};(${inPage})()` });
       await s("Page.navigate", { url: base + view.url });
       await settle("the page");
