@@ -1448,7 +1448,7 @@ fn an_answer_with_no_headers_says_so() {
 
 #[test]
 fn fans_status_text_hides_rpm_and_duty_while_fan_test_is_judging() {
-    for phase in ["spinning", "restoring", "asking"] {
+    for phase in ["measuring", "spinning", "restoring", "asking"] {
         let mut answer = a_fans_answer(vec![a_header(
             "cpu_fan",
             serde_json::json!({ "mode": "bios" }),

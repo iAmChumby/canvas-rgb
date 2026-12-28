@@ -1133,8 +1133,13 @@ fn finding2_a_released_fan_that_stops_on_the_bios_stops_the_repeat_test() {
     assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
     assert!(r.message().contains("slowed"), "{}", r.message());
     assert!(r.status().results.is_empty(), "nothing of a stopped test counts");
-    assert_eq!(r.saved(), before_saved, "earlier result unchanged");
-    assert_eq!(r.manual(), [2], "the profile took the fan back");
+    assert_eq!(r.manual(), [2], "the profile took the fan back, so it turns");
+    // Its pass is gone from the file, and only its own: from the next start the BIOS has it.
+    let mut expected = before_saved.unwrap();
+    assert!(expected.headers.remove("sys_fan1"));
+    assert_eq!(r.saved(), Some(expected));
+    let next = controller(&r.dir, &r.chip, &r.cpu, &r.lock, LISTED);
+    assert!(!next.may_write(2) && next.may_write(1));
 }
 
 #[test]
@@ -1489,4 +1494,51 @@ fn review3_finding5_failed_save_still_drops_from_memory_and_says_so() {
     assert!(!r.fans.may_write(0), "cpu_fan must still leave memory even when chip.toml fails");
     assert!(r.fans.may_write(1), "other headers keep their pass");
     assert!(r.message().contains("could not be saved"), "{}", r.message());
+}
+
+/// Fourth review, finding 1: a fan that stops while nothing is at full speed loses its pass.
+#[test]
+fn review4_a_fan_that_stops_between_rounds_loses_its_pass() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.chip.set_fan(1, 0.0, 2000.0);
+    r.steps(20);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(!r.fans.may_write(1));
+    assert!(r.fans.may_write(0), "a fan that kept turning keeps its pass");
+}
+
+/// Fourth review, finding 1: the person heard the fan under test stop.
+#[test]
+fn review4_a_fan_the_person_heard_stop_loses_its_pass() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.fans.test_answer(TestAnswer::SomethingSlowed, r.now).unwrap();
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(!r.fans.may_write(0));
+    assert!(r.fans.may_write(1));
+}
+
+/// Fourth review, finding 3: the write fails and so does the return. The words must not say that
+/// the BIOS has the fan.
+#[test]
+fn review4_a_failed_write_with_a_failed_return_is_a_fan_fault() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.run_next();
+    r.chip.set_drop_duty_writes(true);
+    r.chip.set_keep_manual(true);
+    r.steps(20);
+    assert_eq!(r.manual(), [0], "the write took the fan and the return did not give it back");
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert_eq!(r.message(), NO_RETURN_MESSAGE);
+    assert!(!r.fans.may_write(0));
 }

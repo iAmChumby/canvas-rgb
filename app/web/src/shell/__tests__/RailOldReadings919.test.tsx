@@ -150,7 +150,7 @@ describe("the rail after the service stops answering (#919 A-058)", () => {
       Array.from(document.querySelectorAll(".rail-meter-value"))[2]?.textContent ?? "";
     expect(fanMeter()).toContain("900");
 
-    for (const phase of ["spinning", "restoring", "asking"] as const) {
+    for (const phase of ["measuring", "spinning", "restoring", "asking"] as const) {
       act(() =>
         patchSnap({
           fans: {
@@ -168,7 +168,7 @@ describe("the rail after the service stops answering (#919 A-058)", () => {
       expect(fanMeter(), phase).not.toContain("900");
     }
 
-    for (const phase of ["ready", "measuring", "done", "stopped"] as const) {
+    for (const phase of ["ready", "done", "stopped"] as const) {
       act(() =>
         patchSnap({
           fans: {
