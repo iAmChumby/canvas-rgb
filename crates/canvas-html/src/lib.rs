@@ -21,7 +21,10 @@ mod parse;
 pub use parse::Position;
 mod raster;
 mod worker;
-pub use worker::{forget_given_up, given_up, stuck_files, trust, HtmlEffect, EFFECT_THREAD_NAME, GIVEN_UP_REASON, STUCK_REASON};
+pub use worker::{
+    forget_given_up, given_up, stuck_files, trust, HtmlEffect, EFFECT_THREAD_NAME, GIVEN_UP_REASON, SHIPPED_GIVEN_UP_REASON,
+    STUCK_REASON,
+};
 
 use canvas_proto::{
     Canvas, Effect, InputNeeds, Inputs, PropKind, PropValue, PropertyDef, PropertySchema, Props,
@@ -41,8 +44,8 @@ pub enum HtmlError {
     #[error("timeout: {0}")]
     Timeout(String),
     /// The script did not come back from a call, so its thread was left behind (#1150).
-    #[error("{}", worker::GIVEN_UP_REASON)]
-    GivenUp,
+    #[error("{0}")]
+    GivenUp(&'static str),
     /// Too many such threads are still running for another effect to start.
     #[error("{}", worker::STUCK_REASON)]
     Stuck,
