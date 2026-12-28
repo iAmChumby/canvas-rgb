@@ -246,18 +246,31 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
             "HEADER", "RPM", "DUTY"
         ));
         let read_only = answer.get("read_only").and_then(|v| v.as_bool()).unwrap_or(false);
+        let hide_speeds = answer
+            .get("test")
+            .and_then(|t| t.get("phase"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|p| matches!(p, "spinning" | "restoring" | "asking"));
         for header in &headers {
             let id = header.get("id").and_then(|v| v.as_str()).unwrap_or("?");
-            let rpm = header
-                .get("rpm")
-                .and_then(|v| v.as_u64())
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "-".into());
-            let duty = header
-                .get("pwm_percent")
-                .and_then(|v| v.as_u64())
-                .map(|v| format!("{v}%"))
-                .unwrap_or_else(|| "-".into());
+            let rpm = if hide_speeds {
+                "-".into()
+            } else {
+                header
+                    .get("rpm")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "-".into())
+            };
+            let duty = if hide_speeds {
+                "-".into()
+            } else {
+                header
+                    .get("pwm_percent")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "-".into())
+            };
             text.push_str(&format!(
                 "{:<14} {:<10} {:<8} {}\n",
                 id,

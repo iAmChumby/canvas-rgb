@@ -141,6 +141,25 @@ describe("a fan-speed display (#738)", () => {
     expect(input.parentElement?.textContent).not.toContain("°");
   });
 
+  it("hides fan RPM preview and current reading while the fan test is judging (#1146)", () => {
+    world.state = {
+      displays: [display()],
+      displaysError: null,
+      displaysUnsupported: false,
+      fans: {
+        ...fans,
+        test: { phase: "asking", step: 2, steps: 8, message: null, results: [] },
+      },
+      fansError: null,
+      pending: [],
+      statusError: null,
+    };
+    render(<DisplaysView />);
+    expect(screen.queryByRole("img", { name: /2400/ })).toBeNull();
+    expect(document.querySelector(".readout-now")?.textContent).toContain("—");
+    expect(document.querySelector(".readout-now")?.textContent).not.toContain("2400");
+  });
+
   it("keeps Unit and Decimals for a temperature, and converts that one", () => {
     page([
       display({ source: { kind: "cpu_temp" }, unit: "fahrenheit", decimals: 1 }),

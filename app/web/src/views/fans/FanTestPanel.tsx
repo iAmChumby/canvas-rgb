@@ -4,6 +4,7 @@ import { Button } from "@/components/Button";
 import { FixLink } from "@/components/FixLink";
 import { Panel, StateDot, type DotTone } from "@/components/Panel";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
+import type { FanTestPhase } from "@/proto/FanTestPhase";
 import type { FanTestResult } from "@/proto/FanTestResult";
 import type { FanTestStatus } from "@/proto/FanTestStatus";
 import type { FanTestStop } from "@/proto/FanTestStop";
@@ -39,6 +40,13 @@ const ANSWER_KEYS: ReadonlyArray<{ label: string; answer: FanTestAnswer }> = [
   { label: "Not sure", answer: "not_sure" },
   { label: "A fan slowed or stopped", answer: "something_slowed" },
 ];
+
+/** The phases in which fan speeds would give the answer away: a pass needs the person's own (#1146). */
+export const JUDGING: ReadonlySet<FanTestPhase> = new Set(["spinning", "restoring", "asking"]);
+
+export function isFanTestJudging(test: FanTestStatus | null | undefined): boolean {
+  return !!test && JUDGING.has(test.phase);
+}
 
 export function isFanTestActive(test: FanTestStatus | null | undefined): boolean {
   return !!test && test.phase !== "done" && test.phase !== "stopped";

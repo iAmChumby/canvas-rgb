@@ -28,6 +28,7 @@ import type { FansStatus } from "@/proto/FansStatus";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { useTweenNumber } from "@/components/Motion";
 import { BarContextMirror, PageTitle } from "@/shell/PageHeader";
+import { isFanTestJudging } from "@/views/fans/FanTestPanel";
 import s from "@/views/DisplaysView.module.css";
 
 /** The source of a display, as one string: the picker works on keys, not on the spine's shape. */
@@ -212,6 +213,7 @@ function previewValue(
       fans?.temps.find((t) => t.source.type === "board" && t.source.name === source.sensor)?.celsius ??
       null;
   } else {
+    if (isFanTestJudging(fans?.test)) return null;
     value = fans?.headers.find((h) => h.id === source.header)?.rpm ?? null;
   }
   // Only a sensor temperature is converted: the daemon leaves a fan speed, a fixed number and an
@@ -295,6 +297,7 @@ function DisplayCard({
   // What the pump head would show with the source in the editor, in the unit it is written in.
   const preview = previewValue(draft.source, draft.unit, fans, row.shown?.value ?? null);
   const shown = row.shown;
+  const hideShownRpm = shown?.mode === "fan_rpm" && isFanTestJudging(fans?.test);
   // A source that reads a sensor has no value yet while the sensors are being read: unknown, not "—".
   const sensorSource = draft.source.kind !== "fixed" && draft.source.kind !== "api";
   const sensorsPending = fansLoading && sensorSource;
@@ -475,7 +478,7 @@ function DisplayCard({
               <>
                 {" "}
                 <span className="fig">
-                  {shown.value === null ? sensorsPending ? <InlineSkeleton width="4ch" /> : "—" : <AnimatedNumber value={shown.value} decimals={shown.mode === "temperature" ? draft.decimals : 0} />} {shown.mode === "temperature" ? (shown.unit === "celsius" ? "°C" : "°F") : "RPM"}
+                  {hideShownRpm || shown.value === null ? (sensorsPending && !hideShownRpm ? <InlineSkeleton width="4ch" /> : "—") : <AnimatedNumber value={shown.value} decimals={shown.mode === "temperature" ? draft.decimals : 0} />} {shown.mode === "temperature" ? (shown.unit === "celsius" ? "°C" : "°F") : "RPM"}
                 </span>
                 {shown.blink ? " · blinking" : ""}
               </>
