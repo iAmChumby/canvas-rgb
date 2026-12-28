@@ -36,6 +36,8 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("LIGHTS_FLASH", "post"),
     ("DISPLAY_VALUE", "put"),
     ("PERIPHERAL", "patch"),
+    // Its backup file is tested in the 8BitDo adapter: a failed save writes nothing to the pad.
+    ("PERIPHERAL_CREATE_PROFILE", "post"),
     ("AUDIO_TEST", "put"),
     ("AUDIO_TEST", "delete"),
     ("QUIT", "post"),

@@ -8,6 +8,7 @@ import {
   ArrowsClockwise,
   BatteryCharging,
   BatteryFull,
+  CaretDown,
   ClockCountdown,
   EyeSlash,
   GameController,
@@ -19,6 +20,7 @@ import { Button, ButtonLink, Swap } from "@/components/Button";
 import { FaultNote } from "@/components/FaultNote";
 import { Chip } from "@/components/Chip";
 import { Panel, StateDot } from "@/components/Panel";
+import { Popover } from "@/components/Popover";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
 import { PeripheralDetailShape, PeripheralListShape } from "@/components/LoadShapes";
 import { Toggle } from "@/components/Toggle";
@@ -1155,7 +1157,6 @@ function PeripheralDetail({
 
   const canChangeHere = showsSettings && !noSettings && !offline;
   const hasConnectionTable = Boolean(info.connections && info.connections.length > 0);
-  const connectionTable = hasConnectionTable ? <ConnectionTable info={info} /> : null;
 
   return (
     <div className="stack">
@@ -1177,9 +1178,13 @@ function PeripheralDetail({
               {kindWord(info.kind)} · {info.vendor} · <span className="fig">{info.location}</span>
             </p>
           </div>
-          <StateDot tone={info.connected ? "ok" : "mute"}>
-            {connectionStateText(info)}
-          </StateDot>
+          {/* With settings on the page the table waits behind the state it explains, so the
+              settings keep the window to themselves. */}
+          {canChangeHere && hasConnectionTable ? (
+            <ConnectionKey info={info} />
+          ) : (
+            <StateDot tone={info.connected ? "ok" : "mute"}>{connectionStateText(info)}</StateDot>
+          )}
           <div className="rd-peri-access">
             {/* One cell for every wording, so the head keeps its width between states; it is
                 there, empty, while reads are off or an older daemon sends no read time. */}
@@ -1330,9 +1335,12 @@ function PeripheralDetail({
                   </Button>
                 </>
               )}
-              <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
-                Why isn&apos;t my peripheral here?
-              </ButtonLink>
+              {/* The way on is the key beside the sentence when a profile can be created. */}
+              {!canCreateProfile && (
+                <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
+                  Why isn&apos;t my peripheral here?
+                </ButtonLink>
+              )}
             </div>
           </Panel>
         </div>
@@ -1403,7 +1411,11 @@ function PeripheralDetail({
         </Panel>
       )}
 
-      {!canChangeHere && connectionTable}
+      {!canChangeHere && hasConnectionTable && (
+        <Panel title={CONNECTIONS_TITLE}>
+          <ConnectionTable info={info} />
+        </Panel>
+      )}
 
       {/* The sections in columns: a panel never breaks across two of them. */}
       {showsSettings && <div className="rd-peri-sections">{columnPanels}</div>}
@@ -1418,9 +1430,40 @@ function PeripheralDetail({
           </p>
         </Panel>
       )}
-
-      {canChangeHere && connectionTable}
     </div>
+  );
+}
+
+const CONNECTIONS_TITLE = "What each connection can do";
+
+/** The connection in use, as a key that opens what each connection can do (#1155). */
+function ConnectionKey({ info }: { info: PeripheralInfo }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        ref={anchor}
+        size="sm"
+        variant="ghost"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <StateDot tone="ok">{connectionStateText(info)}</StateDot>
+        <CaretDown size={12} aria-hidden="true" />
+      </Button>
+      <Popover
+        anchor={anchor}
+        open={open}
+        onClose={() => setOpen(false)}
+        label={CONNECTIONS_TITLE}
+        className={w.connPopover}
+      >
+        <p className={w.connPopoverTitle}>{CONNECTIONS_TITLE}</p>
+        <ConnectionTable info={info} />
+      </Popover>
+    </>
   );
 }
 
@@ -1433,55 +1476,63 @@ function ConnectionTable({ info }: { info: PeripheralInfo }) {
     (c) => !(isController && c.kind === "receiver"),
   );
   if (rows.length === 0) return null;
+  // The connections canvas-rgb does not support yet share one row: there is one thing to say.
+  const isActive = (kind: string) => info.connected && info.connection === kind;
+  const unsupported = rows.filter((c) => !c.supported && !isActive(c.kind));
+  const listed = rows.filter((c) => !unsupported.includes(c));
   return (
-    <Panel title="What each connection can do">
-      <div className="table-scroll">
-        <table className={w.connTable}>
-          <thead>
-            <tr>
-              <th scope="col">Connection</th>
-              <th scope="col">Buttons and sticks</th>
-              <th scope="col">Battery</th>
-              <th scope="col">Read settings</th>
-              <th scope="col">Change settings</th>
-              <th scope="col">RGB rings</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => {
-              const active = info.connected && info.connection === c.kind;
-              const label = connectionLabel(c.kind);
-              if (!c.supported) {
-                return (
-                  <tr key={c.kind} aria-current={active ? "true" : undefined}>
-                    <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                    <td colSpan={5} className={w.connMute}>Not supported yet</td>
-                  </tr>
-                );
-              }
-              if (!c.tried) {
-                return (
-                  <tr key={c.kind} aria-current={active ? "true" : undefined}>
-                    <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                    <td colSpan={5} className={w.connMute}>Not tried</td>
-                  </tr>
-                );
-              }
+    <div className="table-scroll">
+      <table className={w.connTable}>
+        <thead>
+          <tr>
+            <th scope="col">Connection</th>
+            <th scope="col">Buttons and sticks</th>
+            <th scope="col">Battery</th>
+            <th scope="col">Read settings</th>
+            <th scope="col">Change settings</th>
+            <th scope="col">RGB rings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {listed.map((c) => {
+            const active = isActive(c.kind);
+            const label = connectionLabel(c.kind);
+            if (!c.supported) {
               return (
                 <tr key={c.kind} aria-current={active ? "true" : undefined}>
                   <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                  <td>{isMouse ? "—" : c.buttons_sticks ? "Yes" : "No"}</td>
-                  <td>{batteryAbilityWord(c.battery)}</td>
-                  <td>{c.read_settings ? "Yes" : "No"}</td>
-                  <td>{c.change_settings ? "Yes" : "No"}</td>
-                  <td>{c.rings ? "Yes" : "No"}</td>
+                  <td colSpan={5} className={w.connMute}>Not supported yet</td>
                 </tr>
               );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
+            }
+            if (!c.tried) {
+              return (
+                <tr key={c.kind} aria-current={active ? "true" : undefined}>
+                  <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
+                  <td colSpan={5} className={w.connMute}>Not tried</td>
+                </tr>
+              );
+            }
+            return (
+              <tr key={c.kind} aria-current={active ? "true" : undefined}>
+                <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
+                <td>{isMouse ? "—" : c.buttons_sticks ? "Yes" : "No"}</td>
+                <td>{batteryAbilityWord(c.battery)}</td>
+                <td>{c.read_settings ? "Yes" : "No"}</td>
+                <td>{c.change_settings ? "Yes" : "No"}</td>
+                <td>{c.rings ? "Yes" : "No"}</td>
+              </tr>
+            );
+          })}
+          {unsupported.length > 0 && (
+            <tr>
+              <td className={w.connName}>{unsupported.map((c) => connectionLabel(c.kind)).join(", ")}</td>
+              <td colSpan={5} className={w.connMute}>Not supported yet</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

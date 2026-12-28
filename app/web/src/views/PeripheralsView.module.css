@@ -34,6 +34,17 @@
   color: var(--ink);
 }
 
+/* As wide as the table, where a popover is otherwise a short list. */
+:global(.popover).connPopover {
+  width: min(640px, calc(100vw - 16px));
+  max-width: none;
+}
+
+.connPopoverTitle {
+  margin: 0 0 var(--s2);
+  font-weight: 600;
+}
+
 .connTable {
   width: 100%;
   border-collapse: collapse;
@@ -61,6 +72,14 @@
   }
   .connTable th {
     white-space: normal;
+  }
+}
+
+/* A short window: the rows close up, so the table ends above the window's foot. */
+@container page (max-height: 700px) {
+  .connTable th,
+  .connTable td {
+    padding-block: var(--s1);
   }
 }
 
