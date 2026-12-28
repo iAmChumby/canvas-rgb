@@ -10487,6 +10487,12 @@
           "type": "array of FanTestHeaderResult",
           "optional": false,
           "meaning": "Empty after a stop: nothing of a stopped test counts"
+        },
+        {
+          "name": "stop",
+          "type": "FanTestStop or null",
+          "optional": true,
+          "meaning": "How a stopped test ended, so clients never guess from message text. Absent from older services, which read as the careful wording."
         }
       ]
     },
@@ -11998,7 +12004,7 @@
         },
         {
           "value": "restoring",
-          "meaning": "Returning the header to BIOS control and verifying its speed came back."
+          "meaning": "Returning the header to BIOS control and verifying its speed came back, or watching every fan for 30 seconds after the last round before saving."
         },
         {
           "value": "done",
@@ -12023,6 +12029,24 @@
           "type": "FanTestResult",
           "optional": false,
           "meaning": "What the test concluded for this header."
+        }
+      ]
+    },
+    "FanTestStop": {
+      "fields": [],
+      "note": "One of: \"before_write\", \"after_write\", \"fan_fault\".",
+      "values": [
+        {
+          "value": "before_write",
+          "meaning": "Stopped before any fan write occurred."
+        },
+        {
+          "value": "after_write",
+          "meaning": "Stopped after at least one write, for a reason other than a fan slowing, stopping, or failing to return."
+        },
+        {
+          "value": "fan_fault",
+          "meaning": "Stopped because a fan slowed, stopped, or did not return."
         }
       ]
     },
