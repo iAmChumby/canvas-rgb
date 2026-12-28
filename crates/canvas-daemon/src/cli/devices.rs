@@ -53,6 +53,22 @@ pub enum DevicesCommand {
         #[arg(long)]
         print: bool,
     },
+    /// List untested drivers whose HID device is currently present (opens nothing).
+    Drivers,
+    /// Switch an untested driver on or off for its device's current firmware release.
+    Driver {
+        /// The driver's id, as `devices drivers` shows it.
+        id: String,
+        /// Turn the driver `on` or `off`.
+        state: DriverSwitch,
+    },
+}
+
+/// Switch state for `canvas-rgb devices driver <id> on|off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum DriverSwitch {
+    On,
+    Off,
 }
 
 /// `canvas-rgb devices white-balance ...`
@@ -544,6 +560,65 @@ fn open_issue_in_browser(url: &str) -> Result<(), String> {
     }
 }
 
+/// `canvas-rgb devices drivers [--json]`.
+pub fn devices_drivers(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let answer = api.call("GET", canvas_proto::api::routes::DRIVERS, None)?;
+    if json {
+        return Ok(Output::Json(answer));
+    }
+    let drivers = answer
+        .get("drivers")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if drivers.is_empty() {
+        return Ok(Output::Text("No untested drivers match your devices.\n".to_string()));
+    }
+    let mut text = String::new();
+    for d in &drivers {
+        let id = str_of(d, "id");
+        let name = str_of(d, "name");
+        let vid = d.get("vid").and_then(|v| v.as_u64()).unwrap_or(0);
+        let pid = d.get("pid").and_then(|v| v.as_u64()).unwrap_or(0);
+        let release = d.get("release").and_then(|v| v.as_u64()).unwrap_or(0);
+        let on = d.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+        let state = if on { "on" } else { "off" };
+        text.push_str(&format!("{id}  {name} ({vid:04X}:{pid:04X}, release 0x{release:04X})  {state}\n"));
+        if let Some(prev) = d.get("changed_from_release").and_then(|v| v.as_u64()) {
+            text.push_str(&format!(
+                "  Firmware changed (was 0x{prev:04X}, now 0x{release:04X}); turned off until you enable it again.\n"
+            ));
+        }
+        if let Some(reason) = d.get("blocked_reason").and_then(|v| v.as_str()) {
+            text.push_str(&format!("  Blocked: {reason}\n"));
+        }
+        if let Some(err) = d.get("last_error").and_then(|v| v.as_str()) {
+            text.push_str(&format!("  Error: {err}\n"));
+        }
+    }
+    Ok(Output::Text(text))
+}
+
+/// `canvas-rgb devices driver <id> on|off [--json]`.
+pub fn devices_driver(
+    api: &dyn Api,
+    id: &str,
+    state: DriverSwitch,
+    json: bool,
+) -> Result<Output, CliError> {
+    let on = state == DriverSwitch::On;
+    let body = serde_json::to_string(&canvas_proto::device::SetDriverRequest { on })
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    let path = canvas_proto::api::routes::DRIVER.replace("{id}", &path_segment(id));
+    let answer = api.call("PUT", &path, Some(&body))?;
+    if json {
+        return Ok(Output::Json(answer));
+    }
+    let name = str_of(&answer, "name");
+    let now = if answer.get("on").and_then(|v| v.as_bool()).unwrap_or(false) { "on" } else { "off" };
+    Ok(Output::Text(format!("{name}: {now}\n")))
+}
+
 /// Runs one `canvas-rgb devices` command.
 pub fn run_devices(api: &dyn Api, command: &DevicesCommand, json: bool) -> Result<Output, CliError> {
     match command {
@@ -563,5 +638,7 @@ pub fn run_devices(api: &dyn Api, command: &DevicesCommand, json: bool) -> Resul
         DevicesCommand::Request { index, print } => {
             devices_request(api, *index, *print, json, &open_issue_in_browser)
         }
+        DevicesCommand::Drivers => devices_drivers(api, json),
+        DevicesCommand::Driver { id, state } => devices_driver(api, id, *state, json),
     }
 }

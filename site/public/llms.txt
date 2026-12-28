@@ -81,6 +81,8 @@ Markdown twin at the same URL with `.md` appended.
 - [Problem checks](https://iamchumby.github.io/canvas-rgb/docs/api/diag-check.md): Runs the troubleshooting checks and answers each one as found, ok or unknown, in plain words. `problem` is `service_down`, `lights_not_working`, `device_missing`, `fans_not_working` or `other` (the default, every check); any other value answers 422. Nothing on the PC is changed and no administrator is needed.
 - [Fail sensor](https://iamchumby.github.io/canvas-rgb/docs/api/diag-fail-sensor.md): Makes a temperature source report a failure, for a safety test. The source is `cpu`, `gpu` or `board:<name>`; any other value answers 422.
 - [Readback](https://iamchumby.github.io/canvas-rgb/docs/api/diag-readback.md): Reads the colors the hardware reports back from the devices.
+- [Untested drivers](https://iamchumby.github.io/canvas-rgb/docs/api/drivers.md): Lists untested drivers whose HID device is currently present in Windows' read-only HID enumeration. Off means unopened; empty when no shipped driver matches.
+- [Switch untested driver](https://iamchumby.github.io/canvas-rgb/docs/api/drivers-id.md): Switches an untested driver on or off for the device's current firmware release. Refuses with 409 when OpenRGB has a device of the same maker that cannot be told apart.
 - [Safe start](https://iamchumby.github.io/canvas-rgb/docs/api/safe-start.md): Enters or leaves safe start. The daemon answers first, then the service restarts it in the asked mode; asking for the mode already in force changes nothing.
 - [CLI reference](https://iamchumby.github.io/canvas-rgb/docs/cli.md): Every canvas-rgb command and flag, taken from the CLI's own definitions.
 - [Read daemon status](https://iamchumby.github.io/canvas-rgb/docs/cli/status.md): Prints the daemon's status: version, power, brightness, frame rate and the scene playing. With `--json`, the answer is the raw status object.
@@ -195,7 +197,7 @@ Markdown twin at the same URL with `.md` appended.
 
 ## Machine-readable data
 
-- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 74 routes, their methods, bodies, answers, parameters and tested examples.
+- [API reference](https://iamchumby.github.io/canvas-rgb/docs/api-reference.json): all 76 routes, their methods, bodies, answers, parameters and tested examples.
 - [Search index](https://iamchumby.github.io/canvas-rgb/docs/search-index.json): titles and URLs for the docs search.
 
 ## Full text

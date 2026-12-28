@@ -351,6 +351,8 @@ const TABLE: &[Route] = &[
     r("OUTPUT", "PATCH", routes::OUTPUT, BodyKind::JsonOptional, IdKind::None),
     r("DEVICES", "GET", routes::DEVICES, BodyKind::None, IdKind::None),
     r("DEVICES_UNKNOWN", "GET", routes::DEVICES_UNKNOWN, BodyKind::None, IdKind::None),
+    r("DRIVERS", "GET", routes::DRIVERS, BodyKind::None, IdKind::None),
+    rp("DRIVER", "PUT", routes::DRIVER, BodyKind::JsonStrict, IdKind::NotFound, b"{\"on\":false}"),
     rp("DEVICE_ZONE", "PATCH", routes::DEVICE_ZONE, BodyKind::JsonStrict, IdKind::NotFound, b"{\"led_count\":1}"),
     rp("DEVICE_IDENTIFY", "POST", routes::DEVICE_IDENTIFY, BodyKind::JsonStrict, IdKind::NotFound, b"{\"zone\":0,\"led\":0}"),
     r("WHITE_BALANCE", "GET", routes::WHITE_BALANCE, BodyKind::None, IdKind::None),

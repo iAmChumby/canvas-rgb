@@ -611,6 +611,8 @@ pub struct App {
     pub diag_machine: Arc<dyn canvas_diag::diagnose::Machine>,
     /// Read-only HID enumeration source for `GET /api/v1/devices/unknown` (#1162).
     pub hid_listing: Arc<dyn canvas_adapters::inventory::HidListing>,
+    /// Lifecycle and suppression state for untested drivers (#1168).
+    pub untested: Arc<crate::untested::UntestedManager>,
     /// Milliseconds the service pipe has been down.
     pub service_down_ms: AtomicU64,
     /// The last fan status the service reported.
@@ -796,6 +798,7 @@ impl App {
         let inputs = Arc::new(crate::capture::DaemonInputs::production());
         inputs.set_requested(audio_source);
         let home = store.home.clone();
+        let untested_path = home.join(crate::paths::UNTESTED_DRIVERS_FILE);
         let thumbnails = crate::thumbnail::ThumbnailCache::default().with_disk(home.join(crate::tile_store::DIR));
         let (rescan_requests, rescan_inbox) = tokio::sync::mpsc::channel(4);
         // The frame lane comes from the adapter itself: the OpenRGB adapter and the composite
@@ -852,6 +855,7 @@ impl App {
             scrubber: Mutex::new(crate::scrub::Scrubber::from_env()),
             diag_machine: Arc::new(canvas_diag::diagnose::ThisPc),
             hid_listing: Arc::new(canvas_adapters::inventory::RealHidListing),
+            untested: Arc::new(crate::untested::UntestedManager::empty(untested_path)),
             service_down_ms: AtomicU64::new(0),
             fans: tokio::sync::RwLock::new(None),
             fans_last: tokio::sync::RwLock::new(None),

@@ -20,6 +20,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("PATCH", "OUTPUT", "output pause"),
     ("GET", "DEVICES", "devices list"),
     ("GET", "DEVICES_UNKNOWN", "devices unknown"),
+    ("GET", "DRIVERS", "devices drivers"),
+    ("PUT", "DRIVER", "devices driver"),
     ("PATCH", "DEVICE_ZONE", "devices zone"),
     ("POST", "DEVICE_IDENTIFY", "devices identify"),
     ("GET", "WHITE_BALANCE", "devices white-balance list"),

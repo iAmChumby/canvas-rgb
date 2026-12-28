@@ -30,6 +30,12 @@ pub mod routes {
     /// `GET` [`super::super::device::UnknownDevicesResponse`]: unsupported HID devices Windows
     /// already lists, with serials, paths and container ids excluded (#1162).
     pub const DEVICES_UNKNOWN: &str = "/api/v1/devices/unknown";
+    /// `GET` [`super::super::device::DriversResponse`]: untested drivers whose HID device is
+    /// present (#1168). Empty when no shipped driver matches.
+    pub const DRIVERS: &str = "/api/v1/drivers";
+    /// `PUT` with [`super::super::device::SetDriverRequest`]: switch an untested driver on or off
+    /// for the device's current firmware release (#1168).
+    pub const DRIVER: &str = "/api/v1/drivers/{id}";
     /// `PATCH` with [`super::PatchZone`].
     pub const DEVICE_ZONE: &str = "/api/v1/devices/{id}/zones/{zone}";
     /// `POST` with [`super::IdentifyRequest`].

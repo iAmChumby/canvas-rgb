@@ -165,6 +165,12 @@ async fn daemon_main(fakes: bool) -> Exit {
     let pad_handle = canvas_adapters::eightbitdo_ultimate2::VendorHandle::new();
     pad_handle.set_idle_source(std::sync::Arc::new(canvas_daemon::peripherals::windows_idle_for));
 
+    // The untested drivers (#1168). The shipped table is empty until a driver is added in its
+    // own change, so this opens nothing and suppresses nothing on stock builds.
+    let untested = Arc::new(canvas_daemon::untested::UntestedManager::new_global(
+        canvas_daemon::paths::untested_drivers_file(),
+    ));
+
     // The OpenRGB adapter, on the fixed port, with the native adapters beside it (#952: the
     // port is not a setting). In fakes mode it talks to the fake OpenRGB server on the fake
     // port, and the composite's keyboard is disabled: no HID is ever touched.
@@ -179,12 +185,12 @@ async fn daemon_main(fakes: bool) -> Exit {
         // send nothing until the pad's access has reads and writes on and the person is away.
         let ring_store =
             canvas_adapters::royuan::FileStillStore::new(canvas_daemon::paths::ring_stills_file());
-        canvas_daemon::composite::CompositeAdapter::new(openrgb_adapter).with_rings(
-            canvas_adapters::eightbitdo_ultimate2::ring::RingLightAdapter::new(
+        canvas_daemon::composite::CompositeAdapter::new(openrgb_adapter)
+            .with_rings(canvas_adapters::eightbitdo_ultimate2::ring::RingLightAdapter::new(
                 pad_handle.clone(),
                 Box::new(ring_store),
-            ),
-        )
+            ))
+            .with_untested(untested.adapters_slot(), untested.suppressed_slot())
     };
 
     // The numeric display (the CHIONE pump head). It only enumerates until a display has a saved
@@ -250,6 +256,7 @@ async fn daemon_main(fakes: bool) -> Exit {
         app_inner.fakes = true;
         app_inner.diag_machine = Arc::new(canvas_diag::diagnose::NoPc);
     }
+    app_inner.untested = untested;
     let app = Arc::new(app_inner);
     if fakes {
         *app.fans.write().await = Some(canvas_daemon::fakes::fake_fans_status());
@@ -278,6 +285,9 @@ async fn daemon_main(fakes: bool) -> Exit {
     // Safe start skips these: no saved file is read and no background read is started.
     if !safe {
         canvas_daemon::peripherals::apply_saved(&app).await;
+        if !fakes {
+            app.untested.apply_saved(&app).await;
+        }
         // The values a device has are read only while the person is away (#127): a view open never
         // triggers a read, so the refresh runs here in the background, gated on Windows' last-input
         // time. In fakes mode it reads the in-memory fakes.

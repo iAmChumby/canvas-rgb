@@ -134,3 +134,48 @@ pub struct UnknownDevicesResponse {
     #[serde(default)]
     pub other: Vec<UnknownDevice>,
 }
+
+/// One untested driver whose HID device is currently present (#1168).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UntestedDriverInfo {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    pub vid: u16,
+    pub pid: u16,
+    /// Current firmware release number reported by Windows HID enumeration.
+    pub release: u16,
+    /// True only when this driver is switched on for this exact firmware release.
+    pub on: bool,
+    /// Previous saved firmware release when the device's release changed since it was turned on.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub changed_from_release: Option<u16>,
+    /// True when this release is listed as tested by a user.
+    #[serde(default)]
+    pub tested: bool,
+    /// Why turning on is currently refused (for example an unmatched OpenRGB device of the same maker).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub blocked_reason: Option<String>,
+    /// Last error from opening the driver, sending a packet, or saving state.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_error: Option<String>,
+}
+
+/// `GET /api/v1/drivers` (#1168).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DriversResponse {
+    pub drivers: Vec<UntestedDriverInfo>,
+}
+
+/// `PUT /api/v1/drivers/{id}` (#1168).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct SetDriverRequest {
+    pub on: bool,
+}

@@ -32,6 +32,10 @@ pub struct CompositeAdapter {
     /// The controller's two stick rings, a light that takes stills (#376). `None` until the
     /// daemon gives it the pad's shared vendor channel; fakes mode never does.
     rings: Option<RingLightAdapter>,
+    /// Active untested drivers keyed by `untested:<driver_id>` (#1168).
+    untested: Option<crate::untested::UntestedAdapterMap>,
+    /// Uppercase `VID_XXXX&PID_YYYY` tokens currently owned by untested drivers (#1168).
+    suppressed: Option<crate::untested::SuppressedSet>,
 }
 
 impl CompositeAdapter {
@@ -52,6 +56,8 @@ impl CompositeAdapter {
             royuan_retry: RetryPolicy::new(),
             royuan_up_since: None,
             rings: None,
+            untested: None,
+            suppressed: None,
         }
     }
 
@@ -60,6 +66,17 @@ impl CompositeAdapter {
     /// is on, so adding it opens and writes nothing by itself.
     pub fn with_rings(mut self, rings: RingLightAdapter) -> Self {
         self.rings = Some(rings);
+        self
+    }
+
+    /// Wires active untested drivers and the OpenRGB suppression set shared with [`crate::untested::UntestedManager`].
+    pub fn with_untested(
+        mut self,
+        untested: crate::untested::UntestedAdapterMap,
+        suppressed: crate::untested::SuppressedSet,
+    ) -> Self {
+        self.untested = Some(untested);
+        self.suppressed = Some(suppressed);
         self
     }
 
@@ -76,6 +93,8 @@ impl CompositeAdapter {
             royuan_retry: RetryPolicy::new(),
             royuan_up_since: None,
             rings: None,
+            untested: None,
+            suppressed: None,
         }
     }
 
@@ -87,10 +106,24 @@ impl CompositeAdapter {
         id.0.starts_with(RING_PREFIX)
     }
 
+    fn is_untested(id: &DeviceId) -> bool {
+        id.0.starts_with(canvas_adapters::untested::UNTESTED_PREFIX)
+    }
+
+    fn is_openrgb_driven(&self, id: &DeviceId) -> bool {
+        match &self.suppressed {
+            Some(set) => {
+                let guard = set.read().unwrap_or_else(|e| e.into_inner());
+                canvas_adapters::drive::is_driven_with(id, &guard)
+            }
+            None => crate::is_driven(id),
+        }
+    }
+
     /// Whether the composite hands this device's frames to OpenRGB (every device it does not
     /// serve natively).
     pub fn is_openrgb_device(id: &DeviceId) -> bool {
-        !Self::is_royuan(id) && !Self::is_ring(id)
+        !Self::is_royuan(id) && !Self::is_ring(id) && !Self::is_untested(id)
     }
 
     /// Opens the keyboard if it is closed and the retry window has passed.
@@ -173,8 +206,17 @@ impl DeviceAdapter for CompositeAdapter {
             .discover()
             .await?
             .into_iter()
-            .filter(|d| crate::is_driven(&d.id))
+            .filter(|d| self.is_openrgb_driven(&d.id))
             .collect();
+        if let Some(untested) = self.untested.as_ref() {
+            let mut map = untested.lock().await;
+            for (key, adapter) in map.iter_mut() {
+                match adapter.discover().await {
+                    Ok(found) => devices.extend(found),
+                    Err(e) => tracing::debug!(driver = %key, error = %e, "untested driver could not be listed"),
+                }
+            }
+        }
         if let Some(rings) = self.rings.as_mut() {
             match rings.discover().await {
                 Ok(found) => devices.extend(found),
@@ -198,6 +240,19 @@ impl DeviceAdapter for CompositeAdapter {
     }
 
     async fn write_frame(&mut self, device: &DeviceId, colors: &[Rgb8]) -> Result<(), AdapterError> {
+        if Self::is_untested(device) {
+            return match self.untested.as_ref() {
+                Some(slot) => {
+                    let mut map = slot.lock().await;
+                    let key = find_untested_key(&map, device);
+                    match key.and_then(|k| map.get_mut(&k)) {
+                        Some(adapter) => adapter.write_frame(device, colors).await,
+                        None => Err(AdapterError::NotConnected),
+                    }
+                }
+                None => Err(AdapterError::NotConnected),
+            };
+        }
         if Self::is_ring(device) {
             return match self.rings.as_mut() {
                 Some(rings) => rings.write_frame(device, colors).await,
@@ -208,10 +263,26 @@ impl DeviceAdapter for CompositeAdapter {
             self.ensure_royuan().await?;
             return self.royuan.write_frame(device, colors).await;
         }
+        if !self.is_openrgb_driven(device) {
+            return Err(AdapterError::Unsupported("this device is driven natively"));
+        }
         self.openrgb.write_frame(device, colors).await
     }
 
     async fn set_zone_size(&mut self, device: &DeviceId, zone: u32, leds: u32) -> Result<(), AdapterError> {
+        if Self::is_untested(device) {
+            return match self.untested.as_ref() {
+                Some(slot) => {
+                    let mut map = slot.lock().await;
+                    let key = find_untested_key(&map, device);
+                    match key.and_then(|k| map.get_mut(&k)) {
+                        Some(adapter) => adapter.set_zone_size(device, zone, leds).await,
+                        None => Err(AdapterError::NotConnected),
+                    }
+                }
+                None => Err(AdapterError::NotConnected),
+            };
+        }
         if Self::is_ring(device) {
             return match self.rings.as_mut() {
                 Some(rings) => rings.set_zone_size(device, zone, leds).await,
@@ -228,6 +299,19 @@ impl DeviceAdapter for CompositeAdapter {
     }
 
     async fn identify(&mut self, device: &DeviceId, zone: u32, led: u32) -> Result<(), AdapterError> {
+        if Self::is_untested(device) {
+            return match self.untested.as_ref() {
+                Some(slot) => {
+                    let mut map = slot.lock().await;
+                    let key = find_untested_key(&map, device);
+                    match key.and_then(|k| map.get_mut(&k)) {
+                        Some(adapter) => adapter.identify(device, zone, led).await,
+                        None => Err(AdapterError::NotConnected),
+                    }
+                }
+                None => Err(AdapterError::NotConnected),
+            };
+        }
         if Self::is_ring(device) {
             return match self.rings.as_mut() {
                 Some(rings) => rings.identify(device, zone, led).await,
@@ -242,6 +326,19 @@ impl DeviceAdapter for CompositeAdapter {
     }
 
     async fn read_back(&mut self, device: &DeviceId) -> Result<Vec<Rgb8>, AdapterError> {
+        if Self::is_untested(device) {
+            return match self.untested.as_ref() {
+                Some(slot) => {
+                    let mut map = slot.lock().await;
+                    let key = find_untested_key(&map, device);
+                    match key.and_then(|k| map.get_mut(&k)) {
+                        Some(adapter) => adapter.read_back(device).await,
+                        None => Err(AdapterError::NotConnected),
+                    }
+                }
+                None => Err(AdapterError::NotConnected),
+            };
+        }
         if Self::is_ring(device) {
             return match self.rings.as_mut() {
                 Some(rings) => rings.read_back(device).await,
@@ -256,6 +353,18 @@ impl DeviceAdapter for CompositeAdapter {
         }
         self.openrgb.read_back(device).await
     }
+}
+
+fn find_untested_key(
+    map: &std::collections::BTreeMap<DeviceId, Box<dyn DeviceAdapter>>,
+    device: &DeviceId,
+) -> Option<DeviceId> {
+    if map.contains_key(device) {
+        return Some(device.clone());
+    }
+    map.keys()
+        .find(|key| device.0.starts_with(&format!("{}:", key.0)))
+        .cloned()
 }
 
 impl canvas_adapters::resume::ResumeBehavior for CompositeAdapter {
