@@ -81,6 +81,7 @@ export const DEVICE_TOKEN = "the device";
 /** The adapter prefixes of a device id (P6). `scrubDeviceIds.test.ts` holds this list to Rust's. */
 export const ADAPTER_PREFIXES: readonly string[] = [
   "openrgb", "ring", "chione", "royuan", "attack-shark-x6", "eightbitdo-ultimate-2", "hid", "usb", "fake", "cpu",
+  "untested",
 ];
 
 /** A character that makes the prefix after it part of a longer word. */
