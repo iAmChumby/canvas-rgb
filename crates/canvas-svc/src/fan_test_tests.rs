@@ -1385,3 +1385,35 @@ fn review3_finding2_cancel_works_during_final_watch() {
     assert_eq!(r.status().stop, Some(FanTestStop::AfterWrite));
     assert!(r.saved().is_none());
 }
+
+#[test]
+fn review3_finding3_repeat_test_with_fast_profile_reaches_ready() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    // Run sys_fan1 well above its BIOS speed (Fixed 100%).
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 100 }, r.now).unwrap();
+    r.steps(10);
+    assert_eq!(r.manual(), [2]);
+    let fast_rpm = r.chip.rpm(2);
+    assert!(fast_rpm > 1500, "sys_fan1 spinning fast before release: {fast_rpm}");
+    r.fans.test_start(r.now).unwrap();
+    r.steps(15);
+    assert_eq!(r.phase(), TestPhase::Ready, "{:?}", r.status());
+    let bios_rpm = r.chip.rpm(2);
+    assert!(bios_rpm >= 100 && bios_rpm < fast_rpm, "dropped to normal BIOS speed: {bios_rpm} < {fast_rpm}");
+}
+
+#[test]
+fn review3_finding3_released_fan_that_was_already_stopped_does_not_fault() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    // Fan was already turning below 100 rpm before release.
+    r.chip.set_fan(2, 0.0, 0.0);
+    r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 100 }, r.now).unwrap();
+    r.steps(3);
+    assert_eq!(r.manual(), [2]);
+    assert!(r.chip.rpm(2) < 100);
+    r.fans.test_start(r.now).unwrap();
+    r.steps(15);
+    assert_eq!(r.phase(), TestPhase::Ready, "{:?}", r.status());
+}
