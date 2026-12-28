@@ -777,9 +777,7 @@ mod flash_tests {
     use super::*;
 
     fn fill_canvas(canvas: &mut canvas_proto::Canvas, rgb: [f32; 3]) {
-        for px in &mut canvas.pixels {
-            *px = rgb;
-        }
+        canvas.pixels.fill(rgb);
     }
 
     #[test]
