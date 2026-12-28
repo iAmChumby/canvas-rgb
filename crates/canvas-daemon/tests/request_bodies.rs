@@ -128,6 +128,7 @@ fn rows() -> Vec<Row> {
         Row { name: "white-balance", method: "PUT", path: "/api/v1/devices/dev/white-balance", body: format!(r#"{{"red":1.0,"green":1.0,"blue":1.0,"{b}":1}}"#) },
         Row { name: "effect put", method: "PUT", path: "/api/v1/effects/aurora", body: format!(r#"{{"schema":{{}},"favorite":false,"user_presets":[],"props":{{}},"{b}":1}}"#) },
         Row { name: "effect import", method: "POST", path: "/api/v1/effects/import", body: format!(r#"{{"file_name":"x.html","html":"<html></html>","replace":false,"{b}":1}}"#) },
+        Row { name: "effect inspect", method: "POST", path: "/api/v1/effects/inspect", body: format!(r#"{{"file_name":"x.html","html":"<html></html>","{b}":1}}"#) },
         Row { name: "preset create", method: "POST", path: "/api/v1/effects/aurora/presets", body: format!(r#"{{"name":"p","props":{{}},"{b}":1}}"#) },
         Row { name: "preset replace", method: "PUT", path: "/api/v1/effects/aurora/presets/p", body: format!(r#"{{"props":{{}},"expected":{{}},"{b}":1}}"#) },
         Row { name: "effect activate", method: "POST", path: "/api/v1/effects/aurora/activate", body: format!(r#"{{"props":{{}},"preset":null,"{b}":1}}"#) },

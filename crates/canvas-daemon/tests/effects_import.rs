@@ -1099,3 +1099,87 @@ async fn a_stock_named_file_past_the_folder_cap_is_still_loaded() {
         .expect("html:ink-drop is listed");
     assert_eq!(schema.name, "My Personal Ink Drop");
 }
+
+async fn inspect_raw(router: &axum::Router, payload: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(routes::EFFECTS_INSPECT)
+        .header("host", "127.0.0.1:9430")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .header("content-type", "application/json")
+        .body(Body::from(payload.to_string()))
+        .expect("the request builds");
+    let response = router.clone().oneshot(request).await.expect("the router answers");
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.expect("bounded");
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json)
+}
+
+/// #1182: inspecting never writes anything to the effects folder.
+#[tokio::test]
+async fn inspect_never_writes_to_effects_dir() {
+    let (router, _app, _home, folder) = build();
+    let (status, body) = inspect_raw(
+        &router,
+        serde_json::json!({ "file_name": "fresh.html", "html": VALID }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "{body}");
+    assert!(files_in(&folder).is_empty(), "inspect wrote files: {:?}", files_in(&folder));
+}
+
+/// #1182: an effect that loads fine but throws on frame 1 is reported by inspect, and `ok`
+/// stays true so the person may still import.
+#[tokio::test]
+async fn import_smoke_runs_first_frames_and_reports_frame_1_error() {
+    let (router, _app, _home, folder) = build();
+    let html = r##"<head><title>Boom</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+var ctx = document.getElementById("c").getContext("2d");
+function draw() {
+  missingHelper();
+  window.requestAnimationFrame(draw);
+}
+window.requestAnimationFrame(draw);
+</script>"##;
+    let (status, body) = inspect_raw(
+        &router,
+        serde_json::json!({ "file_name": "boom.html", "html": html }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ok"], true, "frame 1 error must not block import: {body}");
+    let diags = body["diagnostics"].as_array().expect("diagnostics array");
+    let err = diags
+        .iter()
+        .find(|d| d["code"] == "runtime_error")
+        .expect("runtime_error reported");
+    assert_eq!(err["line"], 6, "line 6 calls missingHelper(): {err}");
+    assert!(files_in(&folder).is_empty());
+}
+
+/// #1182: inspect reports a built-in name clash alongside static findings in one response.
+#[tokio::test]
+async fn inspect_reports_clash_and_findings_together() {
+    let (router, _app, _home, _folder) = build();
+    let html = r##"<head><title>Ink Drop</title></head>
+<body><canvas id="c" width="320" height="200"></canvas></body>
+<script>
+var ctx = document.getElementById("c").getContext("2d");
+ctx.fillText("hi", 10, 10);
+</script>"##;
+    let (status, body) = inspect_raw(
+        &router,
+        serde_json::json!({ "file_name": "ink-drop.html", "html": html }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["clash"]["kind"], "name_taken", "{body}");
+    assert!(
+        body["diagnostics"].as_array().unwrap().iter().any(|d| d["code"] == "ctx_fill_text"),
+        "{body}"
+    );
+}

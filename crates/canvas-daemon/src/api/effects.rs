@@ -1110,6 +1110,253 @@ pub async fn import_effect(
     crate::unit::on_its_own("importing the effect", import_the_effect(app, request)).await
 }
 
+/// Frames rendered by `POST /api/v1/effects/inspect` to catch effects that load but fail on
+/// their first frames. Five 60 Hz frames cover ~83 ms, so the WCAG 2.2 SC 2.3.1 flashing
+/// check (> 3 flashes in 1 second) cannot be measured honestly here and runs only in
+/// `canvas-rgb effects check` (120 frames = 2 seconds).
+const INSPECT_SMOKE_FRAMES: u32 = 5;
+
+/// `POST /api/v1/effects/inspect` (#1182).
+///
+/// Inspects an HTML effect without writing anything to disk: static scan findings with line
+/// numbers, optional safe fixes, a 5-frame smoke check, and whether the name clashes.
+pub async fn inspect_effect(
+    State(app): State<Arc<App>>,
+    body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
+) -> ApiResult<Json<canvas_proto::api::EffectInspectResponse>> {
+    let bytes = crate::api::limited_body(body, IMPORT_BODY_LIMIT)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ApiFailure::validation(format!("the body is not an inspect request: {e}")))?;
+    if !value.is_object() {
+        return Err(ApiFailure::validation("the body must be a JSON object"));
+    }
+    let request: canvas_proto::api::EffectInspectRequest = serde_json::from_value(value)
+        .map_err(|e| ApiFailure::validation(format!("the body is not an inspect request: {e}")))?;
+    if request.html.len() > canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES {
+        return Err(ApiFailure::validation(format!(
+            "the effect is {} bytes; the limit is {}",
+            request.html.len(),
+            canvas_proto::consts::EFFECT_IMPORT_MAX_BYTES
+        )));
+    }
+    let answer = tokio::task::spawn_blocking(move || inspect_source_blocking(&app, &request))
+        .await
+        .map_err(|e| ApiFailure::internal(format!("the inspect task stopped: {e}")))?;
+    Ok(Json(answer))
+}
+
+fn inspect_source_blocking(
+    app: &App,
+    request: &canvas_proto::api::EffectInspectRequest,
+) -> canvas_proto::api::EffectInspectResponse {
+    use canvas_proto::api::{
+        EffectDiagnostic, EffectDiagnosticKind, EffectDiagnosticSeverity, EffectImportClash,
+        EffectImportClashKind, EffectInspectResponse, EffectTextFix,
+    };
+    use canvas_proto::traits::Effect as _;
+
+    let lint = canvas_html::lint::inspect(&request.html);
+    let mut diagnostics: Vec<EffectDiagnostic> = Vec::new();
+    let mut omitted = lint.omitted as u32;
+    let push_diag = |diagnostics: &mut Vec<EffectDiagnostic>, omitted: &mut u32, d: EffectDiagnostic| {
+        if diagnostics.len() < canvas_html::lint::MAX_FINDINGS {
+            diagnostics.push(d);
+        } else {
+            *omitted = omitted.saturating_add(1);
+        }
+    };
+
+    let ok = match canvas_html::HtmlEffect::from_source(
+        "inspect",
+        &request.html,
+        &canvas_proto::props::Props::new(),
+    ) {
+        Err(error) => {
+            let raw = error.to_string();
+            let diag = crate::cli::script_diagnostic(&request.html, &raw);
+            let message = if diag.line.is_some() {
+                diag.message
+            } else {
+                crate::cli::load_failure(&request.html, &raw)
+            };
+            let kind = match diag.kind {
+                "missing_api" => EffectDiagnosticKind::MissingApi,
+                "syntax" => EffectDiagnosticKind::Syntax,
+                "meta" => EffectDiagnosticKind::Meta,
+                _ => EffectDiagnosticKind::Runtime,
+            };
+            push_diag(
+                &mut diagnostics,
+                &mut omitted,
+                EffectDiagnostic {
+                    severity: EffectDiagnosticSeverity::Error,
+                    line: diag.line.or_else(|| {
+                        if raw.contains("per edge") {
+                            canvas_html::canvas_line(&request.html)
+                        } else {
+                            None
+                        }
+                    }),
+                    column: diag.column,
+                    code: "load_error".to_string(),
+                    kind,
+                    message,
+                    fixable: false,
+                },
+            );
+            false
+        }
+        Ok(mut effect) => {
+            let schema = effect.schema();
+            for w in crate::cli::warning_diagnostics(&effect) {
+                push_diag(
+                    &mut diagnostics,
+                    &mut omitted,
+                    EffectDiagnostic {
+                        severity: EffectDiagnosticSeverity::Warning,
+                        line: w.line,
+                        column: w.column,
+                        code: "meta_warning".to_string(),
+                        kind: EffectDiagnosticKind::Meta,
+                        message: w.message,
+                        fixable: false,
+                    },
+                );
+            }
+            let props = schema.defaults();
+            effect.init(&props);
+            let mut canvas = canvas_proto::Canvas::new(crate::cli::CHECK_WIDTH, crate::cli::CHECK_HEIGHT);
+            let synthetic_audio = schema.needs.audio;
+            let step = 1.0 / 60.0;
+            let default_inputs = canvas_proto::Inputs::default();
+            for frame in 0..INSPECT_SMOKE_FRAMES {
+                let inputs = if synthetic_audio {
+                    let time = frame as f64 * step as f64;
+                    let phase = (time / 2.0).fract();
+                    canvas_proto::Inputs {
+                        time,
+                        audio: Some(std::sync::Arc::new(crate::thumbnail::moving_spectrum(phase))),
+                        ..Default::default()
+                    }
+                } else {
+                    default_inputs.clone()
+                };
+                effect.update(step, &mut canvas, &inputs);
+                if !effect.errors().is_empty() {
+                    break;
+                }
+            }
+            for err in effect.errors() {
+                let diag = crate::cli::script_diagnostic(&request.html, err);
+                let kind = match diag.kind {
+                    "missing_api" => EffectDiagnosticKind::MissingApi,
+                    "syntax" => EffectDiagnosticKind::Syntax,
+                    _ => EffectDiagnosticKind::Runtime,
+                };
+                push_diag(
+                    &mut diagnostics,
+                    &mut omitted,
+                    EffectDiagnostic {
+                        severity: EffectDiagnosticSeverity::Error,
+                        line: diag.line,
+                        column: diag.column,
+                        code: "runtime_error".to_string(),
+                        kind,
+                        message: diag.message,
+                        fixable: false,
+                    },
+                );
+            }
+            true
+        }
+    };
+
+    for finding in lint.findings {
+        let severity = match finding.severity {
+            canvas_html::lint::Severity::Error => EffectDiagnosticSeverity::Error,
+            canvas_html::lint::Severity::Warning => EffectDiagnosticSeverity::Warning,
+        };
+        let kind = match finding.kind {
+            canvas_html::lint::Kind::MissingApi => EffectDiagnosticKind::MissingApi,
+            canvas_html::lint::Kind::Syntax => EffectDiagnosticKind::Syntax,
+            canvas_html::lint::Kind::Runtime => EffectDiagnosticKind::Runtime,
+            canvas_html::lint::Kind::Meta => EffectDiagnosticKind::Meta,
+            canvas_html::lint::Kind::Fix => EffectDiagnosticKind::Fix,
+        };
+        push_diag(
+            &mut diagnostics,
+            &mut omitted,
+            EffectDiagnostic {
+                severity,
+                line: Some(finding.line),
+                column: finding.column,
+                code: finding.code.to_string(),
+                kind,
+                message: finding.message,
+                fixable: finding.fixable,
+            },
+        );
+    }
+
+    let fixes = lint
+        .fixes
+        .into_iter()
+        .map(|f| EffectTextFix {
+            line: f.line,
+            label: f.label,
+            before: f.before,
+            after: f.after,
+        })
+        .collect();
+
+    let clash = if crate::user_effects::check_file_name(&request.file_name).is_ok() {
+        let existing = crate::user_effects::existing_file(&app.effects_dir, &request.file_name);
+        let dummy = ImportEffect {
+            file_name: request.file_name.clone(),
+            html: request.html.clone(),
+            replace: false,
+            name: None,
+            over_shipped: None,
+        };
+        if let Some(holder) = holder_of_name(&request.file_name, &request.html, existing.is_some(), &dummy) {
+            let name = find_schema(&app.user_effects, &app.stacks, &app.patterns, &holder)
+                .map(|schema| schema.name)
+                .or_else(|| {
+                    app.user_effects
+                        .schemas()
+                        .into_iter()
+                        .find(|s| s.id.eq_ignore_ascii_case(&holder))
+                        .map(|s| s.name)
+                })
+                .unwrap_or_else(|| {
+                    holder.trim_start_matches(crate::user_effects::USER_EFFECT_PREFIX).to_string()
+                });
+            Some(EffectImportClash {
+                kind: EffectImportClashKind::NameTaken,
+                message: format!("An effect is already called {name}."),
+            })
+        } else if existing.is_some() {
+            Some(EffectImportClash {
+                kind: EffectImportClashKind::FileExists,
+                message: format!("{} is already installed.", request.file_name),
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    EffectInspectResponse {
+        ok,
+        diagnostics,
+        omitted,
+        fixes,
+        fixed_html: lint.fixed_html,
+        clash,
+    }
+}
+
 /// The effect whose name an import would take, when it may not: a built-in one; a shipped one
 /// with no file of its own, unless the caller is saving changes to it; any built-in or shipped
 /// effect whose id, stem or shown name matches ignoring case, spaces, dashes and underscores (on

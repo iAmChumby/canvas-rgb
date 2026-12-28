@@ -73,6 +73,11 @@ pub fn router(app: Arc<App>) -> Router {
             post(effects::import_effect)
                 .layer(axum::extract::DefaultBodyLimit::max(effects::IMPORT_BODY_LIMIT)),
         )
+        .route(
+            routes::EFFECTS_INSPECT,
+            post(effects::inspect_effect)
+                .layer(axum::extract::DefaultBodyLimit::max(effects::IMPORT_BODY_LIMIT)),
+        )
         .route(routes::EFFECT_PRESETS, post(effects::create_preset))
         .route(
             routes::EFFECT_PRESET,

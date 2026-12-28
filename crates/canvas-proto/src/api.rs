@@ -66,6 +66,10 @@ pub mod routes {
     /// its favourite go with it, and so do its presets unless the query says
     /// `?keep_presets=true` ([`super::DeleteEffectQuery`]).
     pub const EFFECTS_IMPORT: &str = "/api/v1/effects/import";
+    /// `POST` with [`super::EffectInspectRequest`], answers [`super::EffectInspectResponse`].
+    /// Checks an HTML effect without writing anything to disk: static scan findings with line
+    /// numbers, safe opt-in fixes, a 5-frame smoke check, and whether the name clashes (#1182).
+    pub const EFFECTS_INSPECT: &str = "/api/v1/effects/inspect";
     /// `POST` with [`super::PresetCreate`]: saves a user preset for the effect. Answers
     /// [`super::PresetsResponse`]. 409 when the name equals, ignoring ASCII case, a built-in or
     /// user preset of that effect; 404 for an unknown effect; 422 for an empty name, one over 40
@@ -912,6 +916,92 @@ pub struct ImportEffectResponse {
     pub effect: EffectSummary,
     /// True when an existing file was overwritten.
     pub replaced: bool,
+}
+
+/// Request body of `POST` [`routes::EFFECTS_INSPECT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(deny_unknown_fields)]
+pub struct EffectInspectRequest {
+    pub file_name: String,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectDiagnosticSeverity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectDiagnosticKind {
+    MissingApi,
+    Syntax,
+    Runtime,
+    Meta,
+    Fix,
+}
+
+/// One error, warning or fixable note reported for an HTML effect file (#1182).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectDiagnostic {
+    pub severity: EffectDiagnosticSeverity,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub code: String,
+    pub kind: EffectDiagnosticKind,
+    pub message: String,
+    pub fixable: bool,
+}
+
+/// One safe line-by-line fix offered before importing an HTML effect (#1182).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectTextFix {
+    pub line: u32,
+    pub label: String,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectImportClashKind {
+    /// A built-in or shipped effect holds this name; pick another name.
+    NameTaken,
+    /// A user effect file with this name already exists; can replace or rename.
+    FileExists,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectImportClash {
+    pub kind: EffectImportClashKind,
+    pub message: String,
+}
+
+/// Answer of `POST` [`routes::EFFECTS_INSPECT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EffectInspectResponse {
+    /// True when the file loaded; only a failed load blocks importing.
+    pub ok: bool,
+    pub diagnostics: Vec<EffectDiagnostic>,
+    /// How many findings were omitted past the cap.
+    pub omitted: u32,
+    pub fixes: Vec<EffectTextFix>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fixed_html: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub clash: Option<EffectImportClash>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

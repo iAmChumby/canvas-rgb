@@ -364,6 +364,7 @@ const TABLE: &[Route] = &[
     r("EFFECT", "PUT", routes::EFFECT, BodyKind::JsonStrict, IdKind::BodyRefused),
     r("EFFECT", "DELETE", routes::EFFECT, BodyKind::None, IdKind::EffectDelete),
     r("EFFECTS_IMPORT", "POST", routes::EFFECTS_IMPORT, BodyKind::RawStrict, IdKind::None),
+    r("EFFECTS_INSPECT", "POST", routes::EFFECTS_INSPECT, BodyKind::RawStrict, IdKind::None),
     rp("EFFECT_PRESETS", "POST", routes::EFFECT_PRESETS, BodyKind::JsonStrict, IdKind::NotFound, b"{\"name\":\"x\",\"props\":{}}"),
     rp("EFFECT_PRESET", "PUT", routes::EFFECT_PRESET, BodyKind::JsonStrict, IdKind::NotFound, b"{\"props\":{},\"expected\":{}}"),
     r("EFFECT_PRESET", "DELETE", routes::EFFECT_PRESET, BodyKind::None, IdKind::NotFound),
