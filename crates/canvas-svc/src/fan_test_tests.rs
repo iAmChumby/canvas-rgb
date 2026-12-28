@@ -1235,3 +1235,62 @@ fn finding7_a_result_from_another_map_version_asks_for_a_new_test() {
         assert!(!(0..8).any(|ch| r.fans.may_write(ch)), "map_version {version} must re-test");
     }
 }
+
+// ---- third safety review fixes (#1146, #1173) ----
+
+#[test]
+fn review3_finding1_stop_kind_distinguishes_before_after_and_fan_fault() {
+    use canvas_proto::fans::FanTestStop;
+
+    // Stop before any write.
+    let mut r = rig();
+    r.ready();
+    let mut other = Nct6687::detect(r.chip.clone(), MSI_ALT1_MAP).unwrap();
+    other.set_manual(0, true).unwrap();
+    let _ = r.fans.test_run_next(r.now);
+    assert_eq!(r.status().stop, Some(FanTestStop::BeforeWrite));
+
+    // Ordinary stop after a write (CPU too hot while spinning).
+    let mut r = rig();
+    r.ready();
+    r.spin_up();
+    r.cpu.set(Some(95.0));
+    r.step();
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::AfterWrite));
+
+    // Cancel after a write.
+    let mut r = rig();
+    r.ready();
+    r.spin_up();
+    r.fans.test_cancel(r.now);
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::AfterWrite));
+
+    // Slowed fan stop.
+    let mut r = Rig::steady();
+    r.spin_up();
+    r.until(TestPhase::Restoring);
+    r.chip.set_fan(0, 0.0, 0.0);
+    r.steps(40);
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+
+    // Did not return (held high).
+    let mut r = rig();
+    r.ready();
+    r.spin_up();
+    r.steps(4);
+    r.chip.set_keeps_speed(0, true);
+    r.steps(60);
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+
+    // Person reported a fan slowed or stopped.
+    let mut r = Rig::steady();
+    r.spin_up();
+    r.until(TestPhase::Asking);
+    r.fans.test_answer(TestAnswer::SomethingSlowed, r.now).unwrap();
+    assert_eq!(r.phase(), TestPhase::Stopped);
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+}

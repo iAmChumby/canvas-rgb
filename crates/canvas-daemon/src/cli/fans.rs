@@ -730,6 +730,26 @@ pub fn fans_test_status(api: &dyn Api, json: bool) -> Result<Output, CliError> {
     Ok(Output::Text(fan_test_status_text(&test)))
 }
 
+const FAN_TEST_RESTART_HINT: &str = "If a fan is silent or has stopped, restart your PC.";
+const FAN_TEST_BIOS_AND_RESTART: &str =
+    "Your BIOS controls your fans again. If one is silent or has stopped, restart your PC.";
+
+fn fan_test_stop_message(test: &serde_json::Value) -> String {
+    let reason = test.get("message").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let tail = match test.get("stop").and_then(|v| v.as_str()) {
+        Some("after_write") => Some(FAN_TEST_BIOS_AND_RESTART),
+        Some("before_write") => None,
+        // fan_fault, or an older service that sends no stop field: careful wording.
+        _ => Some(FAN_TEST_RESTART_HINT),
+    };
+    match (reason.is_empty(), tail) {
+        (true, Some(tail)) => format!("The test stopped and saved nothing. {tail}"),
+        (true, None) => "The test stopped and saved nothing.".to_string(),
+        (false, Some(tail)) => format!("The test stopped and saved nothing. {reason} {tail}"),
+        (false, None) => format!("The test stopped and saved nothing. {reason}"),
+    }
+}
+
 fn fan_test_status_text(test: &serde_json::Value) -> String {
     if test.is_null() {
         return "no fan test has run\n".into();
@@ -742,7 +762,9 @@ fn fan_test_status_text(test: &serde_json::Value) -> String {
     } else {
         format!("fan test: {phase}\n")
     };
-    if let Some(msg) = test.get("message").and_then(|v| v.as_str()) {
+    if phase == "stopped" {
+        text.push_str(&format!("{}\n", fan_test_stop_message(test)));
+    } else if let Some(msg) = test.get("message").and_then(|v| v.as_str()) {
         text.push_str(&format!("{msg}\n"));
     }
     for row in test.get("results").and_then(|v| v.as_array()).into_iter().flatten() {
@@ -889,13 +911,7 @@ pub(crate) fn run_interactive_fan_test(
                 return Ok(Output::Text(summary));
             }
             "stopped" => {
-                let reason = test.get("message").and_then(|v| v.as_str()).unwrap_or("");
-                let msg = if reason.is_empty() {
-                    "The test stopped and saved nothing. Your fans are back with your BIOS.".to_string()
-                } else {
-                    format!("The test stopped and saved nothing. {reason} Your fans are back with your BIOS.")
-                };
-                return Err(CliError::Other(msg));
+                return Err(CliError::Other(fan_test_stop_message(test)));
             }
             _ => wait(),
         }

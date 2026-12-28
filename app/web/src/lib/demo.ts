@@ -2977,12 +2977,19 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         const step = (cur?.step ?? 1) + 1;
         const steps = cur?.steps ?? 4;
         nextTest = req.answer === "something_slowed"
-          ? { phase: "stopped", step: cur?.step ?? 1, steps, message: "You said a fan slowed or stopped.", results: [] }
+          ? { phase: "stopped", step: cur?.step ?? 1, steps, message: "You said a fan slowed or stopped.", results: [], stop: "fan_fault" }
           : step > steps
             ? { phase: "done", step: steps, steps, message: null, results: [] }
             : { phase: "ready", step, steps, message: null, results: cur?.results ?? [] };
       } else {
-        nextTest = { phase: "stopped", step: cur?.step ?? 0, steps: cur?.steps ?? 0, message: "You stopped the test.", results: [] };
+        nextTest = {
+          phase: "stopped",
+          step: cur?.step ?? 0,
+          steps: cur?.steps ?? 0,
+          message: "You stopped the test.",
+          results: [],
+          stop: (cur?.step ?? 0) > 0 ? "after_write" : "before_write",
+        };
       }
       return { ...base, can_test: true, test: nextTest };
     }

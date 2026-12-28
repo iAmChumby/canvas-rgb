@@ -106,11 +106,27 @@ describe("FanTestPanel", () => {
     expect(screen.getByText("No fan passed. Your BIOS still controls them all.")).toBeTruthy();
   });
 
-  it("shows the exact stop, blind discard, return failed, ineligible and silent messages", () => {
-    const cases: Array<{ test: FanTestStatus; silent?: boolean; expected: string }> = [
+  it("uses stop kind for stop messages, tone, and Try again without guessing from text", () => {
+    const cases: Array<{
+      test: FanTestStatus;
+      silent?: boolean;
+      expected: string;
+      canRetry?: boolean;
+      tone?: string;
+    }> = [
       {
-        test: { phase: "stopped", step: 2, steps: 8, message: "The CPU got too hot.", results: [] },
-        expected: "The test stopped and saved nothing. The CPU got too hot. Your fans are back with your BIOS.",
+        test: {
+          phase: "stopped",
+          step: 2,
+          steps: 8,
+          message: "The CPU got too hot.",
+          results: [],
+          stop: "after_write",
+        },
+        expected:
+          "The test stopped and saved nothing. The CPU got too hot. Your BIOS controls your fans again. If one is silent or has stopped, restart your PC.",
+        canRetry: true,
+        tone: "warn",
       },
       {
         test: {
@@ -119,8 +135,26 @@ describe("FanTestPanel", () => {
           steps: 8,
           message: "The answers did not line up, so nothing was saved. You can try again.",
           results: [],
+          stop: "after_write",
         },
-        expected: "The answers did not line up, so nothing was saved. You can try again.",
+        expected:
+          "The test stopped and saved nothing. The answers did not line up, so nothing was saved. You can try again. Your BIOS controls your fans again. If one is silent or has stopped, restart your PC.",
+        canRetry: true,
+        tone: "warn",
+      },
+      {
+        test: {
+          phase: "stopped",
+          step: 2,
+          steps: 8,
+          message: "A fan slowed down or stopped.",
+          results: [],
+          stop: "fan_fault",
+        },
+        expected:
+          "The test stopped and saved nothing. A fan slowed down or stopped. If a fan is silent or has stopped, restart your PC.",
+        canRetry: false,
+        tone: "down",
       },
       {
         test: {
@@ -129,8 +163,26 @@ describe("FanTestPanel", () => {
           steps: 8,
           message: "A fan did not return to its old speed. Restart your PC, and please report this.",
           results: [],
+          stop: "fan_fault",
         },
-        expected: "A fan did not return to its old speed. Restart your PC, and please report this.",
+        expected:
+          "The test stopped and saved nothing. A fan did not return to its old speed. Restart your PC, and please report this. If a fan is silent or has stopped, restart your PC.",
+        canRetry: false,
+        tone: "down",
+      },
+      {
+        // Older service with no `stop` field reads as careful wording, down tone, no Try again.
+        test: {
+          phase: "stopped",
+          step: 2,
+          steps: 8,
+          message: "The CPU got too hot.",
+          results: [],
+        },
+        expected:
+          "The test stopped and saved nothing. The CPU got too hot. If a fan is silent or has stopped, restart your PC.",
+        canRetry: false,
+        tone: "down",
       },
       {
         test: {
@@ -139,8 +191,11 @@ describe("FanTestPanel", () => {
           steps: 0,
           message: "Another program is controlling a fan. Close it and try again.",
           results: [],
+          stop: "before_write",
         },
-        expected: "Another program is controlling a fan. Close it and try again.",
+        expected: "The test stopped and saved nothing. Another program is controlling a fan. Close it and try again.",
+        canRetry: true,
+        tone: "warn",
       },
       {
         test: { phase: "spinning", step: 2, steps: 8, message: null, results: [] },
@@ -150,8 +205,16 @@ describe("FanTestPanel", () => {
       },
     ];
     for (const c of cases) {
-      const { unmount } = renderPanel({ test: c.test, silent: c.silent ?? false });
+      const { container, unmount } = renderPanel({ test: c.test, silent: c.silent ?? false });
       expect(screen.getByText(c.expected)).toBeTruthy();
+      if (c.canRetry !== undefined) {
+        const retry = screen.queryByRole("button", { name: "Try again" });
+        expect(Boolean(retry)).toBe(c.canRetry);
+      }
+      if (c.tone !== undefined) {
+        const dot = container.querySelector(`[data-tone="${c.tone}"]`);
+        expect(dot?.closest(".state")?.textContent).toContain("Test stopped");
+      }
       unmount();
     }
   });

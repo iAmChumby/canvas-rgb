@@ -237,6 +237,19 @@ pub struct FanTestHeaderResult {
     pub result: FanTestResult,
 }
 
+/// Why a stopped fan test ended, so the editor and CLI never guess from text (#1146, #1173).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum FanTestStop {
+    /// Stopped before any fan write occurred.
+    BeforeWrite,
+    /// Stopped after at least one write, for a reason other than a fan slowing, stopping, or failing to return.
+    AfterWrite,
+    /// Stopped because a fan slowed, stopped, or did not return.
+    FanFault,
+}
+
 /// Progress and results of the fan test (#1146, #1173).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -252,6 +265,10 @@ pub struct FanTestStatus {
     /// Empty after a stop: nothing of a stopped test counts.
     #[serde(default)]
     pub results: Vec<FanTestHeaderResult>,
+    /// How a stopped test ended. Absent from older services, which read as the careful wording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub stop: Option<FanTestStop>,
 }
 
 /// Body of `POST /api/v1/fans/test` and payload of `PipeRequest::FanTest` (#1173).
@@ -841,10 +858,14 @@ mod tests {
                     result: FanTestResult::MovedTogether { other: "sys_fan2".into() },
                 },
             ],
+            stop: Some(FanTestStop::AfterWrite),
         };
         let encoded = serde_json::to_value(&full).unwrap();
         assert_eq!(encoded["phase"], "done");
+        assert_eq!(encoded["stop"], "after_write");
         assert_eq!(encoded["results"][1]["result"], serde_json::json!({ "kind": "moved_together", "other": "sys_fan2" }));
         assert_eq!(serde_json::from_value::<FanTestStatus>(encoded).unwrap(), full);
+        let legacy = serde_json::json!({ "phase": "stopped", "step": 1, "steps": 2, "results": [] });
+        assert_eq!(serde_json::from_value::<FanTestStatus>(legacy).unwrap().stop, None);
     }
 }

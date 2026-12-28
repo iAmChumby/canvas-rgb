@@ -34,7 +34,7 @@ use crate::isa_lock::is_busy;
 use crate::paths;
 use crate::store::{self, SavedHeader, TestedBoard};
 use canvas_proto::fan_boards::{board_class, normalize_board, BoardClass};
-use canvas_proto::fans::{hot_limit_status, FanMode, HotKind, TempSource, SENSOR_LOSS_TIMEOUT_MS};
+use canvas_proto::fans::{hot_limit_status, FanMode, FanTestStop, HotKind, TempSource, SENSOR_LOSS_TIMEOUT_MS};
 use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -130,6 +130,8 @@ pub struct FanTestStatus {
     pub message: Option<String>,
     /// Empty after a stop: nothing of a stopped test counts.
     pub results: Vec<(String, TestResult)>,
+    /// How a stopped test ended (#1146).
+    pub stop: Option<FanTestStop>,
 }
 
 /// One reading of every header of the chip.
@@ -214,6 +216,10 @@ pub(super) struct Session {
     released: Vec<(usize, u32)>,
     /// Temperature sensors followed by fans this service released for the test.
     released_sources: BTreeSet<TempSource>,
+    /// Whether this session has written to any fan header (including releasing one).
+    wrote: bool,
+    /// How this session stopped, once `phase` is [`TestPhase::Stopped`].
+    stop: Option<FanTestStop>,
 }
 
 impl Session {
@@ -336,6 +342,7 @@ impl FanController {
             steps: test.rounds.len() as u8,
             message: test.message.clone(),
             results,
+            stop: test.stop,
         })
     }
 
@@ -500,6 +507,8 @@ impl FanController {
             had_cpu_temp,
             released,
             released_sources,
+            wrote: !ours.is_empty(),
+            stop: None,
         });
         // Fans this service drives go back to the BIOS: the test measures against it. With the
         // session in place, nothing takes them again until the test ends.
@@ -511,7 +520,7 @@ impl FanController {
             self.release(ch, "fan test", now);
         }
         if !self.stuck.is_empty() {
-            self.test_stop("A fan did not go back to the BIOS.", now);
+            self.test_stop_fault("A fan did not go back to the BIOS.", now);
             return Err(conflict("A fan is not back with the BIOS yet. Try again in a moment."));
         }
         tracing::info!("fan test: started");
@@ -550,7 +559,7 @@ impl FanController {
         };
         if let Some(baseline) = self.test.as_ref().and_then(|t| t.baseline.as_ref()) {
             if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(baseline.rpm[ch], rpm)) {
-                self.test_stop("A fan slowed down or stopped.", now);
+                self.test_stop_fault("A fan slowed down or stopped.", now);
                 return Err(conflict("A fan slowed down or stopped."));
             }
         }
@@ -636,6 +645,9 @@ impl FanController {
             self.test_stop(&format!("canvas-rgb could not save its record of the fan: {e}."), now);
             return false;
         }
+        if let Some(test) = self.test.as_mut() {
+            test.wrote = true;
+        }
         let written = match self.chip.as_mut() {
             Some(chip) => chip.write_duty_percent(ch, TEST_PERCENT),
             None => Err(io::Error::other("no fan chip")),
@@ -662,7 +674,7 @@ impl FanController {
             return Err(conflict("There is no question to answer."));
         }
         if answer == TestAnswer::SomethingSlowed {
-            self.test_stop("You said a fan slowed or stopped.", now);
+            self.test_stop_fault("You said a fan slowed or stopped.", now);
             return Ok(());
         }
         let Some(test) = self.test.as_mut() else { return Ok(()) };
@@ -692,7 +704,7 @@ impl FanController {
         test.phase = TestPhase::Restoring;
         if let Some(ch) = ch {
             if !self.test_return(ch, now) {
-                self.test_stop(NO_RETURN_MESSAGE, now);
+                self.test_stop_fault(NO_RETURN_MESSAGE, now);
             }
         }
     }
@@ -723,9 +735,18 @@ impl FanController {
         }
     }
 
+    /// Ends the test with nothing saved because a fan slowed, stopped, or did not return.
+    fn test_stop_fault(&mut self, why: &str, now: Instant) {
+        self.test_stop_inner(why, true, now);
+    }
+
     /// Ends the test with nothing saved: the fan in hand goes back, and then the profile is
     /// applied again, which safe start and a sleep hold back as always.
     pub(super) fn test_stop(&mut self, why: &str, now: Instant) {
+        self.test_stop_inner(why, false, now);
+    }
+
+    fn test_stop_inner(&mut self, why: &str, fault: bool, now: Instant) {
         if !self.test_active() {
             return;
         }
@@ -735,11 +756,19 @@ impl FanController {
             test.results.clear();
             test.round = None;
             test.message = Some(why.to_string());
+            test.stop = Some(if fault {
+                FanTestStop::FanFault
+            } else if test.wrote {
+                FanTestStop::AfterWrite
+            } else {
+                FanTestStop::BeforeWrite
+            });
         }
         if let Some(ch) = written {
             if !self.test_return(ch, now) {
                 if let Some(test) = self.test.as_mut() {
                     test.message = Some(NO_RETURN_MESSAGE.into());
+                    test.stop = Some(FanTestStop::FanFault);
                 }
             }
         }
@@ -761,6 +790,7 @@ impl FanController {
             test.results.clear();
             test.round = None;
             test.message = Some(why.to_string());
+            test.stop = Some(if test.wrote { FanTestStop::AfterWrite } else { FanTestStop::BeforeWrite });
             tracing::warn!(reason = why, "fan test: stopped, nothing saved");
         }
     }
@@ -888,7 +918,7 @@ impl FanController {
             .iter()
             .any(|&(ch, before)| baseline.rpm.get(ch).is_some_and(|&rpm| slowed(before, rpm)));
         if released_slowed {
-            self.test_stop("A fan canvas-rgb was controlling slowed down or stopped on the BIOS.", now);
+            self.test_stop_fault("A fan canvas-rgb was controlling slowed down or stopped on the BIOS.", now);
             return;
         }
         let Some(last) = samples.last() else { return };
@@ -939,7 +969,7 @@ impl FanController {
         }
         let Some(round) = test.round.as_ref() else {
             if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(initial.rpm[ch], rpm)) {
-                self.test_stop("A fan slowed down or stopped.", now);
+                self.test_stop_fault("A fan slowed down or stopped.", now);
             }
             return;
         };
@@ -954,7 +984,7 @@ impl FanController {
             reading.rpm.iter().enumerate().any(|(ch, &rpm)| !(pulsing && current == Some(ch)) && slowed(before[ch], rpm))
         });
         if lost {
-            self.test_stop("A fan slowed down or stopped.", now);
+            self.test_stop_fault("A fan slowed down or stopped.", now);
             return;
         }
         match round.step {
@@ -1044,14 +1074,14 @@ impl FanController {
             // The pulse is not kept, so the header cannot pass.
             // Stop whenever the pulsed fan came back slowed or stopped, early answer or not.
             if current.is_some_and(|ch| slowed(base.rpm[ch], reading.rpm[ch])) {
-                self.test_stop("A fan slowed down or stopped.", now);
+                self.test_stop_fault("A fan slowed down or stopped.", now);
                 return;
             }
             // The chip has taken the return. A header far above its speed with no other fan up is
             // one that did not come down; anything else is the fans moving on their own.
             let alone = !round.pulse.rose.iter().enumerate().any(|(ch, &up)| up && current != Some(ch));
             if current.is_some_and(|ch| alone && held_high(base.rpm[ch], round.pulse.peak, reading.rpm[ch])) {
-                self.test_stop(NO_RETURN_MESSAGE, now);
+                self.test_stop_fault(NO_RETURN_MESSAGE, now);
                 return;
             }
         } else {

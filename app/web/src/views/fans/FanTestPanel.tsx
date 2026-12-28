@@ -6,6 +6,7 @@ import { Panel, StateDot, type DotTone } from "@/components/Panel";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
 import type { FanTestResult } from "@/proto/FanTestResult";
 import type { FanTestStatus } from "@/proto/FanTestStatus";
+import type { FanTestStop } from "@/proto/FanTestStop";
 import s from "./FanTestPanel.module.css";
 
 export const FAN_TEST_INTRO_BODY =
@@ -23,6 +24,11 @@ export const FAN_TEST_SILENT_MESSAGE =
 export const FAN_TEST_INELIGIBLE_MESSAGE =
   "Another program is controlling a fan. Close it and try again.";
 
+export const FAN_TEST_RESTART_HINT = "If a fan is silent or has stopped, restart your PC.";
+
+export const FAN_TEST_BIOS_AND_RESTART =
+  "Your BIOS controls your fans again. If one is silent or has stopped, restart your PC.";
+
 const ANSWER_KEYS: ReadonlyArray<{ label: string; answer: FanTestAnswer }> = [
   { label: "CPU cooler", answer: "cpu_cooler" },
   { label: "Case fan", answer: "case_fan" },
@@ -38,7 +44,7 @@ export function isFanTestActive(test: FanTestStatus | null | undefined): boolean
 
 export function fanTestDismissKey(test: FanTestStatus | null | undefined): string | null {
   if (!test || isFanTestActive(test)) return null;
-  return `${test.phase}:${test.step}:${test.steps}:${test.message ?? ""}:${test.results.length}`;
+  return `${test.phase}:${test.step}:${test.steps}:${test.message ?? ""}:${test.stop ?? ""}:${test.results.length}`;
 }
 
 function resultLabel(result: FanTestResult): { text: string; tone: DotTone } {
@@ -60,23 +66,34 @@ function resultLabel(result: FanTestResult): { text: string; tone: DotTone } {
   }
 }
 
-function stopMessage(message: string | null | undefined): { text: string; tone: DotTone; canRetry: boolean } {
+function stopMessage(
+  message: string | null | undefined,
+  stop: FanTestStop | null | undefined,
+): { text: string; tone: DotTone; canRetry: boolean } {
   const reason = (message ?? "").trim();
-  if (reason === FAN_TEST_BLIND_MESSAGE) {
-    return { text: FAN_TEST_BLIND_MESSAGE, tone: "warn", canRetry: true };
+  if (stop === "after_write") {
+    return {
+      text: reason
+        ? `The test stopped and saved nothing. ${reason} ${FAN_TEST_BIOS_AND_RESTART}`
+        : `The test stopped and saved nothing. ${FAN_TEST_BIOS_AND_RESTART}`,
+      tone: "warn",
+      canRetry: true,
+    };
   }
-  if (reason === FAN_TEST_NO_RETURN_MESSAGE) {
-    return { text: FAN_TEST_NO_RETURN_MESSAGE, tone: "down", canRetry: false };
+  if (stop === "before_write") {
+    return {
+      text: reason ? `The test stopped and saved nothing. ${reason}` : "The test stopped and saved nothing.",
+      tone: "warn",
+      canRetry: true,
+    };
   }
-  if (reason === FAN_TEST_INELIGIBLE_MESSAGE) {
-    return { text: FAN_TEST_INELIGIBLE_MESSAGE, tone: "warn", canRetry: true };
-  }
+  // fan_fault, or an older service that sends no stop field: careful wording, no Try again.
   return {
     text: reason
-      ? `The test stopped and saved nothing. ${reason} Your fans are back with your BIOS.`
-      : "The test stopped and saved nothing. Your fans are back with your BIOS.",
-    tone: "warn",
-    canRetry: true,
+      ? `The test stopped and saved nothing. ${reason} ${FAN_TEST_RESTART_HINT}`
+      : `The test stopped and saved nothing. ${FAN_TEST_RESTART_HINT}`,
+    tone: "down",
+    canRetry: false,
   };
 }
 
@@ -240,7 +257,7 @@ export function FanTestPanel({
         })()
       ) : (
         (() => {
-          const stop = stopMessage(test.message);
+          const stop = stopMessage(test.message, test.stop);
           return (
             <>
               <StateDot tone={stop.tone}>Test stopped</StateDot>
