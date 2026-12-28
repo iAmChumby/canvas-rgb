@@ -378,6 +378,45 @@ describe("a connection with no settings", () => {
     expect(screen.queryByRole("button", { name: "Create a profile" })).toBeNull();
   });
 
+  it("reads the controller again after a failed create and keeps the failure on the page (#1172)", async () => {
+    const id = "eightbitdo-ultimate-2:2dc8";
+    const blankPad = pad(id, {
+      info: { ...pad(id, {}, true).info, connection: "receiver_or_cable" },
+      problem:
+        "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.",
+    });
+    const partly = pad(
+      id,
+      {
+        info: { ...pad(id, {}, true).info, connection: "receiver_or_cable" },
+        values: { "active-profile": { type: "choice", value: "1" } },
+        problem: null,
+      },
+      true,
+    );
+    let current = blankPad;
+    api.peripherals.mockResolvedValue({ peripherals: [blankPad.info] });
+    api.peripheral.mockImplementation(async () => current);
+    const failure = "The controller's profile may be partly written.";
+    api.createPeripheralProfile.mockImplementation(async () => {
+      current = partly;
+      throw new Error(failure);
+    });
+
+    render(<PeripheralsView />);
+    const askKey = await screen.findByRole("button", { name: "Create a profile" });
+    await act(async () => {
+      askKey.click();
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Create profile" }).click();
+    });
+    expect(api.peripheral).toHaveBeenLastCalledWith(id, { fresh: true });
+    expect(await screen.findByText(failure, { exact: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create a profile" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create profile" })).toBeNull();
+  });
+
   it("never offers Create a profile over Bluetooth or when the mode is unknown (#1172)", async () => {
     const unknownMode = pad("eightbitdo-ultimate-2:2dc8", {
       info: {

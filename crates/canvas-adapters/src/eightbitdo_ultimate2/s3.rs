@@ -188,7 +188,8 @@ fn finish_restore(
 
 /// Puts a backup back and does nothing else: the escape hatch. Blocking.
 ///
-/// The backup must be a ring probe or S3 backup file (every reply checked, 1592 bytes). The tool
+/// The backup must be a ring probe, S3 or create-profile backup file (every reply checked, 1592
+/// bytes). A blank image, which is what creating a first profile saves, is one too (#1172). The tool
 /// says how far the pad's image is from it before writing, writes only the span that differs,
 /// and confirms by reading the image again.
 pub(super) fn restore_backup(
@@ -197,7 +198,7 @@ pub(super) fn restore_backup(
     backup: &ProfileCapture,
     say: &mut dyn FnMut(&str),
 ) -> Result<ring::Restored, AdapterError> {
-    if super::codec::active_profile(&backup.image).is_none() {
+    if super::codec::active_profile(&backup.image).is_none() && !super::codec::is_blank_image(&backup.image) {
         return Err(refuse("the backup names no active profile; it is not a profile image of this pad"));
     }
     say("reading the pad's profile image: 36 read requests");
@@ -218,6 +219,16 @@ pub(super) fn restore_backup(
 pub(super) fn save_and_verify_backup(
     path: &std::path::Path,
     capture: &ProfileCapture,
+) -> Result<(), String> {
+    save_and_verify_backup_after(path, capture, |_| {})
+}
+
+/// [`save_and_verify_backup`], with a hook between the save and the read-back so a test can damage
+/// the file as a bad disk would.
+pub(super) fn save_and_verify_backup_after(
+    path: &std::path::Path,
+    capture: &ProfileCapture,
+    saved: impl FnOnce(&std::path::Path),
 ) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -244,6 +255,7 @@ pub(super) fn save_and_verify_backup(
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    saved(path);
     verify_backup_file(path, &capture.image)
 }
 
@@ -574,6 +586,25 @@ mod tests {
         restore_backup(&mut vendor, pace(), &parsed, &mut |_| {}).unwrap();
         assert_eq!(pad.image(), before, "the image equals the backup read from the file text");
         assert_eq!(pad.image(), parsed.image);
+    }
+
+    /// #1172: the copy that creating a first profile saves is a blank image, and it goes back on a
+    /// pad that holds the whole new profile and on one that lost its cable part way through.
+    #[test]
+    fn the_copy_of_a_blank_pad_goes_back_from_its_file_text_1172() {
+        let blank = fake_pad::blank_profile_image();
+        let text = fake_pad::capture_of(&blank, Personality::XInput).to_text();
+        let backup = ProfileCapture::from_text(&text).expect("the saved text parses");
+        let created = codec::new_profile_image(&blank).unwrap();
+        let mut partly = blank.clone();
+        partly[..10 * codec::CHUNK].copy_from_slice(&created[..10 * codec::CHUNK]);
+        for (what, held) in [("whole", created), ("partly written", partly)] {
+            assert_ne!(held, blank);
+            let pad = FakePad::with_image(held, Personality::XInput);
+            let mut vendor = pad.vendor();
+            restore_backup(&mut vendor, pace(), &backup, &mut |_| {}).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(pad.image(), blank, "{what}");
+        }
     }
 
     #[test]

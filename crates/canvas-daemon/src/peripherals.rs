@@ -498,6 +498,8 @@ pub struct PeripheralHub {
     /// The adapters. Behind a lock: every call needs `&mut` on the adapter, and a read of a
     /// device can take a while.
     adapters: tokio::sync::Mutex<Vec<Box<dyn Peripheral>>>,
+    /// True while a first profile is being created or waits for `adapters` (#1172).
+    creating: std::sync::atomic::AtomicBool,
     /// The last enumeration, and when it was taken.
     discovery: tokio::sync::Mutex<Option<Discovery>>,
     /// Bumped whenever kept values are dropped, so the cached list never keeps a forgotten
@@ -782,6 +784,7 @@ impl PeripheralHub {
         };
         Self {
             adapters: tokio::sync::Mutex::new(adapters),
+            creating: std::sync::atomic::AtomicBool::new(false),
             discovery: tokio::sync::Mutex::new(None),
             discovery_gen: std::sync::atomic::AtomicU64::new(0),
             progress: Arc::new(StdMutex::new(BTreeMap::new())),
@@ -1408,18 +1411,27 @@ impl PeripheralHub {
 
     /// Creates a first saved profile on a controller with a blank image (#1172).
     ///
-    /// Uses `try_lock` so a second concurrent press (or the CLI at the same time) is refused
-    /// immediately instead of queueing behind the first write. Returns `(mode, backup_filename)`.
+    /// A second press (or the CLI at the same time) is refused at once instead of queueing behind
+    /// the first write. Anything else that holds the adapters, such as a background read, is waited
+    /// for. Returns `(mode, backup_filename)`.
     pub async fn create_profile(
         &self,
         device: &DeviceId,
         dry_run: bool,
     ) -> Result<(String, Option<String>), AdapterError> {
-        let Ok(mut adapters) = self.adapters.try_lock() else {
+        struct Creating<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Creating<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        if self.creating.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Err(AdapterError::Unsupported(
                 canvas_adapters::eightbitdo_ultimate2::CREATE_IN_PROGRESS,
             ));
-        };
+        }
+        let _creating = Creating(&self.creating);
+        let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await?;
         let adapter = adapters[index].as_mut();
         if !adapter.is_connected() {
@@ -2262,6 +2274,32 @@ mod tests {
         assert!(!device_failure(&AdapterError::Protocol("no such setting".into())));
         assert!(!device_failure(&AdapterError::Unsupported("writes are off")));
     }
+    /// #1172: another use of the adapters, such as a background read, is waited for. Only a second
+    /// create is told that one is being created.
+    #[tokio::test]
+    async fn a_create_waits_for_a_read_and_refuses_only_a_second_create() {
+        use canvas_adapters::eightbitdo_ultimate2::CREATE_IN_PROGRESS;
+        let hub = Arc::new(PeripheralHub::new(Vec::new()));
+        let id = DeviceId("eightbitdo-ultimate-2:2dc8".into());
+        let reading = hub.adapters.lock().await;
+        let first = tokio::spawn({
+            let (hub, id) = (hub.clone(), id.clone());
+            async move { hub.create_profile(&id, true).await }
+        });
+        while !hub.creating.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        let second = hub.create_profile(&id, true).await.unwrap_err().to_string();
+        assert!(second.contains(CREATE_IN_PROGRESS), "{second}");
+        assert!(!first.is_finished(), "the first one waits for the read");
+        drop(reading);
+        // The hub has no device here, so the first one gets past the wait and says that.
+        let first = first.await.unwrap().unwrap_err().to_string();
+        assert!(!first.contains(CREATE_IN_PROGRESS), "{first}");
+        let again = hub.create_profile(&id, true).await.unwrap_err().to_string();
+        assert!(!again.contains(CREATE_IN_PROGRESS), "{again}");
+    }
+
     /// A kept-values write parked on the disk, whose caller then goes away, still owns the file: a
     /// later save waits for it instead of writing beside it on the shared temp name, and the file
     /// that ends up on disk holds the newer values (#241).
