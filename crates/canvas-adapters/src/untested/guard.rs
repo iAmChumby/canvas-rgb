@@ -7,11 +7,35 @@
 //! This module is the only place under `untested/` allowed to touch `hidapi` or open a device
 //! handle; the inner [`RawTransport`] is private to [`Guarded`] and never exposed.
 
-use super::UntestedDriver;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use super::{pick_unit, UntestedDriver};
+
+/// How a packet travels to the device. A command that is volatile as one kind is not shown to be
+/// volatile as another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketKind {
+    Feature,
+    Output,
+    Write,
+}
+
+impl PacketKind {
+    fn words(self) -> &'static str {
+        match self {
+            PacketKind::Feature => "feature report",
+            PacketKind::Output => "output report",
+            PacketKind::Write => "write",
+        }
+    }
+}
 
 /// One allowed volatile command packet shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PacketShape {
+    /// The one transfer this command may use.
+    pub kind: PacketKind,
     /// Byte 0 of the packet (HID report id).
     pub report_id: u8,
     /// Bytes immediately after the report id that identify the command.
@@ -32,8 +56,9 @@ pub trait RawTransport: Send + Sync {
 }
 
 /// Opens a device for an untested driver. Production uses [`RealDriverOpener`]; tests use a fake.
+/// `release` is the firmware release the owner confirmed: another one is not opened.
 pub trait DriverOpener: Send + Sync {
-    fn open(&self, driver: &UntestedDriver) -> Result<Box<dyn RawTransport>, String>;
+    fn open(&self, driver: &UntestedDriver, release: u16) -> Result<Box<dyn RawTransport>, String>;
 }
 
 /// The only transport an untested driver receives.
@@ -43,6 +68,7 @@ pub struct Guarded {
     driver_id: &'static str,
     shapes: &'static [PacketShape],
     inner: Box<dyn RawTransport>,
+    lost: Arc<AtomicBool>,
 }
 
 impl Guarded {
@@ -51,20 +77,35 @@ impl Guarded {
         shapes: &'static [PacketShape],
         inner: Box<dyn RawTransport>,
     ) -> Self {
-        Self { driver_id, shapes, inner }
+        Self { driver_id, shapes, inner, lost: Arc::default() }
     }
 
-    fn check(&self, kind: &str, data: &[u8]) -> Result<(), String> {
+    /// Set when a send to the device failed, as it does once the device was unplugged.
+    pub fn lost_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.lost)
+    }
+
+    fn noted(&self, sent: Result<(), String>) -> Result<(), String> {
+        if sent.is_err() {
+            self.lost.store(true, Ordering::SeqCst);
+        }
+        sent
+    }
+
+    fn check(&self, kind: PacketKind, data: &[u8]) -> Result<(), String> {
+        let words = kind.words();
         if data.is_empty() {
             return Err(format!(
-                "Blocked an empty {kind} for {}; nothing was sent.",
+                "Blocked an empty {words} for {}; nothing was sent.",
                 self.driver_id
             ));
         }
         let report_id = data[0];
         let payload = &data[1..];
         let allowed = self.shapes.iter().any(|shape| {
-            shape.len > 0
+            shape.kind == kind
+                && !shape.prefix.is_empty()
+                && shape.len > 0
                 && !shape.source.trim().is_empty()
                 && shape.prefix.len() < shape.len
                 && data.len() == shape.len
@@ -73,7 +114,7 @@ impl Guarded {
         });
         if !allowed {
             return Err(format!(
-                "Blocked an unexpected {kind} for {} (report 0x{report_id:02X}, {} bytes); nothing was sent.",
+                "Blocked an unexpected {words} for {} (report 0x{report_id:02X}, {} bytes); nothing was sent.",
                 self.driver_id,
                 data.len()
             ));
@@ -82,18 +123,21 @@ impl Guarded {
     }
 
     pub fn send_feature(&mut self, data: &[u8]) -> Result<(), String> {
-        self.check("feature report", data)?;
-        self.inner.send_feature(data)
+        self.check(PacketKind::Feature, data)?;
+        let sent = self.inner.send_feature(data);
+        self.noted(sent)
     }
 
     pub fn send_output(&mut self, data: &[u8]) -> Result<(), String> {
-        self.check("output report", data)?;
-        self.inner.send_output(data)
+        self.check(PacketKind::Output, data)?;
+        let sent = self.inner.send_output(data);
+        self.noted(sent)
     }
 
     pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
-        self.check("write", data)?;
-        self.inner.write(data)
+        self.check(PacketKind::Write, data)?;
+        let sent = self.inner.write(data);
+        self.noted(sent)
     }
 
     pub fn get_feature(&mut self, buf: &mut [u8]) -> Result<usize, String> {
@@ -112,9 +156,13 @@ impl Guarded {
 }
 
 /// Opens an untested driver's device and wraps it immediately in [`Guarded`].
-pub fn open_guarded(opener: &dyn DriverOpener, driver: &UntestedDriver) -> Result<Guarded, String> {
+pub fn open_guarded(
+    opener: &dyn DriverOpener,
+    driver: &UntestedDriver,
+    release: u16,
+) -> Result<Guarded, String> {
     validate_driver_table(std::slice::from_ref(driver))?;
-    let raw = opener.open(driver)?;
+    let raw = opener.open(driver, release)?;
     Ok(Guarded::new(driver.id, driver.shapes, raw))
 }
 
@@ -140,6 +188,12 @@ pub fn validate_driver_table(drivers: &[UntestedDriver]) -> Result<(), String> {
             return Err(format!("untested driver {} declares no packet shapes", driver.id));
         }
         for (idx, shape) in driver.shapes.iter().enumerate() {
+            if shape.prefix.is_empty() {
+                return Err(format!(
+                    "untested driver {} shape #{idx} has an empty prefix, which allows any command",
+                    driver.id
+                ));
+            }
             if shape.len == 0 {
                 return Err(format!("untested driver {} shape #{idx} has length 0", driver.id));
             }
@@ -204,15 +258,19 @@ impl RawTransport for RealRawTransport {
 pub struct RealDriverOpener;
 
 impl DriverOpener for RealDriverOpener {
-    fn open(&self, driver: &UntestedDriver) -> Result<Box<dyn RawTransport>, String> {
+    fn open(&self, driver: &UntestedDriver, release: u16) -> Result<Box<dyn RawTransport>, String> {
         let api = hidapi::HidApi::new().map_err(|e| format!("could not open HID: {e}"))?;
-        let Some(info) = api.device_list().find(|i| {
-            i.vendor_id() == driver.vid
-                && i.product_id() == driver.pid
-                && i.usage_page() == driver.usage_page
-        }) else {
-            return Err(format!("{} is not connected", driver.name));
-        };
+        let found: Vec<&hidapi::DeviceInfo> = api
+            .device_list()
+            .filter(|i| {
+                i.vendor_id() == driver.vid
+                    && i.product_id() == driver.pid
+                    && i.usage_page() == driver.usage_page
+            })
+            .collect();
+        let units: Vec<(u16, i32, u16)> =
+            found.iter().map(|i| (i.release_number(), i.interface_number(), i.usage())).collect();
+        let info = found[pick_unit(driver, &units, release)?];
         let dev = api
             .open_path(info.path())
             .map_err(|e| format!("could not open {}: {e}", driver.name))?;

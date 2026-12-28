@@ -27,6 +27,8 @@ pub type DeviceSinks = tokio::sync::Mutex<HashMap<DeviceId, JoinHandle<()>>>;
 /// Keeps `devices` as the device list and brings everything that depends on it up to date.
 pub async fn apply_devices(app: &Arc<App>, devices: Vec<DeviceInfo>) {
     let mut devices = devices;
+    // A running untested driver's device is taken out before anything can drive it (#1168).
+    app.untested.screen(app, &mut devices).await;
     *app.devices.write().await = devices.clone();
     app.set_openrgb_link(LinkState::Connected).await;
     // #580 R4: this is an observed healthy OpenRGB state, so a dismissed down note can come
@@ -88,6 +90,8 @@ pub async fn apply_devices(app: &Arc<App>, devices: Vec<DeviceInfo>) {
         tokio::spawn(settle_scenes_wait(app, wait));
     }
     sync_device_sinks(app, &devices).await;
+    // A saved untested driver waits for this list, so it is checked against it first (#1168).
+    app.untested.restore_if_due(app).await;
     // The scene follows the devices: a zone that came or went, a count that changed. A list that
     // changes nothing the engine was handed rebuilds nothing.
     crate::scenes::apply_for_devices(app).await;
@@ -267,6 +271,7 @@ pub async fn supervise_app(app: Arc<App>, stop: watch::Receiver<bool>) {
                             }
                         }
                         app.set_openrgb_link(LinkState::Down).await;
+                        app.untested.on_openrgb_down(&app).await;
                     }
                     LinkState::Connecting => app.set_openrgb_link(LinkState::Connecting).await,
                     LinkState::Connected => {}

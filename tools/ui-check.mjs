@@ -48,6 +48,8 @@ const VIEWS = [
   { name: "devices-untested-on", url: "/devices/?state=complete,chains,untested-on" },
   { name: "devices-untested-blocked", url: "/devices/?state=complete,chains,untested-blocked" },
   { name: "devices-untested-changed", url: "/devices/?state=complete,chains,untested-changed" },
+  { name: "devices-untested-unplugged", url: "/devices/?state=complete,chains,untested-unplugged" },
+  { name: "devices-untested-second", url: "/devices/?state=complete,chains,untested-second" },
   { name: "devices-untested-error", url: "/devices/?state=complete,chains,untested-error" },
   { name: "displays", url: "/displays/" },
   { name: "peripherals", url: "/peripherals/" },

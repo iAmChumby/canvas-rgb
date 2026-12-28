@@ -759,6 +759,24 @@ export function untestedDriversScenario(): UntestedDriverInfo[] {
       },
     ];
   }
+  if (has("untested-unplugged")) {
+    return [
+      {
+        ...base,
+        blocked_reason:
+          "Example Mechanical Keyboard is unplugged. It turns on again by itself when you plug it back in.",
+      },
+    ];
+  }
+  if (has("untested-second")) {
+    return [
+      {
+        ...base,
+        blocked_reason:
+          "More than one Example Mechanical Keyboard is connected and canvas-rgb cannot tell them apart, so it stayed off. Unplug all but one.",
+      },
+    ];
+  }
   if (has("untested-changed")) {
     return [{ ...base, changed_from_release: 0x0100 }];
   }

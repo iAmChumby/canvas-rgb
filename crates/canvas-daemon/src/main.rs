@@ -286,6 +286,7 @@ async fn daemon_main(fakes: bool) -> Exit {
     if !safe {
         canvas_daemon::peripherals::apply_saved(&app).await;
         if !fakes {
+            // Asked here, done with OpenRGB's first list (or once it is known to be down).
             app.untested.apply_saved(&app).await;
         }
         // The values a device has are read only while the person is away (#127): a view open never
@@ -326,6 +327,9 @@ async fn daemon_main(fakes: bool) -> Exit {
     // real touchpoint (see `canvas_daemon::fakes`); the OpenRGB supervisor
     // still runs, but only against the fake server on the fake port.
     spawn_openrgb_supervisor(app.clone(), fakes);
+    if !fakes {
+        canvas_daemon::untested::spawn_watch(app.clone());
+    }
     if canvas_daemon::fakes::real_pipe_enabled(fakes) {
         spawn_pipe_client(app.clone());
         spawn_fan_poller(app.clone());
