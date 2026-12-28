@@ -10,7 +10,7 @@ const FEATURES = [
   },
   {
     title: "Mouse and controller",
-    text: "The Attack Shark X6 and 8BitDo Ultimate 2 apps can stay closed for good. Their settings live in Canvas now.",
+    text: "Over the 2.4G receiver (or a cable for the Ultimate 2 in XInput mode), the X6 and 8BitDo apps can stay closed for the settings Canvas reads and changes. Over Bluetooth the pad sends buttons, sticks, triggers and battery only, and firmware updates still need the makers' apps.",
   },
   {
     title: "For developers",
