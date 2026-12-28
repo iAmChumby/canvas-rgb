@@ -1,0 +1,1 @@
+- Deleting a pattern now offers Undo, which puts the pattern and its star back. (#473)

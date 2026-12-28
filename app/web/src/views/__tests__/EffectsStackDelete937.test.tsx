@@ -26,6 +26,8 @@ const { api } = vi.hoisted(() => ({
     putStack: vi.fn(),
     deleteStack: vi.fn(),
     deletePattern: vi.fn(),
+    pattern: vi.fn(),
+    putPattern: vi.fn(),
     deleteEffect: vi.fn(),
     effectSource: vi.fn(),
     effectThumbnail: vi.fn(),
@@ -165,6 +167,8 @@ beforeEach(() => {
   api.putStack.mockResolvedValue(heldDoc);
   api.deleteStack.mockResolvedValue({ ok: true, id: STACK_ID, presets_removed: 1, favorite_removed: true });
   api.deletePattern.mockResolvedValue({ ok: true, id: "pattern:Intake", favorite_removed: false });
+  api.pattern.mockResolvedValue(PATTERN_DOC);
+  api.putPattern.mockResolvedValue(PATTERN_DOC);
   api.deleteEffect.mockResolvedValue({ ok: true, id: "html:Storm" });
   api.effectSource.mockResolvedValue({ file_name: "Storm.html", source: "<html></html>" });
   snap();
@@ -330,6 +334,28 @@ describe("after the playing effect is deleted", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete pattern" }));
     expect(await screen.findByRole("heading", { name: "Aurora" })).toBeTruthy();
+  });
+
+  it("a_deleted_pattern_can_be_put_back_with_one_undo", async () => {
+    snapPlaying("pattern:Intake", [AURORA_ROW, PATTERN_ROW], [PATTERN_DOC]);
+    api.deletePattern.mockImplementation(async () => {
+      snapPlaying("pattern:Intake", [AURORA_ROW]);
+      return { ok: true, id: "pattern:Intake", favorite_removed: true };
+    });
+    page();
+    await screen.findByRole("heading", { name: "Intake" });
+
+    // The pattern's detail has its star set (detailFor), so the delete removes it too.
+    fireEvent.click(await screen.findByRole("button", { name: "Delete pattern" }));
+    expect(await screen.findByText("Deleted Intake")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(api.putPattern).toHaveBeenCalledTimes(1));
+    expect(api.putPattern.mock.calls[0]?.[0]).toBe("pattern:Intake");
+    expect(api.putPattern.mock.calls[0]?.[1]).toEqual(PATTERN_DOC);
+    await waitFor(() =>
+      expect(api.setFavorite).toHaveBeenCalledWith("pattern:Intake", { favorite: true }),
+    );
   });
 
   it("deleting the playing HTML effect ends the panel on an effect that exists", async () => {
