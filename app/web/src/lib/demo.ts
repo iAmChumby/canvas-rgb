@@ -2823,6 +2823,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         ...(stackClash ? { suggested_stack_name: `${stackName} 2` } : {}),
         imported_effects: req.pack.effects.map((e) => e.file_name),
         reused_effects: [],
+        replaced_effects: [],
+        added_presets: Object.entries(req.pack.presets ?? {}).flatMap(([id, list]) =>
+          (list ?? []).map((p) => ({ file_name: `${id.slice("html:".length)}.html`, name: p.name, saved_as: p.name })),
+        ),
         renamed_effects: req.rename_effects,
         effect_clashes: dryRun ? effectClashes : [],
         missing_areas: missingAreas,

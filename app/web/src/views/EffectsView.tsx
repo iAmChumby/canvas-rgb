@@ -47,7 +47,13 @@ import { PatternNew } from "@/views/effects/PatternNew";
 import { PatternTile, emptyPattern } from "@/views/effects/PatternTile";
 import { StackBuilder } from "@/views/effects/StackBuilder";
 import { StackPackPanel, type StackPackDraft } from "@/views/effects/StackPackPanel";
-import { isStackPackFileName, parseStackPackText, stackExportFileName } from "@/lib/stackPack";
+import {
+  checkStackPackSize,
+  isStackPackFileName,
+  parseStackPackText,
+  stackExportedSentence,
+  stackExportFileName,
+} from "@/lib/stackPack";
 import { PlayOn } from "@/views/effects/PlayOn";
 import { useStackParam } from "@/lib/stackRoute";
 import { BLANK_EFFECT, blankFileName, copyFileName, fileNameForName, fileStem, freeName, titleOf, withTitle, type StarterEffect } from "@/views/effects/blankEffect";
@@ -759,7 +765,7 @@ export function EffectsView() {
       const pack = await api.exportStack(id);
       const fileName = stackExportFileName(name);
       downloadTextFile(fileName, JSON.stringify(pack, null, 2), "application/json;charset=utf-8");
-      notify(`Exported ${fileName}`);
+      notify(stackExportedSentence(fileName, pack));
     } catch (e) {
       setStackExportError({ id, error: caught(e) });
     } finally {
@@ -774,6 +780,7 @@ export function EffectsView() {
     setImportError(null);
     setStackPack(null);
     try {
+      checkStackPackSize(file.name, file.size);
       const text = await file.text();
       const pack = parseStackPackText(file.name, text);
       const preview = await api.importStack(

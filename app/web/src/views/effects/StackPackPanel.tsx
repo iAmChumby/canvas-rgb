@@ -136,6 +136,21 @@ export function StackPackPanel({
         </div>
       )}
 
+      {(preview.added_presets ?? []).map((preset) => (
+        <div key={`${preset.file_name}:${preset.name}`} className="stack-pack-row">
+          <p className="stack-pack-line">
+            Adds the preset {preset.saved_as} to <span className="fig">{preset.file_name}</span>.
+            {preset.saved_as !== preset.name && ` Yours called ${preset.name} stays.`}
+          </p>
+        </div>
+      ))}
+
+      {(preview.stack_clash || preview.effect_clashes.some((c) => c.can_replace)) && (
+        <p className="stack-pack-line dim">
+          Replacing something that is playing changes the lights at once.
+        </p>
+      )}
+
       {preview.missing_areas.map((area) => (
         <div key={area.layer_id} className="stack-pack-row">
           <p className="stack-pack-line">

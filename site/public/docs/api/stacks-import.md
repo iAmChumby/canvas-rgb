@@ -47,6 +47,8 @@ A free-form JSON object.
 | `suggested_stack_name` | `string` | A free stack name when the stack name is taken. Optional. |
 | `imported_effects` | `array of string` | File names of effects that would be or were written. |
 | `reused_effects` | `array of string` | File names of bundled effects already installed with identical content. |
+| `replaced_effects` | `array of string` | File names of the person's effects that the import writes over (only with replace_effects). |
+| `added_presets` | `array of StackPackPresetAdd` | Presets from the file that the import adds. The person's presets stay. |
 | `renamed_effects` | `an object keyed by text, with string values` | Map of original bundled file names to the new file names chosen. |
 | `effect_clashes` | `array of StackPackEffectClash` | Bundled effects whose name or title clashes with an existing, built-in or stock effect. |
 | `missing_areas` | `array of StackPackMissingArea` | Layers targeting a device or zone that is not on this PC. |

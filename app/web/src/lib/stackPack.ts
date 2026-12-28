@@ -35,18 +35,31 @@ export function looksLikeStackPack(value: unknown): value is StackPack {
   );
 }
 
-/**
- * Parses a `.canvas-stack.json` file into a candidate `StackPack`.
- * Never executes any HTML inside the file; failures return a plain `ApiFailure`.
- */
-export function parseStackPackText(fileName: string, text: string): StackPack {
-  if (text.length > STACK_PACK_MAX_BYTES) {
+/** Refuses a file too large to be a stack file. Checked before it is read. */
+export function checkStackPackSize(fileName: string, size: number): void {
+  if (size > STACK_PACK_MAX_BYTES) {
     throw new ApiFailure(
       413,
       "validation",
       `${fileName} is too large to be a stack file (the limit is 4 MB).`,
     );
   }
+}
+
+/** What an export says: the file, and the person's effects that are in it. */
+export function stackExportedSentence(fileName: string, pack: StackPack, note = ""): string {
+  const files = (pack.effects ?? []).map((e) => e.file_name);
+  const said = `Exported ${fileName}${note}.`;
+  if (files.length === 0) return said;
+  return `${said} Your effects in it: ${files.join(", ")}. Share a downloaded effect only if its author allows it.`;
+}
+
+/**
+ * Parses a `.canvas-stack.json` file into a candidate `StackPack`.
+ * Never executes any HTML inside the file; failures return a plain `ApiFailure`.
+ */
+export function parseStackPackText(fileName: string, text: string): StackPack {
+  checkStackPackSize(fileName, text.length);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text.replace(/^\uFEFF/, ""));

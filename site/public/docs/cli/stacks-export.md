@@ -6,7 +6,7 @@
 canvas-rgb stacks export <stack> --out <file>
 ```
 
-Exports a stack and every user HTML effect its layers and masks use into one `.canvas-stack.json` file. Device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. An existing output file is never overwritten.
+Exports a stack and every user HTML effect its layers and masks use into one `.canvas-stack.json` file. Device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. An existing output file is never overwritten. It lists your effects that go into the file; share a downloaded effect only if its author allows it. A copy of a built-in effect that you edited goes in under a new name. An export that an import would refuse is refused, with the reason.
 
 ## Flags
 

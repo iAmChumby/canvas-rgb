@@ -6022,6 +6022,16 @@
               "meaning": "File names of bundled effects already installed with identical content."
             },
             {
+              "name": "replaced_effects",
+              "type": "array of string",
+              "meaning": "File names of the person's effects that the import writes over (only with replace_effects)."
+            },
+            {
+              "name": "added_presets",
+              "type": "array of StackPackPresetAdd",
+              "meaning": "Presets from the file that the import adds. The person's presets stay."
+            },
+            {
               "name": "renamed_effects",
               "type": "an object keyed by text, with string values",
               "meaning": "Map of original bundled file names to the new file names chosen."
@@ -8678,6 +8688,18 @@
           "meaning": "File names of bundled effects already installed with identical content."
         },
         {
+          "name": "replaced_effects",
+          "type": "array of string",
+          "optional": false,
+          "meaning": "File names of the person's effects that the import writes over (only with replace_effects)."
+        },
+        {
+          "name": "added_presets",
+          "type": "array of StackPackPresetAdd",
+          "optional": false,
+          "meaning": "Presets from the file that the import adds. The person's presets stay."
+        },
+        {
           "name": "renamed_effects",
           "type": "an object keyed by text, with string values",
           "optional": false,
@@ -10971,6 +10993,28 @@
           "type": "an object keyed by text, with PropValue values",
           "optional": false,
           "meaning": "The preset's property values."
+        }
+      ]
+    },
+    "StackPackPresetAdd": {
+      "fields": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The effect's file name after the import."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The preset's name in the stack file."
+        },
+        {
+          "name": "saved_as",
+          "type": "string",
+          "optional": false,
+          "meaning": "The name it comes in under."
         }
       ]
     },

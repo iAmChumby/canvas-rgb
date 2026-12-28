@@ -145,6 +145,18 @@ describe("Stack Pack export and import", () => {
       expect.stringContaining('"canvas-rgb-stack"'),
       "application/json;charset=utf-8",
     );
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("Your effects in it: ocean.html."));
+  });
+
+  it("refuses a file that is too large without reading it", async () => {
+    const { container } = open();
+    const text = vi.fn(async () => "{}");
+    const file = new File(["{}"], "big.canvas-stack.json", { type: "application/json" });
+    Object.defineProperty(file, "size", { value: 4 * 1024 * 1024 + 1 });
+    Object.defineProperty(file, "text", { value: text });
+    fireEvent.drop(container.querySelector(".rd-effects")!, { dataTransfer: { files: [file] } });
+    expect(await screen.findByText(/too large to be a stack file/)).toBeTruthy();
+    expect(text).not.toHaveBeenCalled();
   });
 
   it("previews a dropped .canvas-stack.json via dry-run and saves only on Import", async () => {
