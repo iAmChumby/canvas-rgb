@@ -26,7 +26,7 @@ yes in this conversation.
   back: `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
   `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`,
   `effects favorite`, `chains setup`, `displays set`, `displays value`, `displays delete`,
-  `peripherals set`, `peripherals access`, `audio set`, `config import`, `faults`, `setup`.
+  `peripherals set`, `peripherals access`, `peripherals create-profile`, `audio set`, `config import`, `faults`, `setup`.
 - The app itself: `quit`, `safe-start`, `update` and `rollback` stop or restart it. Never run
   them unless asked. `rollback --dry-run` starts nothing and may be run freely.
 - Ask before `devices list --rescan`. Use `peripherals show --fresh` only when the values you
