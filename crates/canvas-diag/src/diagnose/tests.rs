@@ -307,6 +307,20 @@ fn a_second_openrgb_beside_the_services_own_is_not_hidden() {
 }
 
 #[test]
+fn one_and_two_rgb_programs_read_right() {
+    let other = Some(r"D:\tools\OpenRGB.exe");
+    let mut pc = under_service(Some(100), &[(3, 900, Some(102), other)]);
+    let one = check(CheckId::OtherRgbApp, None, pc);
+    says(&one, Found, "It can fight");
+    assert!(one.next.as_deref().unwrap_or_default().starts_with("Close it,"), "{one:?}");
+    pc = under_service(Some(100), &[(3, 900, Some(102), other)]);
+    pc.services.insert(consts::SIGNALRGB_SERVICE, Ok(ServiceState::Running));
+    let two = check(CheckId::OtherRgbApp, None, pc);
+    says(&two, Found, "They can fight");
+    assert!(two.next.as_deref().unwrap_or_default().starts_with("Close them,"), "{two:?}");
+}
+
+#[test]
 fn a_parent_id_that_proves_nothing_is_could_not_tell() {
     // The id was reused: the "parent" started after the child. Then a start time that is missing.
     for (service, child) in [(Some(200), Some(101)), (None, Some(101)), (Some(100), None)] {
