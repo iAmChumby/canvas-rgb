@@ -289,14 +289,14 @@ pub(crate) mod scan_work {
 /// binary search, so the scan position keeps main's rules and the work stays linear. A close
 /// tag inside a comment or a script string is included, as main's search included it.
 #[derive(Debug, Default)]
-struct CloseTags {
+pub(crate) struct CloseTags {
     title: Vec<usize>,
     script: Vec<usize>,
     gt: Vec<usize>,
 }
 
 impl CloseTags {
-    fn new(html: &str) -> Self {
+    pub(crate) fn new(html: &str) -> Self {
         let bytes = html.as_bytes();
         let mut tags = Self::default();
         for (at, &byte) in bytes.iter().enumerate() {
@@ -318,14 +318,14 @@ impl CloseTags {
     }
 
     /// The first close tag named `tag` at or after `from`.
-    fn first_close(&self, from: usize, tag: &str) -> Option<usize> {
+    pub(crate) fn first_close(&self, from: usize, tag: &str) -> Option<usize> {
         let positions = if tag == "title" { &self.title } else { &self.script };
         let at = positions.partition_point(|&position| position < from);
         positions.get(at).copied()
     }
 
     /// The position just past the first `>` at or after `at`, or `len` when there is none.
-    fn after_close(&self, at: usize, len: usize) -> usize {
+    pub(crate) fn after_close(&self, at: usize, len: usize) -> usize {
         let next = self.gt.partition_point(|&position| position < at);
         self.gt.get(next).map_or(len, |&gt| gt + 1)
     }
@@ -346,7 +346,7 @@ struct IndexedScanner {
 }
 
 impl IndexedScanner {
-    fn new(html: &str) -> Self {
+    pub(crate) fn new(html: &str) -> Self {
         Self { tags: CloseTags::new(html) }
     }
 }
@@ -374,7 +374,7 @@ impl TextScanner for IndexedScanner {
 /// The tag name of a raw tag body (without the angle brackets), if it is an opening tag.
 /// A closing tag (`</title>`) has no opening-tag name (#940): treating it as one lets a
 /// stray close tag swallow the real tag that follows it.
-fn tag_name(raw: &str) -> Option<&str> {
+pub(crate) fn tag_name(raw: &str) -> Option<&str> {
     if raw.starts_with('/') {
         return None;
     }
@@ -391,7 +391,7 @@ fn tag_name(raw: &str) -> Option<&str> {
 
 /// Parses the attributes of a tag body into (name, value) pairs. Values are unescaped
 /// for the basic HTML entities an effect file can contain.
-fn parse_attrs(raw: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_attrs(raw: &str) -> Vec<(String, String)> {
     let bytes = raw.as_bytes();
     let mut attrs = Vec::new();
     let mut i = 0usize;
@@ -472,7 +472,7 @@ fn unescape(s: &str) -> String {
 }
 
 /// The index of the '>' that ends a tag, skipping quoted attribute values.
-fn find_tag_end(bytes: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn find_tag_end(bytes: &[u8], from: usize) -> Option<usize> {
     let mut i = from + 1;
     let mut quote: Option<u8> = None;
     while i < bytes.len() {
@@ -489,12 +489,12 @@ fn find_tag_end(bytes: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-fn memchr(bytes: &[u8], needle: u8, from: usize) -> Option<usize> {
+pub(crate) fn memchr(bytes: &[u8], needle: u8, from: usize) -> Option<usize> {
     bytes[from..].iter().position(|&b| b == needle).map(|p| p + from)
 }
 
 /// The index just past the first occurrence of `needle` at or after `from`.
-fn find_sub(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn find_sub(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || from > bytes.len() {
         return None;
     }
