@@ -5,12 +5,14 @@ API, a command line (`canvas-rgb`), and a web editor in `app/web`.
 
 ## Skills
 
-Two skills live in `.agents/skills/`. Use them by name. If your tool does not list them, read the
+Four skills live in `.agents/skills/`. Use them by name. If your tool does not list them, read the
 `SKILL.md` in the skill's folder and follow it.
 
 - `canvas-rgb-effect`: write, port or fix an effect (one HTML file).
 - `canvas-rgb-scene`: build a scene, which is groups of lights each playing an effect. It calls
   `canvas-rgb-effect` when a new effect has to be written.
+- `canvas-rgb-port-signalrgb`: make an effect written for SignalRGB run here.
+- `canvas-rgb-report`: find out what is wrong and draft a problem report, which the person sends.
 
 Setup installs the same files for people who have only the app, so a skill names nothing that only
 the source code has; `tools/tests/SkillPointers.Tests.ps1` checks it.

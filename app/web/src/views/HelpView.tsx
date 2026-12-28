@@ -28,8 +28,7 @@ import { api } from "@/lib/endpoints";
 import { useClipboardCopy } from "@/lib/clipboard";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure } from "@/lib/errors";
-import { openExternal, reportPrefill } from "@/lib/host";
-import { previewActive } from "@/lib/previewMode";
+import { isDemo, openExternal, reportPrefill } from "@/lib/host";
 import { useSnap } from "@/lib/store";
 import { settingsStatus } from "@/lib/updateWords";
 import { PageTitle } from "@/shell/PageHeader";
@@ -166,9 +165,9 @@ export function HelpView() {
   // Once per visit: neither the status poll nor a re-render asks again. Retry asks on purpose.
   // A preview has no tray and no facts of this PC: asking would answer with an error, so leave
   // both null and let the page say what is available instead (#579).
-  const preview = previewActive();
+  const preview = isDemo();
   const load = useCallback(() => {
-    if (previewActive()) return;
+    if (isDemo()) return;
     void Promise.all([api.about(), api.aboutReport()])
       .then(([a, r]) => {
         if (!live.current) return;

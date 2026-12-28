@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
 import { ApiFailure } from "@/lib/errors";
-import { openExternal } from "@/lib/host";
+import { isDemo, openExternal } from "@/lib/host";
 import { patchSnap, refreshDevices, refreshFans } from "@/lib/store";
 import { DevicesView } from "@/views/DevicesView";
 import { FansView } from "@/views/FansView";
@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/host")>()),
+  isDemo: vi.fn(() => true),
   openExternal: vi.fn(async () => undefined),
 }));
 
@@ -50,6 +51,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   patchSnap({ status: null, fans: null, devices: null });
+  vi.mocked(isDemo).mockReturnValue(true);
   vi.restoreAllMocks();
   act(() => dismissNotifications());
 });
@@ -92,6 +94,7 @@ describe.each([
 
 describe("Help and About", () => {
   it("says a refused link under the links, and a refused copy by the report", async () => {
+    vi.mocked(isDemo).mockReturnValue(false);
     vi.spyOn(api, "about").mockResolvedValue({ version: "1" } as never);
     vi.spyOn(api, "aboutReport").mockResolvedValue({ markdown: "report" } as never);
     Object.defineProperty(navigator, "clipboard", {
