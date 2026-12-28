@@ -28,6 +28,8 @@ import type { PresetReplace } from "@/proto/PresetReplace";
 import type { PresetsResponse } from "@/proto/PresetsResponse";
 import type { ImportEffect } from "@/proto/ImportEffect";
 import type { ImportEffectResponse } from "@/proto/ImportEffectResponse";
+import type { EffectInspectRequest } from "@/proto/EffectInspectRequest";
+import type { EffectInspectResponse } from "@/proto/EffectInspectResponse";
 import type { EffectSource } from "@/proto/EffectSource";
 import type { EffectPreviewRequest } from "@/proto/EffectPreviewRequest";
 import type { EffectPreviewResponse } from "@/proto/EffectPreviewResponse";
@@ -225,6 +227,9 @@ export const api = {
 
   /** The HTML the editor opens and the file name Save writes. A Rust built-in is a 404. */
   effectSource: (id: string) => request<EffectSource>("GET", routes.effectSource(id)),
+  /** Inspects an HTML effect without saving it: returns findings, safe fixes, and any name clash (#1182). */
+  inspectEffect: (body: EffectInspectRequest) =>
+    request<EffectInspectResponse>("POST", routes.effectsInspect, body),
   /** Renders a draft headless: its schema, the runtime's errors and its loop.
    *  `opts.signal` ends the render when the editor no longer wants the answer. */
   previewEffect: (body: EffectPreviewRequest, opts?: RequestOptions) =>

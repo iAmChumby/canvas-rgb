@@ -6917,6 +6917,129 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   max-width: 100%;
 }
 
+/* Pre-import check panel (#1182): findings first, optional before/after diffs, clash field, keys. */
+.import-note[data-check] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s3);
+}
+
+.import-check-panel {
+  display: grid;
+  gap: var(--s3);
+  width: 100%;
+}
+
+.import-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s3);
+  font-size: var(--t14);
+}
+
+.import-check-scroll {
+  display: grid;
+  gap: var(--s2);
+  max-height: calc(var(--s8) * 6);
+  overflow-y: auto;
+  padding-right: var(--s1);
+}
+
+.import-check-list {
+  display: grid;
+  gap: var(--s15);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+
+.import-check-icon-warn {
+  flex: 0 0 auto;
+  margin-top: var(--s05);
+  color: var(--warn);
+}
+
+.import-check-icon-err {
+  flex: 0 0 auto;
+  margin-top: var(--s05);
+  color: var(--error-ink);
+}
+
+.import-check-more {
+  margin: 0;
+  font-size: var(--t14);
+}
+
+.import-check-fixes {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line-2);
+}
+
+.import-check-fixes-title {
+  margin: 0;
+  font-size: var(--t14);
+  font-weight: 600;
+}
+
+.import-check-fix {
+  display: grid;
+  gap: var(--s1);
+}
+
+.import-check-fix-label {
+  font-size: var(--t14);
+  color: var(--dim);
+}
+
+.import-check-diff {
+  display: grid;
+  gap: var(--s05);
+  padding: var(--s15) var(--s2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xs);
+  background: var(--sunk);
+  font-size: var(--t14);
+  overflow-x: auto;
+}
+
+.import-check-before {
+  color: var(--error-ink);
+  white-space: pre;
+}
+
+.import-check-after {
+  color: var(--ok);
+  white-space: pre;
+}
+
+.import-check-clash {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line-2);
+}
+
+.import-check-clash-msg {
+  margin: 0;
+  font-size: var(--t14);
+}
+
+.import-check-panel .name-field {
+  width: calc(var(--s6) * 10);
+  max-width: 100%;
+}
+
 /* One-file stack pack preview (#1165). */
 .import-note[data-stack-pack] {
   flex-direction: column;
