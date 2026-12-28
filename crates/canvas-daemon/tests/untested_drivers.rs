@@ -238,6 +238,20 @@ impl HidListing for SwapListing {
     }
 }
 
+/// The fake driver with its device plugged in, for a test that needs one that works.
+pub(crate) fn plugged_in_driver(home: &std::path::Path) -> (Arc<UntestedManager>, Arc<dyn HidListing>) {
+    let opener = Arc::new(TestOpener {
+        opens: Arc::default(),
+        fail_open: Arc::default(),
+        probe: Arc::default(),
+        sent: Arc::default(),
+        closed: Arc::default(),
+    });
+    let state_path = home.join(canvas_daemon::paths::UNTESTED_DRIVERS_FILE);
+    let manager = UntestedManager::with_table(FAKE_DRIVERS, opener, state_path, false);
+    (Arc::new(manager), Arc::new(SwapListing(Mutex::new(vec![hid_entry(0x0100)]))))
+}
+
 async fn make_rig(
     home: std::path::PathBuf,
     listed: Vec<HidSeen>,

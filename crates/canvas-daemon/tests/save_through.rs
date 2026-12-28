@@ -60,6 +60,8 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("CHAIN_SETUP_LIGHT", "post"),
     ("CHAIN_SETUP_COMMIT", "post"),
     ("CHAIN_SETUP_EMPTY", "post"),
+    // Its own file: `untested_drivers.rs` fails its write.
+    ("DRIVER", "put"),
     // Writes a set of files: `save_errors.rs` leaves one half done and reads memory back.
     ("CONFIG_IMPORT", "post"),
 ];
