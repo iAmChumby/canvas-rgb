@@ -81,6 +81,9 @@ const WARM_MESSAGE: &str = "The CPU is too warm to test now. Wait a moment and t
 const KEPT_MESSAGE: &str = "Another program kept using the fan chip.";
 pub const NO_RETURN_MESSAGE: &str = "A fan did not return to its old speed. Restart your PC, and please report this.";
 pub const FINAL_WATCH_MESSAGE: &str = "Checking that every fan is back";
+/// Ends a stop message when a fan this service was driving lost its pass: it is driven until the
+/// next start only.
+const LEFT_TO_BIOS_MESSAGE: &str = "Restart your PC. From the next start, canvas-rgb leaves that fan to your BIOS.";
 
 /// What the person says they heard or saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -531,7 +534,8 @@ impl FanController {
             self.release(ch, "fan test", now);
         }
         if !self.stuck.is_empty() {
-            self.test_stop_fault("A fan did not go back to the BIOS.", now);
+            let stuck = self.stuck.iter().copied().collect();
+            self.test_stop_fault_drop("A fan did not go back to the BIOS.", stuck, now);
             return Err(conflict("A fan is not back with the BIOS yet. Try again in a moment."));
         }
         tracing::info!("fan test: started");
@@ -568,16 +572,18 @@ impl FanController {
                 return Err(conflict(&why));
             }
         };
-        if let Some(baseline) = self.test.as_ref().and_then(|t| t.baseline.as_ref()) {
+        let idle = self.chip.as_mut().map_or(Ok(true), |c| c.config_idle());
+        let modes = self.test.as_ref().and_then(|t| t.baseline.as_ref()).map(|b| &b.modes);
+        // Another program at the fans is looked for first: a fan it slowed is not a fan that failed.
+        let other = reading.manual.iter().any(|&m| m) || matches!(idle, Ok(false)) || modes != Some(&reading.modes);
+        if let Some(baseline) = self.test.as_ref().and_then(|t| t.baseline.as_ref()).filter(|_| !other) {
             let lost = slowed_headers(&baseline.rpm, &reading.rpm);
             if !lost.is_empty() {
                 self.test_stop_fault_drop("A fan slowed down or stopped.", lost, now);
                 return Err(conflict("A fan slowed down or stopped."));
             }
         }
-        let idle = self.chip.as_mut().map_or(Ok(true), |c| c.config_idle());
-        let modes = self.test.as_ref().and_then(|t| t.baseline.as_ref()).map(|b| &b.modes);
-        if reading.manual.iter().any(|&m| m) || !matches!(idle, Ok(true)) || modes != Some(&reading.modes) {
+        if other || idle.is_err() {
             if matches!(&idle, Err(e) if is_busy(e)) {
                 return Err(conflict(BUSY_MESSAGE));
             }
@@ -705,7 +711,21 @@ impl FanController {
 
     /// The person ends the test.
     pub fn test_cancel(&mut self, now: Instant) {
-        self.test_stop("You stopped the test.", now);
+        match self.pulsed_fan_stopped() {
+            Some(ch) => self.test_stop_fault_drop("You stopped the test. A fan had stopped.", vec![ch], now),
+            None => self.test_stop("You stopped the test.", now),
+        }
+    }
+
+    /// The header of the round in hand, if its fan turned before the pulse and stands now. A fan
+    /// that stood before (a zero-RPM curve) looks healthy and is not named, nor is one that could
+    /// not be read.
+    fn pulsed_fan_stopped(&mut self) -> Option<usize> {
+        let test = self.test.as_ref().filter(|test| test.active())?;
+        let ch = test.rounds.get(test.at).copied().flatten()?;
+        let before = *test.round.as_ref()?.base.as_ref()?.rpm.get(ch)?;
+        let rpm = self.chip.as_mut()?.read_rpm(ch).ok()??;
+        (before >= 100 && rpm < 100).then_some(ch)
     }
 
     /// Ends the full-speed part of a pulse and hands back the header, if the round has one.
@@ -770,6 +790,7 @@ impl FanController {
         if !matches {
             return None;
         }
+        self.dropped_passes.insert(id.to_string());
         // Leave memory first so `header_writable` is false at once, even if saving fails.
         if let Some(tested) = self.tested.as_mut().filter(|_| !driven) {
             tested.headers.remove(id);
@@ -827,12 +848,18 @@ impl FanController {
         }
         // Drop the failed headers before the session shows as stopped. One note is enough.
         let mut note = None;
+        let mut left_to_bios = false;
         for ch in failed {
             let driven = self.test.as_ref().is_some_and(|t| t.released.iter().any(|&(released, _)| released == ch));
-            note = self.drop_tested_header(ch, driven).or(note);
+            let unsaved = self.drop_tested_header(ch, driven);
+            left_to_bios |= driven && unsaved.is_none() && self.dropped_passes.contains(self.header_id(ch));
+            note = unsaved.or(note);
         }
         if let Some(note) = note {
             message = format!("{message} {note}");
+        }
+        if left_to_bios {
+            message = format!("{message} {LEFT_TO_BIOS_MESSAGE}");
         }
         if let Some(test) = self.test.as_mut() {
             test.phase = TestPhase::Stopped;
@@ -1273,6 +1300,14 @@ impl FanController {
                 )
             })
             .map_or_else(BTreeSet::new, |tested| tested.headers.clone());
+        // A driven fan that lost its pass is still in memory, so that it turns: it is not saved
+        // back. A run that tried it again has the last word.
+        for &(ch, result) in &test.results {
+            if !matches!(result, TestResult::NearFullSpeed | TestResult::DutyUnreadable) {
+                self.dropped_passes.remove(self.header_id(ch));
+            }
+        }
+        let still_driven: Vec<String> = self.dropped_passes.iter().filter(|&id| headers.remove(id)).cloned().collect();
         for &(ch, result) in &test.results {
             match result {
                 TestResult::Passed => headers.insert(self.header_id(ch).to_string()),
@@ -1299,6 +1334,8 @@ impl FanController {
         match saved {
             Ok(()) => {
                 tracing::info!(headers = ?tested.headers, "fan test: finished and saved");
+                let mut tested = tested;
+                tested.headers.extend(still_driven);
                 self.tested = Some(tested);
                 if let Some(test) = self.test.as_mut() {
                     test.phase = TestPhase::Done;

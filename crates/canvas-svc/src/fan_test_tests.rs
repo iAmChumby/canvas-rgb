@@ -1531,6 +1531,10 @@ fn review4_a_failed_write_with_a_failed_return_is_a_fan_fault() {
 
     let mut r = rig();
     r.whole_test(Rig::right_answer);
+    // The duty register still holds the 100 % of the last run, so that a dropped write would read
+    // back right: put it back to the BIOS's own, and the write itself fails.
+    r.chip.simulate_resume();
+    r.chip.release_to_service();
     r.ready();
     r.run_next();
     r.chip.set_drop_duty_writes(true);
@@ -1541,4 +1545,169 @@ fn review4_a_failed_write_with_a_failed_return_is_a_fan_fault() {
     assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
     assert_eq!(r.message(), NO_RETURN_MESSAGE);
     assert!(!r.fans.may_write(0));
+}
+
+// ---- the fifth safety review's cases (#1145) ----
+
+const LEFT_TO_BIOS: &str = "Restart your PC. From the next start, canvas-rgb leaves that fan to your BIOS.";
+
+impl Rig {
+    /// A finished first test, then sys_fan1 (ch 2) driven by canvas-rgb.
+    fn driving_sys_fan1() -> Rig {
+        let mut r = rig();
+        r.whole_test(Rig::right_answer);
+        r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 60 }, r.now).unwrap();
+        r.steps(3);
+        assert_eq!(r.manual(), [2]);
+        r
+    }
+
+    /// The repeat test stops because sys_fan1, which canvas-rgb was driving, stands on the BIOS.
+    fn drop_the_driven_fan(&mut self) {
+        self.fans.test_start(self.now).unwrap();
+        self.chip.set_fan(2, 0.0, 0.0);
+        self.steps(15);
+        assert_eq!(self.phase(), TestPhase::Stopped, "{:?}", self.status());
+    }
+}
+
+#[test]
+fn review5_finding1_a_driven_fan_that_lost_its_pass_is_named_in_the_stop_message() {
+    let mut r = Rig::driving_sys_fan1();
+    r.drop_the_driven_fan();
+    assert!(r.message().ends_with(LEFT_TO_BIOS), "{}", r.message());
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.chip.set_fan(1, 0.0, 2000.0);
+    r.steps(20);
+    assert!(!r.fans.may_write(1));
+    assert!(!r.message().contains(LEFT_TO_BIOS), "a fan canvas-rgb was not driving: {}", r.message());
+}
+
+#[test]
+fn review5_finding2_another_program_slowing_a_fan_before_speed_up_costs_no_pass() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    // Another program takes pump_fan and stops it.
+    r.chip.set_keep_manual(false);
+    let mut other = Nct6687::detect_at_with(r.chip.clone(), MSI_ALT1_MAP, SIO_PORT, Box::new(r.lock.clone())).unwrap();
+    other.write_duty_percent(1, 0).unwrap();
+    r.chip.set_fan(1, 0.0, 0.0);
+    assert!(r.fans.test_run_next(r.now).is_err());
+    r.assert_saved_keeps_pump_fan();
+    assert_eq!(r.message(), OTHER_CONTROL_MESSAGE);
+}
+
+impl Rig {
+    fn assert_saved_keeps_pump_fan(&self) {
+        assert_eq!(self.phase(), TestPhase::Stopped, "{:?}", self.status());
+        assert!(self.saved().unwrap().headers.contains("pump_fan"));
+        assert!(self.fans.may_write(1));
+    }
+}
+
+#[test]
+fn review5_finding3_a_fan_that_stopped_before_speed_up_loses_its_pass() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.chip.set_fan(1, 0.0, 2000.0);
+    assert!(r.fans.test_run_next(r.now).is_err());
+    assert!(!r.fans.may_write(1));
+    assert!(!r.saved().unwrap().headers.contains("pump_fan"));
+}
+
+#[test]
+fn review5_finding3_a_fan_that_stops_during_a_round_loses_its_pass() {
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.chip.set_fan(1, 0.0, 2000.0);
+    r.step();
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(!r.fans.may_write(1));
+    assert!(!r.saved().unwrap().headers.contains("pump_fan"));
+}
+
+#[test]
+fn review5_finding4_a_dropped_pass_stays_dropped_when_a_later_run_skips_the_header() {
+    let mut r = Rig::driving_sys_fan1();
+    r.drop_the_driven_fan();
+    // It turns again on the BIOS, near full speed, so the next run leaves it out.
+    r.chip.set_fan(2, 1000.0, 2000.0);
+    r.chip.set_bios_duty(2, 240);
+    r.fans.test_start(r.now).unwrap();
+    r.steps(15);
+    assert_eq!(r.phase(), TestPhase::Ready, "{:?}", r.status());
+    for _ in 0..20 {
+        if r.phase() != TestPhase::Ready {
+            break;
+        }
+        r.round(Rig::right_answer);
+    }
+    r.steps(40);
+    assert_eq!(r.phase(), TestPhase::Done, "{:?}", r.status());
+    assert_eq!(r.result("sys_fan1"), Some(TestResult::NearFullSpeed));
+    assert!(!r.saved().unwrap().headers.contains("sys_fan1"), "{:?}", r.saved());
+    assert!(r.fans.may_write(2), "it is driven until the next start, so that it turns");
+    let next = controller(&r.dir, &r.chip, &r.cpu, &r.lock, LISTED);
+    assert!(!next.may_write(2) && next.may_write(1));
+}
+
+#[test]
+fn review5_finding5_a_fan_stuck_when_the_test_starts_loses_its_pass() {
+    let mut r = Rig::driving_sys_fan1();
+    r.chip.set_keep_manual(true);
+    assert!(r.fans.test_start(r.now).is_err());
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert!(!r.saved().unwrap().headers.contains("sys_fan1"));
+    assert!(r.saved().unwrap().headers.contains("cpu_fan"));
+    assert!(r.message().ends_with(LEFT_TO_BIOS), "{}", r.message());
+}
+
+#[test]
+fn review5_finding5_cancel_with_the_pulsed_fan_stopped_loses_its_pass() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.until(TestPhase::Restoring);
+    r.chip.set_fan(0, 0.0, 2000.0);
+    r.step();
+    r.fans.test_cancel(r.now);
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault), "{:?}", r.status());
+    assert!(!r.fans.may_write(0));
+    assert!(r.fans.may_write(1));
+}
+
+/// A fan still coasting down, and a zero-RPM fan that stood before the pulse, look healthy.
+#[test]
+fn review5_finding5_cancel_while_a_healthy_fan_returns_keeps_its_pass() {
+    use canvas_proto::fans::FanTestStop;
+
+    for zero_rpm in [false, true] {
+        let mut r = rig();
+        r.whole_test(Rig::right_answer);
+        if zero_rpm {
+            r.chip.set_fan(0, 0.0, 2000.0);
+        }
+        r.ready();
+        r.spin_up();
+        assert_eq!(r.manual(), [0]);
+        r.until(TestPhase::Restoring);
+        if zero_rpm {
+            r.steps(2);
+        }
+        r.fans.test_cancel(r.now);
+        assert_eq!(r.status().stop, Some(FanTestStop::AfterWrite), "{zero_rpm}: {:?}", r.status());
+        assert!(r.fans.may_write(0), "{zero_rpm}");
+    }
 }
