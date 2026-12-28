@@ -587,6 +587,9 @@ fn word_at<'a>(toks: &[Tok<'a>], i: usize) -> Option<&'a str> {
     }
 }
 
+/// The most links of a chain in front of a `getContext` that are followed.
+const MAX_CHAIN_LINKS: usize = 32;
+
 /// The variable that is given what the `getContext` at `i` returns, with the index of its `=` or
 /// `:`. `canvas.getContext('2d').createLinearGradient()` gives no context to its variable.
 fn context_holder<'a>(toks: &[Tok<'a>], close: &[usize], open_of: &[usize], i: usize) -> Option<(&'a str, usize)> {
@@ -594,9 +597,15 @@ fn context_holder<'a>(toks: &[Tok<'a>], close: &[usize], open_of: &[usize], i: u
     if punct_at(toks, i + 1) != "(" || end == usize::MAX || matches!(punct_at(toks, end + 1), "." | "?." | "[") {
         return None;
     }
-    // Back over the chain in front: `a.b('x').getContext`, `canvas && canvas.getContext`.
+    // Back over the chain in front: `a.b('x').getContext`, `canvas && canvas.getContext`. A longer
+    // chain than any effect has gives no holder, so a file of one long chain stays quick to read.
     let mut at = i;
+    let mut links = 0;
     loop {
+        links += 1;
+        if links > MAX_CHAIN_LINKS {
+            return None;
+        }
         let before = at.checked_sub(1)?;
         match punct_at(toks, before) {
             "." | "?." => {
@@ -1165,6 +1174,10 @@ var re = /fetch\(|ctx\.fillText/;
         ] {
             assert_eq!(scan(script), Vec::new(), "{script}");
         }
+        // A chain nobody writes is not followed to its start.
+        let chain = |links: usize| format!("var g = a{}.getContext('2d'); g.roundRect();", ".b".repeat(links));
+        assert_eq!(scan(&chain(20)).len(), 1);
+        assert_eq!(scan(&chain(1000)), Vec::new());
     }
 
     /// The forms a canvas context comes in are all still read.
