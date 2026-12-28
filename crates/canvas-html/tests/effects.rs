@@ -2692,10 +2692,14 @@ fn an_effect_over_its_time_every_frame_is_stopped() {
         <script>function draw() { requestAnimationFrame(draw); while (true) {} } requestAnimationFrame(draw);</script>";
     let mut effect = HtmlEffect::from_source("always-slow", html, &Props::new()).expect("loads");
     let mut canvas = Canvas::new(8, 8);
-    for _ in 0..70 {
+    // Six seconds of processor time: some sixty frames, and more on a PC that gives them less.
+    for _ in 0..3000 {
+        if effect.failure().is_some_and(|why| why.contains("too slow")) {
+            return;
+        }
         effect.update(DT, &mut canvas, &Inputs::default());
     }
-    assert!(effect.failure().is_some_and(|why| why.contains("too slow")), "{:?}", effect.failure());
+    panic!("not stopped: {:?}", effect.failure());
 }
 
 // ---- #1137: what one effect file can ask for ----------------------------------------------------
