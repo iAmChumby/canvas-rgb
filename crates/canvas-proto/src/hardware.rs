@@ -70,18 +70,14 @@ pub struct HardwareReport {
     pub board: Option<String>,
     /// True when the command line fell back to reading Windows directly because the background
     /// service was not answering.
-    #[serde(default, skip_serializing_if = "is_false")]
-    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
     pub offline: bool,
     /// A note qualifying the report (for example when only Windows' listing is shown).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub note: Option<String>,
     pub rows: Vec<HardwareRow>,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
 }
 
 #[cfg(test)]

@@ -452,7 +452,7 @@ fn no_fan_chip_and_no_pawnio_cannot_be_controlled() {
     );
     let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
     assert_eq!(fan.state, HardwareState::NotControlled);
-    assert!(fan.can.contains("no supported fan chip"));
+    assert!(fan.can.contains("No supported fan chip"));
 
     let mut no_pawnio = base_fans();
     no_pawnio.chip = None;

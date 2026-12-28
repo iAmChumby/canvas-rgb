@@ -20,7 +20,7 @@ vi.mock("next/link", () => ({
   },
 }));
 
-const { api } = vi.hoisted(() => ({ api: { completeOnboarding: vi.fn(), status: vi.fn(), unknownDevices: vi.fn(async () => ({ devices: [], other: [] })) } }));
+const { api } = vi.hoisted(() => ({ api: { completeOnboarding: vi.fn(), hardware: vi.fn(async () => ({ rows: [] })), status: vi.fn(), unknownDevices: vi.fn(async () => ({ devices: [], other: [] })) } }));
 vi.mock("@/lib/endpoints", () => ({ api }));
 
 import { NotifyHost } from "@/components/Notify";

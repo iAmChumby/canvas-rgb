@@ -7,7 +7,7 @@ import type { HidInterface } from "./HidInterface";
  *
  * By construction this type never holds a serial number, a device path, or a container id.
  */
-export type UnknownDevice = { vid: number, pid: number, release: number, interfaces: Array<HidInterface>, product: string, bus: DeviceBus,
+export type UnknownDevice = { vid: number, pid: number, release: number, interfaces: Array<HidInterface>, product: string, bus: DeviceBus, 
 /**
  * `None` when OpenRGB support was not checked; `Some(true)` / `Some(false)` when known.
  */

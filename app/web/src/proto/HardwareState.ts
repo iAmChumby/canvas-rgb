@@ -2,6 +2,6 @@
 
 /**
  * Whether canvas-rgb can control the item.
- * Something the app did not get an answer for is `unknown`, never "not found".
+ * Something the app did not get an answer for is [`HardwareState::Unknown`], never "not found".
  */
 export type HardwareState = "works" | "partly" | "read_only" | "not_controlled" | "unknown";

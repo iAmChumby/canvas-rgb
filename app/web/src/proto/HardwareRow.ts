@@ -3,13 +3,13 @@ import type { HardwareKind } from "./HardwareKind";
 import type { HardwareState } from "./HardwareState";
 
 /**
- * One row in `HardwareReport`.
+ * One row in [`HardwareReport`].
  */
-export type HardwareRow = { kind: HardwareKind, name: string, state: HardwareState,
+export type HardwareRow = { kind: HardwareKind, name: string, state: HardwareState, 
 /**
  * What works right now, in one short sentence.
  */
-can: string,
+can: string, 
 /**
  * What does not work or what to do next, when applicable.
  */
