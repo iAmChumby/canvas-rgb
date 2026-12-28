@@ -26,7 +26,7 @@ import { FansShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
 import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
-import { FanTestPanel, JUDGING, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
+import { FAN_TEST_FINAL_WATCH_MESSAGE, FanTestPanel, JUDGING, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
 import fanTestStyles from "@/views/fans/FanTestPanel.module.css";
 import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
@@ -450,7 +450,7 @@ export function FansView() {
             onCancel={() => void cancelFanTest()}
             onClose={closeFanTest}
           />
-          {currentTest && JUDGING.has(currentTest.phase) ? (
+          {currentTest && JUDGING.has(currentTest.phase) && currentTest.message !== FAN_TEST_FINAL_WATCH_MESSAGE ? (
             <Panel title="Live fan speeds">
               <p className="mute">Hidden until you answer, so you go by what you hear and see in your PC.</p>
             </Panel>

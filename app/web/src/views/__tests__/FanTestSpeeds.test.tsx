@@ -40,9 +40,9 @@ afterEach(() => {
 
 const cards = () => document.querySelector('[data-slot="fan-test-live-cards"]');
 
-async function show(phase: FanTestPhase) {
+async function show(phase: FanTestPhase, message: string | null = null) {
   const fans = (await demoRequest("GET", "/api/v1/fans", undefined)) as FansStatus;
-  patchSnap({ fans: { ...fans, test: { phase, step: 2, steps: 8, message: null, results: [] } }, fansError: null });
+  patchSnap({ fans: { ...fans, test: { phase, step: 2, steps: 8, message, results: [] } }, fansError: null });
   render(<FansView />);
   await screen.findByText("Live fan speeds");
 }
@@ -52,6 +52,12 @@ describe("the live speeds during a fan test", () => {
     await show(phase);
     expect(cards()).toBeNull();
     expect(screen.getByText(/^Hidden until you answer/)).toBeTruthy();
+  });
+
+  it("are there during the last watch, when no question is open", async () => {
+    await show("restoring", "Checking that every fan is back");
+    expect(cards()).not.toBeNull();
+    expect(screen.queryByText(/^Hidden until you answer/)).toBeNull();
   });
 
   it.each<FanTestPhase>(["ready"])("are there otherwise: %s", async (phase) => {
