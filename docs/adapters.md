@@ -167,6 +167,8 @@ in this repo show the pattern:
   device. Run it with `cargo run --release -p canvas-adapters --example x6_probe`.
 - `pad_probe.rs` does the same for the 8BitDo. Its profile read sends 36 output reports, which
   need Luke's OK. A write needs `--set-paddles` and `--i-mean-it` together.
+- `pad_first_profile.rs` makes the first saved profile on a blank 8BitDo through the function the app
+  calls. Without `--create FILE --i-mean-it` it only reads.
 - `chione_probe.rs` runs one named step per run (`check`, `query`, `show`, `hold`, `dot`).
   `show`, `hold` and `dot` take `--force`. Start with `check`.
 - `royuan_probe.rs` writes colors to a real keyboard, with Luke watching.
@@ -253,8 +255,9 @@ ranges, the vibration strengths and the paddle mapping can be read and changed o
 (`BLUETOOTH_NO_SETTINGS`), and nothing is ever sent to the pad. The stick rings (#376) are listed only in
 the XInput personality (`set_pad_present`), so they do not change over Bluetooth either. The pad's non-standard
 GATT service `00010203-0405-0607-0809-0a0b0c0d1912` may be the vendor's config channel over BLE:
-nothing has read it (UNKNOWN), and reading it stays a static-analysis job first. See
-`docs/protocols/8bitdo-ble.md` and the read-only WinRT listing script `tools/ble-list.ps1`.
+Windows answered `AccessDenied` when its contents were asked for on a real pad (2026-12-28), so what it
+holds is UNKNOWN. The whole listing is in `docs/protocols/8bitdo-ble.md`, made by the read-only script
+`tools/ble-list.ps1`.
 
 ## The 8BitDo Ultimate 2 with no saved profile (#1089)
 
@@ -276,8 +279,9 @@ that cannot be confirmed either, the message says so and names the copy.
 
 The app has no command that puts a copy back. From a checkout,
 `cargo run -p canvas-adapters --example ring_s3 -- --restore-from <file> --i-mean-it` does, on a cable or the
-receiver with canvas-rgb closed. Proven on the fake pad only: whether the real pad takes `0xFF` back as
-erased flash is UNKNOWN.
+receiver with canvas-rgb closed. Creating a profile is proven on a real pad (2026-12-28, blank, mode DInput):
+it was written, read back the same, and the app then showed its settings. Putting a copy back is proven on the
+fake pad only: whether the real pad takes `0xFF` back as erased flash is UNKNOWN.
 
 ## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 

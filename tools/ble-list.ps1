@@ -230,8 +230,13 @@ function Wait-WinRtOp {
 
 function ConvertFrom-WinRtBuffer {
     param($Buffer)
-    if ($null -eq $Buffer -or $Buffer.Length -eq 0) { return [byte[]]@() }
-    return [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::ToArray($Buffer)
+    if ($null -eq $Buffer) { return [byte[]]@() }
+    # PowerShell sees a Windows buffer as a plain COM object and finds no matching ToArray for it.
+    # Called through reflection, .NET asks the object for the interface itself.
+    $toArray = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions].GetMethods() |
+        Where-Object { $_.Name -eq 'ToArray' -and $_.GetParameters().Count -eq 1 } |
+        Select-Object -First 1
+    return [byte[]]$toArray.Invoke($null, @($Buffer))
 }
 
 function Get-BleMain {

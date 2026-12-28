@@ -90,7 +90,8 @@ $helperNames = @(
     'Get-BleReadPolicy',
     'Get-RemainingMs',
     'Format-BleBytes',
-    'Get-BleDescriptorSummary'
+    'Get-BleDescriptorSummary',
+    'ConvertFrom-WinRtBuffer'
 )
 foreach ($fnName in $helperNames) {
     $fn = $ast.Find({
@@ -172,6 +173,17 @@ Test-Case 'descriptor summaries and time budget helpers behave as expected' {
     Assert-Equal (Get-RemainingMs -ElapsedMs 1000 -BudgetMs 60000 -PerOpMs 5000) 5000 'normal cap'
     Assert-Equal (Get-RemainingMs -ElapsedMs 58000 -BudgetMs 60000 -PerOpMs 5000) 2000 'clamped to total budget'
     Assert-Equal (Get-RemainingMs -ElapsedMs 60000 -BudgetMs 60000 -PerOpMs 5000) 0 'budget exhausted'
+}
+
+Test-Case 'a Windows buffer becomes its bytes' {
+    # The first run on a real pad stopped here: PowerShell found no ToArray for the buffer (#566).
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Security.Cryptography.CryptographicBuffer, Windows.Security.Cryptography, ContentType = WindowsRuntime]
+    $buffer = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray([byte[]]@(0x38, 0x42, 0x69))
+    Assert-Equal ((ConvertFrom-WinRtBuffer -Buffer $buffer) -join ',') '56,66,105' 'three bytes'
+    $single = [Windows.Security.Cryptography.CryptographicBuffer]::CreateFromByteArray([byte[]]@(0x62))
+    Assert-Equal ((ConvertFrom-WinRtBuffer -Buffer $single) -join ',') '98' 'one byte'
+    Assert-Equal @(ConvertFrom-WinRtBuffer -Buffer $null).Count 0 'no buffer'
 }
 
 Test-Case 'protocol doc exists, names the private service, and contains no MAC address' {
