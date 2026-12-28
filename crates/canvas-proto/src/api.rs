@@ -980,7 +980,8 @@ pub struct EffectImportClash {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct EffectInspectResponse {
-    /// True when the file loaded; only a failed load blocks importing.
+    /// False when the file failed to load, which blocks importing. Also true when the load
+    /// outlasted the check (`slow_load`): the import decides then.
     pub ok: bool,
     pub diagnostics: Vec<EffectDiagnostic>,
     /// How many findings were omitted past the cap.

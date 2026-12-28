@@ -42,7 +42,7 @@ const data = await response.json();
 
 | Field | Type | What it holds |
 | --- | --- | --- |
-| `ok` | `boolean` | True when the file loaded; only a failed load blocks importing |
+| `ok` | `boolean` | False when the file failed to load, which blocks importing. Also true when the load outlasted the check (`slow_load`): the import decides then |
 | `diagnostics` | `array of EffectDiagnostic` | Errors and warnings found by scanning and smoke-running the file, grouped into one entry per kind. |
 | `omitted` | `number` | How many findings were omitted past the cap |
 | `clash` | `EffectImportClash` | Whether importing under this file name would clash with an existing effect. Optional. |
