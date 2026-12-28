@@ -131,6 +131,8 @@ pub mod routes {
     pub const FAN_HEADER_AVAILABILITY: &str = "/api/v1/fans/headers/{h}/availability";
     /// `PUT`: [`PutGpuFansWithoutBoard`] (issue #925). Answers the new [`FansStatus`].
     pub const FAN_GPU_WITHOUT_BOARD: &str = "/api/v1/fans/gpu-without-board";
+    /// `POST`: [`crate::fans::FanTestAction`] (issue #1173). Progress is in `GET /api/v1/fans`.
+    pub const FAN_TEST: &str = "/api/v1/fans/test";
     /// `PUT` a [`crate::fans::FanProfile`] to create or replace it. `DELETE` removes it
     /// (409 `conflict` for the active profile or the last remaining one).
     pub const FAN_PROFILES: &str = "/api/v1/fans/profiles/{name}";

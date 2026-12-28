@@ -42,7 +42,8 @@ pub(super) fn settle_pending(record: &mut crate::agent_run::RunRecord, op: &str,
         | CliError::Refused { .. }
         | CliError::SavedWithoutRecord(_)
         | CliError::Other(_)
-        | CliError::Choose { .. } => false,
+        | CliError::Choose { .. }
+        | CliError::NeedsPerson(_) => false,
     };
     if refused {
         clear_pending(record, op, scene);

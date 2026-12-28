@@ -10,6 +10,7 @@ pub mod board;
 pub mod chip;
 pub mod daemon;
 pub mod fakes;
+pub mod fan_test_ticket;
 pub mod fans;
 pub mod gpu_fans;
 pub mod hardware;

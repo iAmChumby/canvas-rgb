@@ -136,6 +136,7 @@ The fields the daemon sends: the profile that was deleted.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 

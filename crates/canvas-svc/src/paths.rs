@@ -50,3 +50,10 @@ pub fn openrgb_config_dir(home: &Path) -> PathBuf {
 pub fn updates_dir(home: &Path) -> PathBuf {
     home.join("updates")
 }
+
+/// `<home>/fan-test-ticket`: single-use permission ticket written by `canvas-rgb-svc.exe --allow-fan-test` (#1173).
+pub const FAN_TEST_TICKET_FILE: &str = "fan-test-ticket";
+
+pub fn fan_test_ticket_path(home: &Path) -> PathBuf {
+    home.join(FAN_TEST_TICKET_FILE)
+}

@@ -254,6 +254,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST | `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ### Scenes and chains
 
@@ -3758,6 +3759,8 @@ No field list is published for this body.
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
 | `newer_files` | `an object keyed by text, with string values` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. Optional. |
+| `test` | `FanTestStatus or null` | The running or most recent fan test, when there is one. An older service sends no field and reads `null` Optional. |
+| `can_test` | `boolean` | Whether this board and fan chip may run the fan test. An older service sends no field and reads `false` Optional. |
 
 ## Route index
 
@@ -3773,6 +3776,7 @@ No field list is published for this body.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -3843,6 +3847,8 @@ const data = await response.json();
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
 | `newer_files` | `an object keyed by text, with string values` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. Optional. |
+| `test` | `FanTestStatus or null` | The running or most recent fan test, when there is one. An older service sends no field and reads `null` Optional. |
+| `can_test` | `boolean` | Whether this board and fan chip may run the fan test. An older service sends no field and reads `false` Optional. |
 
 ## Route index
 
@@ -3858,6 +3864,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -3947,6 +3954,7 @@ The fields the daemon sends: the header whose mode changed and the mode that was
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -4023,6 +4031,8 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `newer_files` | `object of string` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. |
+| `test` | `JSON object or null` | The running or most recent fan test, when there is one. Absent from older services. |
+| `can_test` | `boolean` | True when this motherboard and fan chip may run the fan test. Absent from older services. |
 
 | Path | Type | What it holds |
 | --- | --- | --- |
@@ -4042,6 +4052,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -4118,6 +4129,8 @@ const data = await response.json();
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
 | `newer_files` | `an object keyed by text, with string values` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. Optional. |
+| `test` | `FanTestStatus or null` | The running or most recent fan test, when there is one. An older service sends no field and reads `null` Optional. |
+| `can_test` | `boolean` | Whether this board and fan chip may run the fan test. An older service sends no field and reads `false` Optional. |
 
 ## Route index
 
@@ -4133,6 +4146,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -4242,6 +4256,7 @@ No field list is published for this body.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -4403,6 +4418,7 @@ The fields the daemon sends: the profile that was deleted.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 
@@ -4428,6 +4444,103 @@ Creates or replaces a named fan profile. A name in the body that differs from th
 Deletes a named fan profile.
 
 This route takes no request body.
+
+## Fan test
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/fans-test.md
+
+# Fan test
+
+Method and path: POST /api/v1/fans/test.
+
+Area: Fans.
+
+## Request
+
+**POST /api/v1/fans/test**
+
+Advances the fan test. Starting requires a single-use administrator ticket written by the elevated service helper; canceling stops a running test and saves nothing. Progress is reported under `test` in the fans status.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"action":"cancel"}' "http://127.0.0.1:9430/api/v1/fans/test"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/test", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"action":"cancel"}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**POST**
+
+**Request body**: `FanTestAction`.
+
+One of: "start", "run_next", "answer", "cancel".
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `action` | `"start" or "run_next" or "answer" or "cancel"` | Which fan test step to send. |
+| `answer` | `FanTestAnswer` | What the person heard or saw during the round, required when action is answer. Optional. |
+
+**Answer body**: `JSON object`.
+
+The fields of `FansStatus`, the fan status after the action. When the status cannot be read again, the answer carries only `ok`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `chip` | `string or null` | The fan chip once it is detected. |
+| `hardware_watchdog` | `boolean or null` | Whether a hardware watchdog is reachable; null while that is still being settled. |
+| `headers` | `array of JSON objects` | One entry per fan header, with its mode and state. |
+| `temps` | `array of JSON objects` | The temperature readings the service reports. |
+| `active_profile` | `string` | The profile in force. |
+| `profiles` | `array of strings` | The profiles the service knows. |
+| `profile_revs` | `JSON object` | Each saved profile's revision, by name, for the `expected_rev` of its next save. |
+| `floor_percent` | `number` | The lowest duty the service allows. |
+| `hot` | `array of JSON objects` | The hot line in force for each source kind. |
+| `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
+| `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
+| `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
+| `newer_files` | `object of string` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. |
+| `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. |
+| `test` | `JSON object or null` | The running or most recent fan test, when there is one. Absent from older services. |
+| `can_test` | `boolean` | True when this motherboard and fan chip may run the fan test. Absent from older services. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
+| PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
+| PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
+| PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
+| GET `/api/v1/fans/profile` | none | FanProfileName |
+| PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
+| PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
+| DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
+
+## Example
+
+**POST**
+
+Advances the fan test. Starting requires a single-use administrator ticket written by the elevated service helper; canceling stops a running test and saves nothing. Progress is reported under `test` in the fans status.
+
+```json
+{
+  "action": "cancel"
+}
+```
 
 ## Chains
 
@@ -8278,6 +8391,9 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
 - [`canvas-rgb fans gpu-without-board <on|off>`](/docs/cli/fans-gpu-without-board)
 - [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
+- [`canvas-rgb fans test`](/docs/cli/fans-test)
+- [`canvas-rgb fans test status`](/docs/cli/fans-test-status)
+- [`canvas-rgb fans test cancel`](/docs/cli/fans-test-cancel)
 
 ### displays
 
@@ -11106,6 +11222,111 @@ canvas-rgb fans availability <header> <shown|hidden|auto>
 ```
 
 Says whether a header is on your board. `hidden` is "not on my board", `shown` is "show anyway" and `auto` leaves it to the board's own list.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Test which fans respond
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-test.md
+
+# Test which fans respond
+
+## Syntax
+
+```sh
+canvas-rgb fans test
+```
+
+Tests which fans canvas-rgb can control on a listed motherboard. Asks Windows for permission first, then speeds up one fan at a time and asks which one you heard. Refuses with exit code 2 when input is not a terminal, or with `--json` or `--run`.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Read fan test status
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-test-status.md
+
+# Read fan test status
+
+## Syntax
+
+```sh
+canvas-rgb fans test status
+```
+
+Shows the progress and results of the running or most recent fan test.
+
+## Flags
+
+No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Cancel a fan test
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-test-cancel.md
+
+# Cancel a fan test
+
+## Syntax
+
+```sh
+canvas-rgb fans test cancel
+```
+
+Stops a running fan test and saves nothing.
 
 ## Flags
 

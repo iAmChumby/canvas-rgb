@@ -30,6 +30,22 @@ fn main() -> ExitCode {
         };
     }
 
+    if args.iter().any(|a| a == "--allow-fan-test") {
+        let _guard = logging::init(&paths::logs_dir(&home), true);
+        let boot = app::secure_boot(&home, windows_acl());
+        return match app::allow_fan_test(&boot) {
+            Ok(()) => {
+                tracing::info!("fan test ticket written; valid for one start within 10 minutes");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "fan test ticket not written");
+                eprintln!("canvas-rgb-svc: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     if let Some(pos) = args.iter().position(|a| a == "--confirm-channel-map") {
         let _guard = logging::init(&paths::logs_dir(&home), true);
         let Some(name) = args.get(pos + 1) else {

@@ -57,6 +57,8 @@ const data = await response.json();
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
 | `read_only` | `boolean` | True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off. Optional. |
 | `newer_files` | `an object keyed by text, with string values` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. Optional. |
+| `test` | `FanTestStatus or null` | The running or most recent fan test, when there is one. An older service sends no field and reads `null` Optional. |
+| `can_test` | `boolean` | Whether this board and fan chip may run the fan test. An older service sends no field and reads `false` Optional. |
 
 ## Route index
 
@@ -72,6 +74,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
 

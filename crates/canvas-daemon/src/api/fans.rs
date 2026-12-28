@@ -217,6 +217,32 @@ pub async fn put_gpu_without_board(
     status.map(Json).ok_or_else(|| ApiFailure::service_unavailable("the fan service is not reachable"))
 }
 
+/// `POST /api/v1/fans/test` (#1173).
+///
+/// Forwards a fan test action to the service. `start` requires the single-use administrator
+/// ticket written by `canvas-rgb-svc.exe --allow-fan-test`; the service checks it. Progress is
+/// reported in `GET /api/v1/fans` under `test`.
+pub async fn post_fan_test(
+    State(app): State<Arc<App>>,
+    Json(body): Json<serde_json::Value>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let allowed: &[&str] = match body.get("action").and_then(|v| v.as_str()) {
+        Some("answer") => &["action", "answer"],
+        _ => &["action"],
+    };
+    crate::api::strict_object_keys(&body, "fan test action", allowed)?;
+    let action: canvas_proto::fans::FanTestAction = serde_json::from_value(body)
+        .map_err(|e| ApiFailure::validation(format!("the fan test action does not parse: {e}")))?;
+    let request = canvas_proto::pipe::PipeRequest::FanTest { action: action.clone() };
+    let _guard = app.fans_last.write().await;
+    expect_ok(send_under_fans_lock(&app, &request).await?)?;
+    tracing::info!(action = ?action, "fan test action sent");
+    match refresh_fan_status(&app, |_| {}).await {
+        Some(status) => Ok(Json(serde_json::to_value(&status).unwrap_or(serde_json::json!({ "ok": true })))),
+        None => Ok(Json(serde_json::json!({ "ok": true }))),
+    }
+}
+
 /// `GET /api/v1/fans/profile`.
 ///
 /// 503 `service_unavailable` when the service is down or no status has been read yet.

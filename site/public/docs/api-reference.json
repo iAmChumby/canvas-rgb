@@ -3072,6 +3072,18 @@
               "type": "an object keyed by text, with string values",
               "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
               "optional": true
+            },
+            {
+              "name": "test",
+              "type": "FanTestStatus or null",
+              "meaning": "The running or most recent fan test, when there is one. An older service sends no field and reads `null`",
+              "optional": true
+            },
+            {
+              "name": "can_test",
+              "type": "boolean",
+              "meaning": "Whether this board and fan chip may run the fan test. An older service sends no field and reads `false`",
+              "optional": true
             }
           ]
         }
@@ -3189,6 +3201,18 @@
               "name": "newer_files",
               "type": "an object keyed by text, with string values",
               "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
+              "optional": true
+            },
+            {
+              "name": "test",
+              "type": "FanTestStatus or null",
+              "meaning": "The running or most recent fan test, when there is one. An older service sends no field and reads `null`",
+              "optional": true
+            },
+            {
+              "name": "can_test",
+              "type": "boolean",
+              "meaning": "Whether this board and fan chip may run the fan test. An older service sends no field and reads `false`",
               "optional": true
             }
           ]
@@ -3397,6 +3421,16 @@
               "name": "read_only",
               "type": "boolean",
               "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off."
+            },
+            {
+              "name": "test",
+              "type": "JSON object or null",
+              "meaning": "The running or most recent fan test, when there is one. Absent from older services."
+            },
+            {
+              "name": "can_test",
+              "type": "boolean",
+              "meaning": "True when this motherboard and fan chip may run the fan test. Absent from older services."
             }
           ]
         }
@@ -3524,6 +3558,18 @@
               "name": "newer_files",
               "type": "an object keyed by text, with string values",
               "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services.",
+              "optional": true
+            },
+            {
+              "name": "test",
+              "type": "FanTestStatus or null",
+              "meaning": "The running or most recent fan test, when there is one. An older service sends no field and reads `null`",
+              "optional": true
+            },
+            {
+              "name": "can_test",
+              "type": "boolean",
+              "meaning": "Whether this board and fan chip may run the fan test. An older service sends no field and reads `false`",
               "optional": true
             }
           ]
@@ -3733,6 +3779,138 @@
       "queryType": {
         "PUT": "WriteQuery"
       }
+    },
+    {
+      "path": "/api/v1/fans/test",
+      "title": "Fan test",
+      "area": "Fans",
+      "methods": [
+        "POST"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "POST": "Advances the fan test. Starting requires a single-use administrator ticket written by the elevated service helper; canceling stops a running test and saves nothing. Progress is reported under `test` in the fans status."
+      },
+      "examples": {
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"action\":\"cancel\"}' \"http://127.0.0.1:9430/api/v1/fans/test\""
+      },
+      "requestType": {
+        "POST": "FanTestAction"
+      },
+      "responseType": {
+        "POST": "JSON object"
+      },
+      "requestShape": {
+        "POST": {
+          "label": "FanTestAction",
+          "fields": [
+            {
+              "name": "action",
+              "type": "\"start\" or \"run_next\" or \"answer\" or \"cancel\"",
+              "meaning": "Which fan test step to send."
+            },
+            {
+              "name": "answer",
+              "type": "FanTestAnswer",
+              "meaning": "What the person heard or saw during the round, required when action is answer.",
+              "optional": true
+            }
+          ],
+          "note": "One of: \"start\", \"run_next\", \"answer\", \"cancel\"."
+        }
+      },
+      "responseShape": {
+        "POST": {
+          "label": "JSON object",
+          "note": "The fields of `FansStatus`, the fan status after the action. When the status cannot be read again, the answer carries only `ok`.",
+          "fields": [
+            {
+              "name": "chip",
+              "type": "string or null",
+              "meaning": "The fan chip once it is detected."
+            },
+            {
+              "name": "hardware_watchdog",
+              "type": "boolean or null",
+              "meaning": "Whether a hardware watchdog is reachable; null while that is still being settled."
+            },
+            {
+              "name": "headers",
+              "type": "array of JSON objects",
+              "meaning": "One entry per fan header, with its mode and state."
+            },
+            {
+              "name": "temps",
+              "type": "array of JSON objects",
+              "meaning": "The temperature readings the service reports."
+            },
+            {
+              "name": "active_profile",
+              "type": "string",
+              "meaning": "The profile in force."
+            },
+            {
+              "name": "profiles",
+              "type": "array of strings",
+              "meaning": "The profiles the service knows."
+            },
+            {
+              "name": "profile_revs",
+              "type": "JSON object",
+              "meaning": "Each saved profile's revision, by name, for the `expected_rev` of its next save."
+            },
+            {
+              "name": "floor_percent",
+              "type": "number",
+              "meaning": "The lowest duty the service allows."
+            },
+            {
+              "name": "hot",
+              "type": "array of JSON objects",
+              "meaning": "The hot line in force for each source kind."
+            },
+            {
+              "name": "chip_problem",
+              "type": "string or null",
+              "meaning": "Why the fan chip could not be reached, when it could not."
+            },
+            {
+              "name": "chip_checked",
+              "type": "boolean",
+              "meaning": "True once the fan service tried to open the chip. An older service leaves it false."
+            },
+            {
+              "name": "gpu_fans_without_board",
+              "type": "boolean",
+              "meaning": "True when the graphics fans are set to be controlled with no motherboard fan chip."
+            },
+            {
+              "name": "newer_files",
+              "type": "object of string",
+              "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services."
+            },
+            {
+              "name": "read_only",
+              "type": "boolean",
+              "meaning": "True when canvas-rgb drives none of these fans, because the board's fan layout is not confirmed or only graphics fans are present and their setting is off."
+            },
+            {
+              "name": "test",
+              "type": "JSON object or null",
+              "meaning": "The running or most recent fan test, when there is one. Absent from older services."
+            },
+            {
+              "name": "can_test",
+              "type": "boolean",
+              "meaning": "True when this motherboard and fan chip may run the fan test. Absent from older services."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "POST": []
+      },
+      "queryType": {}
     },
     {
       "path": "/api/v1/faults/{key}/dismiss",
@@ -7729,6 +7907,18 @@
           "type": "an object keyed by text, with string values",
           "optional": true,
           "meaning": "The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services."
+        },
+        {
+          "name": "test",
+          "type": "FanTestStatus or null",
+          "optional": true,
+          "meaning": "The running or most recent fan test, when there is one. An older service sends no field and reads `null`"
+        },
+        {
+          "name": "can_test",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "Whether this board and fan chip may run the fan test. An older service sends no field and reads `false`"
         }
       ]
     },
@@ -7846,6 +8036,41 @@
           "type": "an object keyed by text, with FanMode values",
           "optional": false,
           "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
+        }
+      ]
+    },
+    "FanTestAction": {
+      "fields": [
+        {
+          "name": "action",
+          "type": "\"start\" or \"run_next\" or \"answer\" or \"cancel\"",
+          "optional": false,
+          "meaning": "Which fan test step to send."
+        },
+        {
+          "name": "answer",
+          "type": "FanTestAnswer",
+          "optional": true,
+          "meaning": "What the person heard or saw during the round, required when action is answer."
+        }
+      ],
+      "note": "One of: \"start\", \"run_next\", \"answer\", \"cancel\".",
+      "values": [
+        {
+          "value": "start",
+          "meaning": "Start the fan test. Requires a single-use administrator ticket."
+        },
+        {
+          "value": "run_next",
+          "meaning": "Speed up the fan for the current round."
+        },
+        {
+          "value": "answer",
+          "meaning": "Submit what the person heard or saw for the current round."
+        },
+        {
+          "value": "cancel",
+          "meaning": "Stop the running fan test and save nothing."
         }
       ]
     },
@@ -10231,6 +10456,40 @@
         }
       ]
     },
+    "FanTestStatus": {
+      "fields": [
+        {
+          "name": "phase",
+          "type": "FanTestPhase",
+          "optional": false,
+          "meaning": "The current stage of the fan test session."
+        },
+        {
+          "name": "step",
+          "type": "number",
+          "optional": false,
+          "meaning": "The round, from 1; 0 while reading the baseline"
+        },
+        {
+          "name": "steps",
+          "type": "number",
+          "optional": false,
+          "meaning": "How many rounds the fan test has in total, including the blind round."
+        },
+        {
+          "name": "message",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "Why the test stopped, or why the last round could not be told"
+        },
+        {
+          "name": "results",
+          "type": "array of FanTestHeaderResult",
+          "optional": false,
+          "meaning": "Empty after a stop: nothing of a stopped test counts"
+        }
+      ]
+    },
     "TempSource": {
       "fields": [
         {
@@ -10275,6 +10534,36 @@
           "type": "number",
           "optional": false,
           "meaning": "The fan duty at this temperature, from 0 to 100."
+        }
+      ]
+    },
+    "FanTestAnswer": {
+      "fields": [],
+      "note": "One of: \"cpu_cooler\", \"case_fan\", \"pump_or_radiator\", \"nothing\", \"not_sure\", \"something_slowed\".",
+      "values": [
+        {
+          "value": "cpu_cooler",
+          "meaning": "The CPU cooler fan sped up."
+        },
+        {
+          "value": "case_fan",
+          "meaning": "A case fan sped up."
+        },
+        {
+          "value": "pump_or_radiator",
+          "meaning": "A pump or radiator fan sped up."
+        },
+        {
+          "value": "nothing",
+          "meaning": "No fan appeared to speed up."
+        },
+        {
+          "value": "not_sure",
+          "meaning": "The person was not sure which fan sped up."
+        },
+        {
+          "value": "something_slowed",
+          "meaning": "A fan slowed down or stopped; ends the test immediately and saves nothing."
         }
       ]
     },
@@ -11687,6 +11976,56 @@
         }
       ]
     },
+    "FanTestPhase": {
+      "fields": [],
+      "note": "One of: \"ready\", \"measuring\", \"spinning\", \"asking\", \"restoring\", \"done\", \"stopped\".",
+      "values": [
+        {
+          "value": "ready",
+          "meaning": "Reading the baseline (step 0), or waiting to start the next round."
+        },
+        {
+          "value": "measuring",
+          "meaning": "Reading the fans before speeding up the round's header."
+        },
+        {
+          "value": "spinning",
+          "meaning": "Holding the round's header at full speed."
+        },
+        {
+          "value": "asking",
+          "meaning": "Waiting for the person to say which fan sped up."
+        },
+        {
+          "value": "restoring",
+          "meaning": "Returning the header to BIOS control and verifying its speed came back."
+        },
+        {
+          "value": "done",
+          "meaning": "All rounds finished and passing headers were saved."
+        },
+        {
+          "value": "stopped",
+          "meaning": "The test stopped early and saved nothing."
+        }
+      ]
+    },
+    "FanTestHeaderResult": {
+      "fields": [
+        {
+          "name": "header",
+          "type": "string",
+          "optional": false,
+          "meaning": "The fan header id this result belongs to."
+        },
+        {
+          "name": "result",
+          "type": "FanTestResult",
+          "optional": false,
+          "meaning": "What the test concluded for this header."
+        }
+      ]
+    },
     "LedSlice": {
       "fields": [
         {
@@ -12506,6 +12845,53 @@
         {
           "value": "angle",
           "meaning": "A direction in degrees."
+        }
+      ]
+    },
+    "FanTestResult": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "\"passed\" or \"no_rise\" or \"mismatch\" or \"near_full_speed\" or \"duty_unreadable\" or \"could_not_tell\" or \"moved_together\"",
+          "optional": false,
+          "meaning": "Which outcome the header received."
+        },
+        {
+          "name": "other",
+          "type": "string",
+          "optional": true,
+          "meaning": "The other header id that sped up together with this header, when kind is moved_together."
+        }
+      ],
+      "note": "One of: \"passed\", \"no_rise\", \"mismatch\", \"near_full_speed\", \"duty_unreadable\", \"could_not_tell\", \"moved_together\".",
+      "values": [
+        {
+          "value": "passed",
+          "meaning": "The header sped up, returned to BIOS, and matched the person's answer."
+        },
+        {
+          "value": "no_rise",
+          "meaning": "No measurable speed rise was seen on this header."
+        },
+        {
+          "value": "mismatch",
+          "meaning": "The person's answer did not match this header."
+        },
+        {
+          "value": "near_full_speed",
+          "meaning": "Skipped because the header was already near full speed."
+        },
+        {
+          "value": "duty_unreadable",
+          "meaning": "Skipped because the header's duty reading could not be trusted."
+        },
+        {
+          "value": "could_not_tell",
+          "meaning": "The readings could not show whether this header moved the fan."
+        },
+        {
+          "value": "moved_together",
+          "meaning": "Another header sped up together with this one in both pulses."
         }
       ]
     },

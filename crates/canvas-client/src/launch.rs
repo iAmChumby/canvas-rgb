@@ -125,3 +125,68 @@ pub fn wait_and_close(h: ProcessHandle) -> Option<u32> {
 pub fn wait_and_close(_h: ProcessHandle) -> Option<u32> {
     None
 }
+
+/// What [`run_allow_fan_test`] hands to Windows: elevated (`runas`), one fixed flag (#1173).
+pub fn allow_fan_test_request() -> StartRequest<'static> {
+    StartRequest { verb: Some("runas"), args: "--allow-fan-test" }
+}
+
+/// Launches `<exe_dir>\canvas-rgb-svc.exe --allow-fan-test` with a Windows permission prompt and
+/// waits for it to finish. Never searches `PATH`.
+#[cfg(windows)]
+pub fn run_allow_fan_test(service_exe: &Path) -> Result<(), RunError> {
+    use windows::core::{HRESULT, PCWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    if !service_exe.is_file() {
+        return Err(RunError::Failed("canvas-rgb-svc.exe was not found beside the app.".into()));
+    }
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+    let request = allow_fan_test_request();
+    let verb = wide(std::ffi::OsStr::new(request.verb.unwrap_or("runas")));
+    let file = wide(service_exe.as_os_str());
+    let params = wide(std::ffi::OsStr::new(request.args));
+    let dir = service_exe.parent().map(|d| wide(d.as_os_str()));
+
+    // SAFETY: `info` and wide strings outlive the call; COM is balanced.
+    let started = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(params.as_ptr()),
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        let result = ShellExecuteExW(&mut info);
+        if com {
+            CoUninitialize();
+        }
+        match result {
+            Ok(()) => Ok((!info.hProcess.is_invalid()).then_some(ProcessHandle(info.hProcess.0 as isize))),
+            Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED) => Err(RunError::Declined),
+            Err(e) => Err(RunError::Failed(format!("Windows could not ask for permission: {e}"))),
+        }
+    }?;
+    let Some(handle) = started else {
+        return Err(RunError::Failed("Windows did not return the permission helper process.".into()));
+    };
+    match wait_and_close(handle) {
+        Some(0) => Ok(()),
+        Some(code) => Err(RunError::Failed(format!("Permission helper exited with code {code}."))),
+        None => Err(RunError::Failed("Could not read the permission helper's exit code.".into())),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn run_allow_fan_test(_service_exe: &Path) -> Result<(), RunError> {
+    Err(RunError::Failed("the fan test permission prompt only runs on Windows".into()))
+}

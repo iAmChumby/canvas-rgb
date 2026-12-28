@@ -2,10 +2,12 @@
 //! supervisor, runs the 1 Hz tick, and answers pipe requests.
 
 use crate::daemon::{DaemonAction, DaemonSupervisor};
-use crate::fans::{FanController, FanError};
+use crate::fan_test_ticket::FanTestTicket;
+use crate::fans::{FanController, FanError, TestAnswer};
 use crate::openrgb::OpenRgbSupervisor;
 use crate::update_install::UpdateInstaller;
 use canvas_proto::api::error_codes;
+use canvas_proto::fans::{FanTestAction, FanTestAnswer};
 use canvas_proto::pipe::{PipeRequest, PipeResponse, PROTOCOL_VERSION};
 use std::sync::Arc;
 use std::time::Instant;
@@ -23,6 +25,9 @@ pub struct Core {
     pub daemon: DaemonSupervisor,
     /// Installs signed updates (#43). `None` when the machine home is not secured: updates are refused.
     pub updates: Option<Arc<UpdateInstaller>>,
+    /// Single-use administrator ticket checker for `PipeRequest::FanTest { action: Start }` (#1173).
+    /// `None` fails closed: no start is accepted.
+    pub fan_test_ticket: Option<Arc<dyn FanTestTicket>>,
 }
 
 fn error(code: &str, message: impl Into<String>) -> PipeResponse {
@@ -48,7 +53,7 @@ fn ok_or(result: Result<(), FanError>) -> PipeResponse {
 
 impl Core {
     pub fn new(fans: FanController, openrgb: OpenRgbSupervisor, daemon: DaemonSupervisor) -> Self {
-        Self { fans, openrgb, daemon, updates: None }
+        Self { fans, openrgb, daemon, updates: None, fan_test_ticket: None }
     }
 
     /// One pass per second. The fan loop and the OpenRGB supervisor run whether or not a
@@ -190,6 +195,39 @@ impl Core {
             // The pipe server answers this one itself: it reads a file as the client and blocks, which
             // must not happen under the core lock.
             PipeRequest::InstallUpdate { .. } => error(error_codes::INTERNAL, "InstallUpdate is answered by the pipe server"),
+            // #1173: admitted only from the launched daemon by the pipe server. `Start` consumes a
+            // fresh administrator ticket before `test_start` touches anything.
+            PipeRequest::FanTest { action } => match action {
+                FanTestAction::Start => {
+                    let Some(tickets) = self.fan_test_ticket.as_ref() else {
+                        return error(
+                            error_codes::UNAUTHORIZED,
+                            "Start the fan test from the app so Windows can ask for permission first.",
+                        );
+                    };
+                    if let Err(reason) = tickets.consume() {
+                        tracing::warn!(reason = %reason, "fan test start refused: ticket check failed");
+                        return error(error_codes::UNAUTHORIZED, reason);
+                    }
+                    ok_or(self.fans.test_start(now))
+                }
+                FanTestAction::RunNext => ok_or(self.fans.test_run_next(now)),
+                FanTestAction::Answer { answer } => {
+                    let answer = match answer {
+                        FanTestAnswer::CpuCooler => TestAnswer::CpuCooler,
+                        FanTestAnswer::CaseFan => TestAnswer::CaseFan,
+                        FanTestAnswer::PumpOrRadiator => TestAnswer::PumpOrRadiator,
+                        FanTestAnswer::Nothing => TestAnswer::Nothing,
+                        FanTestAnswer::NotSure => TestAnswer::NotSure,
+                        FanTestAnswer::SomethingSlowed => TestAnswer::SomethingSlowed,
+                    };
+                    ok_or(self.fans.test_answer(answer, now))
+                }
+                FanTestAction::Cancel => {
+                    self.fans.test_cancel(now);
+                    PipeResponse::Ok
+                }
+            },
         }
     }
 }

@@ -65,6 +65,8 @@ impl Service {
             gpu_fans_without_board: self.2.load(std::sync::atomic::Ordering::SeqCst),
             read_only: false,
             newer_files: Default::default(),
+            test: None,
+            can_test: false,
         }
     }
 }
@@ -89,6 +91,10 @@ impl PipeLink for Service {
                 self.2.store(*enabled, std::sync::atomic::Ordering::SeqCst);
                 PipeResponse::Ok
             }
+            PipeRequest::FanTest { action: FanTestAction::Start } => {
+                refused("unauthorized", "Start the fan test from the app so Windows can ask for permission first.".into())
+            }
+            PipeRequest::FanTest { .. } => PipeResponse::Ok,
             PipeRequest::GetFanConfig => PipeResponse::FanConfig { config: config.clone() },
             PipeRequest::PutFanConfig { config: next } => {
                 *config = next.clone();
@@ -409,4 +415,23 @@ fn gpu_without_board_reaches_the_service() {
     let Ok(Output::Json(status)) = daemon.run(&["gpu-without-board", "off", "--json"]) else { panic!("json") };
     assert_eq!(status["gpu_fans_without_board"], json!(false));
     assert!(!daemon.service.2.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn fan_test_route_and_cli_exist() {
+    let daemon = Daemon::new("fan-test-exists");
+    let err = daemon.call("POST", "/api/v1/fans/test", Some(r#"{"action":"start"}"#)).unwrap_err();
+    assert!(!matches!(err, CliError::Api { status: 404, .. }), "route missing: {err}");
+    // Strict key check refuses unknown fields before reaching the service.
+    let bad = daemon.call("POST", "/api/v1/fans/test", Some(r#"{"action":"start","extra":1}"#)).unwrap_err();
+    assert!(matches!(bad, CliError::Api { status: 422, .. }), "expected 422, got {bad}");
+    assert!(Cli::try_parse_from(["canvas-rgb", "fans", "test"]).is_ok(), "fans test subcommand missing");
+    assert!(Cli::try_parse_from(["canvas-rgb", "fans", "test", "status"]).is_ok());
+    assert!(Cli::try_parse_from(["canvas-rgb", "fans", "test", "cancel"]).is_ok());
+    // --json refuses before contacting the daemon.
+    let cli = Cli::try_parse_from(["canvas-rgb", "--json", "fans", "test"]).unwrap();
+    let Command::Fans(cmd) = &cli.command else { panic!("fans") };
+    let err = run_fans(&daemon, cmd, true).unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+    assert_eq!(err.to_string(), "The fan test needs a person at this PC.");
 }

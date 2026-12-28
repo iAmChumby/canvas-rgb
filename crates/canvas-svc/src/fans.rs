@@ -2627,7 +2627,64 @@ impl FanController {
             gpu_fans_without_board: self.gpu_fans_without_board,
             read_only: self.chip.is_some() && !any_writable,
             newer_files: self.newer_files.clone(),
+            test: self.proto_test_status(),
+            can_test: self.can_test(),
         }
+    }
+
+    /// Whether this motherboard and fan chip may run the fan test (#1146, #1173).
+    pub fn can_test(&self) -> bool {
+        let class = board_class(self.board_product.as_deref());
+        let owner_ok = {
+            #[cfg(debug_assertions)]
+            {
+                self.test_on_owner_board
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                false
+            }
+        };
+        (class == BoardClass::Listed || (class == BoardClass::Owner && owner_ok))
+            && self.chip.as_ref().is_some_and(|c| c.map_name() == MSI_ALT1_MAP.name)
+    }
+
+    fn proto_test_status(&self) -> Option<canvas_proto::fans::FanTestStatus> {
+        let status = self.test_status()?;
+        let phase = match status.phase {
+            fan_test::TestPhase::Ready => canvas_proto::fans::FanTestPhase::Ready,
+            fan_test::TestPhase::Measuring => canvas_proto::fans::FanTestPhase::Measuring,
+            fan_test::TestPhase::Spinning => canvas_proto::fans::FanTestPhase::Spinning,
+            fan_test::TestPhase::Asking => canvas_proto::fans::FanTestPhase::Asking,
+            fan_test::TestPhase::Restoring => canvas_proto::fans::FanTestPhase::Restoring,
+            fan_test::TestPhase::Done => canvas_proto::fans::FanTestPhase::Done,
+            fan_test::TestPhase::Stopped => canvas_proto::fans::FanTestPhase::Stopped,
+        };
+        let results = status
+            .results
+            .into_iter()
+            .map(|(header, result)| {
+                let result = match result {
+                    fan_test::TestResult::Passed => canvas_proto::fans::FanTestResult::Passed,
+                    fan_test::TestResult::NoRise => canvas_proto::fans::FanTestResult::NoRise,
+                    fan_test::TestResult::Mismatch => canvas_proto::fans::FanTestResult::Mismatch,
+                    fan_test::TestResult::NearFullSpeed => canvas_proto::fans::FanTestResult::NearFullSpeed,
+                    fan_test::TestResult::DutyUnreadable => canvas_proto::fans::FanTestResult::DutyUnreadable,
+                    fan_test::TestResult::CouldNotTell => canvas_proto::fans::FanTestResult::CouldNotTell,
+                    fan_test::TestResult::MovedTogether(other) => {
+                        canvas_proto::fans::FanTestResult::MovedTogether { other: other.to_string() }
+                    }
+                };
+                canvas_proto::fans::FanTestHeaderResult { header, result }
+            })
+            .collect();
+        Some(canvas_proto::fans::FanTestStatus {
+            phase,
+            step: status.step,
+            steps: status.steps,
+            message: status.message,
+            results,
+        })
     }
 }
 

@@ -5,7 +5,7 @@
 //! response, in order. Messages over [`MAX_FRAME`] are a protocol error.
 
 use crate::color::Rgb8;
-use crate::fans::{FanMode, FanProfile, FansStatus, HeaderId, TempSource};
+use crate::fans::{FanMode, FanProfile, FanTestAction, FansStatus, HeaderId, TempSource};
 use crate::config::FansFile;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -69,6 +69,10 @@ pub enum PipeRequest {
     /// Answered with `UpdateStarted` once setup is running; every refusal is `Error` with code
     /// `validation` (bad file, bad signature, old version), or `conflict` (an install is running).
     InstallUpdate { installer: String, signature: String },
+    /// Drives the fan test (#1146, #1173). Admitted only from the daemon this service launched
+    /// (`admit_daemon`); `Start` also requires a fresh, single-use administrator ticket written by
+    /// `canvas-rgb-svc.exe --allow-fan-test`.
+    FanTest { action: FanTestAction },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,5 +224,23 @@ mod tests {
         assert_eq!(decode::<PipeRequest>(&encode(&req).unwrap()).unwrap(), req);
         let res = PipeResponse::UpdateStarted { version: "0.2.1".into() };
         assert_eq!(serde_json::to_value(&res).unwrap()["result"], "update_started");
+    }
+
+    #[test]
+    fn fan_test_wire_shape() {
+        use crate::fans::{FanTestAction, FanTestAnswer};
+        for (action, expected) in [
+            (FanTestAction::Start, serde_json::json!({ "op": "fan_test", "action": { "action": "start" } })),
+            (FanTestAction::RunNext, serde_json::json!({ "op": "fan_test", "action": { "action": "run_next" } })),
+            (
+                FanTestAction::Answer { answer: FanTestAnswer::PumpOrRadiator },
+                serde_json::json!({ "op": "fan_test", "action": { "action": "answer", "answer": "pump_or_radiator" } }),
+            ),
+            (FanTestAction::Cancel, serde_json::json!({ "op": "fan_test", "action": { "action": "cancel" } })),
+        ] {
+            let req = PipeRequest::FanTest { action };
+            assert_eq!(serde_json::to_value(&req).unwrap(), expected);
+            assert_eq!(decode::<PipeRequest>(&encode(&req).unwrap()).unwrap(), req);
+        }
     }
 }

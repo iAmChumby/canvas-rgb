@@ -41,6 +41,28 @@ pub enum FansCommand {
         #[arg(value_enum)]
         word: HeaderWord,
     },
+    /// Test which fans canvas-rgb can control. Needs a person at this PC.
+    Test(FanTestArgs),
+}
+
+/// `canvas-rgb fans test [status|cancel]` (#1173).
+#[derive(Debug, Args)]
+pub struct FanTestArgs {
+    /// Optional subcommand: `status` or `cancel`. With none, starts the interactive test.
+    #[command(subcommand)]
+    pub action: Option<FanTestSubcommand>,
+    /// Refused: the fan test needs a person at this PC and never takes `--run`.
+    #[arg(long, hide = true)]
+    pub run: Option<String>,
+}
+
+/// Subcommands of `canvas-rgb fans test`.
+#[derive(Debug, Subcommand)]
+pub enum FanTestSubcommand {
+    /// Show the fan test's progress and results.
+    Status,
+    /// Stop a running fan test and save nothing.
+    Cancel,
 }
 
 /// The word `fans gpu-without-board` takes.
@@ -694,6 +716,192 @@ pub fn fans_profile_delete(api: &dyn Api, args: &FanProfileDeleteArgs, json: boo
     })
 }
 
+/// Exact refusal text when `canvas-rgb fans test` is invoked non-interactively, with `--json`,
+/// or with `--run` (#1173).
+pub const FAN_TEST_NEEDS_PERSON: &str = "The fan test needs a person at this PC.";
+
+/// `canvas-rgb fans test status [--json]`.
+pub fn fans_test_status(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let answer = api.call("GET", routes::FANS, None)?;
+    let test = answer.get("test").cloned().unwrap_or(serde_json::Value::Null);
+    if json {
+        return Ok(Output::Json(test));
+    }
+    Ok(Output::Text(fan_test_status_text(&test)))
+}
+
+fn fan_test_status_text(test: &serde_json::Value) -> String {
+    if test.is_null() {
+        return "no fan test has run\n".into();
+    }
+    let phase = str_of(test, "phase");
+    let step = test.get("step").and_then(|v| v.as_u64()).unwrap_or(0);
+    let steps = test.get("steps").and_then(|v| v.as_u64()).unwrap_or(0);
+    let mut text = if steps > 0 {
+        format!("fan test: {phase} (step {step} of {steps})\n")
+    } else {
+        format!("fan test: {phase}\n")
+    };
+    if let Some(msg) = test.get("message").and_then(|v| v.as_str()) {
+        text.push_str(&format!("{msg}\n"));
+    }
+    for row in test.get("results").and_then(|v| v.as_array()).into_iter().flatten() {
+        let header = str_of(row, "header");
+        let kind = row.get("result").and_then(|r| r.get("kind")).and_then(|v| v.as_str()).unwrap_or("?");
+        text.push_str(&format!("{header:<14} {kind}\n"));
+    }
+    text
+}
+
+/// `canvas-rgb fans test cancel`.
+pub fn fans_test_cancel(api: &dyn Api, json: bool) -> Result<Output, CliError> {
+    let body = serde_json::json!({ "action": "cancel" }).to_string();
+    let answer = api.call("POST", routes::FAN_TEST, Some(&body))?;
+    Ok(if json {
+        Output::Json(answer)
+    } else {
+        Output::Text("fan test canceled; nothing was saved\n".into())
+    })
+}
+
+/// Checks the interactive gate before touching the token, daemon, or permission prompt.
+pub fn fans_test_refusal(json: bool, run: Option<&str>, is_terminal: bool) -> Option<CliError> {
+    if json || run.is_some() || !is_terminal {
+        Some(CliError::NeedsPerson(FAN_TEST_NEEDS_PERSON.into()))
+    } else {
+        None
+    }
+}
+
+/// `canvas-rgb fans test` (interactive).
+pub fn fans_test(api: &dyn Api, args: &FanTestArgs, json: bool) -> Result<Output, CliError> {
+    match args.action {
+        Some(FanTestSubcommand::Status) => fans_test_status(api, json),
+        Some(FanTestSubcommand::Cancel) => fans_test_cancel(api, json),
+        None => {
+            use std::io::IsTerminal;
+            if let Some(err) = fans_test_refusal(json, args.run.as_deref(), std::io::stdin().is_terminal()) {
+                return Err(err);
+            }
+            let exe = std::env::current_exe()
+                .map_err(|e| CliError::Other(format!("could not locate the app directory: {e}")))?;
+            let svc_exe = exe.parent().unwrap_or(std::path::Path::new(".")).join("canvas-rgb-svc.exe");
+            let mut prompt = |line: &str| -> Result<String, CliError> {
+                use std::io::Write;
+                print!("{line}");
+                let _ = std::io::stdout().flush();
+                let mut input = String::new();
+                std::io::stdin()
+                    .read_line(&mut input)
+                    .map_err(|e| CliError::Other(format!("could not read input: {e}")))?;
+                Ok(input.trim().to_string())
+            };
+            run_interactive_fan_test(
+                api,
+                || canvas_client::launch::run_allow_fan_test(&svc_exe).map_err(|e| match e {
+                    canvas_client::launch::RunError::Declined => CliError::Other("Permission was declined.".into()),
+                    canvas_client::launch::RunError::Failed(msg) => CliError::Other(msg),
+                }),
+                &mut prompt,
+                || std::thread::sleep(Duration::from_secs(1)),
+            )
+        }
+    }
+}
+
+fn answer_choice(input: &str) -> Option<&'static str> {
+    match input.trim() {
+        "1" => Some("cpu_cooler"),
+        "2" => Some("case_fan"),
+        "3" => Some("pump_or_radiator"),
+        "4" => Some("nothing"),
+        "5" => Some("not_sure"),
+        "6" => Some("something_slowed"),
+        _ => None,
+    }
+}
+
+pub(crate) fn run_interactive_fan_test(
+    api: &dyn Api,
+    elevate: impl FnOnce() -> Result<(), CliError>,
+    prompt: &mut impl FnMut(&str) -> Result<String, CliError>,
+    mut wait: impl FnMut(),
+) -> Result<Output, CliError> {
+    elevate()?;
+    let start_body = serde_json::json!({ "action": "start" }).to_string();
+    api.call("POST", routes::FAN_TEST, Some(&start_body))?;
+    let mut asked_step: Option<u64> = None;
+    let mut ready_step: Option<u64> = None;
+    loop {
+        let status = api.call("GET", routes::FANS, None)?;
+        let Some(test) = status.get("test") else {
+            return Err(CliError::Other("The background service did not report a fan test.".into()));
+        };
+        let phase = str_of(test, "phase");
+        let step = test.get("step").and_then(|v| v.as_u64()).unwrap_or(0);
+        let steps = test.get("steps").and_then(|v| v.as_u64()).unwrap_or(0);
+        match phase {
+            "ready" if step > 0 && ready_step != Some(step) => {
+                ready_step = Some(step);
+                let line = prompt(&format!(
+                    "Fan {step} of {steps}. Listen and look inside your PC. Press Enter to speed it up, or q to cancel: "
+                ))?;
+                if line.eq_ignore_ascii_case("q") {
+                    return fans_test_cancel(api, false);
+                }
+                api.call("POST", routes::FAN_TEST, Some(&serde_json::json!({ "action": "run_next" }).to_string()))?;
+            }
+            "asking" if asked_step != Some(step) => {
+                asked_step = Some(step);
+                loop {
+                    let choice = prompt(
+                        "Which fan sped up?\n  1) CPU cooler\n  2) Case fan\n  3) Pump or radiator\n  4) Nothing\n  5) Not sure\n  6) A fan slowed or stopped\n  q) Cancel\n> ",
+                    )?;
+                    if choice.eq_ignore_ascii_case("q") {
+                        return fans_test_cancel(api, false);
+                    }
+                    if let Some(answer) = answer_choice(&choice) {
+                        api.call(
+                            "POST",
+                            routes::FAN_TEST,
+                            Some(&serde_json::json!({ "action": "answer", "answer": answer }).to_string()),
+                        )?;
+                        break;
+                    }
+                    println!("Enter 1 to 6, or q to cancel.");
+                }
+            }
+            "done" => {
+                let passed = test
+                    .get("results")
+                    .and_then(|v| v.as_array())
+                    .map(|rows| {
+                        rows.iter()
+                            .filter(|r| r.get("result").and_then(|x| x.get("kind")).and_then(|v| v.as_str()) == Some("passed"))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let summary = if passed == 0 {
+                    "No fan passed. Your BIOS still controls them all.\n".to_string()
+                } else {
+                    format!("{passed} fans can now be controlled. The rest stay with your BIOS.\n")
+                };
+                return Ok(Output::Text(summary));
+            }
+            "stopped" => {
+                let reason = test.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                let msg = if reason.is_empty() {
+                    "The test stopped and saved nothing. Your fans are back with your BIOS.".to_string()
+                } else {
+                    format!("The test stopped and saved nothing. {reason} Your fans are back with your BIOS.")
+                };
+                return Err(CliError::Other(msg));
+            }
+            _ => wait(),
+        }
+    }
+}
+
 /// Runs one `canvas-rgb fans` command.
 pub fn run_fans(api: &dyn Api, command: &FansCommand, json: bool) -> Result<Output, CliError> {
     match command {
@@ -707,5 +915,6 @@ pub fn run_fans(api: &dyn Api, command: &FansCommand, json: bool) -> Result<Outp
         FansCommand::Hot(args) => fans_hot(api, args, json),
         FansCommand::GpuWithoutBoard { switch } => fans_gpu_without_board(api, *switch, json),
         FansCommand::Availability { header, word } => fans_availability(api, header, *word, json),
+        FansCommand::Test(args) => fans_test(api, args, json),
     }
 }
