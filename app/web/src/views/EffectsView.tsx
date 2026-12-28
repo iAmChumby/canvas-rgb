@@ -2596,6 +2596,7 @@ export function EffectsView() {
               onChange={setStackPack}
               onConfirm={() => void confirmStackPack()}
               onCancel={() => setStackPack(null)}
+            />
           ) : checkDraft ? (
             <ImportCheckPanel
               draft={checkDraft}

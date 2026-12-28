@@ -2901,6 +2901,87 @@
       "queryType": {}
     },
     {
+      "path": "/api/v1/effects/inspect",
+      "title": "Inspect effect",
+      "area": "Effects",
+      "methods": [
+        "POST"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "POST": "Checks an HTML effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash."
+      },
+      "examples": {
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"file_name\":\"new-effect.html\",\"html\":\"<head><title>Demo</title><meta description=\\\"A short demo.\\\" /></head><body><canvas id=\\\"stage\\\" width=\\\"320\\\" height=\\\"200\\\"></canvas></body><script>function draw(){ window.requestAnimationFrame(draw); } window.requestAnimationFrame(draw);</script>\"}' \"http://127.0.0.1:9430/api/v1/effects/inspect\""
+      },
+      "requestType": {
+        "POST": "EffectInspectRequest"
+      },
+      "responseType": {
+        "POST": "EffectInspectResponse"
+      },
+      "requestShape": {
+        "POST": {
+          "label": "EffectInspectRequest",
+          "fields": [
+            {
+              "name": "file_name",
+              "type": "string",
+              "meaning": "The HTML file name to check, used to look up any name clash."
+            },
+            {
+              "name": "html",
+              "type": "string",
+              "meaning": "The HTML effect file's contents, at most 1 MiB of bytes."
+            }
+          ]
+        }
+      },
+      "responseShape": {
+        "POST": {
+          "label": "EffectInspectResponse",
+          "fields": [
+            {
+              "name": "ok",
+              "type": "boolean",
+              "meaning": "True when the file loaded; only a failed load blocks importing"
+            },
+            {
+              "name": "diagnostics",
+              "type": "array of EffectDiagnostic",
+              "meaning": "Errors, warnings, and fixable notes found by scanning and smoke-running the file (at most 50)."
+            },
+            {
+              "name": "omitted",
+              "type": "number",
+              "meaning": "How many findings were omitted past the cap"
+            },
+            {
+              "name": "fixes",
+              "type": "array of EffectTextFix",
+              "meaning": "Safe line-by-line text changes that can be applied before importing."
+            },
+            {
+              "name": "fixed_html",
+              "type": "string",
+              "meaning": "The full HTML text with every safe fix applied, or omitted when no fix applies.",
+              "optional": true
+            },
+            {
+              "name": "clash",
+              "type": "EffectImportClash",
+              "meaning": "Whether importing under this file name would clash with an existing effect.",
+              "optional": true
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "POST": []
+      },
+      "queryType": {}
+    },
+    {
       "path": "/api/v1/effects/preview",
       "title": "Effect preview",
       "area": "Effects",
@@ -7828,6 +7909,62 @@
         }
       ]
     },
+    "EffectInspectRequest": {
+      "fields": [
+        {
+          "name": "file_name",
+          "type": "string",
+          "optional": false,
+          "meaning": "The HTML file name to check, used to look up any name clash."
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "optional": false,
+          "meaning": "The HTML effect file's contents, at most 1 MiB of bytes."
+        }
+      ]
+    },
+    "EffectInspectResponse": {
+      "fields": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when the file loaded; only a failed load blocks importing"
+        },
+        {
+          "name": "diagnostics",
+          "type": "array of EffectDiagnostic",
+          "optional": false,
+          "meaning": "Errors, warnings, and fixable notes found by scanning and smoke-running the file (at most 50)."
+        },
+        {
+          "name": "omitted",
+          "type": "number",
+          "optional": false,
+          "meaning": "How many findings were omitted past the cap"
+        },
+        {
+          "name": "fixes",
+          "type": "array of EffectTextFix",
+          "optional": false,
+          "meaning": "Safe line-by-line text changes that can be applied before importing."
+        },
+        {
+          "name": "fixed_html",
+          "type": "string",
+          "optional": true,
+          "meaning": "The full HTML text with every safe fix applied, or omitted when no fix applies."
+        },
+        {
+          "name": "clash",
+          "type": "EffectImportClash",
+          "optional": true,
+          "meaning": "Whether importing under this file name would clash with an existing effect."
+        }
+      ]
+    },
     "EffectPreviewRequest": {
       "fields": [
         {
@@ -10378,6 +10515,96 @@
         }
       ]
     },
+    "EffectDiagnostic": {
+      "fields": [
+        {
+          "name": "severity",
+          "type": "EffectDiagnosticSeverity",
+          "optional": false,
+          "meaning": "Whether the finding is an error or a warning."
+        },
+        {
+          "name": "line",
+          "type": "number or null",
+          "optional": false,
+          "meaning": "The 1-based line number in the original file, when known."
+        },
+        {
+          "name": "column",
+          "type": "number or null",
+          "optional": false,
+          "meaning": "The 1-based column number in the original file, when known."
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "optional": false,
+          "meaning": "A short stable identifier for the finding."
+        },
+        {
+          "name": "kind",
+          "type": "EffectDiagnosticKind",
+          "optional": false,
+          "meaning": "The category of finding."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": false,
+          "meaning": "Plain-language explanation of what will happen, with the line number."
+        },
+        {
+          "name": "fixable",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when a safe automatic fix is offered for this finding."
+        }
+      ]
+    },
+    "EffectTextFix": {
+      "fields": [
+        {
+          "name": "line",
+          "type": "number",
+          "optional": false,
+          "meaning": "The 1-based line number in the original file."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "optional": false,
+          "meaning": "Short description of the safe fix."
+        },
+        {
+          "name": "before",
+          "type": "string",
+          "optional": false,
+          "meaning": "The original line before the fix, with control and invisible characters scrubbed."
+        },
+        {
+          "name": "after",
+          "type": "string",
+          "optional": false,
+          "meaning": "The updated line after the fix, with control and invisible characters scrubbed."
+        }
+      ]
+    },
+    "EffectImportClash": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "EffectImportClashKind",
+          "optional": false,
+          "meaning": "Whether the name belongs to a built-in/shipped effect or an existing user file."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": false,
+          "meaning": "Plain-language message describing the name clash."
+        }
+      ]
+    },
     "EffectError": {
       "fields": [
         {
@@ -12079,6 +12306,60 @@
           "type": "string",
           "optional": true,
           "meaning": "Set when the loop is meant to jump where it restarts: the reason, which exempts the tile from the seam bar."
+        }
+      ]
+    },
+    "EffectDiagnosticSeverity": {
+      "fields": [],
+      "note": "One of: \"error\", \"warning\".",
+      "values": [
+        {
+          "value": "error",
+          "meaning": "A problem that fails the load or throws a script error on the first frames."
+        },
+        {
+          "value": "warning",
+          "meaning": "A guess from reading the file, or an optional safe fix."
+        }
+      ]
+    },
+    "EffectDiagnosticKind": {
+      "fields": [],
+      "note": "One of: \"missing_api\", \"syntax\", \"runtime\", \"meta\", \"fix\".",
+      "values": [
+        {
+          "value": "missing_api",
+          "meaning": "A browser or SignalRGB call that the runtime leaves out or ignores."
+        },
+        {
+          "value": "syntax",
+          "meaning": "A JavaScript syntax error."
+        },
+        {
+          "value": "runtime",
+          "meaning": "A runtime error thrown during the first frames."
+        },
+        {
+          "value": "meta",
+          "meaning": "A property or thumbnail tag that was ignored or replaced."
+        },
+        {
+          "value": "fix",
+          "meaning": "An optional safe text change offered before importing."
+        }
+      ]
+    },
+    "EffectImportClashKind": {
+      "fields": [],
+      "note": "One of: \"name_taken\", \"file_exists\".",
+      "values": [
+        {
+          "value": "name_taken",
+          "meaning": "A built-in or shipped effect holds this name; pick another name."
+        },
+        {
+          "value": "file_exists",
+          "meaning": "A user effect file with this name already exists and can be replaced."
         }
       ]
     },

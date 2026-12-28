@@ -145,6 +145,7 @@ No field list is published for this body.
 | PUT `/api/v1/effects/draft` | DraftRequest | DraftStatus |
 | DELETE `/api/v1/effects/draft` | none | DraftStatus |
 | POST `/api/v1/effects/import` | ImportEffect | ImportEffectResponse |
+| POST `/api/v1/effects/inspect` | EffectInspectRequest | EffectInspectResponse |
 | POST `/api/v1/effects/preview` | EffectPreviewRequest | EffectPreviewResponse |
 
 ## Example
