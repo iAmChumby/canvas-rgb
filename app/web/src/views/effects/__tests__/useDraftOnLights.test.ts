@@ -48,8 +48,10 @@ describe("the draft on the lights, when the window closes", () => {
     });
     expect(result.current.draftState).toBe("running");
 
-    window.dispatchEvent(new Event("pagehide"));
+    act(() => void window.dispatchEvent(new Event("pagehide")));
     expect(api.deleteDraft).toHaveBeenCalledTimes(1);
     expect(api.deleteDraft).toHaveBeenCalledWith("epoch-1", { keepalive: true });
+    // A window shown again before it is destroyed says the draft is off.
+    expect(result.current.draftState).toBe("off");
   });
 });

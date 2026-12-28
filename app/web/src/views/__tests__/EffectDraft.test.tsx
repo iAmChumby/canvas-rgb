@@ -145,6 +145,19 @@ describe("the draft on the lights", () => {
     expect(draftCalls().filter((c) => c.method === "DELETE").length).toBe(1);
   });
 
+  it("stops the draft at once when the window closes, and says so if the window is shown again", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    await screen.findByText("Trying it on the lights.");
+    const stop = vi.spyOn(api, "deleteDraft");
+    // The shell runs no unmount: it fires `pagehide`, hides the window and destroys it later.
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(stop.mock.calls[0]?.[1]).toEqual({ keepalive: true });
+    expect(document.querySelector(".eff-draft")).toBeNull();
+    stop.mockRestore();
+  });
+
   it("beats at the daemon's own interval: two heartbeat values give two rhythms", async () => {
     setState("html,fast-draft,presets");
     const fast = await beatGaps();

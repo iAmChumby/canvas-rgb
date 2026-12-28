@@ -18,7 +18,7 @@ export interface MatchResult {
 }
 
 /** Splits a query into words. */
-export function words(query: string): string[] {
+function words(query: string): string[] {
   return query
     .toLowerCase()
     .split(/[^a-z0-9]+/i)

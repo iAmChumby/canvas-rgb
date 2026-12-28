@@ -325,7 +325,7 @@ describe("the command palette", () => {
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Fan curve"]);
   });
 
-  it("keeps an exact match above a one-letter-wrong match, wherever it stood in the list", async () => {
+  it("reads a query as a typo only when nothing matches it as typed", async () => {
     const ranked: Command[] = [
       { id: "fuzzy", group: "Pages", label: "Xettings list", run: () => {} },
       { id: "exact", group: "Pages", label: "Settings", run: () => {} },
@@ -334,8 +334,20 @@ describe("the command palette", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Search commands" }), { target: { value: "settings" } });
     expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Settings",
-      "Xettings list",
     ]);
+  });
+
+  it("does not list a row because the letters of a typo are scattered over its description", async () => {
+    const long: Command[] = [
+      { id: "guide", group: "Docs", label: "Effects guide", keywords: "find and tune every new picture, fast and in order", run: () => {} },
+      { id: "fans", group: "Pages", label: "Fans", run: () => {} },
+    ];
+    render(<CommandPalette commands={long} onClose={() => {}} />);
+    const field = screen.getByRole("combobox", { name: "Search commands" });
+    fireEvent.change(field, { target: { value: "fans" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Fans"]);
+    fireEvent.change(field, { target: { value: "fabs" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Fans"]);
   });
 
   it("names each group once when a row matched by its keywords only", async () => {

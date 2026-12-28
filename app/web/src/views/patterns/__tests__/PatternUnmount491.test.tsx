@@ -146,6 +146,21 @@ const fanDevice = (kind: "linear" | "matrix" = "linear"): DeviceInfo =>
     connected: true,
   }) as unknown as DeviceInfo;
 
+describe("the draft of a pattern, when the window closes (#473)", () => {
+  it("ends at once, and goes on when the window is shown again", async () => {
+    show(blank(8));
+    await settle();
+    api.deleteDraft.mockClear();
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(api.deleteDraft).toHaveBeenCalledTimes(1);
+    expect(api.deleteDraft.mock.calls[0]?.[1]).toEqual({ keepalive: true });
+
+    api.putPatternDraft.mockClear();
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(api.putPatternDraft).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("#491 the unmount guard", () => {
   it("U1: the undo's write in flight: the editor closes, and nothing goes on the lights afterwards", async () => {
     patchSnap({ lights: [fanLight("strip")], devices: [fanDevice()] });

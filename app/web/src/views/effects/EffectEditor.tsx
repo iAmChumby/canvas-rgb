@@ -795,6 +795,22 @@ export function EffectEditor({
     [stopEpoch, cancelRestorePolling],
   );
 
+  // A closing window runs no unmount (`lib/windowClose.ts`): the draft ends on `pagehide`, with a
+  // request that outlives the page. The banner goes too, for a window that is shown again.
+  useEffect(() => {
+    const onHide = () => {
+      if (!draftOn.current) return;
+      draftOn.current = false;
+      if (beatTimer.current) clearTimeout(beatTimer.current);
+      cancelRestorePolling();
+      setDraft(null);
+      setDraftState("off");
+      void api.deleteDraft(stopEpoch(), { keepalive: true }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, [stopEpoch, cancelRestorePolling]);
+
   // While the draft runs (or while its lease runs out), the banner counts the seconds left.
   // When the count runs out the daemon restores the previous effect by itself; the editor waits
   // for the slot to be gone and says so. The sweeper runs once a second.

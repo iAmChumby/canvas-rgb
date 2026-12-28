@@ -1,1 +1,1 @@
-- An interrupted drag on the fan curve, the stack stage, a slider or a dial now goes back to the value before the drag, however the browser ends it. (#473)
+- When something interrupts a drag, a fan curve, slider, dial or layer goes back to where it was. It could save half a move or show a value that was never saved. (#473)
