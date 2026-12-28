@@ -40,7 +40,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     let mut api = cli::LazyClient::new(cli.api.as_deref());
     // `diag check` runs the checks itself when there is no answer, so it does not wait the usual
     // two minutes for a program that is stuck.
-    if matches!(cli.command, Command::Diag(DiagCommand::Check { .. })) {
+    if matches!(
+        cli.command,
+        Command::Diag(DiagCommand::Check { .. }) | Command::Hardware
+    ) {
         api = api.with_limit(std::time::Duration::from_secs(15));
     }
     let json = cli.json;
@@ -49,6 +52,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Diag(DiagCommand::DumpFrames(args)) => return diag_dump_frames(cli, args),
         Command::Status => cli::status(&api, json)?,
         Command::Devices(command) => cli::run_devices(&api, command, json)?,
+        Command::Hardware => cli::hardware(&api, json)?,
         Command::Lights(command) => cli::run_lights(&api, command, json)?,
         Command::Effects(command) => cli::run_effects(&api, command, json)?,
         Command::Scenes(command) => cli::run_scenes(&api, command, json)?,

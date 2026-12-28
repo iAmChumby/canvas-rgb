@@ -13,6 +13,7 @@ pub mod displays;
 pub mod editor;
 pub mod effects;
 pub mod fans;
+pub mod hardware;
 pub mod lights;
 pub mod output;
 pub mod patterns;
@@ -47,6 +48,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route(routes::OUTPUT, get(output::get_output).patch(output::patch_output))
         .route(routes::DEVICES, get(devices::list_devices))
         .route(routes::DEVICES_UNKNOWN, get(devices::list_unknown_devices))
+        .route(routes::HARDWARE, get(hardware::get_hardware))
         .route(routes::DRIVERS, get(untested::list_drivers))
         .route(routes::DRIVER, put(untested::put_driver))
         .route(

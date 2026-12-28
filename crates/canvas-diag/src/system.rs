@@ -281,6 +281,16 @@ pub fn os_label(product: Option<String>, build_number: u32) -> String {
     label
 }
 
+/// The motherboard product name (`BaseBoardProduct`) alone, for matching against board lists.
+/// Cleaned with `canvas_proto::text::device_name` so control, invisible and right-to-left
+/// characters are removed and long values are capped.
+pub fn board_product(registry: &dyn Registry) -> Result<Option<String>, Unreadable> {
+    Ok(registry
+        .string(Hive::Machine, BIOS_KEY, "BaseBoardProduct")?
+        .map(|s| canvas_proto::text::device_name(&s))
+        .filter(|s| !s.is_empty()))
+}
+
 fn motherboard(registry: &dyn Registry) -> Result<Option<String>, Unreadable> {
     let maker = registry.string(Hive::Machine, BIOS_KEY, "BaseBoardManufacturer")?;
     let model = registry.string(Hive::Machine, BIOS_KEY, "BaseBoardProduct")?;

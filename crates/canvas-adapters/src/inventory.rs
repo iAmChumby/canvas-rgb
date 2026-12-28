@@ -161,22 +161,57 @@ pub enum CandidateClass {
     Excluded,
 }
 
-/// Every `(vid, pid)` pair already driven natively by canvas-rgb adapters.
-pub fn all_supported() -> Vec<(u16, u16)> {
-    let mut ids = Vec::new();
+/// Every `(name, vid, pid)` entry already driven natively by canvas-rgb adapters.
+/// Reads each adapter's own `SUPPORTED` constant so no second device table exists.
+pub fn supported_entries() -> Vec<(&'static str, u16, u16)> {
+    let mut entries = Vec::new();
     for list in [
         crate::royuan::SUPPORTED,
         crate::chione::SUPPORTED,
         crate::attack_shark_x6::SUPPORTED,
         crate::eightbitdo_ultimate2::SUPPORTED,
     ] {
-        for &(_, vid, pid) in list {
-            if !ids.contains(&(vid, pid)) {
-                ids.push((vid, pid));
-            }
+        entries.extend_from_slice(list);
+    }
+    entries
+}
+
+/// Every `(vid, pid)` pair already driven natively by canvas-rgb adapters.
+pub fn all_supported() -> Vec<(u16, u16)> {
+    let mut ids = Vec::new();
+    for &(_, vid, pid) in &supported_entries() {
+        if !ids.contains(&(vid, pid)) {
+            ids.push((vid, pid));
         }
     }
     ids
+}
+
+/// The display name from the adapters' own `SUPPORTED` constants for `(vid, pid, bus)`.
+/// When two personalities share one `(vid, pid)` (such as Bluetooth and DInput on `2DC8:6012`),
+/// the bus selects the matching entry.
+pub fn supported_device_name(vid: u16, pid: u16, bus: DeviceBus) -> Option<&'static str> {
+    let matches: Vec<&'static str> = supported_entries()
+        .into_iter()
+        .filter(|&(_, v, p)| v == vid && p == pid)
+        .map(|(name, _, _)| name)
+        .collect();
+    if matches.len() <= 1 {
+        return matches.into_iter().next();
+    }
+    if bus == DeviceBus::Bluetooth {
+        matches
+            .iter()
+            .copied()
+            .find(|n| n.to_ascii_lowercase().contains("bluetooth"))
+            .or_else(|| matches.into_iter().next())
+    } else {
+        matches
+            .iter()
+            .copied()
+            .find(|n| !n.to_ascii_lowercase().contains("bluetooth"))
+            .or_else(|| matches.into_iter().next())
+    }
 }
 
 /// True when any OpenRGB device id or location string names this `vid:pid`.

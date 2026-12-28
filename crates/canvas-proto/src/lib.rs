@@ -13,6 +13,7 @@ pub mod elevation;
 pub mod fan_boards;
 pub mod fans;
 pub mod geometry;
+pub mod hardware;
 pub mod layout;
 pub mod pattern;
 pub mod peripheral;

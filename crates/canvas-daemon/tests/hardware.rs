@@ -1,0 +1,481 @@
+//! Integration and unit tests for `GET /api/v1/hardware` (#1186).
+
+use crate::common;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use canvas_daemon::api;
+use canvas_daemon::api::hardware::{build_hardware_report, DisplayHardware, HardwareInput};
+use canvas_daemon::state::App;
+use canvas_proto::api::{routes, LinkState};
+use canvas_proto::device::{
+    DeviceId, DeviceInfo, DeviceKind, UntestedDriverInfo, ZoneInfo, ZoneKind,
+};
+use canvas_proto::fans::{
+    ChipProblem, FanHeaderStatus, FanMode, FanTestHeaderResult, FanTestPhase, FanTestResult,
+    FanTestStatus, FansStatus, TempReading, TempSource,
+};
+use canvas_proto::hardware::{HardwareKind, HardwareReport, HardwareState};
+use canvas_proto::peripheral::{
+    BatteryKind, ConnectionAbility, ConnectionKind, PeripheralAccess, PeripheralInfo,
+    PeripheralKind,
+};
+use common::{FakeAdapter, FakeEngine};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tower::ServiceExt;
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const OWNER_BOARD: &str = "PRO B850-P WIFI (MS-7E56)";
+const LISTED_BOARD: &str = "MAG X870 TOMAHAWK WIFI (MS-7E51)";
+const UNLISTED_BOARD: &str = "MAG B650 TOMAHAWK WIFI (MS-7D75)";
+
+fn no_scrub(s: &str) -> String {
+    s.to_string()
+}
+
+fn empty_input<'a>() -> HardwareInput<'a> {
+    HardwareInput {
+        board: None,
+        service_up: true,
+        openrgb: LinkState::Connected,
+        devices: &[],
+        fans: None,
+        peripherals: &[],
+        drivers: &[],
+        displays: &[],
+        diag_checks: &[],
+    }
+}
+
+fn header(id: &str, override_reason: Option<&str>) -> FanHeaderStatus {
+    FanHeaderStatus {
+        id: id.into(),
+        label: id.into(),
+        rpm: Some(900),
+        pwm_percent: Some(40),
+        mode: FanMode::Bios,
+        on_bios: true,
+        override_reason: override_reason.map(str::to_string),
+        available: true,
+        override_available: None,
+    }
+}
+
+fn base_fans() -> FansStatus {
+    FansStatus {
+        chip: Some("NCT6687D-R @ 0xA20".into()),
+        hardware_watchdog: Some(true),
+        headers: vec![header("cpu_fan", None), header("sys_fan1", None)],
+        temps: vec![
+            TempReading { source: TempSource::Cpu, label: "CPU".into(), celsius: Some(45.0) },
+            TempReading { source: TempSource::Gpu, label: "GPU".into(), celsius: Some(41.0) },
+        ],
+        active_profile: "Default".into(),
+        profiles: vec!["Default".into()],
+        profile_revs: Default::default(),
+        floor_percent: 20,
+        hot: Vec::new(),
+        chip_problem: None,
+        chip_checked: true,
+        gpu_fans_without_board: false,
+        read_only: false,
+        newer_files: Default::default(),
+        test: None,
+        can_test: false,
+    }
+}
+
+fn pad_abilities() -> Vec<ConnectionAbility> {
+    vec![
+        ConnectionAbility {
+            kind: ConnectionKind::ReceiverOrCable,
+            supported: true,
+            buttons_sticks: true,
+            battery: BatteryKind::Coarse,
+            read_settings: true,
+            change_settings: true,
+            rings: true,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Receiver,
+            supported: true,
+            buttons_sticks: false,
+            battery: BatteryKind::None,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: true,
+        },
+        ConnectionAbility {
+            kind: ConnectionKind::Bluetooth,
+            supported: true,
+            buttons_sticks: true,
+            battery: BatteryKind::Exact,
+            read_settings: false,
+            change_settings: false,
+            rings: false,
+            tried: true,
+        },
+    ]
+}
+
+fn pad_info(connected: bool, connection: Option<ConnectionKind>) -> PeripheralInfo {
+    PeripheralInfo {
+        id: DeviceId("eightbitdo-ultimate-2:2dc8".into()),
+        name: "8BitDo Ultimate 2 Wireless".into(),
+        vendor: "8BitDo".into(),
+        kind: PeripheralKind::GameController,
+        adapter: "eightbitdo-ultimate-2".into(),
+        serial: "PAD-SERIAL-XYZ".into(),
+        location: "ble:AA:BB:CC:DD:EE:FF".into(),
+        connected,
+        battery: None,
+        charging: None,
+        settings_rev: 0,
+        connection,
+        connections: pad_abilities(),
+    }
+}
+
+#[test]
+fn confirmed_owner_board_works() {
+    let fans = base_fans();
+    let input = HardwareInput {
+        board: Some(OWNER_BOARD.into()),
+        fans: Some(&fans),
+        ..empty_input()
+    };
+    let report = build_hardware_report(&input, &no_scrub);
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Works);
+    assert_eq!(fan.name, OWNER_BOARD);
+}
+
+#[test]
+fn listed_board_before_fan_test_is_read_only_and_asks_for_test() {
+    let mut fans = base_fans();
+    fans.read_only = true;
+    fans.can_test = true;
+    fans.headers = vec![
+        header("cpu_fan", Some("Run the fan test to control this fan.")),
+        header("sys_fan1", Some("Run the fan test to control this fan.")),
+    ];
+    let input = HardwareInput {
+        board: Some(LISTED_BOARD.into()),
+        fans: Some(&fans),
+        ..empty_input()
+    };
+    let report = build_hardware_report(&input, &no_scrub);
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert!(fan.can.contains("Speeds shown. Run the fan test to control them."), "{}", fan.can);
+}
+
+#[test]
+fn listed_board_after_fan_test_reports_partial_and_full_results() {
+    let mut partial = base_fans();
+    partial.read_only = false;
+    partial.can_test = true;
+    partial.headers = vec![
+        header("cpu_fan", None),
+        header("sys_fan1", Some("This fan did not pass the test, so your BIOS controls it.")),
+    ];
+    partial.test = Some(FanTestStatus {
+        phase: FanTestPhase::Done,
+        step: 2,
+        steps: 2,
+        message: None,
+        results: vec![
+            FanTestHeaderResult { header: "cpu_fan".into(), result: FanTestResult::Passed },
+            FanTestHeaderResult { header: "sys_fan1".into(), result: FanTestResult::NoRise },
+        ],
+        stop: None,
+    });
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&partial), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Partly);
+    assert_eq!(fan.can, "1 of 2 fans can be controlled.");
+
+    let mut none_passed = base_fans();
+    none_passed.read_only = true;
+    none_passed.can_test = true;
+    none_passed.headers = vec![
+        header("cpu_fan", Some("This fan did not pass the test, so your BIOS controls it.")),
+    ];
+    none_passed.test = Some(FanTestStatus {
+        phase: FanTestPhase::Done,
+        step: 1,
+        steps: 1,
+        message: None,
+        results: vec![
+            FanTestHeaderResult { header: "cpu_fan".into(), result: FanTestResult::NoRise },
+        ],
+        stop: None,
+    });
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(LISTED_BOARD.into()), fans: Some(&none_passed), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert!(fan.can.contains("No fan passed"), "{}", fan.can);
+}
+
+#[test]
+fn unlisted_board_is_read_only() {
+    let mut fans = base_fans();
+    fans.read_only = true;
+    fans.headers = vec![header(
+        "cpu_fan",
+        Some("canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown."),
+    )];
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(UNLISTED_BOARD.into()), fans: Some(&fans), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::ReadOnly);
+    assert!(fan.cannot.as_deref().unwrap_or("").contains("can't control fans"));
+}
+
+#[test]
+fn no_fan_chip_and_no_pawnio_cannot_be_controlled() {
+    let mut no_chip = base_fans();
+    no_chip.chip = None;
+    no_chip.chip_problem = Some(ChipProblem::ChipNotFound);
+    no_chip.headers = Vec::new();
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(UNLISTED_BOARD.into()), fans: Some(&no_chip), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::NotControlled);
+    assert!(fan.can.contains("no supported fan chip"));
+
+    let mut no_pawnio = base_fans();
+    no_pawnio.chip = None;
+    no_pawnio.chip_problem = Some(ChipProblem::PawnIoUnavailable);
+    no_pawnio.headers = Vec::new();
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(OWNER_BOARD.into()), fans: Some(&no_pawnio), ..empty_input() },
+        &no_scrub,
+    );
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::NotControlled);
+    assert!(fan.cannot.as_deref().unwrap_or("").contains("PawnIO"));
+}
+
+#[test]
+fn unreadable_cpu_temperature_reports_partly_or_not_controlled() {
+    let mut partial = base_fans();
+    partial.temps = vec![
+        TempReading { source: TempSource::Cpu, label: "CPU".into(), celsius: None },
+        TempReading { source: TempSource::Gpu, label: "GPU".into(), celsius: Some(42.0) },
+    ];
+    let report = build_hardware_report(
+        &HardwareInput { fans: Some(&partial), ..empty_input() },
+        &no_scrub,
+    );
+    let temp = report.rows.iter().find(|r| r.kind == HardwareKind::Temperatures).unwrap();
+    assert_eq!(temp.state, HardwareState::Partly);
+    assert_eq!(temp.cannot.as_deref(), Some("CPU temperature is not readable."));
+
+    let mut none = base_fans();
+    none.temps = vec![TempReading { source: TempSource::Cpu, label: "CPU".into(), celsius: None }];
+    let report = build_hardware_report(
+        &HardwareInput { fans: Some(&none), ..empty_input() },
+        &no_scrub,
+    );
+    let temp = report.rows.iter().find(|r| r.kind == HardwareKind::Temperatures).unwrap();
+    assert_eq!(temp.state, HardwareState::NotControlled);
+    assert_eq!(temp.can, "CPU temperature is not readable.");
+}
+
+#[test]
+fn pad_on_receiver_or_cable_idle_and_bluetooth_never_leaks_identifiers() {
+    let rw = PeripheralAccess { reads: true, writes: true, extra: Default::default() };
+
+    let over_receiver = vec![(pad_info(true, Some(ConnectionKind::ReceiverOrCable)), rw.clone())];
+    let report = build_hardware_report(
+        &HardwareInput { peripherals: &over_receiver, ..empty_input() },
+        &no_scrub,
+    );
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("PAD-SERIAL-XYZ"));
+    assert!(!json.contains("AA:BB:CC:DD:EE:FF"));
+    let row = report.rows.iter().find(|r| r.kind == HardwareKind::Controller).unwrap();
+    assert_eq!(row.state, HardwareState::Works);
+    assert!(row.can.contains("2.4G receiver or cable"), "{}", row.can);
+
+    let idle = vec![(pad_info(true, Some(ConnectionKind::Receiver)), rw.clone())];
+    let report = build_hardware_report(
+        &HardwareInput { peripherals: &idle, ..empty_input() },
+        &no_scrub,
+    );
+    let row = report.rows.iter().find(|r| r.kind == HardwareKind::Controller).unwrap();
+    assert_eq!(row.state, HardwareState::Unknown);
+    assert!(row.can.contains("No controller linked"), "{}", row.can);
+
+    let bt = vec![(pad_info(true, Some(ConnectionKind::Bluetooth)), rw)];
+    let report = build_hardware_report(
+        &HardwareInput { peripherals: &bt, ..empty_input() },
+        &no_scrub,
+    );
+    let row = report.rows.iter().find(|r| r.kind == HardwareKind::Controller).unwrap();
+    assert_eq!(row.state, HardwareState::Partly);
+    assert!(row.can.contains("Bluetooth"), "{}", row.can);
+    assert!(row.cannot.as_deref().unwrap_or("").contains("receiver or a cable"));
+}
+
+#[test]
+fn untested_driver_off_is_not_controlled() {
+    let drivers = vec![UntestedDriverInfo {
+        id: "demo-strip".into(),
+        name: "Demo Strip".into(),
+        vendor: "Demo".into(),
+        vid: 0x1234,
+        pid: 0x5678,
+        release: 0x0100,
+        on: false,
+        waiting: false,
+        changed_from_release: None,
+        tested: false,
+        blocked_reason: None,
+        last_error: None,
+    }];
+    let report = build_hardware_report(
+        &HardwareInput { drivers: &drivers, ..empty_input() },
+        &no_scrub,
+    );
+    let row = report.rows.iter().find(|r| r.name == "Demo Strip").unwrap();
+    assert_eq!(row.state, HardwareState::NotControlled);
+    assert!(row.can.contains("switched off"), "{}", row.can);
+}
+
+#[test]
+fn nothing_found_at_all_and_service_stopped_and_openrgb_down_are_unknown() {
+    let report = build_hardware_report(
+        &HardwareInput { service_up: false, openrgb: LinkState::Down, ..empty_input() },
+        &no_scrub,
+    );
+    let light = report.rows.iter().find(|r| r.kind == HardwareKind::Lights).unwrap();
+    assert_eq!(light.state, HardwareState::Unknown);
+    assert!(light.can.contains("OpenRGB is not answering"));
+
+    let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
+    assert_eq!(fan.state, HardwareState::Unknown);
+    assert!(fan.can.contains("background service is not answering"));
+
+    let temp = report.rows.iter().find(|r| r.kind == HardwareKind::Temperatures).unwrap();
+    assert_eq!(temp.state, HardwareState::Unknown);
+    assert!(temp.can.contains("background service is not answering"));
+
+    let all_text = serde_json::to_string(&report).unwrap();
+    assert!(!all_text.to_ascii_lowercase().contains("daemon"), "{all_text}");
+    assert!(!all_text.to_ascii_lowercase().contains("not found"), "{all_text}");
+}
+
+#[test]
+fn display_blocked_by_vendor_and_long_hostile_name_are_sanitized() {
+    let long = format!("Alpha\u{200B}\u{202E}\u{0007} {}", "X".repeat(200));
+    let displays = vec![DisplayHardware {
+        name: long,
+        saved: true,
+        connected: false,
+        blocked_by: Some("ZEUS CAST".into()),
+    }];
+    let report = build_hardware_report(
+        &HardwareInput { displays: &displays, ..empty_input() },
+        &no_scrub,
+    );
+    let row = report.rows.iter().find(|r| r.kind == HardwareKind::Display).unwrap();
+    assert_eq!(row.state, HardwareState::NotControlled);
+    assert!(row.name.chars().count() <= canvas_proto::text::DEVICE_NAME_MAX);
+    assert!(!row.name.contains('\u{202E}'));
+    assert!(!row.name.contains('\u{200B}'));
+    assert!(!row.name.contains('\u{0007}'));
+    assert!(row.cannot.as_deref().unwrap_or("").contains("ZEUS CAST"));
+}
+
+fn build_app() -> Arc<App> {
+    let engine = Arc::new(FakeEngine::default());
+    let adapter = FakeAdapter::default();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let home = std::env::temp_dir().join(format!(
+        "canvas-rgb-hw-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::create_dir_all(&home);
+    let mut app = App::new(
+        canvas_daemon::storage::Store::at(&home),
+        engine,
+        Box::new(adapter),
+        TOKEN.to_string(),
+        "0.26.0".to_string(),
+        tx,
+    );
+    app.inputs = Arc::new(canvas_daemon::capture::DaemonInputs::disabled());
+    app.hid_listing = Arc::new(canvas_adapters::inventory::FakeHidListing::default());
+    Arc::new(app)
+}
+
+async fn get_hardware(app: &Arc<App>) -> HardwareReport {
+    let router = api::router(Arc::clone(app));
+    let req = Request::builder()
+        .method("GET")
+        .uri(routes::HARDWARE)
+        .header("host", "127.0.0.1:9430")
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = router.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "expected 200 from GET {}", routes::HARDWARE);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+    serde_json::from_slice(&bytes).expect("valid HardwareReport JSON")
+}
+
+#[tokio::test]
+async fn hardware_route_answers_with_valid_report_and_no_secrets() {
+    let app = build_app();
+    *app.openrgb.write().await = LinkState::Connected;
+    app.devices.write().await.push(DeviceInfo {
+        id: DeviceId("openrgb:SERIAL-SECRET-999".into()),
+        name: "Case\u{202E} Strip\u{1B}[2J".into(),
+        vendor: "Test".into(),
+        kind: DeviceKind::LedStrip,
+        adapter: "openrgb".into(),
+        adapter_index: 0,
+        serial: "SERIAL-SECRET-999".into(),
+        location: "ble:AA:BB:CC:DD:EE:FF".into(),
+        zones: vec![ZoneInfo {
+            index: 0,
+            name: "Main".into(),
+            kind: ZoneKind::Linear,
+            led_count: 10,
+            min_leds: 1,
+            max_leds: 100,
+            resizable: true,
+        }],
+        connected: true,
+    });
+    app.service_down_ms.store(0, Ordering::SeqCst);
+    *app.fans.write().await = Some(base_fans());
+
+    let report = get_hardware(&app).await;
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("SERIAL-SECRET-999"), "{json}");
+    assert!(!json.contains("AA:BB:CC:DD:EE:FF"), "{json}");
+    assert!(!json.contains('\u{202E}'), "{json}");
+    assert!(!json.contains('\u{1B}'), "{json}");
+    let light = report.rows.iter().find(|r| r.kind == HardwareKind::Lights).unwrap();
+    assert_eq!(light.state, HardwareState::Works);
+    assert_eq!(light.name, "Case Strip [2J");
+}
