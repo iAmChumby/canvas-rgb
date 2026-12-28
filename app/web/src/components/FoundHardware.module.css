@@ -1,7 +1,9 @@
 /* "What canvas-rgb found" panel (#1186).
  * Every color, gap, font size, radius and duration comes from tokens.css.
- * Single line per row inside wide containers (Help at 1440); at most two lines in compact
- * containers (Setup checklist, narrow Help column at 900). The list scrolls in its own pane (R1).
+ * Compact containers (Setup checklist, narrow Help at 900): name gets its own full line, the full
+ * summary wraps beneath it, and the badge sits below the text. Wide containers (Help at 1440):
+ * name gets the room it needs beside wrapping text, with the badge aligned on the right.
+ * The list scrolls in its own pane (R1).
  */
 
 .root {
@@ -84,11 +86,11 @@
 
 .row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(0, 1fr);
   grid-template-rows: auto auto;
   column-gap: var(--s2);
-  row-gap: var(--s05);
-  align-items: center;
+  row-gap: var(--s1);
+  align-items: start;
   padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--line);
   min-width: 0;
@@ -111,7 +113,7 @@
 }
 
 .row[data-state="not_controlled"] {
-  --hw-tone: var(--down);
+  --hw-tone: var(--dim);
 }
 
 .row[data-state="unknown"] {
@@ -124,12 +126,20 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding-top: var(--s05);
   color: var(--dim);
 }
 
-.name {
+.body {
   grid-column: 2;
   grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s05);
+  min-width: 0;
+}
+
+.name {
   color: var(--ink);
   font-size: var(--t14);
   font-weight: 600;
@@ -140,9 +150,19 @@
   min-width: 0;
 }
 
+.summary {
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
 .badge {
-  grid-column: 3;
-  grid-row: 1;
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
@@ -158,44 +178,43 @@
   flex: none;
 }
 
-.summary {
-  grid-column: 2 / -1;
-  grid-row: 2;
-  color: var(--dim);
-  font-size: var(--t14);
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-/* Wide container (Help at 1440): every row sits cleanly on one aligned line. */
+/* Wide container (Help at 1440): give names room and let long summaries wrap cleanly. */
 @container found-hw (min-width: 560px) {
   .row {
-    grid-template-columns: 18px minmax(180px, 0.42fr) minmax(0, 1fr) auto;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
     grid-template-rows: auto;
     column-gap: var(--s3);
     row-gap: 0;
+    align-items: start;
   }
 
   .kindIcon {
     grid-column: 1;
     grid-row: 1;
+    padding-top: var(--s05);
+  }
+
+  .body {
+    grid-column: 2;
+    grid-row: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s3);
+    row-gap: var(--s05);
   }
 
   .name {
-    grid-column: 2;
-    grid-row: 1;
+    flex: 0 1 auto;
+    max-width: 100%;
   }
 
   .summary {
-    grid-column: 3;
-    grid-row: 1;
+    flex: 1 1 26ch;
   }
 
   .badge {
-    grid-column: 4;
+    grid-column: 3;
     grid-row: 1;
     justify-self: end;
   }
@@ -233,29 +252,6 @@
   color: var(--mute);
   font-size: var(--t14);
   line-height: 1.3;
-}
-
-.requestBtn {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--a1);
-  font-size: var(--t14);
-  font-weight: 600;
-  line-height: 1.3;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-
-.requestBtn:hover {
-  color: var(--ink);
-}
-
-.requestBtn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--r-2xs);
 }
 
 @media (max-height: 680px) {
