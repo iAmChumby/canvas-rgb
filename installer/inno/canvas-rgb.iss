@@ -462,6 +462,63 @@ begin
   ExecAsOriginalUser(ExpandConstant('{win}\explorer.exe'), '{#PawnIoUrl}', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
+// Setup raises itself: started normally, it shows the permission prompt, starts a second copy of itself with
+// /SPAWNWND= on its command line (Inno Setup 6.7.1, RespawnSetupElevated in Setup.MainFunc.pas) and keeps the
+// first, unraised one for ExecAsOriginalUser. A person who starts it "as administrator" leaves no such copy:
+// the per-account step then runs under the administrator's account, which on a standard account is somebody
+// else's, and "Launch canvas-rgb" starts the tray raised, which it refuses (#1166).
+// Sid is a pointer held in four bytes: right only while Setup is a 32-bit program (SetupArchitecture x86, the
+// default this script keeps). A 64-bit Setup would need NativeUInt here.
+type
+  TTokenUser = record
+    Sid: Cardinal;
+    Attributes: DWORD;
+    Bytes: array[0..31] of DWORD;  // room for the SID itself, which Windows puts after the two fields
+  end;
+
+function OpenProcessToken(Process: THandle; Access: DWORD; var Token: THandle): BOOL; external 'OpenProcessToken@advapi32.dll stdcall';
+function GetCurrentProcess: THandle; external 'GetCurrentProcess@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+function GetTokenNumber(Token: THandle; InfoClass: Integer; var Info: DWORD; Size: DWORD; var Needed: DWORD): BOOL; external 'GetTokenInformation@advapi32.dll stdcall';
+function GetTokenUserInfo(Token: THandle; InfoClass: Integer; var Info: TTokenUser; Size: DWORD; var Needed: DWORD): BOOL; external 'GetTokenInformation@advapi32.dll stdcall';
+function IsWellKnownSid(Sid: Cardinal; SidType: Integer): BOOL; external 'IsWellKnownSid@advapi32.dll stdcall';
+
+// The rule of canvas_proto::elevation::must_refuse (#949), for a run by hand. Kind is TokenElevationType:
+// 2 is the raised half of a split token. 1 has no other half: a standard user, UAC off and the built-in
+// Administrator, who must all still be able to install. Plain booleans and numbers on purpose:
+// installer/tests/Payload.Tests.ps1 reads this expression and evaluates it.
+function RefuseRaisedStart(SilentRun, UpdateRun, ServiceUpdateRun, RaisedBySetup: Boolean; Kind: Integer; Elevated, UacOn, BuiltInAdmin, IsSystem: Boolean): Boolean;
+begin
+  Result := (not SilentRun) and (not UpdateRun) and (not ServiceUpdateRun) and (not RaisedBySetup)
+    and ((Kind = 2) or ((Kind = 1) and Elevated and (IsSystem or (UacOn and (not BuiltInAdmin)))));
+end;
+
+// The whole command line, not ParamStr: Inno leaves its own switches, /SPAWNWND= among them, out of what
+// ParamStr gives the script (Setup.MainFunc.pas, ParamIsAutomaticInternal).
+function IsRaisedBySetup: Boolean;
+begin
+  Result := Pos(' /SPAWNWND=', ' ' + Uppercase(GetCmdTail)) > 0;
+end;
+
+// Reads the token and asks RefuseRaisedStart. A read that fails says no: Setup never refuses on a guess.
+function StartedAsAdministrator: Boolean;
+var
+  Token: THandle;
+  Kind, Elevated, Needed, Lua: DWORD;
+  User: TTokenUser;
+  Ok: Boolean;
+begin
+  Result := False;
+  if not OpenProcessToken(GetCurrentProcess, 8 {TOKEN_QUERY}, Token) then Exit;
+  Ok := GetTokenNumber(Token, 18 {TokenElevationType}, Kind, 4, Needed)
+    and GetTokenNumber(Token, 20 {TokenElevation}, Elevated, 4, Needed)
+    and GetTokenUserInfo(Token, 1 {TokenUser}, User, 136, Needed);
+  if Ok and RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', Lua) then
+    Result := RefuseRaisedStart(WizardSilent, IsUpdateRun, IsServiceUpdateRun, IsRaisedBySetup, Kind, Elevated <> 0, Lua <> 0,
+      IsWellKnownSid(User.Sid, 38 {WinAccountAdministratorSid}), IsWellKnownSid(User.Sid, 22 {WinLocalSystemSid}));
+  CloseHandle(Token);
+end;
+
 // Windows 11 starts at build 22000 (#1097). A run by hand is refused here, before the wizard. An update
 // shows no box: preflight.ps1 refuses it and its words reach the tray through update-result.json.
 function InitializeSetup: Boolean;
@@ -473,6 +530,11 @@ begin
   if (Version.Build < 22000) and (not IsUpdateRun) and (not IsServiceUpdateRun) then
   begin
     SuppressibleMsgBox('canvas-rgb needs Windows 11. This PC runs an older version of Windows, so nothing was installed or changed.', mbError, MB_OK, IDOK);
+    Result := False;
+  end
+  else if StartedAsAdministrator then
+  begin
+    SuppressibleMsgBox('Setup was started as an administrator. Close this and double-click the file instead. Setup asks for permission itself. Nothing was installed or changed.', mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
