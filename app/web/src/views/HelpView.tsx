@@ -188,8 +188,8 @@ export function HelpView() {
 
   // An error's Save diagnostics link lands on the panel, which is below the fold.
   useEffect(() => {
-    if (window.location.hash !== "#diag-panel") return;
-    document.getElementById("diag-panel")?.scrollIntoView({ block: "start" });
+    if (window.location.hash !== "#diag-panel" && window.location.hash !== "#found-hardware") return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "start" });
   }, []);
 
   useEffect(() => {

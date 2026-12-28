@@ -97,12 +97,12 @@ export function FoundHardware({
   const [failure, setFailure] = useState<Failure | null>(null);
   const live = useRef(true);
 
-  const load = useCallback(() => {
-    setFailure(null);
+  const fetchReport = useCallback(() => {
     void api
       .hardware()
       .then((res) => {
         if (!live.current) return;
+        setFailure(null);
         setReport(res);
       })
       .catch((e: unknown) => {
@@ -111,13 +111,18 @@ export function FoundHardware({
       });
   }, []);
 
+  const load = useCallback(() => {
+    setFailure(null);
+    fetchReport();
+  }, [fetchReport]);
+
   useEffect(() => {
     live.current = true;
-    load();
+    fetchReport();
     return () => {
       live.current = false;
     };
-  }, [load]);
+  }, [fetchReport]);
 
   const rows = report?.rows ?? [];
   const countLabel = report ? `${rows.length}` : undefined;

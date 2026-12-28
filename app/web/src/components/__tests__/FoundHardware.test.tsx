@@ -82,8 +82,8 @@ describe("FoundHardware (#1186)", () => {
 
     render(<FoundHardware embedded onRequestDevice={onRequestDevice} />);
 
-    expect(await screen.findByText("What canvas-rgb found")).toBeTruthy();
-    expect(screen.getAllByTestId("found-hardware-row")).toHaveLength(5);
+    expect(screen.getByText("What canvas-rgb found")).toBeTruthy();
+    expect(await screen.findAllByTestId("found-hardware-row")).toHaveLength(5);
     expect(screen.getByText("Works")).toBeTruthy();
     expect(screen.getByText("Read only")).toBeTruthy();
     expect(screen.getByText("Partly")).toBeTruthy();
