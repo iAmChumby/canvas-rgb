@@ -1156,6 +1156,17 @@ pub async fn inspect_effect(
     Ok(Json(answer))
 }
 
+/// The load an import runs (`UserEffects::check_import`): the normal budget, and after it ran
+/// out, one load with the import's longer one.
+fn load_as_import<T>(
+    mut load: impl FnMut(u64) -> Result<T, canvas_html::HtmlError>,
+) -> Result<T, canvas_html::HtmlError> {
+    match load(canvas_html::LOAD_BUDGET_MS) {
+        Err(canvas_html::HtmlError::Timeout(_)) => load(crate::user_effects::IMPORT_LOAD_BUDGET_MS),
+        other => other,
+    }
+}
+
 fn inspect_source_blocking(
     app: &App,
     request: &canvas_proto::api::EffectInspectRequest,
@@ -1177,17 +1188,10 @@ fn inspect_source_blocking(
         }
     };
 
-    // The load the import runs: the normal budget, then the import's longer one.
     let props = canvas_proto::props::Props::new();
-    let mut loaded = canvas_html::HtmlEffect::from_source("inspect", &request.html, &props);
-    if matches!(loaded, Err(canvas_html::HtmlError::Timeout(_))) {
-        loaded = canvas_html::HtmlEffect::from_source_with_load_budget(
-            "inspect",
-            &request.html,
-            &props,
-            crate::user_effects::IMPORT_LOAD_BUDGET_MS,
-        );
-    }
+    let loaded = load_as_import(|budget_ms| {
+        canvas_html::HtmlEffect::from_source_with_load_budget("inspect", &request.html, &props, budget_ms)
+    });
 
     let ok = match loaded {
         // Only this run's time ran out, which says nothing for certain: the import decides.
@@ -1917,5 +1921,41 @@ mod tests {
         let mut bad = Props::new();
         bad.insert("direction".into(), PropValue::Number(f64::NAN));
         assert!(fit_props_to_schema(&schema, bad, "saved").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod inspect_load_tests {
+    use super::load_as_import;
+    use crate::user_effects::IMPORT_LOAD_BUDGET_MS;
+    use canvas_html::{HtmlError, LOAD_BUDGET_MS};
+
+    /// The budgets the load was asked with, and what came of it, for loads that answer in turn.
+    fn run(answers: Vec<Result<(), HtmlError>>) -> (Vec<u64>, Result<(), HtmlError>) {
+        let mut budgets = Vec::new();
+        let mut answers = answers.into_iter();
+        let result = load_as_import(|budget_ms| {
+            budgets.push(budget_ms);
+            answers.next().expect("one load too many")
+        });
+        (budgets, result)
+    }
+
+    /// #1182: a file the import takes with its longer load is never refused by the check.
+    #[test]
+    fn a_load_that_ran_out_of_time_gets_the_import_s_longer_one() {
+        let slow = || Err(HtmlError::Timeout("slow".to_string()));
+        let (budgets, result) = run(vec![slow(), Ok(())]);
+        assert_eq!(budgets, [LOAD_BUDGET_MS, IMPORT_LOAD_BUDGET_MS]);
+        assert!(result.is_ok());
+        let (budgets, result) = run(vec![slow(), slow()]);
+        assert_eq!(budgets.len(), 2);
+        assert!(matches!(result, Err(HtmlError::Timeout(_))));
+    }
+
+    #[test]
+    fn a_load_that_answers_is_run_once() {
+        assert_eq!(run(vec![Ok(())]).0, [LOAD_BUDGET_MS]);
+        assert_eq!(run(vec![Err(HtmlError::Script("no".to_string()))]).0, [LOAD_BUDGET_MS]);
     }
 }
