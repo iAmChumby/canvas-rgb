@@ -108,10 +108,10 @@ impl CliError {
 
     /// What stderr gets: the `error:` line, and the raw error on a line of its own.
     pub fn stderr_text(&self) -> String {
-        match self.details() {
+        printable(&match self.details() {
             Some(details) => format!("error: {self}\ndetails: {details}"),
             None => format!("error: {self}"),
-        }
+        })
     }
 
     /// The error body to print on stdout with `--json`: the API's error body, or the structured
@@ -128,6 +128,39 @@ impl CliError {
     pub fn is_saved(&self) -> bool {
         matches!(self, CliError::SavedWithoutRecord(_))
     }
+}
+
+/// `text` as it may be written to a terminal. Names, descriptions and messages come out of effect
+/// files, and a control character there can restyle the window, retitle it or hide lines. Each
+/// one is replaced, except a line break (also written `\r\n`) and a tab.
+pub fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let kept = matches!(c, '\n' | '\t') || (c == '\r' && chars.peek() == Some(&'\n'));
+        out.push(if c.is_control() && !kept { '\u{fffd}' } else { c });
+    }
+    out
+}
+
+/// [`printable`] for a value that must stay on its own line.
+pub fn printable_line(text: &str) -> String {
+    printable(&text.replace(['\r', '\n'], " "))
+}
+
+/// A JSON document with the control characters its own escaping leaves in (`DEL` and the C1
+/// range) written as escapes. They can only be inside strings, so the document means the same.
+pub fn printable_json(document: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(document.len());
+    for c in document.chars() {
+        if ('\u{7f}'..='\u{9f}').contains(&c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 impl From<String> for CliError {

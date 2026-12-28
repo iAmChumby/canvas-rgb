@@ -235,6 +235,17 @@ run, is reported as failed after the same second.
 A single string has its own cap of 1 GB: a script that builds a longer one is stopped
 with "string too long" before the memory limit is reached.
 
+What canvas-rgb keeps for an effect outside the script's own memory (its canvases, their paths
+and saved states, and gradient colors) has one total of 64 MB per effect. Past it the call throws
+a `RangeError` that says the effect holds too much. A canvas the script has dropped does not
+count: it is collected when the room is needed.
+
+Some single paints cannot be stopped once they start, so they are held to a size. A conic
+gradient paints at most 1,100,000 pixels at once, which covers the largest canvas the lights are
+drawn from (1280 × 800). A linear or radial gradient of more than 16 color stops is held to
+400 million pixels times stops. A stroke is cut into at most 20,000 dashes. Past any of these the
+call throws a `RangeError` that names the limit.
+
 This is what stops `const a = []; for (;;) a.push(new Array(1e5).fill(1));` from
 growing the daemon until Windows ends it.
 

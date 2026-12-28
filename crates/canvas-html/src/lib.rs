@@ -15,6 +15,7 @@
 mod audio;
 mod color;
 mod js;
+mod limits;
 mod parse;
 pub use parse::Position;
 mod raster;
@@ -384,7 +385,7 @@ impl HtmlEffect {
             if key.is_empty() {
                 continue;
             }
-            let label = meta.attr("label").unwrap_or(key).to_string();
+            let label = one_line(meta.attr("label").unwrap_or(key));
             let (kind, note) = match property_kind(meta, &label) {
                 Ok(parsed) => parsed,
                 Err(error) => {
@@ -400,8 +401,8 @@ impl HtmlEffect {
             properties.push(PropertyDef { key: key.to_string(), label, kind });
         }
 
-        let name = parsed.title.clone().unwrap_or_else(|| id.to_string());
-        let description = parsed.description.clone().unwrap_or_default();
+        let name = one_line(parsed.title.as_deref().unwrap_or(id));
+        let description = one_line(parsed.description.as_deref().unwrap_or_default());
 
         let needs_audio = parsed.needs_audio || audio::script_uses_audio(&parsed.scripts);
 
@@ -615,6 +616,7 @@ impl HtmlEffect {
                     )))
                 }
             };
+            self.runtime.deadline.new_frame();
             self.runtime.deadline.start(remaining);
             let result = self.runtime.context.with(|ctx| {
                 let mut options = rquickjs::context::EvalOptions::default();
@@ -744,6 +746,7 @@ impl HtmlEffect {
         // A callback stopped by the deadline may run again on a later frame, up to
         // ten times in a row (#921); the count is reset below by any frame that finishes.
         let retry_timed_out = self.consecutive_timeouts < MAX_TIMEOUT_RETRIES;
+        self.runtime.deadline.new_frame();
         self.runtime.deadline.start(budget_ms);
         let result = self.runtime.context.with(|ctx| (|| -> rquickjs::Result<Option<String>> {
             let globals = ctx.globals();
@@ -755,7 +758,10 @@ impl HtmlEffect {
             globals.set(js::RAF_SLOT, rquickjs::Array::new(ctx.clone())?)?;
             globals.set(js::RAF_RUNNING_SLOT, callbacks.clone())?;
             let mut first_error = None;
-            for i in 0..callbacks.len() {
+            // The queues are globals the script can write to, so no loop over one goes past the
+            // cap its own functions hold it to.
+            let queued_frames = callbacks.len().min(js::MAX_QUEUED_FRAMES);
+            for i in 0..queued_frames {
                 // Each entry is `[id, callback]`; one canceled during this frame holds `null`.
                 let entry = callbacks.get::<rquickjs::Array<'_>>(i)?;
                 let callback = entry.get::<Value<'_>>(1)?;
@@ -769,7 +775,7 @@ impl HtmlEffect {
                             let waiting = rquickjs::Array::new(ctx.clone())?;
                             let queued = globals.get::<_, rquickjs::Array<'_>>(js::RAF_SLOT)?;
                             for (list, from) in [(&callbacks, i + 1), (&queued, 0)] {
-                                for k in from..list.len() {
+                                for k in from..list.len().min(js::MAX_QUEUED_FRAMES) {
                                     if waiting.len() >= js::MAX_QUEUED_FRAMES {
                                         break;
                                     }
@@ -800,7 +806,7 @@ impl HtmlEffect {
             // that queues another runs in the next frame rather than being dropped.
             let now_ms = self.time * 1000.0;
             let timers = globals.get::<_, rquickjs::Array<'_>>(js::TIMEOUT_SLOT)?;
-            let count = timers.len();
+            let count = timers.len().min(js::MAX_TIMERS);
             if count > 0 {
                 let fresh = rquickjs::Array::new(ctx.clone())?;
                 globals.set(js::TIMEOUT_SLOT, fresh.clone())?;
@@ -841,7 +847,7 @@ impl HtmlEffect {
 
             // Fire due intervals, capped at 1 catch-up firing per frame so a pause never bursts.
             let intervals = globals.get::<_, rquickjs::Array<'_>>(js::INTERVAL_SLOT)?;
-            let icount = intervals.len();
+            let icount = intervals.len().min(js::MAX_TIMERS);
             if icount > 0 {
                 let fresh_intervals = rquickjs::Array::new(ctx.clone())?;
                 globals.set(js::INTERVAL_SLOT, fresh_intervals.clone())?;
@@ -915,6 +921,18 @@ impl HtmlEffect {
         }
     }
 
+    /// A canvas a panic left unusable draws nothing from then on, while the script, which may have
+    /// caught the error, runs on. Say so, and count the effect as failed.
+    fn report_broken(&mut self) {
+        let poisoned = self.runtime.host.lock().map_or(true, |host| host.raster.is_poisoned());
+        if !poisoned && !self.runtime.deadline.held.broken() {
+            return;
+        }
+        let error = HtmlError::Script("drawing stopped working after an internal error".to_string());
+        self.report(&error);
+        self.failure = Some(error.to_string());
+    }
+
     /// One more frame in a row that the script did not get through.
     fn count_failed_frame(&mut self, why: String) {
         self.failing_frames += 1;
@@ -953,6 +971,12 @@ impl HtmlEffect {
         if self.reported.len() < MAX_REPORTED {
             self.reported.push(message);
         }
+    }
+
+    /// The memory the effect holds in Rust, as counted against its limit.
+    #[cfg(test)]
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.runtime.deadline.held.used()
     }
 
     /// The distinct errors this instance has reported so far. Empty means no script error
@@ -1048,6 +1072,12 @@ impl HtmlEffect {
             }
         }
     }
+}
+
+/// Text from the file that is shown as a name or a sentence: a control character in it, a line
+/// break included, becomes a space, so it cannot pass for a line of its own where it is listed.
+fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
 }
 
 /// The warning for a part of the file that was ignored.
@@ -1421,6 +1451,7 @@ impl Effect for HtmlEffect {
         }
 
         self.blit(canvas);
+        self.report_broken();
     }
 
     fn failure(&self) -> Option<String> {
@@ -1432,6 +1463,73 @@ impl Effect for HtmlEffect {
 #[cfg(test)]
 mod tests {
     use super::HtmlError;
+
+    /// #1150: a new helper canvas every frame that the script drops keeps working, and what the
+    /// effect holds stays where it was.
+    #[test]
+    fn a_dropped_helper_canvas_every_frame_keeps_working_and_stays_flat() {
+        use canvas_proto::{Canvas, Effect, Inputs, Props};
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Each frame: a canvas of one pixel (the pixel budget never fills) holding a long
+            // path, a gradient and a saved state.
+            let html = r#"<canvas id="c" width="8" height="8"></canvas><script>var n = 0;
+              function f() {
+                var o = document.createElement('canvas'); o.width = 1; o.height = 1; var x = o.getContext('2d');
+                var g = x.createLinearGradient(0, 0, 1, 1); for (var i = 0; i < 100; i++) { g.addColorStop(i / 99, '#f00'); }
+                x.fillStyle = g; x.save();
+                for (var j = 0; j < 1000; j++) { x.arc(0, 0, 1, 0, 7); }
+                requestAnimationFrame(f);
+              }
+              requestAnimationFrame(f);</script>"#;
+            let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1)
+                .expect("loads")
+                .tile_mode();
+            let mut canvas = Canvas::new(8, 8);
+            let mut held = Vec::new();
+            for _ in 0..600 {
+                effect.update(1.0 / 60.0, &mut canvas, &Inputs::default());
+                held.push(effect.held_bytes());
+            }
+            let _ = tx.send((effect.errors().to_vec(), held));
+        });
+        let (errors, held) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("600 frames");
+        assert!(errors.is_empty(), "{errors:?}");
+        let peak = |part: &[usize]| part.iter().copied().max().unwrap_or(0);
+        // 600 canvases of 160 KB each are 96 MB, over the limit: they were collected.
+        assert!(peak(&held) <= crate::limits::MAX_HELD_BYTES + 1024 * 1024, "{}", peak(&held));
+        assert!(peak(&held[450..]) <= peak(&held[..450]), "it keeps growing");
+    }
+
+    /// #1150: saved states and styles share one gradient's colors.
+    #[test]
+    fn saved_states_share_a_gradients_colors() {
+        use canvas_proto::Props;
+        let html = r#"<canvas id="c" width="8" height="8"></canvas><script>
+          var ctx = document.getElementById('c').getContext('2d');
+          var g = ctx.createLinearGradient(0, 0, 8, 8); for (var i = 0; i < 16384; i++) { g.addColorStop(i / 16383, '#f00'); }
+          ctx.fillStyle = g; ctx.strokeStyle = g; for (var j = 0; j < 256; j++) { ctx.save(); }</script>"#;
+        let effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        assert!(effect.held_bytes() < 1024 * 1024, "{}", effect.held_bytes());
+    }
+
+    /// #1150: a canvas a panic left unusable is reported, not left silent.
+    #[test]
+    fn a_broken_canvas_is_reported() {
+        use canvas_proto::{Canvas, Effect, Inputs, Props};
+        let html = r#"<canvas id="c" width="8" height="8"></canvas><script>var x = 1;</script>"#;
+        let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        let raster = effect.runtime.host.lock().expect("the host").raster.clone();
+        let panicked = std::thread::spawn(move || {
+            let _held = raster.lock().expect("the raster");
+            panic!("a panic in a drawing call");
+        })
+        .join();
+        assert!(panicked.is_err());
+        effect.update(1.0 / 60.0, &mut Canvas::new(8, 8), &Inputs::default());
+        assert!(effect.errors().iter().any(|e| e.contains("drawing stopped")), "{:?}", effect.errors());
+        assert!(effect.failure().is_some());
+    }
 
     /// #1136: error columns count characters as an editor shows them, not UTF-8 bytes, across
     /// accents, Japanese and emoji, in the first and a later script block, and with text before

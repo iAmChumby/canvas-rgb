@@ -7,6 +7,7 @@
 //! The JS bindings in [`crate::js`] call into this module; nothing here knows about JS.
 
 use crate::color::CssColor;
+use crate::limits::{in_reach, Held, CANVAS_BYTES, MAX_REACH, SEGMENT_BYTES};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -29,16 +30,69 @@ pub enum FillStyle {
     Conic(ConicGradientSpec),
 }
 
+/// What one gradient color stop costs.
+pub const STOP_BYTES: usize = std::mem::size_of::<(f32, CssColor)>();
+
+/// A gradient's color stops. Saved states and styles share one list; every list that exists is
+/// counted in the effect's [`Held`] bytes for as long as it lives.
+#[derive(Debug, Default)]
+pub struct Stops {
+    list: Vec<(f32, CssColor)>,
+    held: Held,
+}
+
+impl Stops {
+    pub fn new(held: Held) -> Self {
+        Self { list: Vec::new(), held }
+    }
+
+    pub fn push(&mut self, offset: f32, color: CssColor) {
+        self.held.add(STOP_BYTES);
+        self.list.push((offset, color));
+    }
+}
+
+impl std::ops::Deref for Stops {
+    type Target = [(f32, CssColor)];
+    fn deref(&self) -> &Self::Target {
+        &self.list
+    }
+}
+
+impl Clone for Stops {
+    fn clone(&self) -> Self {
+        self.held.add(self.list.len() * STOP_BYTES);
+        Self { list: self.list.clone(), held: self.held.clone() }
+    }
+}
+
+impl Drop for Stops {
+    fn drop(&mut self) {
+        self.held.sub(self.list.len() * STOP_BYTES);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ConicGradientSpec {
     pub start_angle: f64,
     pub x: f32,
     pub y: f32,
-    pub stops: Vec<(f32, CssColor)>,
+    pub stops: Arc<Stops>,
 }
 
-/// Maximum device pixel area allocated for one conic gradient backing pixmap (4096 x 4096).
-const MAX_CONIC_PIXELS: u64 = 16_777_216;
+/// The most device pixels one conic gradient paint covers. Each is computed on its own, and the
+/// call cannot be stopped once it runs; this many stay within one frame's time and cover the
+/// largest canvas the lights are rendered from, 1280 x 800.
+pub const MAX_CONIC_PIXELS: u64 = 1_100_000;
+
+/// The rasterizer walks every stop of a linear or radial gradient for every pixel. Past this many
+/// stops, a paint is held to [`MAX_STOP_PIXELS`].
+const FREE_STOPS: u64 = 16;
+/// The most pixels times stops of one linear or radial gradient paint: under a frame's time.
+const MAX_STOP_PIXELS: u64 = 400_000_000;
+
+/// The most dashes one stroke is cut into. Each is an outline of its own to build and paint.
+pub const MAX_DASHES: f64 = 20_000.0;
 
 #[derive(Debug, Clone)]
 pub struct LinearGradientSpec {
@@ -46,7 +100,7 @@ pub struct LinearGradientSpec {
     pub y0: f32,
     pub x1: f32,
     pub y1: f32,
-    pub stops: Vec<(f32, CssColor)>,
+    pub stops: Arc<Stops>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +111,7 @@ pub struct RadialGradientSpec {
     pub x1: f32,
     pub y1: f32,
     pub r1: f32,
-    pub stops: Vec<(f32, CssColor)>,
+    pub stops: Arc<Stops>,
 }
 
 /// The composite operations this runtime supports. Assigning anything else keeps the one in
@@ -130,7 +184,7 @@ pub struct State {
     pub line_cap: LineCap,
     pub line_join: LineJoin,
     pub miter_limit: f32,
-    pub line_dash: Vec<f32>,
+    pub line_dash: Vec<f64>,
     pub line_dash_offset: f32,
     pub shadow_blur: f32,
     pub shadow_color: CssColor,
@@ -241,11 +295,6 @@ const MAX_SHADOW_PIXELS: usize = 4 * 1024 * 1024;
 /// memory limit, and a script that never calls `beginPath` adds to the same one for ever.
 const MAX_PATH_SEGMENTS: usize = 200_000;
 
-/// The farthest from the canvas, in device pixels, a shape may reach and still be painted. The
-/// rasterizer walks every row from a shape's top, so a farther one takes seconds, and its
-/// arithmetic breaks down past about a billion.
-const MAX_REACH: f32 = 1e6;
-
 /// The most work one `fill` or `stroke` may be: the rows its segments cross, added up. A paint
 /// cannot be stopped once it runs; this many rows take a few seconds, and a shape an effect can
 /// draw at any useful frame rate has a small part of it.
@@ -294,6 +343,24 @@ pub struct Context {
     pub fast_annulus: bool,
     /// How many strokes took the annulus fast path.
     pub fast_strokes: u64,
+    /// The effect's count of held bytes, what this canvas has in it, and what of that is the
+    /// saved states.
+    held: Held,
+    charged: usize,
+    stack_bytes: usize,
+    /// Why the last paint was refused, for the script to be told.
+    refused: Option<String>,
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.held.sub(self.charged);
+    }
+}
+
+/// What one saved or current state costs. Its gradient stops and clip mask are counted apart.
+fn state_bytes(state: &State) -> usize {
+    std::mem::size_of::<State>() + state.line_dash.len() * std::mem::size_of::<f64>()
 }
 
 /// Counts the edges of a path by the rows they cross.
@@ -382,7 +449,45 @@ impl Context {
             circle: None,
             fast_annulus: true,
             fast_strokes: 0,
+            held: Held::default(),
+            charged: 0,
+            stack_bytes: 0,
+            refused: None,
         }
+    }
+
+    /// Counts what this canvas holds into the effect's shared count.
+    pub fn set_held(&mut self, held: Held) {
+        self.held.sub(self.charged);
+        self.charged = 0;
+        self.held = held;
+        self.settle();
+    }
+
+    /// Brings the shared count up to what this canvas holds now.
+    fn settle(&mut self) {
+        let now = CANVAS_BYTES + self.path.len() * SEGMENT_BYTES + state_bytes(&self.state) + self.stack_bytes;
+        if now >= self.charged {
+            self.held.add(now - self.charged);
+        } else {
+            self.held.sub(self.charged - now);
+        }
+        self.charged = now;
+    }
+
+    /// The sentence for a paint that was refused since the last call.
+    pub fn take_refusal(&mut self) -> Option<String> {
+        self.refused.take()
+    }
+
+    /// The dash pattern in force.
+    pub fn line_dash(&self) -> &[f64] {
+        &self.state.line_dash
+    }
+
+    /// What `save` would add to the held bytes.
+    pub fn save_bytes(&self) -> usize {
+        state_bytes(&self.state)
     }
 
     /// Connects this context to a shared clip-mask budget across an effect's canvases.
@@ -410,6 +515,8 @@ impl Context {
         self.path = PathBuilder::new();
         self.path_has_content = false;
         self.circle = None;
+        self.stack_bytes = 0;
+        self.settle();
 
         if width == 0 || height == 0 {
             self.pixmap = Pixmap::new(1, 1).expect("a 1x1 pixmap always fits");
@@ -536,9 +643,12 @@ impl Context {
 
     pub fn save(&mut self) {
         if self.stack.len() >= MAX_SAVED_STATES {
-            self.stack.remove(0);
+            let oldest = self.stack.remove(0);
+            self.stack_bytes -= state_bytes(&oldest);
         }
+        self.stack_bytes += state_bytes(&self.state);
         self.stack.push(self.state.clone());
+        self.settle();
     }
 
     /// Pops the saved state. Returns whether there was one: a `restore()` on an empty
@@ -546,7 +656,9 @@ impl Context {
     pub fn restore(&mut self) -> bool {
         match self.stack.pop() {
             Some(state) => {
+                self.stack_bytes -= state_bytes(&state);
                 self.state = state;
+                self.settle();
                 true
             }
             None => false,
@@ -592,7 +704,7 @@ impl Context {
 
     /// Sets the line dash pattern. Returns `false` (leaving the previous pattern in force)
     /// when any segment is negative or non-finite, or when the list exceeds [`MAX_LINE_DASH`].
-    pub fn set_line_dash(&mut self, segments: &[f32]) -> bool {
+    pub fn set_line_dash(&mut self, segments: &[f64]) -> bool {
         if segments.len() > MAX_LINE_DASH {
             return false;
         }
@@ -604,6 +716,7 @@ impl Context {
             dash.extend_from_within(..);
         }
         self.state.line_dash = dash;
+        self.settle();
         true
     }
 
@@ -743,6 +856,7 @@ impl Context {
         self.path = PathBuilder::new();
         self.path_has_content = false;
         self.circle = None;
+        self.settle();
     }
 
     /// Whether the path takes no more points: it is as long as it may get, or the script has
@@ -813,6 +927,7 @@ impl Context {
     pub fn close_path(&mut self) {
         if self.path_has_content && !self.path_is_full() {
             self.path.close();
+            self.settle();
         }
     }
 
@@ -823,6 +938,7 @@ impl Context {
         }
         self.path.move_to(x, y);
         self.path_has_content = true;
+        self.settle();
     }
 
     pub fn line_to(&mut self, x: f32, y: f32) {
@@ -837,6 +953,7 @@ impl Context {
             self.path.line_to(x, y);
         }
         self.path_has_content = true;
+        self.settle();
     }
 
     pub fn quadratic_curve_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
@@ -849,6 +966,7 @@ impl Context {
         }
         self.path.quad_to(cx, cy, x, y);
         self.path_has_content = true;
+        self.settle();
     }
 
     pub fn bezier_curve_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
@@ -861,6 +979,7 @@ impl Context {
         }
         self.path.cubic_to(c1x, c1y, c2x, c2y, x, y);
         self.path_has_content = true;
+        self.settle();
     }
 
     /// `arc(x, y, radius, start, end, counterclockwise)`. The path gets the arc's line
@@ -927,6 +1046,7 @@ impl Context {
             if starts_subpath {
                 self.path.close();
             }
+            self.settle();
             return;
         }
 
@@ -949,6 +1069,7 @@ impl Context {
             sin_prev = sin_a;
             cos_prev = cos_a;
         }
+        self.settle();
     }
 
     /// `ellipse(x, y, radiusX, radiusY, rotation, start, end, counterclockwise)`.
@@ -1019,6 +1140,7 @@ impl Context {
         if full && starts_subpath {
             self.path.close();
         }
+        self.settle();
     }
 
     /// Adds a rectangle as a closed subpath.
@@ -1035,6 +1157,7 @@ impl Context {
         self.path.line_to(x, y + h);
         self.path.close();
         self.path_has_content = true;
+        self.settle();
     }
 
     // ------------------------------------------------------------ painting
@@ -1178,7 +1301,15 @@ impl Context {
         let most = path.len() as u64 * (edges_of(true, width > 0.0) + edges_of(false, width > 0.0));
         let mut crowd = (most * most > MAX_EDGE_PAIRS).then(|| Crowd::new(bounds.top() - t.ty - grow, bounds.bottom() - t.ty + grow));
         let row = |p: Point| t.ky * p.x + t.sy * p.y;
+        // Dashing has not happened yet: what it will make is counted from the path's length.
         let mut rows = 0.0f32;
+        if width > 0.0 && !self.state.line_dash.is_empty() {
+            let dashes = self.dashes(path);
+            if dashes > MAX_DASHES {
+                return false;
+            }
+            rows = dashes as f32 * (width * (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs()) + 1.0);
+        }
         let mut count = |curve: bool, ys: &[f32]| {
             let top = ys.iter().copied().fold(f32::INFINITY, f32::min);
             let bottom = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -1227,9 +1358,43 @@ impl Context {
         rows <= MAX_PAINT_ROWS && crowd.is_none_or(|crowd| crowd.pairs() <= MAX_EDGE_PAIRS)
     }
 
+    /// How many dashes the dash pattern cuts `path` into, at most: the length of its control
+    /// polygon, which is no shorter than the path, over the pattern's length.
+    fn dashes(&self, path: &tiny_skia::Path) -> f64 {
+        let period: f64 = self.state.line_dash.iter().map(|v| f64::from(*v as f32)).sum();
+        if period <= 0.0 {
+            return 0.0;
+        }
+        let far = |a: Point, b: Point| f64::from(b.x - a.x).hypot(f64::from(b.y - a.y));
+        let (mut first, mut last, mut length) = (Point::zero(), Point::zero(), 0.0f64);
+        for segment in path.segments() {
+            match segment {
+                PathSegment::MoveTo(p) => (first, last) = (p, p),
+                PathSegment::LineTo(p) => {
+                    length += far(last, p);
+                    last = p;
+                }
+                PathSegment::QuadTo(a, p) => {
+                    length += far(last, a) + far(a, p);
+                    last = p;
+                }
+                PathSegment::CubicTo(a, b, p) => {
+                    length += far(last, a) + far(a, b) + far(b, p);
+                    last = p;
+                }
+                PathSegment::Close => {
+                    length += far(last, first);
+                    last = first;
+                }
+            }
+        }
+        length / period * (self.state.line_dash.len() / 2) as f64
+    }
+
     fn make_stroke(&self) -> Stroke {
         let dash = if !self.state.line_dash.is_empty() {
-            StrokeDash::new(self.state.line_dash.clone(), self.state.line_dash_offset)
+            let dash = self.state.line_dash.iter().map(|v| *v as f32).collect();
+            StrokeDash::new(dash, self.state.line_dash_offset)
         } else {
             None
         };
@@ -1259,6 +1424,9 @@ impl Context {
     }
 
     fn paint_stroke(&mut self, path: &tiny_skia::Path, paint: &Paint<'_>, stroke: &Stroke) {
+        if !self.state.line_dash.is_empty() && self.dashes(path) > MAX_DASHES {
+            self.refused = Some(format!("a dashed line of more than {MAX_DASHES} dashes is not drawn"));
+        }
         if !self.can_paint(path, stroke.width) {
             return;
         }
@@ -1303,6 +1471,9 @@ impl Context {
         let pad = radius.saturating_mul(2).saturating_add(if radius > 0 { 2 } else { 0 });
         let ox = self.state.shadow_offset_x * scale_x;
         let oy = self.state.shadow_offset_y * scale_y;
+        if !(in_reach(ox) && in_reach(oy)) {
+            return;
+        }
         let ox_i = ox.round() as i32;
         let oy_i = oy.round() as i32;
         let pad_i = pad as i32;
@@ -1545,19 +1716,21 @@ impl Context {
         {
             return;
         }
+        let (w, h) = (snap.pixmap.width() as f32, snap.pixmap.height() as f32);
+        let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| {
+            let mut p = Point::from_xy(x, y);
+            transform.map_point(&mut p);
+            p
+        });
+        if !corners.iter().all(|p| in_reach(p.x) && in_reach(p.y)) {
+            return;
+        }
         let paint = PixmapPaint {
             opacity: self.state.global_alpha.clamp(0.0, 1.0),
             blend_mode: self.state.composite.to_blend(),
             quality: FilterQuality::Nearest,
         };
         if self.has_shadow() {
-            let w = snap.pixmap.width() as f32;
-            let h = snap.pixmap.height() as f32;
-            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| {
-                let mut p = Point::from_xy(x, y);
-                transform.map_point(&mut p);
-                p
-            });
             let left = corners.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
             let top = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
             let right = corners.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
@@ -1677,13 +1850,13 @@ impl Context {
         }
     }
 
-    fn with_paint<R>(
+    fn with_paint(
         &mut self,
         style: &FillStyle,
         path: &tiny_skia::Path,
         extra_grow: f32,
-        draw: impl FnOnce(&mut Self, &Paint<'_>) -> R,
-    ) -> R {
+        draw: impl FnOnce(&mut Self, &Paint<'_>),
+    ) {
         if let FillStyle::Conic(spec) = style {
             if let Some((pixmap, pattern_tx)) = self.conic_gradient_pixmap(spec, path, extra_grow) {
                 let paint = Paint {
@@ -1701,6 +1874,10 @@ impl Context {
                 };
                 return draw(self, &paint);
             }
+            // A refused paint leaves the pixels alone, whatever the composite in force.
+            if self.refused.is_some() {
+                return;
+            }
             let paint = Paint {
                 shader: Shader::SolidColor(tiny_skia::Color::TRANSPARENT),
                 blend_mode: self.state.composite.to_blend(),
@@ -1710,12 +1887,39 @@ impl Context {
             };
             return draw(self, &paint);
         }
+        let stops = match style {
+            FillStyle::Linear(spec) => spec.stops.len(),
+            FillStyle::Radial(spec) => spec.stops.len(),
+            _ => 0,
+        } as u64;
+        if stops > FREE_STOPS {
+            let pixels = self.paint_area(path, extra_grow).map_or(0, |(x0, y0, x1, y1)| u64::from(x1 - x0) * u64::from(y1 - y0));
+            if pixels.saturating_mul(stops) > MAX_STOP_PIXELS {
+                self.refused = Some(format!(
+                    "a gradient of {stops} color stops over {pixels} pixels is not painted: use fewer stops"
+                ));
+                return;
+            }
+        }
         let paint = self.make_paint(style);
         draw(self, &paint)
     }
 
+    /// The device pixels a paint of `path` can touch, as `(x0, y0, x1, y1)`, or `None` for none.
+    fn paint_area(&self, path: &tiny_skia::Path, extra_grow: f32) -> Option<(u32, u32, u32, u32)> {
+        let t = self.device_transform();
+        let bounds = path.bounds().transform(t)?;
+        let scale = (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
+        let grow = (extra_grow * scale + 1.0).max(1.0);
+        let x0 = (bounds.left() - grow).floor().max(0.0) as u32;
+        let y0 = (bounds.top() - grow).floor().max(0.0) as u32;
+        let x1 = (bounds.right() + grow).ceil().min(self.width as f32).max(0.0) as u32;
+        let y1 = (bounds.bottom() + grow).ceil().min(self.height as f32).max(0.0) as u32;
+        (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+    }
+
     fn conic_gradient_pixmap(
-        &self,
+        &mut self,
         spec: &ConicGradientSpec,
         path: &tiny_skia::Path,
         extra_grow: f32,
@@ -1735,19 +1939,13 @@ impl Context {
         {
             return None;
         }
-        let bounds = path.bounds().transform(t)?;
-        let scale = (t.sx.abs() + t.kx.abs()).max(t.sy.abs() + t.ky.abs());
-        let grow = (extra_grow * scale + 1.0).max(1.0);
-        let x0 = (bounds.left() - grow).floor().max(0.0) as u32;
-        let y0 = (bounds.top() - grow).floor().max(0.0) as u32;
-        let x1 = (bounds.right() + grow).ceil().min(self.width as f32).max(0.0) as u32;
-        let y1 = (bounds.bottom() + grow).ceil().min(self.height as f32).max(0.0) as u32;
-        if x0 >= x1 || y0 >= y1 {
-            return None;
-        }
+        let (x0, y0, x1, y1) = self.paint_area(path, extra_grow)?;
         let bw = x1 - x0;
         let bh = y1 - y0;
         if (bw as u64).checked_mul(bh as u64)? > MAX_CONIC_PIXELS {
+            self.refused = Some(format!(
+                "a conic gradient over more than {MAX_CONIC_PIXELS} pixels is not painted"
+            ));
             return None;
         }
         let mut pixmap = Pixmap::new(bw, bh)?;
@@ -2153,27 +2351,24 @@ fn sample_stops(stops: &[(f32, CssColor)], pos: f32) -> CssColor {
         return first.1;
     }
     let last = stops[stops.len() - 1];
-    if pos >= last.0 {
+    // A position that is no number takes the last color.
+    if pos >= last.0 || pos.is_nan() {
         return last.1;
     }
-    for pair in stops.windows(2) {
-        let (p0, c0) = pair[0];
-        let (p1, c1) = pair[1];
-        if pos >= p0 && pos <= p1 {
-            let span = p1 - p0;
-            if span <= 0.0 {
-                return c1;
-            }
-            let t = (pos - p0) / span;
-            return CssColor {
-                r: c0.r + (c1.r - c0.r) * t,
-                g: c0.g + (c1.g - c0.g) * t,
-                b: c0.b + (c1.b - c0.b) * t,
-                a: c0.a + (c1.a - c0.a) * t,
-            };
-        }
+    // The first stop at or past `pos`: the pair that ends there holds it.
+    let at = stops.partition_point(|stop| stop.0 < pos);
+    let ((p0, c0), (p1, c1)) = (stops[at - 1], stops[at]);
+    let span = p1 - p0;
+    if span <= 0.0 {
+        return c1;
     }
-    last.1
+    let t = (pos - p0) / span;
+    CssColor {
+        r: c0.r + (c1.r - c0.r) * t,
+        g: c0.g + (c1.g - c0.g) * t,
+        b: c0.b + (c1.b - c0.b) * t,
+        a: c0.a + (c1.a - c0.a) * t,
+    }
 }
 
 /// Gradient stops in `tiny-skia` form, with the global alpha folded into each color.
@@ -2197,6 +2392,49 @@ fn gradient_stops(stops: &[(f32, CssColor)], alpha: f32) -> Vec<GradientStop> {
 
 #[cfg(test)]
 mod tests {
+    /// #1150: the binary search picks the colors the walk through the stops picked.
+    #[test]
+    fn sampling_a_gradient_matches_a_walk_through_its_stops() {
+        fn walk(stops: &[(f32, super::CssColor)], pos: f32) -> super::CssColor {
+            if pos <= stops[0].0 {
+                return stops[0].1;
+            }
+            let last = stops[stops.len() - 1];
+            if pos >= last.0 {
+                return last.1;
+            }
+            for pair in stops.windows(2) {
+                let ((p0, c0), (p1, c1)) = (pair[0], pair[1]);
+                if pos >= p0 && pos <= p1 {
+                    let span = p1 - p0;
+                    if span <= 0.0 {
+                        return c1;
+                    }
+                    let t = (pos - p0) / span;
+                    let mix = |a: f32, b: f32| a + (b - a) * t;
+                    return super::CssColor { r: mix(c0.r, c1.r), g: mix(c0.g, c1.g), b: mix(c0.b, c1.b), a: mix(c0.a, c1.a) };
+                }
+            }
+            last.1
+        }
+        let color = |v: f32| super::CssColor { r: v, g: 1.0 - v, b: v * v, a: 1.0 };
+        for offsets in [
+            vec![0.5],
+            vec![0.0, 1.0],
+            vec![0.2, 0.2, 0.8],
+            vec![0.0, 0.5, 0.5, 0.5, 1.0],
+            vec![0.25, 0.25],
+            (0..97).map(|i| (i as f32 / 96.0).powi(2)).collect(),
+        ] {
+            let stops: Vec<_> = offsets.iter().enumerate().map(|(i, &o)| (o, color((i % 7) as f32 / 6.0))).collect();
+            let positions = (0..=1000).map(|i| i as f32 / 1000.0).chain(offsets.iter().copied()).chain([f32::NAN]);
+            for pos in positions {
+                let (a, b) = (super::sample_stops(&stops, pos), walk(&stops, pos));
+                assert_eq!([a.r, a.g, a.b, a.a], [b.r, b.g, b.b, b.a], "{offsets:?} at {pos}");
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

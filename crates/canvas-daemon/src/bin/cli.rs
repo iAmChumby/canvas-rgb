@@ -96,7 +96,7 @@ fn write_stdout(text: &str) {
 /// Prints a value as JSON or as a table.
 fn print_json(_cli: &Cli, value: &serde_json::Value) {
     match serde_json::to_string_pretty(value) {
-        Ok(text) => write_stdout(&format!("{text}\n")),
+        Ok(text) => write_stdout(&format!("{}\n", cli::printable_json(&text))),
         Err(e) => eprintln!("could not format the answer: {e}"),
     }
 }
@@ -105,7 +105,13 @@ fn print_json(_cli: &Cli, value: &serde_json::Value) {
 fn print_output(cli: &Cli, output: cli::Output) {
     match output {
         cli::Output::Json(value) => print_json(cli, &value),
-        cli::Output::Text(text) => write_stdout(&text),
+        // `effects source` sent to a file or another program is that file, byte for byte.
+        cli::Output::Text(text)
+            if matches!(cli.command, Command::Effects(EffectsCommand::Source(_))) && !std::io::stdout().is_terminal() =>
+        {
+            write_stdout(&text)
+        }
+        cli::Output::Text(text) => write_stdout(&cli::printable(&text)),
     }
 }
 
@@ -207,9 +213,9 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
 
     if !cli.json {
         let mut text = String::new();
-        let _ = writeln!(text, "name        {}", report.name);
+        let _ = writeln!(text, "name        {}", cli::printable_line(&report.name));
         if !report.description.is_empty() {
-            let _ = writeln!(text, "description {}", report.description);
+            let _ = writeln!(text, "description {}", cli::printable_line(&report.description));
         }
         if report.properties.is_empty() {
             let _ = writeln!(text, "properties  none");
@@ -219,7 +225,7 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
                 let _ = writeln!(
                     text,
                     "  {:<12} {:<8} {}",
-                    property.key, property.kind, property.default
+                    cli::printable_line(&property.key), property.kind, cli::printable_line(&property.default.to_string())
                 );
             }
         }
@@ -284,10 +290,10 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
                     canvas_daemon::thumbnail::BAR_BAND_ROWS
                 );
                 if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.loop_jump_on_purpose.as_deref()) {
-                    let _ = writeln!(text, "tile jump   on purpose: {reason}");
+                    let _ = writeln!(text, "tile jump   on purpose: {}", cli::printable_line(reason));
                 }
                 if let Some(reason) = tile.recipe.as_ref().and_then(|r| r.dark_on_purpose.as_deref()) {
-                    let _ = writeln!(text, "tile dark   on purpose: {reason}");
+                    let _ = writeln!(text, "tile dark   on purpose: {}", cli::printable_line(reason));
                 }
             }
             if let Some(gif) = &tile.gif {
@@ -301,12 +307,12 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
             let _ = writeln!(text, "script      {error}");
         }
         for problem in &problems {
-            let _ = writeln!(text, "problem     {problem}");
+            let _ = writeln!(text, "problem     {}", cli::printable_line(problem));
         }
         for note in &notes {
-            let _ = writeln!(text, "note        {note}");
+            let _ = writeln!(text, "note        {}", cli::printable_line(note));
         }
-        write_stdout(&text);
+        write_stdout(&cli::printable(&text));
     }
 
     if problems.is_empty() {

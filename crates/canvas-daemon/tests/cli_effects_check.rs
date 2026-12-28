@@ -395,3 +395,23 @@ fn non_sound_effect_renders_byte_for_byte_identically() {
         }
     }
 }
+
+/// #1150: control characters in an effect file never reach the terminal.
+#[test]
+fn text_from_the_file_is_printed_without_control_characters() {
+    let file = TempHtml::new(
+        "controls",
+        "<head><title>Red\u{1b}]0;owned\u{7}\nproblem     fake</title>\
+         <meta name=\"description\" content=\"a\u{1b}[2Jb\">\
+         <meta property=\"k\" label=\"l\u{9b}31m\" type=\"number\" min=\"5\" max=\"1\"></head>\
+         <body><canvas id=\"c\" width=\"320\" height=\"200\"></canvas></body>\
+         <script>requestAnimationFrame(function () { throw 'x\\u001b[31m\\rhidden'; });</script>",
+    );
+    for args in [vec![file.path()], vec![file.path(), "--strict"], vec![file.path(), "--json"]] {
+        let (_, stdout, stderr) = run_check(&args);
+        let text = format!("{stdout}{stderr}").replace("\r\n", "\n");
+        let bad: Vec<char> = text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\t')).collect();
+        assert!(bad.is_empty(), "{args:?}: {bad:?} in {text:?}");
+        assert!(!text.lines().any(|line| line.starts_with("problem     fake")), "{text}");
+    }
+}
