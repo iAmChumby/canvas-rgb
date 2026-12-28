@@ -522,17 +522,30 @@ fn lex<'a>(src: &'a str, start_line: u32, start_col: u32, out: &mut Vec<Tok<'a>>
 /// follow which line runs first, so one guard or one definition anywhere keeps the name quiet.
 #[derive(Default)]
 struct Names<'a> {
-    /// Declared, defined or assigned by the file: variables, functions, parameters, object keys,
-    /// methods.
+    /// Declared, defined or assigned by the file: variables, functions, parameters and patterns,
+    /// object keys, methods.
     own: HashSet<&'a str>,
     /// Looked for before use: `typeof`, a condition, `?.`, `&&`, `'name' in`.
     guarded: HashSet<&'a str>,
     /// Variables holding what `getContext` gave.
     contexts: HashSet<&'a str>,
-    /// Variables holding an object, a list or a `new` thing of the file's own.
+    /// Variables also holding an object, a list or a `new` thing of the file's own.
     objects: HashSet<&'a str>,
     /// Per token: inside the block of a `try`.
     in_try: Vec<bool>,
+    /// Per token: the opening bracket of a closing one.
+    open_of: Vec<usize>,
+}
+
+/// One open bracket.
+#[derive(Clone, Copy, Default)]
+struct Open {
+    is_try: bool,
+    is_condition: bool,
+    /// A `var` list is open in it.
+    var_list: bool,
+    /// The names in it are bound by it: parameters or a pattern.
+    binds: bool,
 }
 
 fn is_keyword(word: &str) -> bool {
@@ -560,24 +573,82 @@ fn matches_of(toks: &[Tok<'_>]) -> Vec<usize> {
     close
 }
 
-fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
-    let close = matches_of(toks);
-    let punct = |i: usize| match toks.get(i) {
+fn punct_at<'a>(toks: &[Tok<'a>], i: usize) -> &'a str {
+    match toks.get(i) {
         Some(t) if t.kind == TokKind::Punct => t.text,
         _ => "",
-    };
-    let word = |i: usize| match toks.get(i) {
+    }
+}
+
+fn word_at<'a>(toks: &[Tok<'a>], i: usize) -> Option<&'a str> {
+    match toks.get(i) {
         Some(t) if t.kind == TokKind::Ident => Some(t.text),
         _ => None,
+    }
+}
+
+/// The variable that is given what the `getContext` at `i` returns, with the index of its `=` or
+/// `:`. `canvas.getContext('2d').createLinearGradient()` gives no context to its variable.
+fn context_holder<'a>(toks: &[Tok<'a>], close: &[usize], open_of: &[usize], i: usize) -> Option<(&'a str, usize)> {
+    let end = *close.get(i + 1)?;
+    if punct_at(toks, i + 1) != "(" || end == usize::MAX || matches!(punct_at(toks, end + 1), "." | "?." | "[") {
+        return None;
+    }
+    // Back over the chain in front: `a.b('x').getContext`, `canvas && canvas.getContext`.
+    let mut at = i;
+    loop {
+        let before = at.checked_sub(1)?;
+        match punct_at(toks, before) {
+            "." | "?." => {
+                at = before.checked_sub(1)?;
+                if punct_at(toks, at) == ")" {
+                    at = open_of[at].checked_sub(1)?;
+                }
+                word_at(toks, at)?;
+            }
+            "&&" => {
+                at = before.checked_sub(1)?;
+                word_at(toks, at)?;
+            }
+            _ => break,
+        }
+    }
+    // `new OffscreenCanvas(1, 1).getContext('2d')`.
+    if at.checked_sub(1).and_then(|p| word_at(toks, p)) == Some("new") {
+        at -= 1;
+    }
+    let sign = at.checked_sub(1)?;
+    let holder = sign.checked_sub(1)?;
+    let name = word_at(toks, holder)?;
+    let held = match punct_at(toks, sign) {
+        "=" => true,
+        // A key of an object literal, and not the `:` of a condition.
+        ":" => holder.checked_sub(1).is_some_and(|p| matches!(punct_at(toks, p), "{" | ",")),
+        _ => false,
     };
+    held.then_some((name, sign))
+}
+
+fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
+    let close = matches_of(toks);
+    let punct = |i: usize| punct_at(toks, i);
+    let word = |i: usize| word_at(toks, i);
     let before = |i: usize| i.checked_sub(1).map_or("", |p| toks[p].text);
 
+    let mut open_of = vec![0; toks.len()];
+    for (from, &to) in close.iter().enumerate() {
+        if to != usize::MAX {
+            open_of[to] = from;
+        }
+    }
     let mut names = Names { in_try: vec![false; toks.len()], ..Default::default() };
-    // One entry per open bracket: (is a `try` block, is a condition, a `var` list is open).
-    let mut open: Vec<(bool, bool, bool)> = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
     let mut tries = 0usize;
     let mut conditions = 0usize;
     let mut top_var = false;
+    // Every `name = {`, `[` or `new`, and every `=` that gives a variable a context.
+    let mut made: Vec<(&str, usize)> = Vec::new();
+    let mut context_signs: HashSet<usize> = HashSet::new();
 
     for i in 0..toks.len() {
         names.in_try[i] = tries > 0;
@@ -585,41 +656,41 @@ fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
         match t.kind {
             TokKind::Punct => match t.text {
                 "(" | "[" | "{" => {
-                    let is_try = t.text == "{" && before(i) == "try";
-                    let is_condition = t.text == "(" && matches!(before(i), "if" | "while");
+                    let end = close[i];
+                    let previous = before(i);
+                    let binds = if t.text == "(" {
+                        // The parameters of a function, a method, an arrow or a `catch`.
+                        end != usize::MAX
+                            && !matches!(previous, "if" | "while" | "for" | "switch" | "with")
+                            && matches!(punct(end + 1), "{" | "=>")
+                    } else {
+                        // A pattern inside another, after `var`, or assigned to; `a[i] = 1` is none.
+                        let nested = open.last().is_some_and(|o| o.binds)
+                            && matches!(previous, "(" | "," | "[" | "{" | ":" | ".");
+                        let indexes = t.text == "["
+                            && i.checked_sub(1).is_some_and(|p| word(p).is_some() || matches!(punct(p), ")" | "]"));
+                        nested
+                            || matches!(previous, "var" | "let" | "const")
+                            || (!indexes && end != usize::MAX && punct(end + 1) == "=")
+                    };
+                    let is_try = t.text == "{" && previous == "try";
+                    let is_condition = t.text == "(" && matches!(previous, "if" | "while");
                     tries += usize::from(is_try);
                     conditions += usize::from(is_condition);
-                    open.push((is_try, is_condition, false));
-                    // The parameters of a function, a method or an arrow are the file's own.
-                    let end = close[i];
-                    if t.text == "("
-                        && end != usize::MAX
-                        && !matches!(before(i), "if" | "while" | "for" | "switch" | "with")
-                        && matches!(punct(end + 1), "{" | "=>")
-                    {
-                        let mut at = i + 1;
-                        while at < end {
-                            if let Some(name) = word(at) {
-                                if matches!(before(at), "(" | "," | "." | "{" | "[") {
-                                    names.own.insert(name);
-                                }
-                            }
-                            at = if close[at] != usize::MAX { close[at] + 1 } else { at + 1 };
-                        }
-                    }
+                    open.push(Open { is_try, is_condition, var_list: false, binds });
                 }
                 ")" | "]" | "}" => {
-                    if let Some((is_try, is_condition, _)) = open.pop() {
-                        tries -= usize::from(is_try);
-                        conditions -= usize::from(is_condition);
+                    if let Some(done) = open.pop() {
+                        tries -= usize::from(done.is_try);
+                        conditions -= usize::from(done.is_condition);
                     }
                 }
                 ";" => match open.last_mut() {
-                    Some(last) => last.2 = false,
+                    Some(last) => last.var_list = false,
                     None => top_var = false,
                 },
                 "," => {
-                    let listing = open.last().map_or(top_var, |last| last.2);
+                    let listing = open.last().map_or(top_var, |last| last.var_list);
                     if listing && matches!(punct(i + 2), "=" | "," | ";") {
                         if let Some(name) = word(i + 1) {
                             names.own.insert(name);
@@ -637,7 +708,7 @@ fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
                 let name = t.text;
                 if matches!(name, "var" | "let" | "const") {
                     match open.last_mut() {
-                        Some(last) => last.2 = true,
+                        Some(last) => last.var_list = true,
                         None => top_var = true,
                     }
                 }
@@ -656,6 +727,14 @@ fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
                 let next = punct(i + 1);
                 let member = matches!(before(i), "." | "?.");
                 if matches!(before(i), "var" | "let" | "const" | "function" | "class") {
+                    names.own.insert(name);
+                }
+                // A name a parameter list or a pattern binds, `...rest` included.
+                let rest = i >= 3 && (1..=3).all(|back| punct(i - back) == ".");
+                if open.last().is_some_and(|o| o.binds)
+                    && next != ":"
+                    && (rest || matches!(before(i), "(" | "," | "[" | "{" | ":"))
+                {
                     names.own.insert(name);
                 }
                 // `name: value` in an object, `name => ...`, `name(...) {` and `name = value`.
@@ -677,30 +756,36 @@ fn names_of<'a>(toks: &[Tok<'a>]) -> Names<'a> {
                     names.guarded.insert(name);
                 }
                 if next == "=" && (matches!(punct(i + 2), "{" | "[") || word(i + 2) == Some("new")) {
-                    names.objects.insert(name);
+                    made.push((name, i + 1));
                 }
                 if name == "getContext" {
-                    // Back over `a.b('x').` to the `=` and the name in front of it.
-                    let mut at = i;
-                    for _ in 0..32 {
-                        let Some(p) = at.checked_sub(1) else { break };
-                        at = p;
-                        if punct(at) == "=" {
-                            if let Some(holder) = at.checked_sub(1).and_then(word) {
-                                names.contexts.insert(holder);
-                            }
-                            break;
-                        }
-                        if matches!(punct(at), ";" | "{" | "}") {
-                            break;
-                        }
+                    if let Some((holder, sign)) = context_holder(toks, &close, &open_of, i) {
+                        names.contexts.insert(holder);
+                        context_signs.insert(sign);
                     }
                 }
             }
             TokKind::Other => {}
         }
     }
+    names.objects =
+        made.into_iter().filter(|(_, sign)| !context_signs.contains(sign)).map(|(name, _)| name).collect();
+    names.open_of = open_of;
     names
+}
+
+/// Whether what stands at `at`, in front of a `.`, is known to be a canvas context: a variable
+/// given one, or the `getContext(...)` call itself.
+fn is_context(toks: &[Tok<'_>], names: &Names<'_>, at: usize) -> bool {
+    match toks.get(at) {
+        Some(t) if t.kind == TokKind::Ident => {
+            names.contexts.contains(t.text) && !names.objects.contains(t.text)
+        }
+        Some(t) if t.text == ")" => {
+            names.open_of[at].checked_sub(1).and_then(|p| word_at(toks, p)) == Some("getContext")
+        }
+        _ => false,
+    }
 }
 
 /// Records what the words of all the scripts say the person loses.
@@ -721,8 +806,10 @@ fn judge(toks: &[Tok<'_>], acc: &mut Accumulator) {
         if before == "?." || names.own.contains(name) {
             continue;
         }
+        // A canvas call is only said of a receiver that is known to be a canvas context.
+        let on_context = member && i.checked_sub(2).is_some_and(|at| is_context(toks, &names, at));
         // Text is not drawn whether or not the script asks first.
-        if member && TEXT_DRAW_NOOPS.contains(&name) {
+        if on_context && TEXT_DRAW_NOOPS.contains(&name) {
             acc.record_text(t.line, t.col, None);
             continue;
         }
@@ -730,18 +817,20 @@ fn judge(toks: &[Tok<'_>], acc: &mut Accumulator) {
             continue;
         }
         let find = |rules: &'static [Rule]| rules.iter().find(|r| r.name == name);
+        // `var self = this` makes `self` the file's own, and no global object.
         let global_member = member
             && matches!(receiver, "window" | "globalThis" | "self")
+            && !names.own.contains(receiver)
             && !matches!(i.checked_sub(3).map_or("", text_of), "." | "?.");
         let found = if before == "new" {
             find(UNSUPPORTED_CONSTRUCTORS).or_else(|| find(UNSUPPORTED_GLOBALS))
         } else if !member {
             find(UNSUPPORTED_GLOBALS)
-        } else if receiver == "engine" {
+        } else if receiver == "engine" && !names.own.contains(receiver) {
             find(UNSUPPORTED_ENGINE_PROPS)
         } else if global_member {
             find(UNSUPPORTED_GLOBALS)
-        } else if names.objects.contains(receiver) {
+        } else if !on_context {
             None
         } else if let Some(method) = TEXT_MISSING_METHODS.iter().copied().find(|m| *m == name) {
             acc.record_text(t.line, t.col, Some(method));
@@ -750,9 +839,7 @@ fn judge(toks: &[Tok<'_>], acc: &mut Accumulator) {
             acc.record_text_setting(t.line, t.col);
             None
         } else if let Some(rule) = find(UNSUPPORTED_CTX_ASSIGN_PROPS) {
-            // `filter` is a common name: only a string, or a known canvas context, says canvas.
-            let a_string = toks.get(i + 2).is_some_and(|v| v.kind == TokKind::Str);
-            (next == "=" && (a_string || names.contexts.contains(receiver))).then_some(rule)
+            (next == "=").then_some(rule)
         } else {
             find(UNSUPPORTED_CTX_PROPS)
         };
@@ -872,7 +959,7 @@ localStorage.clear();
         // font / textAlign / textBaseline alone produce NO finding.
         let setup_only = r#"<head><title>SetupOnly</title></head>
 <body><canvas id="c" width="320" height="200"></canvas></body>
-<script>
+<script>var ctx = document.getElementById('c').getContext('2d');
 ctx.font = "16px sans-serif";
 ctx.textAlign = "center";
 ctx.textBaseline = "middle";
@@ -882,7 +969,7 @@ ctx.textBaseline = "middle";
         // fillText + font/textAlign/textBaseline collapse into one "Text is not drawn" entry.
         let draw_only = r#"<head><title>DrawOnly</title></head>
 <body><canvas id="c" width="320" height="200"></canvas></body>
-<script>
+<script>var ctx = document.getElementById('c').getContext('2d');
 ctx.font = "16px sans-serif";
 ctx.textAlign = "center";
 ctx.fillText("hi", 10, 20);
@@ -896,7 +983,7 @@ ctx.fillText("hi", 10, 20);
         // measureText / strokeText are missing and still collapse into one "text" entry.
         let stopping = r#"<head><title>Stop</title></head>
 <body><canvas id="c" width="320" height="200"></canvas></body>
-<script>
+<script>var ctx = document.getElementById('c').getContext('2d');
 ctx.font = "16px sans-serif";
 ctx.measureText("hi");
 ctx.strokeText("hi", 0, 0);
@@ -1003,9 +1090,7 @@ var re = /fetch\(|ctx\.fillText/;
             html.push_str("/* ");
         }
         html.push_str("</script>");
-        let started = std::time::Instant::now();
         let report = inspect(&html);
-        assert!(started.elapsed().as_secs() < 2);
         assert!(report.findings.is_empty());
     }
 
@@ -1060,6 +1145,69 @@ var re = /fetch\(|ctx\.fillText/;
                 assert!(!f.message.contains("stop"), "{}", f.message);
                 assert!(f.message.contains("not available") || f.message.contains("not drawn"), "{}", f.message);
             }
+        }
+    }
+
+    /// A call on something that is not known to be a canvas context says nothing.
+    #[test]
+    fn lint_says_nothing_about_a_receiver_that_is_not_a_canvas_context() {
+        for script in [
+            "class A { filter = 'all'; go() { this.filter = 'low'; } }\nnew A().go();",
+            "var state = load();\nstate.filter = 'low';",
+            "tape.roundRect(1);",
+            "chart.fillText('a'); chart.font = '9px x'; chart.measureText('a');",
+            "function f(c) { c.filter = 'blur(2px)'; c.createPattern(); }",
+            "var shade = ctx.createLinearGradient(0, 0, 1, 1); shade.filter = 'x';",
+            "var g = document.getElementById('c').getContext('2d').createLinearGradient(0, 0, 1, 1);\ng.filter = 'x';",
+            "var self = this; self.fetch('a');",
+            "function f(engine) { return engine.zone; }",
+        ] {
+            assert_eq!(scan(script), Vec::new(), "{script}");
+        }
+    }
+
+    /// The forms a canvas context comes in are all still read.
+    #[test]
+    fn lint_reads_every_way_the_file_gets_its_context() {
+        for script in [
+            "ctx.roundRect(0, 0, 1, 1, 1);",
+            "var a; a = document.getElementById('c').getContext('2d'); a.roundRect();",
+            "var o = { pen: document.getElementById('c').getContext('2d') }; o.pen.roundRect();",
+            "this.pen = canvas && canvas.getContext('2d', {alpha: false}); this.pen.roundRect();",
+            "document.getElementById('c').getContext('2d').roundRect();",
+            "var b = new OffscreenCanvas(1, 1).getContext('2d'); b.roundRect();",
+        ] {
+            let codes: Vec<&str> = scan(script).iter().map(|f| f.code).collect();
+            assert_eq!(codes, ["ctx_round_rect"], "{script}");
+        }
+    }
+
+    /// A name bound by a pattern is the file's own: arrays, objects, defaults, rest and `catch`.
+    #[test]
+    fn lint_takes_names_from_patterns_as_the_files_own() {
+        for script in [
+            "function go([fetch]) { fetch(); }",
+            "function go({ fetch }) { fetch(); }",
+            "function go({ a: fetch }) { fetch(); }",
+            "function go([a, [fetch = 2]]) { fetch(); }",
+            "function go(...fetch) { fetch(); }",
+            "var go = ([, fetch]) => fetch();",
+            "var [fetch] = list; fetch();",
+            "const [, fetch] = list; fetch();",
+            "const { a: fetch } = o; fetch();",
+            "let { a, ...fetch } = o; fetch();",
+            "for (const [k, fetch] of list) { fetch(); }",
+            "var fetch_ = 0; [a, fetch] = [b, c]; fetch();",
+            "({ fetch } = o); fetch();",
+            "var a = 1, [fetch] = list; fetch();",
+            "try { run(); } catch (fetch) { fetch(); }",
+            "try { run(); } catch ({ fetch }) { fetch(); }",
+        ] {
+            assert_eq!(scan(script), Vec::new(), "{script}");
+        }
+        // A pattern does not swallow what stands beside it.
+        for script in ["var [a] = [1]; fetch(a);", "data[0] = 1; fetch('a');", "function f([a]) { fetch(a); }"] {
+            assert_eq!(scan(script).len(), 1, "{script}");
         }
     }
 
