@@ -532,12 +532,16 @@ fn other_rgb_app(machine: &dyn Machine) -> Answer {
         running.insert(0, SIGNALRGB);
     }
     if !running.is_empty() {
-        let verb = if running.len() == 1 { "Another RGB program is" } else { "Other RGB programs are" };
+        let (verb, they, step) = if running.len() == 1 {
+            ("Another RGB program is", "It", "Close it, or stop it in Task Manager, then try again.")
+        } else {
+            ("Other RGB programs are", "They", "Close them, or stop them in Task Manager, then try again.")
+        };
         return Answer::found(format!(
-            "{verb} running: {}. It can fight canvas-rgb for your lights.",
+            "{verb} running: {}. {they} can fight canvas-rgb for your lights.",
             running.join(", ")
         ))
-        .next("Close it, or stop it in Task Manager, then try again.")
+        .next(step)
         .fix(FixAction::Retry);
     }
     if facts.processes_unreadable {
