@@ -1514,20 +1514,68 @@ export function EffectsView() {
 
   /**
    * Removes a pattern. The daemon refuses while a scene plays it and its sentence names the
-   * scenes, so the refusal is shown beside a key that sends the forced delete.
+   * scenes, so the refusal is shown beside a key that sends the forced delete. The document and
+   * its star are held before the delete, so the message after it offers one Undo that puts both
+   * back.
    */
   const deletePattern = async (id: string, force = false) => {
     // Held while the panel shows another effect than the one selected (#918 A-122).
     if (selectedRef.current !== id) return;
     setPatternDeleting(true);
     clearWrite(null);
+    const before = detailRef.current?.schema.id === id ? detailRef.current : null;
+    const name = before?.schema.name ?? id.replace(/^pattern:/, "");
+    let starRemoved = before?.favorite ?? false;
+    // The whole document, held before the delete, as an effect's source is (#737). Without it
+    // the delete still goes, with a plain message and no offer.
+    let held: Pattern | null = null;
     try {
-      await api.deletePattern(id, force);
+      held = await api.pattern(id);
+    } catch {
+      held = patternDoc(id);
+    }
+    try {
+      const removed = await api.deletePattern(id, force);
+      starRemoved = starRemoved || removed.favorite_removed;
       setPatternRefusal(null);
       setPatternStep(null);
       // The selected pattern is gone: the inspector goes back to what the list has.
       setPicked(null);
       await refreshAll();
+      const keep = held;
+      if (keep) {
+        // One way back, in the notification lane, for the life of the offer.
+        let used = false;
+        const putBack = async () => {
+          if (used) return;
+          used = true;
+          try {
+            await api.putPattern(id, keep);
+            const missing: string[] = [];
+            if (starRemoved) {
+              try {
+                await api.setFavorite(id, { favorite: true });
+              } catch {
+                missing.push("star");
+              }
+            }
+            if (missing.length > 0) {
+              notify(`${name} is back, but its ${missing.join(", ")} could not be put back`, "warn");
+            }
+            setPicked(id);
+            await refreshAll();
+          } catch (e) {
+            used = false;
+            throw e;
+          }
+        };
+        notify(`Deleted ${name}`, "info", {
+          label: "Undo",
+          onClick: () => void putBack().catch((e: unknown) => notify(toastText(e), "down")),
+        }, { lifeMs: UNDO_MS });
+      } else {
+        notify(`Deleted ${name}`);
+      }
     } catch (e) {
       if (e instanceof ApiFailure && e.status === 409) setPatternRefusal({ id, error: caught(e) });
       else failWrite(null, e);
