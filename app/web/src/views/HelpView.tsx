@@ -54,7 +54,7 @@ export const AGENT_PROMPT = [
   "Rules to follow:",
   "- Never read the api-token file, and never call the local API directly. The command line handles both.",
   "- Never post, comment, or open an issue on GitHub without my OK. Show me a draft first.",
-  "- Ask me before switching live lights (`scenes set`, `effects activate`, `effects draft set`, `effects draft clear`, `output`, `lights flash`, `devices identify`, `chains setup`), and put back what I had when you finish.",
+  "- Ask me before switching live lights (`scenes set`, `effects activate`, `effects draft set`, `effects draft clear`, `output`, `lights flash`, `devices identify`, `devices driver`, `chains setup`), and put back what I had when you finish.",
   "- Ask me before changing fans (`fans set`, `fans profile`, `fans hot`, `fans availability`, `fans gpu-without-board`, or `fans profile-save` over the active profile).",
   "- Ask me before changing app settings or saved items that apply right away with no undo (`settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`, `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`, `effects favorite`, `chains setup`, `displays set`, `displays value`, `displays delete`, `peripherals set`, `peripherals access`, `peripherals create-profile`, `audio set`, `config import`, `faults`, `setup`). Read the old value first so you can put it back.",
   "- Ask me before stopping, restarting, updating, or rolling back canvas-rgb (`quit`, `safe-start`, `update`, `rollback`). `rollback --dry-run` only checks and is safe to run.",

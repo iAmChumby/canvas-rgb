@@ -25,8 +25,8 @@ The computer, its fans and its lights belong to the person. Make each change bel
 yes in this conversation.
 
 - Lights. These show at once: `scenes set`, `effects activate`, `effects draft set`,
-  `effects draft clear`, `output`, `lights flash`, `devices identify`, `chains setup`. Put back
-  what they had when you are done.
+  `effects draft clear`, `output`, `lights flash`, `devices identify`, `devices driver`,
+  `chains setup`. Put back what they had when you are done.
 - Fans cool the PC. `fans set`, `fans profile`, `fans hot`, `fans availability`,
   `fans gpu-without-board` and a `fans profile-save` over the active profile need their yes for
   that exact change.
