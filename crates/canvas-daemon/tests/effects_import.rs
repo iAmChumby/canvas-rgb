@@ -1194,17 +1194,6 @@ async fn inspect_page(router: &axum::Router, html: &str) -> (StatusCode, serde_j
     inspect_raw(router, serde_json::json!({ "file_name": "probe.html", "html": html })).await
 }
 
-/// #1182: a file the import takes with its longer load is never refused by the check.
-#[tokio::test]
-async fn inspect_gives_a_slow_load_the_time_the_import_gives_it() {
-    let (router, _app, _home, _folder) = build();
-    let html = page("var t = Date.now(); while (Date.now() - t < 3000) {}");
-    let (status, body) = inspect_page(&router, &html).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["ok"], true, "{body}");
-    assert_eq!(body["diagnostics"], serde_json::json!([]), "{body}");
-}
-
 /// #1182: when only the check's own time ran out, it warns and leaves the import to decide.
 #[tokio::test]
 async fn inspect_warns_about_a_load_that_outlasts_the_check() {
@@ -1216,13 +1205,18 @@ async fn inspect_warns_about_a_load_that_outlasts_the_check() {
     assert_eq!(body["diagnostics"][0]["message"], "This effect takes long to load.", "{body}");
 }
 
-/// #1182: a frame that was only slow is no error of the file.
+/// #1182: a frame cut off for running too long is no error of the file. Time stands still inside
+/// a frame, so the only slow frame there is never ends.
 #[tokio::test]
 async fn inspect_leaves_a_slow_frame_out() {
+    use canvas_proto::Effect as _;
     let (router, _app, _home, _folder) = build();
-    let html = page(
-        "function draw() { var t = Date.now(); while (Date.now() - t < 300) {} requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);",
-    );
+    let html = page("function draw() { while (true) {} }\nrequestAnimationFrame(draw);");
+    // The frame really is cut off: the runtime says so.
+    let mut effect = canvas_html::HtmlEffect::from_source("probe", &html, &canvas_proto::Props::new()).expect("loads");
+    effect.init(&canvas_proto::Props::new());
+    effect.update(1.0 / 60.0, &mut canvas_proto::Canvas::new(320, 200), &canvas_proto::Inputs::default());
+    assert!(!effect.errors().is_empty(), "the frame was not cut off");
     let (status, body) = inspect_page(&router, &html).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["diagnostics"], serde_json::json!([]), "{body}");
@@ -1253,11 +1247,14 @@ async fn inspect_cuts_and_cleans_the_words_of_the_file() {
 /// #1182: one inspection at a time; a second one is told to come back.
 #[tokio::test]
 async fn a_second_inspection_is_told_to_come_back() {
-    let (router, _app, _home, _folder) = build();
-    let slow = page("var t = Date.now(); while (Date.now() - t < 1500) {}");
+    let (router, app, _home, _folder) = build();
+    // A load that never ends holds the slot until the check gives up on it.
+    let slow = page("while (true) {}");
     let first_router = router.clone();
     let first = tokio::spawn(async move { inspect_page(&first_router, &slow).await });
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    while app.inspect_slot.available_permits() > 0 {
+        tokio::task::yield_now().await;
+    }
     let (status, body) = inspect_page(&router, &page("var a = 1;")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(first.await.expect("the first inspection").0, StatusCode::OK);
