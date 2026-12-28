@@ -21,7 +21,7 @@ mod parse;
 pub use parse::Position;
 mod raster;
 mod worker;
-pub use worker::{forget_given_up, given_up, stuck_threads, trust, HtmlEffect, GIVEN_UP_REASON, STUCK_REASON};
+pub use worker::{forget_given_up, given_up, stuck_files, trust, HtmlEffect, GIVEN_UP_REASON, STUCK_REASON};
 
 use canvas_proto::{
     Canvas, Effect, InputNeeds, Inputs, PropKind, PropValue, PropertyDef, PropertySchema, Props,

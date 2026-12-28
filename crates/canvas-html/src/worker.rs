@@ -7,7 +7,7 @@
 //! at the lowest priority until the engine next asks whether to stop. A thread is never ended
 //! by force.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, Sender};
@@ -25,15 +25,18 @@ const MARGIN_MS: u64 = 3_000;
 const TIME_STEP: Duration = Duration::from_millis(16);
 /// How often a waiting caller looks at the deadline.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
-/// The most threads given up and still running. At this number no other effect starts.
+/// The most files with a given-up thread still running. At this number no other effect starts.
 const MAX_STUCK: usize = 2;
 
 /// Why an effect that was given up is off.
 pub const GIVEN_UP_REASON: &str = "this effect stopped answering, so it was turned off. Change the file or import it again to retry";
-/// Why no other effect starts while [`MAX_STUCK`] threads are still running.
+/// Why no other effect starts while [`MAX_STUCK`] files are still stuck.
 pub const STUCK_REASON: &str = "two other effects are still stuck, so no more of your effects start. Restart the app to clear them";
 
-static STUCK: AtomicUsize = AtomicUsize::new(0);
+/// Each file's given-up threads that are still running, by hash. A thread that ends takes itself
+/// off its file's number with no lock: it may be running at the lowest priority.
+type Stuck = HashMap<u64, Arc<AtomicUsize>>;
+static STUCK: Mutex<Option<Stuck>> = Mutex::new(None);
 /// The files given up in this process, by hash.
 static GIVEN_UP: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 /// The files that start however many threads are stuck: the ones that ship with the app.
@@ -50,9 +53,19 @@ fn set_of(set: &'static Mutex<Option<HashSet<u64>>>, change: impl FnOnce(&mut Ha
     change(set.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
 }
 
-/// How many given-up threads are still running.
-pub fn stuck_threads() -> usize {
-    STUCK.load(Ordering::SeqCst)
+fn stuck<T>(change: impl FnOnce(&mut Stuck) -> T) -> T {
+    change(STUCK.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_default())
+}
+
+/// How many files have a given-up thread still running: one file takes one place, however many
+/// of its copies are stuck.
+fn taken(stuck: &Stuck) -> usize {
+    stuck.values().filter(|threads| threads.load(Ordering::SeqCst) > 0).count()
+}
+
+/// How many files still have a given-up thread running.
+pub fn stuck_files() -> usize {
+    stuck(|stuck| taken(stuck))
 }
 
 /// Whether this file was given up in this process.
@@ -160,12 +173,12 @@ const ABANDONED: u8 = 1;
 const EXITED: u8 = 2;
 
 /// Takes a given-up thread off the count when it ends.
-struct OnExit(Arc<AtomicU8>);
+struct OnExit(Arc<AtomicU8>, Arc<AtomicUsize>);
 
 impl Drop for OnExit {
     fn drop(&mut self) {
         if self.0.swap(EXITED, Ordering::SeqCst) == ABANDONED {
-            STUCK.fetch_sub(1, Ordering::SeqCst);
+            self.1.fetch_sub(1, Ordering::SeqCst);
         }
     }
 }
@@ -196,6 +209,8 @@ struct Thread {
     handle: Option<JoinHandle<()>>,
     watch: Arc<Watch>,
     state: Arc<AtomicU8>,
+    /// Its file's number in [`STUCK`].
+    stuck: Arc<AtomicUsize>,
 }
 
 impl Thread {
@@ -228,9 +243,9 @@ impl Thread {
     fn abandon(&mut self, source: u64) {
         set_of(&GIVEN_UP, |set| set.insert(source));
         // Counted before the thread can see that it was given up and take itself off.
-        STUCK.fetch_add(1, Ordering::SeqCst);
+        self.stuck.fetch_add(1, Ordering::SeqCst);
         if self.state.swap(ABANDONED, Ordering::SeqCst) == EXITED {
-            STUCK.fetch_sub(1, Ordering::SeqCst);
+            self.stuck.fetch_sub(1, Ordering::SeqCst);
         }
         self.watch.abandoned.store(true, Ordering::Relaxed);
         self.jobs = None;
@@ -327,15 +342,16 @@ impl HtmlEffect {
         if given_up(html) {
             return Err(HtmlError::GivenUp);
         }
-        if stuck_threads() >= MAX_STUCK && !set_of(&TRUSTED, |set| set.contains(&source)) {
+        if stuck_files() >= MAX_STUCK && !set_of(&TRUSTED, |set| set.contains(&source)) {
             return Err(HtmlError::Stuck);
         }
         let watch = Arc::new(Watch::default());
         let state = Arc::new(AtomicU8::new(RUNNING));
+        let place = stuck(|stuck| stuck.entry(source).or_default().clone());
         let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let (answer, loaded) = sync_channel(1);
         let (id, html, overrides) = (id.to_string(), html.to_string(), default_overrides.clone());
-        let (shared, exit) = (watch.clone(), OnExit(state.clone()));
+        let (shared, exit) = (watch.clone(), OnExit(state.clone(), place.clone()));
         // The caller's log subscriber is the thread's too.
         let log = tracing::dispatcher::get_default(Clone::clone);
         let handle = std::thread::Builder::new()
@@ -371,7 +387,7 @@ impl HtmlEffect {
                 });
             })
             .map_err(|e| HtmlError::Script(format!("the effect could not start: {e}")))?;
-        let mut thread = Thread { jobs: Some(jobs), handle: Some(handle), watch, state };
+        let mut thread = Thread { jobs: Some(jobs), handle: Some(handle), watch, state, stuck: place };
         let (loaded, seen) = match thread.wait(&loaded, source) {
             Some(Ok(built)) => built?,
             Some(Err(panic)) => resume_unwind(panic),

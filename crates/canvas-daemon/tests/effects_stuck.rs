@@ -16,7 +16,7 @@ struct Alone(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 impl Drop for Alone {
     fn drop(&mut self) {
         let started = Instant::now();
-        while canvas_html::stuck_threads() > 0 && started.elapsed() < Duration::from_secs(300) {
+        while canvas_html::stuck_files() > 0 && started.elapsed() < Duration::from_secs(300) {
             std::thread::sleep(Duration::from_millis(100));
         }
     }

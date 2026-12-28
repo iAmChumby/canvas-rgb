@@ -12,7 +12,7 @@ const DT: f32 = 1.0 / 60.0;
 /// busy PC gives no time, and slack.
 const WAITED: Duration = Duration::from_secs(45);
 
-/// The count of threads left behind is the process's, so one test runs at a time, and each ends
+/// The count of files with a thread left behind is the process's, so one test runs at a time, and each ends
 /// with none.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -21,7 +21,7 @@ struct Alone(#[allow(dead_code)] MutexGuard<'static, ()>);
 impl Drop for Alone {
     fn drop(&mut self) {
         let started = Instant::now();
-        while canvas_html::stuck_threads() > 0 && started.elapsed() < Duration::from_secs(300) {
+        while canvas_html::stuck_files() > 0 && started.elapsed() < Duration::from_secs(300) {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
@@ -93,6 +93,31 @@ fn a_frame_that_does_not_come_back_turns_the_effect_off_and_keeps_its_picture() 
     assert_eq!(other.failure().as_deref(), Some(GIVEN_UP_REASON), "the same file is off everywhere");
 }
 
+/// Two copies of one file that hang at once leave two threads, and take one of the two places.
+#[test]
+fn one_stuck_file_takes_one_place_however_many_copies_hang() {
+    let _alone = alone();
+    let html = stuck_frame("two copies");
+    let copies: Vec<_> = (0..2)
+        .map(|_| {
+            let mut effect = load(&html).expect("loads");
+            effect.update(DT, &mut Canvas::new(8, 8), &Inputs::default());
+            effect
+        })
+        .collect();
+    let hung: Vec<_> = copies
+        .into_iter()
+        .map(|mut effect| {
+            std::thread::spawn(move || effect.update(DT, &mut Canvas::new(8, 8), &Inputs::default()))
+        })
+        .collect();
+    for copy in hung {
+        copy.join().expect("returns");
+    }
+    assert_eq!(canvas_html::stuck_files(), 1);
+    load(&page("var fine = 2;")).expect("another effect still starts");
+}
+
 #[test]
 fn with_two_threads_left_behind_no_other_effect_starts() {
     let _alone = alone();
@@ -101,12 +126,12 @@ fn with_two_threads_left_behind_no_other_effect_starts() {
     canvas_html::trust(&shipped);
     assert!(load(&page(&long_work("first"))).is_err());
     assert!(load(&page(&long_work("second"))).is_err());
-    assert_eq!(canvas_html::stuck_threads(), 2);
+    assert_eq!(canvas_html::stuck_files(), 2);
     assert!(matches!(load(&page(&long_work("third"))), Err(HtmlError::Stuck)));
     assert!(matches!(load(&fine), Err(HtmlError::Stuck)));
     load(&shipped).expect("a shipped effect still starts");
     let started = Instant::now();
-    while canvas_html::stuck_threads() > 1 {
+    while canvas_html::stuck_files() > 1 {
         assert!(started.elapsed() < Duration::from_secs(120), "the threads never ended");
         std::thread::sleep(Duration::from_millis(100));
     }
