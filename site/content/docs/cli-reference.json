@@ -524,6 +524,11 @@
           "value": "—"
         },
         {
+          "flag": "--force",
+          "meaning": "Delete it even though a scene plays it: that group goes dark.",
+          "value": "—"
+        },
+        {
           "flag": "--run",
           "meaning": "The run that imported the effect: its record is `agent-runs/<run>.json`.",
           "value": "<run>"

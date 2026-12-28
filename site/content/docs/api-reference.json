@@ -1971,7 +1971,7 @@
       "examples": {
         "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/effects/<id>\"",
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"schema\":{\"id\":\"html:demo\",\"name\":\"Demo\",\"description\":\"A short demo.\",\"needs\":{\"screen\":false,\"audio\":false},\"properties\":[],\"presets\":[]},\"favorite\":true,\"user_presets\":[{\"name\":\"Cold\",\"props\":{\"speed\":{\"type\":\"number\",\"value\":30}}}],\"props\":{\"speed\":{\"type\":\"number\",\"value\":30}}}' \"http://127.0.0.1:9430/api/v1/effects/<id>\"",
-        "DELETE": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X DELETE -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true\""
+        "DELETE": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X DELETE -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/effects/<id>?keep_presets=true&force=true\""
       },
       "requestType": {
         "GET": "none",
@@ -2087,6 +2087,12 @@
             "name": "keep_presets",
             "type": "boolean",
             "meaning": "True keeps a removed effect's saved presets in the library, so importing the file again brings them back.",
+            "value": "true"
+          },
+          {
+            "name": "force",
+            "type": "boolean",
+            "meaning": "True deletes an effect that a scene still plays.",
             "value": "true"
           }
         ]
@@ -9388,6 +9394,12 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True keeps a removed effect's saved presets in the library."
+        },
+        {
+          "name": "force",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True deletes an effect that a scene still plays."
         }
       ]
     },

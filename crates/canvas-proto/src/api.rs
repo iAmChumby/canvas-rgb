@@ -64,7 +64,8 @@ pub mod routes {
     /// parser's message and nothing is written. `DELETE` on [`EFFECT`] removes a user effect's
     /// file (built-ins refuse) and answers [`super::DeleteEffectResponse`]. Its starting values and
     /// its favourite go with it, and so do its presets unless the query says
-    /// `?keep_presets=true` ([`super::DeleteEffectQuery`]).
+    /// `?keep_presets=true` ([`super::DeleteEffectQuery`]). A scene that plays it refuses the
+    /// delete with 409 naming the scenes until `?force=true` says to delete it anyway.
     pub const EFFECTS_IMPORT: &str = "/api/v1/effects/import";
     /// `POST` with [`super::EffectInspectRequest`], answers [`super::EffectInspectResponse`].
     /// Checks an HTML effect without writing anything to disk: static scan findings with line
@@ -1026,13 +1027,17 @@ pub struct PresetReplace {
 }
 
 /// Query of `DELETE /api/v1/effects/{id}`: what happens to the user presets of the effect that
-/// is removed. Left out, they are deleted with it; with `keep_presets=true` they stay in
-/// `effects.json`, so importing the same file again brings them back.
+/// is removed, and whether a scene that still plays it may lose it. Left out, the presets are
+/// deleted with it; with `keep_presets=true` they stay in `effects.json`, so importing the same
+/// file again brings them back. A scene that plays the effect refuses the delete with 409 naming
+/// the scenes; `force=true` deletes it anyway and those groups go dark.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct DeleteEffectQuery {
     #[serde(default)]
     pub keep_presets: bool,
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// `DELETE /api/v1/effects/{id}` answer.

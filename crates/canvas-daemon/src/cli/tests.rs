@@ -3231,7 +3231,7 @@ fn preset_delete_args(name: &str, run: &str, dry_run: bool) -> PresetDeleteArgs 
 }
 
 fn effect_delete_args(run: &str, keep_presets: bool, dry_run: bool) -> EffectDeleteArgs {
-    EffectDeleteArgs { effect: INK.into(), keep_presets, run: run.into(), dry_run }
+    EffectDeleteArgs { effect: INK.into(), keep_presets, force: false, run: run.into(), dry_run }
 }
 
 fn import_args(file: &str, replace: bool, run: Option<&str>) -> ImportArgs {
@@ -3316,13 +3316,14 @@ fn the_effects_commands_are_at_the_spines_names() {
         other => panic!("{other:?}"),
     }
     let cli = Cli::try_parse_from([
-        "canvas-rgb", "effects", "delete", INK, "--keep-presets", "--run", "agent-1", "--dry-run",
+        "canvas-rgb", "effects", "delete", INK, "--keep-presets", "--force", "--run", "agent-1",
+        "--dry-run",
     ])
     .unwrap();
     match cli.command {
         Command::Effects(EffectsCommand::Delete(args)) => {
             assert_eq!((args.effect.as_str(), args.run.as_str()), (INK, "agent-1"));
-            assert!(args.keep_presets && args.dry_run);
+            assert!(args.keep_presets && args.force && args.dry_run);
         }
         other => panic!("{other:?}"),
     }
@@ -3636,7 +3637,7 @@ fn an_effect_the_run_did_not_import_is_refused_without_asking_the_daemon_anythin
     let before = home.files();
     let api = FxApi::new(run_scenes());
     for effect in ["html:ink", "waves"] {
-        let args = EffectDeleteArgs { effect: effect.into(), keep_presets: false, run: "agent-1".into(), dry_run: false };
+        let args = EffectDeleteArgs { effect: effect.into(), keep_presets: false, force: false, run: "agent-1".into(), dry_run: false };
         let error = effects_delete(&api, &args, false).unwrap_err();
         assert_eq!(error.to_string(), format!("{effect} was not made by run agent-1; nothing changed"));
     }
@@ -3645,7 +3646,7 @@ fn an_effect_the_run_did_not_import_is_refused_without_asking_the_daemon_anythin
 }
 
 #[test]
-fn an_effect_a_scene_plays_is_never_deleted_and_the_scenes_are_named() {
+fn an_effect_a_scene_plays_is_refused_until_force() {
     let home = TempHome::new("fx-edel-played");
     home.write("agent-runs/agent-1.json", &record_with_ink_and_night());
     let before = home.files();
@@ -3654,8 +3655,8 @@ fn an_effect_a_scene_plays_is_never_deleted_and_the_scenes_are_named() {
         let error = effects_delete(&api, &effect_delete_args("agent-1", keep_presets, false), false).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "html:ink is played by the scenes \"Gaming\", \"Movie\"; nothing deleted. Move those groups to another effect first.",
-            "no flag lets a played effect go"
+            "html:ink is played by the scenes \"Gaming\", \"Movie\"; nothing deleted. Use --force to delete it anyway.",
+            "the refusal names the scenes and the way through"
         );
         assert_eq!(
             api.asked(),
@@ -3671,6 +3672,35 @@ fn an_effect_a_scene_plays_is_never_deleted_and_the_scenes_are_named() {
     let error = effects_delete(&api, &effect_delete_args("agent-1", false, false), false).unwrap_err();
     assert!(error.to_string().contains("is played by the scene \"Solo\";"), "{error}");
     assert_eq!(home.files(), before, "no copy was taken");
+
+    // --force is the way through: it sends the API's force flag and deletes.
+    for (flags, query) in [
+        (vec!["--force"], "?force=true"),
+        (vec!["--keep-presets", "--force"], "?keep_presets=true&force=true"),
+    ] {
+        home.write("agent-runs/agent-1.json", &record_with_ink_and_night());
+        let mut words = vec!["canvas-rgb", "effects", "delete", INK, "--run", "agent-1"];
+        words.extend(flags.iter().copied());
+        let cli = Cli::try_parse_from(&words).expect("--force is accepted");
+        let Command::Effects(EffectsCommand::Delete(args)) = cli.command else {
+            panic!("not effects delete: {words:?}");
+        };
+        let api = FxApi::new(scenes_playing("html:ink"))
+            .route(
+                "GET",
+                &ink_source_route(),
+                serde_json::json!({ "source": "<html>ink</html>", "file_name": "ink.html" }),
+            )
+            .route("GET", &ink_route(), ink_detail())
+            .route(
+                "DELETE",
+                &format!("{}{query}", ink_route()),
+                serde_json::json!({ "ok": true, "id": "html:ink", "presets_removed": 0 }),
+            );
+        let text = text_of(effects_delete(&api, &args, false).unwrap());
+        assert_eq!(text, "deleted html:ink\n");
+        assert_eq!(api.writes()[0].1, format!("{}{query}", ink_route()));
+    }
 }
 
 /// SHOULD-FIX 2 of the #412 review: a saved stack that uses the effect as a layer, or only as
@@ -4756,7 +4786,7 @@ fn an_import_with_a_name_and_run_records_the_saved_fingerprint() {
         )
         .route("GET", &my_ink_route, detail.clone())
         .route("DELETE", &my_ink_route, serde_json::json!({ "ok": true, "id": my_ink_id, "presets_removed": 0 }));
-    let del_args = EffectDeleteArgs { effect: my_ink_id.into(), keep_presets: false, run: "agent-1".into(), dry_run: false };
+    let del_args = EffectDeleteArgs { effect: my_ink_id.into(), keep_presets: false, force: false, run: "agent-1".into(), dry_run: false };
     assert_eq!(text_of(effects_delete(&del_api, &del_args, false).unwrap()), "deleted html:my-ink\n");
 
     // Re-import with --name, then replace it by its saved file name under the same run.

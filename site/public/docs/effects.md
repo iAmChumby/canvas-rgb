@@ -560,8 +560,11 @@ DELETE /api/v1/effects/html:sample-effect
 A stack that uses the effect, as a layer or as a mask, stays. The question before the delete in
 the app names those stacks. A stack that is playing is drawn again without the layer (a layer
 whose mask is gone is drawn unmasked), and its other layers run on without restarting. The same
-holds the other way: **Undo**, or an import over the file, reaches a playing stack at once. The
-command line's `effects delete --run` is stricter and refuses an effect a scene or a stack uses.
+holds the other way: **Undo**, or an import over the file, reaches a playing stack at once. A
+scene that plays the effect is different: the delete is refused first with a `409` naming the
+scenes, and **Delete anyway** (or `?force=true` on the API) removes it and those groups go dark.
+The command line's `effects delete --run` refuses an effect a scene plays unless `--force` is
+given, and always refuses one a saved stack uses as a layer or as a mask.
 
 ## Edit an effect's code in the app
 

@@ -221,9 +221,11 @@ export const api = {
     request<PresetsResponse>("DELETE", routes.effectPreset(id, name)),
   /** Adds a user effect from an HTML file the reader chose. */
   importEffect: (body: ImportEffect) => request<ImportEffectResponse>("POST", routes.effectsImport, body),
-  /** Removes a user effect. Only the `html:` ids can go. */
-  deleteEffect: (id: string, keepPresets = false) =>
-    request<unknown>("DELETE", `${routes.effect(id)}${keepPresets ? "?keep_presets=true" : ""}`),
+  /** Removes a user effect. Only the `html:` ids can go. `force` is needed while a scene plays it. */
+  deleteEffect: (id: string, keepPresets = false, force = false) => {
+    const query = [keepPresets && "keep_presets=true", force && "force=true"].filter(Boolean).join("&");
+    return request<unknown>("DELETE", `${routes.effect(id)}${query ? `?${query}` : ""}`);
+  },
 
   /** The HTML the editor opens and the file name Save writes. A Rust built-in is a 404. */
   effectSource: (id: string) => request<EffectSource>("GET", routes.effectSource(id)),

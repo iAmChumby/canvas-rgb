@@ -709,9 +709,10 @@ async fn deleting_the_active_effect_falls_back_like_a_missing_file() {
         store.save_scenes().expect("the scenes are saved");
     }
 
+    // The scene plays it, so the delete needs the force flag to go ahead.
     let response = router
         .clone()
-        .oneshot(request("DELETE", "/api/v1/effects/html:spark"))
+        .oneshot(request("DELETE", "/api/v1/effects/html:spark?force=true"))
         .await
         .expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
