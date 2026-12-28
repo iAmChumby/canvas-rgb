@@ -55,6 +55,7 @@ The fields of `FansStatus`, the fan status after the action. When the status can
 | `profile_revs` | `JSON object` | Each saved profile's revision, by name, for the `expected_rev` of its next save. |
 | `floor_percent` | `number` | The lowest duty the service allows. |
 | `hot` | `array of JSON objects` | The hot line in force for each source kind. |
+| `hot_limits_rev` | `number` | The saved hot limits' revision, for the `expected_rev` of their next save. Absent from older services. |
 | `chip_problem` | `string or null` | Why the fan chip could not be reached, when it could not. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |

@@ -5,59 +5,65 @@ import type { FanTestStatus } from "./FanTestStatus";
 import type { HotLimitStatus } from "./HotLimitStatus";
 import type { TempReading } from "./TempReading";
 
-export type FansStatus = { 
+export type FansStatus = {
 /**
  * `"NCT6687D-R @ 0xA20"` once detected.
  */
-chip: string | null, 
+chip: string | null,
 /**
  * G4: whether the chip has a hardware fan watchdog reachable via PawnIO
  * (`None` = not settled).
  */
-hardware_watchdog: boolean | null, headers: Array<FanHeaderStatus>, temps: Array<TempReading>, active_profile: string, profiles: Array<string>, 
+hardware_watchdog: boolean | null, headers: Array<FanHeaderStatus>, temps: Array<TempReading>, active_profile: string, profiles: Array<string>,
 /**
  * #473: each saved profile's `rev`, by name, as the service holds it, so a Save made from
  * this status names the revision of the headers it shows (`?expected_rev=`). A service
  * older than this sends none and it reads empty.
  */
-profile_revs?: { [key in string]: number }, floor_percent: number, 
+profile_revs?: { [key in string]: number }, floor_percent: number,
 /**
  * Issue #130: the hot line in force per kind of source (CPU, GPU, board), for the curve
  * chart. Old payloads without it parse as empty.
  */
-hot: Array<HotLimitStatus>, 
+hot: Array<HotLimitStatus>,
+/**
+ * #473: the `rev` of the saved hot limits, as the service holds it, so a hot-limit save made
+ * from this status names the revision it was made from (`?expected_rev=`). An older service
+ * sends none and it reads `0`.
+ */
+hot_limits_rev?: number,
 /**
  * Issue #580: why the fan chip cannot be reached, when it cannot. `None` while
  * `chip_checked` is false, and when the chip is fine.
  */
-chip_problem?: ChipProblem | null, 
+chip_problem?: ChipProblem | null,
 /**
  * Issue #580: the service has tried to open the chip and `chip_problem` is its answer. An
  * older service sends no field and reads false, so a missing answer never reads as healthy.
  */
-chip_checked: boolean, 
+chip_checked: boolean,
 /**
  * Issue #925: the advanced setting that lets the graphics fans be controlled with no
  * motherboard fan chip. An older service sends no field and reads false (off).
  */
-gpu_fans_without_board: boolean, 
+gpu_fans_without_board: boolean,
 /**
  * Issue #1085: the service drives none of these fans, because nobody confirmed the board's
  * fan layout (or only the graphics fans are there and their setting is off). What runs them
  * is then unknown. An older service sends no field and reads false.
  */
-read_only?: boolean, 
+read_only?: boolean,
 /**
  * Issue #1103: the service's saved files that are from a newer version, by file name
  * (`fans.toml`, `chip.toml`), each with a stamp that changes when the file does. They are
  * left as they are. An older service sends no field and reads empty.
  */
-newer_files?: { [key in string]: string }, 
+newer_files?: { [key in string]: string },
 /**
  * Issue #1173: the running or most recent fan test, when there is one. An older service sends
  * no field and reads `None`.
  */
-test?: FanTestStatus | null, 
+test?: FanTestStatus | null,
 /**
  * Issue #1173: whether this board and fan chip may run the fan test. An older service sends
  * no field and reads `false`.

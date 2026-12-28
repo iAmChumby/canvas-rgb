@@ -8,7 +8,7 @@ Area: Fans.
 
 **PUT /api/v1/fans/hot**
 
-Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic. With `?expected_rev=N` naming the fans status's `hot_limits_rev`, a save made from an older revision is refused with 409 `stale` and the saved limits; without it the save always goes ahead.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -52,6 +52,7 @@ const data = await response.json();
 | `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `hot_limits_rev` | `number` | The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0. Optional. |
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |
@@ -59,6 +60,10 @@ const data = await response.json();
 | `newer_files` | `an object keyed by text, with string values` | The service's saved files (fans.toml, chip.toml) that come from a newer canvas-rgb version and are left as they are, each with a stamp that changes when the file does. Absent from older services. Optional. |
 | `test` | `FanTestStatus or null` | The running or most recent fan test, when there is one. An older service sends no field and reads `null` Optional. |
 | `can_test` | `boolean` | Whether this board and fan chip may run the fan test. An older service sends no field and reads `false` Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 ## Route index
 
@@ -81,7 +86,7 @@ const data = await response.json();
 
 **PUT**
 
-Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic.
+Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic. With `?expected_rev=N` naming the fans status's `hot_limits_rev`, a save made from an older revision is refused with 409 `stale` and the saved limits; without it the save always goes ahead.
 
 ```json
 {

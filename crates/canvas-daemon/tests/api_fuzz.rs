@@ -552,6 +552,7 @@ impl PipeLink for FakePipe {
             }),
             PipeRequest::FanStatus => Ok(PipeResponse::FanStatus {
                 status: canvas_proto::fans::FansStatus {
+                    hot_limits_rev: 0,
                     profile_revs: Default::default(),
                     chip_problem: None,
                     chip_checked: true,

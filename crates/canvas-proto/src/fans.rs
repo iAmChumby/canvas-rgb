@@ -159,6 +159,12 @@ pub struct FansStatus {
     /// chart. Old payloads without it parse as empty.
     #[serde(default)]
     pub hot: Vec<HotLimitStatus>,
+    /// #473: the `rev` of the saved hot limits, as the service holds it, so a hot-limit save made
+    /// from this status names the revision it was made from (`?expected_rev=`). An older service
+    /// sends none and it reads `0`.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub hot_limits_rev: u64,
     /// Issue #580: why the fan chip cannot be reached, when it cannot. `None` while
     /// `chip_checked` is false, and when the chip is fine.
     #[serde(default)]

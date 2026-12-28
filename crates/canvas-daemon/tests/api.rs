@@ -1024,6 +1024,7 @@ use canvas_proto::fans::{hot_limit_status, HotKind, HotLimits};
 /// A fan status with a rated 7800X3D (89 C) and an 88 C GPU fallback behind it.
 fn fans_with_hot() -> canvas_proto::fans::FansStatus {
     let mut status = canvas_proto::fans::FansStatus {
+        hot_limits_rev: 0,
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
@@ -2719,7 +2720,7 @@ fn build_with_display(found: bool) -> (axum::Router, Arc<App>, TempHome, Arc<Std
 
 /// A saved config for the CHIONE.
 fn config(source: DisplaySource, unit: DisplayUnit, decimals: u8, blink_above: Option<f32>) -> DisplayConfig {
-    DisplayConfig { device: DeviceId(ID.into()), source, unit, decimals, blink_above, extra: Default::default() }
+    DisplayConfig { rev: 0, device: DeviceId(ID.into()), source, unit, decimals, blink_above, extra: Default::default() }
 }
 
 /// A `PUT` of a config to the CHIONE's route.
@@ -2735,6 +2736,7 @@ async fn put_config(router: &axum::Router, body: &DisplayConfig) -> axum::respon
 /// Fan status with temperatures and fan headers.
 fn fans(temps: Vec<(TempSource, f32)>, headers: Vec<(&str, u32)>) -> FansStatus {
     FansStatus {
+        hot_limits_rev: 0,
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,
@@ -3059,6 +3061,7 @@ async fn delete_stops_the_writes_and_closes_the_device() {
 async fn a_bad_config_is_refused_with_422_and_nothing_is_saved() {
     let (router, _app, home, _log) = build_with_display(true);
     let other_device = DisplayConfig {
+        rev: 0,
         device: DeviceId("chione:0000:0000".into()),
         ..config(DisplaySource::CpuTemp, DisplayUnit::Celsius, 1, None)
     };
@@ -6329,6 +6332,102 @@ async fn a_settings_save_from_an_older_rev_is_stale_and_the_shell_bumps_the_rev(
         .await
         .expect("the router answers");
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// Two editor windows read a display, then both save. The first save creates it at rev 1; the
+/// second window, still on rev 1, is refused `stale` with the saved config; no `expected_rev`
+/// (the CLI) still wins (#473).
+#[tokio::test]
+async fn a_display_save_from_an_older_rev_is_stale_and_carries_the_saved_config() {
+    let (router, app, _home, _log) = build_with_display(true);
+    let first = config(DisplaySource::CpuTemp, DisplayUnit::Celsius, 1, None);
+    let response = put_config(&router, &first).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["rev"], 1, "the first save lands at rev 1");
+
+    let mut window_a = first.clone();
+    window_a.decimals = 0;
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            &format!("{}?expected_rev=1", display_path()),
+            &serde_json::to_string(&window_a).unwrap(),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["rev"], 2, "window A's save lands at rev 2");
+
+    let mut window_b = first.clone();
+    window_b.unit = DisplayUnit::Fahrenheit;
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            &format!("{}?expected_rev=1", display_path()),
+            &serde_json::to_string(&window_b).unwrap(),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["rev"], 2, "the body carries the saved config: {answer}");
+    assert_eq!(answer["current"]["decimals"], 0, "window A's save is the one held: {answer}");
+    let saved = app.store.read().await.displays.displays.clone();
+    assert_eq!(saved.len(), 1, "the stale save wrote nothing");
+    assert_eq!(saved[0].unit, DisplayUnit::Celsius, "window B's unit was not saved");
+
+    // A save with no expected_rev is the CLI's: it wins, at the next rev.
+    let response = put_config(&router, &window_b).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["rev"], 3, "the unchecked save still bumps the rev");
+}
+
+/// Two editor windows read the fans status, then both save the hot limits. The second is refused
+/// `stale` with the saved limits and sends nothing to the service; no `expected_rev` goes ahead
+/// (#473).
+#[tokio::test]
+async fn a_fan_hot_limit_save_from_an_older_rev_is_stale_and_carries_the_saved_limits() {
+    let (router, app, _home, service) = build_with_model_service(ConfigAnswer::Config);
+    *app.fans.write().await = Some(fans_with_hot());
+    let first = format!("{}?expected_rev=0", routes::FAN_HOT);
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", &first, r#"{"cpu_c":70.0,"gpu_c":null,"board_c":60.0}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json(response).await;
+    assert_eq!(saved["hot_limits_rev"], 1, "the first save lands at rev 1: {saved}");
+    let pushes = pushes_since(&service, 0);
+    assert_eq!(pushes, 1, "one whole-config push for the first save");
+
+    let response = router
+        .clone()
+        .oneshot(request_with_body("PUT", &first, r#"{"cpu_c":65.0,"gpu_c":null,"board_c":null}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let answer = json(response).await;
+    assert_eq!(answer["error"], "stale", "{answer}");
+    assert_eq!(answer["current"]["cpu_c"], 70.0, "the body carries the saved limits: {answer}");
+    assert_eq!(answer["current"]["board_c"], 60.0, "{answer}");
+    assert_eq!(pushes_since(&service, 0), pushes, "the stale save sent no config to the service");
+    assert_eq!(
+        service.config.lock().unwrap().hot_limits.cpu_c,
+        Some(70.0),
+        "the service still holds the first save"
+    );
+
+    // A save with no expected_rev is the CLI's: it wins.
+    let response = router
+        .oneshot(request_with_body("PUT", routes::FAN_HOT, r#"{"cpu_c":65.0,"gpu_c":null,"board_c":null}"#))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["hot_limits_rev"], 2, "the unchecked save still bumps the rev");
 }
 
 /// #473 review: the service saved the profile and only the follow-up whole-config push failed.

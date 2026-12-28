@@ -32,6 +32,7 @@ impl Service {
         let config = self.0.lock().unwrap();
         let active = config.profiles.iter().find(|p| p.name == config.active_profile);
         FansStatus {
+            hot_limits_rev: config.hot_limits_rev,
             chip: Some("fake".into()),
             hardware_watchdog: None,
             headers: if self.3.load(std::sync::atomic::Ordering::SeqCst) { GPU_HEADERS } else { HEADERS }

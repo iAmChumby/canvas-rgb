@@ -389,6 +389,7 @@ pub fn display_value(config: &DisplayConfig, inputs: &Inputs<'_>) -> DisplayValu
 /// until then the display is listed but never driven.
 pub fn default_config(device: DeviceId) -> DisplayConfig {
     DisplayConfig {
+        rev: 0,
         device,
         source: DisplaySource::CpuTemp,
         unit: DisplayUnit::Celsius,
@@ -674,6 +675,7 @@ mod tests {
 
     fn config(source: DisplaySource, unit: DisplayUnit, decimals: u8, blink_above: Option<f32>) -> DisplayConfig {
         DisplayConfig {
+            rev: 0,
             device: DeviceId("chione:1b80:b53c".into()),
             source,
             unit,
@@ -685,6 +687,7 @@ mod tests {
 
     fn status(temps: Vec<(TempSource, Option<f32>)>, headers: Vec<(&str, Option<u32>)>) -> FansStatus {
         FansStatus {
+            hot_limits_rev: 0,
             profile_revs: Default::default(),
             chip_problem: None,
             chip_checked: true,

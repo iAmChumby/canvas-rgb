@@ -707,6 +707,7 @@ pub fn fake_fans_status() -> FansStatus {
         override_available: None,
     };
     FansStatus {
+        hot_limits_rev: 0,
         profile_revs: Default::default(),
         chip_problem: None,
         chip_checked: true,

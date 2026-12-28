@@ -221,6 +221,11 @@ pub struct FansFile {
     /// all automatic.
     #[serde(default)]
     pub hot_limits: crate::fans::HotLimits,
+    /// Goes up by one with every saved hot-limit change, so a save made from an older one is
+    /// refused (`?expected_rev=`, #473). Old files without it read as `0`.
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub hot_limits_rev: u64,
 }
 
 impl Default for FansFile {
@@ -235,6 +240,7 @@ impl Default for FansFile {
             ],
             boot_color: None,
             hot_limits: crate::fans::HotLimits::default(),
+            hot_limits_rev: 0,
         }
     }
 }

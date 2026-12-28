@@ -1672,10 +1672,18 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     if (hotKind === "gpu") limits.gpu_c = value;
     if (hotKind === "board") limits.board_c = value;
     try {
-      await api.putFanHot(limits);
+      await api.putFanHot(limits, fans.hot_limits_rev);
       await refreshFans();
       return true;
     } catch (e) {
+      // Another window saved the hot limits first (#473): say so, and read the saved limits
+      // back so the rows on screen are the ones in force.
+      const stale = staleWriteOf<HotLimits>(e);
+      if (stale) {
+        setHotErr(stale.current ? new Error(CONFLICT_MESSAGE) : removedMessage("the hot limits"));
+        await refreshFans().catch(() => undefined);
+        return false;
+      }
       setHotErr(caught(e));
       return false;
     } finally {

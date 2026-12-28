@@ -349,6 +349,7 @@ async fn every_hand_listed_route_accepts_a_fully_populated_body_of_its_type() {
             "PUT",
             "/api/v1/displays/dev1",
             serde_json::to_string(&DisplayConfig {
+                rev: 0,
                 device: DeviceId("dev1".into()),
                 source: DisplaySource::Fixed { value: 12.5 },
                 unit: DisplayUnit::Celsius,

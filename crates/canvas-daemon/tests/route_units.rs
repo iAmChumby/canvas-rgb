@@ -402,6 +402,7 @@ async fn a_dropped_client_between_save_and_apply_leaves_memory_disk_and_device_a
             }
             Case::DisplayDelete => {
                 let config = DisplayConfig {
+                    rev: 0,
                     device: DeviceId("chione:1b80:b53c".into()),
                     source: DisplaySource::CpuTemp,
                     unit: DisplayUnit::Celsius,

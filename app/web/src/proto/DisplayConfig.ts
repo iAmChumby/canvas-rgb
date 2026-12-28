@@ -7,4 +7,10 @@ import type { DisplayUnit } from "./DisplayUnit";
  * Saved per display. `blink_above` blinks the display while the shown temperature is at or above
  * it (in the display's unit).
  */
-export type DisplayConfig = { device: DeviceId, source: DisplaySource, unit: DisplayUnit, decimals: number, blink_above: number | null, };
+export type DisplayConfig = { device: DeviceId, source: DisplaySource, unit: DisplayUnit, decimals: number, blink_above: number | null,
+/**
+ * Goes up by one with every saved change. A write names the `rev` it was made from as
+ * `expected_rev`, and a stale one is refused. The daemon sets it, so a `rev` in a written body
+ * is ignored; a config saved before revisions existed loads as `0` (see `crate::rev`).
+ */
+rev?: number, };

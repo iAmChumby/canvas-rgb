@@ -1,0 +1,1 @@
+- A display setup or a fan hot limit saved from another window's older copy is now refused with a "Changed in another window" message instead of silently winning. (#473)

@@ -129,6 +129,17 @@ mod tests {
         let back: crate::pattern::Pattern = serde_json::from_value(pattern).unwrap();
         assert_eq!(back.rev, 0);
         assert!(back.extra.is_empty(), "rev is a field, never an unknown one kept in `extra`");
+        let display: crate::display::DisplayConfig = serde_json::from_str(
+            r#"{"device":"chione:1b80:b53c","source":{"kind":"cpu_temp"},"unit":"celsius","decimals":1,"blink_above":null}"#,
+        )
+        .unwrap();
+        assert_eq!(display.rev, 0, "a display saved before revisions loads at rev 0");
+        assert!(display.extra.is_empty(), "rev is a field, never an unknown one kept in `extra`");
+        let fans: crate::config::FansFile = serde_json::from_str(
+            r#"{"schema_version":1,"floor_percent":20,"active_profile":"Default","profiles":[],"boot_color":null,"hot_limits":{"cpu_c":null,"gpu_c":null,"board_c":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(fans.hot_limits_rev, 0, "a fans file saved before revisions loads at rev 0");
     }
 
     fn sample_pattern() -> crate::pattern::Pattern {

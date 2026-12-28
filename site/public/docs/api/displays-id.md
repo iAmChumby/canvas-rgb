@@ -8,7 +8,7 @@ Area: Displays and peripherals.
 
 **PUT /api/v1/displays/{id}**
 
-Changes the settings of one display.
+Changes the settings of one display. With `?expected_rev=N` naming the saved config's `rev`, a save made from an older revision is refused with 409 `stale` and the saved config; without it the save always goes ahead. The answer carries the config at its new `rev`.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -59,6 +59,7 @@ const data = await response.json();
 | `unit` | `DisplayUnit` | The unit the number is shown in: `celsius` or `fahrenheit`. |
 | `decimals` | `number` | How many digits follow the decimal point. |
 | `blink_above` | `number or null` | The value at or above which the display blinks; null leaves it steady. Optional. |
+| `rev` | `number` | The config's revision: it goes up by one with every saved change, and a save names the revision it was made from as `expected_rev`. Absent in configs saved before revisions existed. Optional. |
 
 **Answer body**: `DisplayConfig`.
 
@@ -69,6 +70,11 @@ const data = await response.json();
 | `unit` | `DisplayUnit` | The unit the number is shown in: `celsius` or `fahrenheit`. |
 | `decimals` | `number` | How many digits follow the decimal point. |
 | `blink_above` | `number or null` | The value at or above which the display blinks; null leaves it steady. |
+| `rev` | `number` | The config's revision: it goes up by one with every saved change, and a save names the revision it was made from as `expected_rev`. Absent in configs saved before revisions existed. Optional. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
 
 **DELETE**
 
@@ -108,7 +114,7 @@ The fields the daemon sends: the display whose config was removed.
 
 **PUT**
 
-Changes the settings of one display.
+Changes the settings of one display. With `?expected_rev=N` naming the saved config's `rev`, a save made from an older revision is refused with 409 `stale` and the saved config; without it the save always goes ahead. The answer carries the config at its new `rev`.
 
 ```json
 {

@@ -223,6 +223,8 @@ interface DemoState {
   fanModes: Record<string, FanMode>;
   fanFloor: number;
   fanHotLimits: HotLimits;
+  /** The saved hot limits' rev (#473): every hot PUT bumps it, and the status carries it. */
+  fanHotLimitsRev: number;
   fanProfiles: FanProfile[];
   activeProfile: string;
   /** Issue #146: the owner's word per header: `true` "show anyway", `false` "not on my board".
@@ -481,6 +483,7 @@ function initialState(): DemoState {
     fanModes,
     fanFloor: 20,
     fanHotLimits: { cpu_c: null, gpu_c: null, board_c: null },
+    fanHotLimitsRev: 0,
     fanProfiles: FAN_PROFILES.map((p) => ({ ...p, rev: p.rev ?? SEEDED_REV, headers: { ...p.headers } })),
     activeProfile: profile?.name ?? "Default",
     fanOverrides: {},
@@ -894,6 +897,7 @@ function fansStatus(): FansStatus {
     profiles: s.fanProfiles.map((p) => p.name),
     profile_revs: Object.fromEntries(s.fanProfiles.map((p) => [p.name, p.rev ?? 0])),
     floor_percent: s.fanFloor,
+    hot_limits_rev: s.fanHotLimitsRev,
     hot: [
       hotRow("cpu", 74, 89, 84, s.fanHotLimits.cpu_c),
       hotRow("gpu", 73, null, 83, s.fanHotLimits.gpu_c),
@@ -3118,6 +3122,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         }
       }
       s.fanHotLimits = { cpu_c: limits.cpu_c, gpu_c: limits.gpu_c, board_c: limits.board_c };
+      s.fanHotLimitsRev += 1;
       return fansStatus();
     }
     if (seg[1] === "profile" && method === "GET") {
@@ -3252,7 +3257,9 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     if (seg.length === 2 && method === "PUT") {
       const config = body as DisplayConfig;
       validateDisplay(id, config);
-      s.displayConfig = { ...config, source: { ...config.source } };
+      // The daemon sets the rev (#473): a save lands one past the saved config's rev.
+      const rev = (s.displayConfig?.rev ?? 0) + 1;
+      s.displayConfig = { ...config, source: { ...config.source }, rev };
       return s.displayConfig;
     }
     if (seg.length === 2 && method === "DELETE") {
@@ -3303,6 +3310,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
           profiles: s.fanProfiles,
           boot_color: s.settings.boot_color,
           hot_limits: s.fanHotLimits,
+          hot_limits_rev: s.fanHotLimitsRev,
         },
         displays: s.displayConfig ? [{ ...s.displayConfig }] : [],
         stacks: [],
