@@ -1414,6 +1414,7 @@ function Get-CanvasConst { return @{} }
 function Test-OpenRgbLock { param([string]$Path) return @{ Ok = $true; Message = ''; Url = ''; File = 'openrgb.zip'; Sha256 = '' } }
 function Get-VerifiedOpenRgbZip { param($Lock, [string]$OutDir) return (Join-Path $OutDir 'openrgb.zip') }
 function Get-FileSha256Hex { param([string]$Path) return 'fake' }
+function Invoke-DownloadTries { param([scriptblock]$Action, [string]$LogFile) return (& $Action) }
 '@)
         foreach ($n in @('plain', ('Jos' + [char]0x00E9), ([string][char]0x65E5 + [char]0x672C + [char]0x8A9E))) {
             $sub = Join-Path $dir $n
