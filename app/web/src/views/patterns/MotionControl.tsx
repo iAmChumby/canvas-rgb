@@ -25,7 +25,7 @@ export function MotionControl({
   onMotion: (motion: Motion) => void;
   /** Brackets one slider drag so many 0.05 steps make one history entry (#491). */
   onBegin?: () => void;
-  onEnd?: () => void;
+  onEnd?: (canceled?: boolean) => void;
 }) {
   const speed = spinOf(motion);
   // Off remembers the speed the owner had, so Spin comes back to it and not to the default.
