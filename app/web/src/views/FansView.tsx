@@ -1750,7 +1750,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
       // back so the rows on screen are the ones in force.
       const stale = staleWriteOf<HotLimits>(e);
       if (stale) {
-        setHotErr(stale.current ? new Error(CONFLICT_MESSAGE) : removedMessage("the hot limits"));
+        setHotErr(new Error(CONFLICT_MESSAGE));
         await refreshFans().catch(() => undefined);
         return false;
       }

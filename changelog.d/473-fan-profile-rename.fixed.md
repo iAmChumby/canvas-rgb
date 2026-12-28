@@ -1,1 +1,1 @@
-- Renaming a fan profile now happens in one step: the profile on now stays on under its new name, and a rename either lands whole or leaves every profile as it was. (#473)
+- Renaming a fan profile works whole or changes nothing. A failure halfway could leave two profiles. `canvas-rgb fans profile-rename` does the same on the command line. (#473)

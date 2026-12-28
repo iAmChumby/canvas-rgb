@@ -120,6 +120,36 @@ describe("a display saved over another window's save (#473)", () => {
     await waitFor(() => expect(world.refreshDisplays).toHaveBeenCalled());
   });
 
+  it("keeps the edit and the message when the other window's config comes in, and a second Save goes through", async () => {
+    const theirs = display(true, 3);
+    const put = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ApiFailure(409, "stale", "changed", undefined, undefined, {
+          error: "stale",
+          message: "changed",
+          current: { ...theirs.config, decimals: 0 },
+        }),
+      )
+      .mockResolvedValue(theirs.config);
+    (api as unknown as Record<string, unknown>).putDisplay = put;
+    const view = page([display(true, 2)]);
+    // The read after the refusal brings what the other window saved, as the real store does.
+    world.refreshDisplays.mockImplementationOnce(async () => {
+      world.state = { ...world.state, displays: [{ ...theirs, config: { ...theirs.config, decimals: 0 } }] };
+      view.rerender(<DisplaysView />);
+    });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /blinks/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getAllByText(new RegExp(CONFLICT_MESSAGE)).length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    expect(put.mock.calls[1]?.[1].blink_above).toBe(60);
+    expect(put.mock.calls[1]?.[2]).toBe(3);
+  });
+
   it("sends no revision for a display with nothing saved yet", async () => {
     const put = vi.fn().mockResolvedValue(display(true, 1).config);
     (api as unknown as Record<string, unknown>).putDisplay = put;
