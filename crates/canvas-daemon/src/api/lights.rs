@@ -339,7 +339,9 @@ async fn delete_the_light(app: Arc<App>, id: String) -> ApiResult<Json<LightDele
                     scene.rev += 1;
                 }
             }
-            let _changes = crate::scenes::repair(&mut scenes, &lights);
+            // The light was taken out by its id above. Any other member that names no light stays:
+            // it can be one that a damaged `lights.json` lost, which the owner may restore (#1113).
+            let _changes = crate::scenes::repair_keeping_unknown(&mut scenes, &lights, true);
             // Kept so a failed save leaves memory as it was: never ahead of the disk and the engine.
             let before_lights = std::mem::replace(&mut store.lights, lights);
             let before_scenes = std::mem::replace(&mut store.scenes, scenes);

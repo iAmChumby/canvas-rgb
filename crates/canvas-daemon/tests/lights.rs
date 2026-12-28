@@ -1316,6 +1316,47 @@ async fn a_light_delete_writes_what_the_store_holds() {
     );
 }
 
+/// #1113: after a damaged `lights.json` is rebuilt, the scenes still name the lights it lost.
+/// Deleting another light takes out that one only, in memory and on disk.
+#[tokio::test]
+async fn deleting_a_light_keeps_the_lights_a_damaged_file_lost() {
+    let id = format!("{UNDRIVEN}#z0p1");
+    let stays = format!("{UNDRIVEN}#z0p2");
+    let lost = "openrgb:board#z0p1";
+    let home = TempHome::new();
+    let on_disk = lights_file(vec![
+        light(&id, UNDRIVEN, 0, Some((0, 8)), Some("Old strip")),
+        light(&stays, UNDRIVEN, 0, Some((8, 8)), Some("Other strip")),
+    ]);
+    std::fs::write(
+        home.path.join(canvas_proto::scene::LIGHTS_FILE),
+        serde_json::to_vec(&on_disk).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.path.join(canvas_proto::scene::SCENES_FILE),
+        serde_json::to_vec(&scenes_with("g-shared", "Strips", &[&id, &stays, lost])).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        home.path.join("lights-rebuilt.json"),
+        br#"{"copy":"lights.json.20261228-010000.corrupt"}"#,
+    )
+    .unwrap();
+    let store = Store::load_from(&home.path);
+    let (router, app, home) = build_with(store, Vec::new(), home).await;
+    let members = |scenes: &canvas_proto::scene::ScenesFile| scenes.scenes[0].groups[0].members.clone();
+    assert_eq!(members(&app.store.read().await.scenes), [id.as_str(), stays.as_str(), lost]);
+
+    let response = router.oneshot(delete_request(&id)).await.expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    assert_eq!(members(&app.store.read().await.scenes), [stays.as_str(), lost]);
+    let saved = std::fs::read(home.path.join(canvas_proto::scene::SCENES_FILE)).unwrap();
+    let saved: canvas_proto::scene::ScenesFile = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(members(&saved), [stays.as_str(), lost]);
+}
+
 /// A light of a device that is here but has no such zone is named after the device.
 #[tokio::test]
 async fn a_light_of_a_zone_the_device_does_not_have_is_labelled_with_the_device_name() {
