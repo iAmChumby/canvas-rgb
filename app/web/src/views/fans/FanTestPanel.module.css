@@ -50,3 +50,9 @@
   background: var(--raised);
   font-size: var(--t14);
 }
+
+.liveGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--s2);
+}
