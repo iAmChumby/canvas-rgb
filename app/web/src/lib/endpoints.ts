@@ -240,11 +240,14 @@ export const api = {
   putDraft: (body: DraftRequest) => request<DraftStatus>("PUT", routes.effectsDraft, body),
   /** Stops the draft: the effect it took over from comes back. The page's epoch goes with it, so
    *  a page that no longer owns the lights ends nothing and is answered `applied: false`. */
-  deleteDraft: (epoch?: string) =>
-    request<DraftStatus>(
-      "DELETE",
-      epoch ? `${routes.effectsDraft}?epoch=${encodeURIComponent(epoch)}` : routes.effectsDraft,
-    ),
+  deleteDraft: (epoch?: string, opts?: { keepalive?: boolean }) => {
+    const path = epoch ? `${routes.effectsDraft}?epoch=${encodeURIComponent(epoch)}` : routes.effectsDraft;
+    // `keepalive` finishes the request even when the page is already going (a closed window):
+    // nobody reads the answer then, so the leave-path's quiet promise stands in for it.
+    return opts?.keepalive
+      ? sendAndLeave("DELETE", path, undefined).then(() => undefined as unknown as DraftStatus)
+      : request<DraftStatus>("DELETE", path);
+  },
 
   /** Every peripheral the adapters see. The list opens nothing. */
   peripherals: () => request<{ peripherals: PeripheralRow[] }>("GET", routes.peripherals),
