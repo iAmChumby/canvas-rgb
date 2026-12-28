@@ -6,6 +6,27 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-27
+
+### Added
+
+- When setup fails, its logs are now kept, and it offers to make a report you can post on GitHub. Nothing is sent by itself. A failed update says where its log is. (#1099)
+- canvas-rgb keeps a copy of your settings every time its version changes. (#1104)
+- `canvas-rgb rollback` goes back to the version you had before the last update. (#1108)
+- You can go back to the version you had before an update. This starts with the first update after 0.26.0. (#1109)
+
+### Changed
+
+- The background service, fan service and command line now show the canvas-rgb name and version in their file properties. (#1110)
+
+### Fixed
+
+- After going back to an earlier version, canvas-rgb leaves the files a newer version saved as they are and says so, where it used to start over them. (#1103)
+- Uninstalling no longer leaves an empty canvas-rgb folder behind, and installing again no longer asks about it. (#1142)
+- An effect that turns, scales or moves what it draws now draws it in the right place. (#1158)
+- Starting Setup with "Run as administrator" now tells you to double-click it instead, before anything changes, rather than installing and then failing to open canvas-rgb. (#1166)
+- Setup tries a download again when the connection drops for a moment, instead of giving up. (#1170)
+
 ## [0.25.3] - 2026-12-27
 
 ### Added
@@ -1210,7 +1231,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...v0.26.0
 [0.25.3]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.2...v0.25.3
 [0.25.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.1...v0.25.2
 [0.25.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.0...v0.25.1

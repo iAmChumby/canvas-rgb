@@ -141,7 +141,7 @@ import { wholeLightsCanvas } from "@/lib/groupCanvas";
 
 const BASE = "/api/v1";
 const DEMO_ONBOARDED_KEY = "canvas-rgb.demo-onboarded";
-const APP_VERSION = "0.25.3";
+const APP_VERSION = "0.26.0";
 const SCHEMA_VERSION = 1;
 /** `pattern:` + the name, as the spine writes it. */
 const PATTERN_ID_PREFIX = "pattern:";
