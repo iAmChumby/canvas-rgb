@@ -62,6 +62,7 @@ import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, isEffectFileFault, toastText, type Failure } from "@/lib/errors";
+import { stillGone } from "@/lib/undoDelete";
 import { EFFECT_CATEGORIES, categoryOf, type EffectCategory } from "@/lib/effectCategories";
 import { SLOW_POLL_MS, getSnap, refreshAll, retryEffects, useSnap } from "@/lib/store";
 import { BarContextMirror, BarOverflow, PageActions, PageTitle } from "@/shell/PageHeader";
@@ -1550,6 +1551,7 @@ export function EffectsView() {
           if (used) return;
           used = true;
           try {
+            await stillGone(() => api.pattern(id), name);
             await api.putPattern(id, keep);
             const missing: string[] = [];
             if (starRemoved) {
@@ -1638,6 +1640,7 @@ export function EffectsView() {
           if (used) return;
           used = true;
           try {
+            await stillGone(() => api.stack(id), name);
             await api.putStack(id, keep);
             // The document is back; its presets and star left with the delete, so they are
             // replayed. A piece that fails is named rather than failing the whole put-back.
