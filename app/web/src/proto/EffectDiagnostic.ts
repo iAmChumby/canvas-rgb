@@ -3,6 +3,7 @@ import type { EffectDiagnosticKind } from "./EffectDiagnosticKind";
 import type { EffectDiagnosticSeverity } from "./EffectDiagnosticSeverity";
 
 /**
- * One error, warning or fixable note reported for an HTML effect file (#1182).
+ * One error or warning reported for an HTML effect file (#1182).
+ * Grouped into one entry per kind of problem, with up to 50 lines plus `more_lines`.
  */
-export type EffectDiagnostic = { severity: EffectDiagnosticSeverity, line: number | null, column: number | null, code: string, kind: EffectDiagnosticKind, message: string, fixable: boolean, };
+export type EffectDiagnostic = { severity: EffectDiagnosticSeverity, lines: Array<number>, more_lines: number, column: number | null, code: string, kind: EffectDiagnosticKind, message: string, };

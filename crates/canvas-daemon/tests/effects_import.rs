@@ -1157,7 +1157,7 @@ window.requestAnimationFrame(draw);
         .iter()
         .find(|d| d["code"] == "runtime_error")
         .expect("runtime_error reported");
-    assert_eq!(err["line"], 6, "line 6 calls missingHelper(): {err}");
+    assert_eq!(err["lines"], serde_json::json!([6]), "line 6 calls missingHelper(): {err}");
     assert!(files_in(&folder).is_empty());
 }
 
@@ -1179,7 +1179,7 @@ ctx.fillText("hi", 10, 10);
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["clash"]["kind"], "name_taken", "{body}");
     assert!(
-        body["diagnostics"].as_array().unwrap().iter().any(|d| d["code"] == "ctx_fill_text"),
+        body["diagnostics"].as_array().unwrap().iter().any(|d| d["code"] == "text"),
         "{body}"
     );
 }

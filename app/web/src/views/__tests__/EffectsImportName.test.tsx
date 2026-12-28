@@ -54,7 +54,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   api.effect.mockRejectedValue(new Error("no detail"));
   api.effectThumbnail.mockResolvedValue(new ArrayBuffer(0));
-  api.inspectEffect.mockResolvedValue({ ok: true, diagnostics: [], omitted: 0, fixes: [] });
+  api.inspectEffect.mockResolvedValue({ ok: true, diagnostics: [], omitted: 0 });
   patchSnap({
     effects: [
       { id: "html:ink-drop", name: "Ink Drop", ...SUMMARY },

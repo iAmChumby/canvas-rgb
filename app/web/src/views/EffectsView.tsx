@@ -856,7 +856,7 @@ export function EffectsView() {
 
   /**
    * Checks a new HTML file with `POST /api/v1/effects/inspect` before importing (#1182).
-   * Clean files import immediately with no extra click. Findings, fixes, load errors, or
+   * Clean files import immediately with no extra click. Findings, load errors, or
    * name clashes open one inline panel where the name clash prompt lives.
    */
   const startImport = async (file: File) => {
@@ -873,7 +873,6 @@ export function EffectsView() {
         !inspect.ok ||
         inspect.diagnostics.length > 0 ||
         inspect.omitted > 0 ||
-        inspect.fixes.length > 0 ||
         !!inspect.clash;
       if (!needsReview) {
         setCheckDraft(null);
@@ -2602,13 +2601,6 @@ export function EffectsView() {
               draft={checkDraft}
               busy={importing}
               onRename={(rename) => setCheckDraft({ ...checkDraft, rename, error: null })}
-              onApplyFixes={() => {
-                const fixed = checkDraft.inspect.fixed_html;
-                if (!fixed) return;
-                const replace = checkDraft.clash?.kind === "file_exists";
-                const name = checkDraft.clash?.kind === "name_taken" ? checkDraft.rename : undefined;
-                void sendImport(new File([fixed], checkDraft.fileName, { type: "text/html" }), replace, name, fixed, checkDraft);
-              }}
               onImportAnyway={() => {
                 const replace = checkDraft.clash?.kind === "file_exists";
                 const name = checkDraft.clash?.kind === "name_taken" ? checkDraft.rename : undefined;

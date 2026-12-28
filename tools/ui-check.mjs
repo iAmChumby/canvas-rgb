@@ -110,7 +110,6 @@ const VIEWS = [
     }],
   },
   { name: "effects-import-findings", url: "/effects/?state=import-findings", steps: [{ drop: "notes.html", on: ".rd-effects" }] },
-  { name: "effects-import-fixes", url: "/effects/?state=import-findings-fixes", steps: [{ drop: "sized.html", on: ".rd-effects" }] },
   { name: "effects-import-clash", url: "/effects/?state=import-findings-clash", steps: [{ drop: "ink-drop.html", on: ".rd-effects" }] },
   { name: "effects-import-many", url: "/effects/?state=import-findings-many", steps: [{ drop: "many.html", on: ".rd-effects" }] },
   { name: "effects-export", url: "/effects/?state=html", steps: [{ store: "canvas-rgb.effect-draft.html:fixture-sample", value: null }, { click: "Sample HTML" }, { click: "Export" }] },

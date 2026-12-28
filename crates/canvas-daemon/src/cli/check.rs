@@ -82,6 +82,8 @@ pub struct Diagnostic {
     pub message: String,
     pub line: Option<u32>,
     pub column: Option<u32>,
+    pub lines: Vec<u32>,
+    pub more_lines: u32,
     /// `missing_api`, `syntax`, `runtime` or `meta`.
     pub kind: &'static str,
 }
@@ -121,6 +123,8 @@ pub(crate) fn script_diagnostic(source: &str, raw: &str) -> Diagnostic {
         message,
         line: position.map(|p| p.line),
         column: position.map(|p| p.column),
+        lines: position.map(|p| vec![p.line]).unwrap_or_default(),
+        more_lines: 0,
         kind,
     }
 }
@@ -149,6 +153,8 @@ pub(crate) fn warning_diagnostics(effect: &canvas_html::HtmlEffect) -> Vec<Diagn
             message: format!("line {line}: {warning}"),
             line: Some(line),
             column: None,
+            lines: vec![line],
+            more_lines: 0,
             kind: "meta",
         })
         .collect()
@@ -313,7 +319,7 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         effect.errors().iter().map(|e| script_diagnostic(source, e)).collect();
     let errors = diagnostics.iter().map(|d| d.message.clone()).collect();
     let mut warned = warning_diagnostics(&effect);
-    // Shared static import scanner (#1182): same findings as POST /api/v1/effects/inspect.
+    // Shared static import scanner (#1182): same grouped findings as POST /api/v1/effects/inspect.
     let lint = canvas_html::lint::inspect(source);
     for finding in lint.findings {
         let kind = match finding.kind {
@@ -321,7 +327,6 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
             canvas_html::lint::Kind::Syntax => "syntax",
             canvas_html::lint::Kind::Runtime => "runtime",
             canvas_html::lint::Kind::Meta => "meta",
-            canvas_html::lint::Kind::Fix => "fix",
         };
         let severity = match finding.severity {
             canvas_html::lint::Severity::Error => "error",
@@ -330,8 +335,10 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         warned.push(Diagnostic {
             severity,
             message: finding.message,
-            line: Some(finding.line),
+            line: finding.lines.first().copied(),
             column: finding.column,
+            lines: finding.lines,
+            more_lines: finding.more_lines as u32,
             kind,
         });
     }
@@ -341,6 +348,8 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
             message: format!("and {} more", lint.omitted),
             line: None,
             column: None,
+            lines: Vec::new(),
+            more_lines: 0,
             kind: "missing_api",
         });
     }
@@ -351,11 +360,17 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
             message: "This effect flashes quickly.".to_string(),
             line: None,
             column: None,
+            lines: Vec::new(),
+            more_lines: 0,
             kind: "runtime",
         });
     }
     let warnings = warned.iter().map(|d| d.message.clone()).collect();
     diagnostics.extend(warned);
+    diagnostics.sort_by_key(|d| {
+        let rank = if d.severity == "error" { 0u8 } else { 1u8 };
+        (rank, d.line.unwrap_or(u32::MAX))
+    });
 
     Ok(CheckReport {
         name: schema.name,

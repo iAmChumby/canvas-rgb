@@ -2160,35 +2160,17 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       return { effects: list, active: s.activeEffect, failed: s.failedEffects };
     }
     if (seg[1] === "inspect" && method === "POST") {
-      const req = body as EffectInspectRequest;
+      void (body as EffectInspectRequest);
       const sc = scenario();
       if (sc.has("import-findings")) {
         const answer: EffectInspectResponse = {
           ok: true,
           diagnostics: [
-            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
-            { severity: "warning", line: 18, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored (line 18).", fixable: false },
-            { severity: "warning", line: 22, column: 3, code: "fetch", kind: "missing_api", message: "Network requests with fetch are not available (line 22).", fixable: false },
+            { severity: "warning", lines: [12, 20, 31], more_lines: 0, column: 3, code: "text", kind: "missing_api", message: "Text is not drawn (lines 12, 20 and 31)." },
+            { severity: "warning", lines: [18], more_lines: 0, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored; the rest still draws (line 18)." },
+            { severity: "warning", lines: [22], more_lines: 0, column: 3, code: "fetch", kind: "missing_api", message: "Network requests (fetch) are not available and stop the script here (line 22)." },
           ],
           omitted: 0,
-          fixes: [],
-        };
-        return answer;
-      }
-      if (sc.has("import-findings-fixes")) {
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics: [
-            { severity: "warning", line: 1, column: 1, code: "utf8_bom", kind: "fix", message: "Starts with a hidden byte-order mark (line 1).", fixable: true },
-            { severity: "warning", line: 8, column: 9, code: "window_inner_width", kind: "fix", message: "Uses window.innerWidth; this file's canvas is 320 wide (line 8).", fixable: true },
-            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
-          ],
-          omitted: 0,
-          fixes: [
-            { line: 1, label: "Remove hidden start-of-file mark", before: "[BOM]<head><title>Sized</title></head>", after: "<head><title>Sized</title></head>" },
-            { line: 8, label: "Use the canvas width (320)", before: "var w = window.innerWidth;", after: "var w = 320;" },
-          ],
-          fixed_html: req.html.replace(/^\uFEFF/, "").replaceAll("window.innerWidth", "320"),
         };
         return answer;
       }
@@ -2196,30 +2178,35 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         const answer: EffectInspectResponse = {
           ok: true,
           diagnostics: [
-            { severity: "warning", line: 12, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 12).", fixable: false },
-            { severity: "warning", line: 19, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available (line 19).", fixable: false },
+            { severity: "warning", lines: [12, 16], more_lines: 0, column: 3, code: "text", kind: "missing_api", message: "Text is not drawn (lines 12 and 16)." },
+            { severity: "warning", lines: [19], more_lines: 0, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available and stops the script here (line 19)." },
           ],
           omitted: 0,
-          fixes: [],
           clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
         };
         return answer;
       }
       if (sc.has("import-findings-many")) {
-        const diagnostics = Array.from({ length: 50 }, (_, i) => ({
-          severity: "warning" as const,
-          line: i + 4,
-          column: 1,
-          code: "local_storage",
-          kind: "missing_api" as const,
-          message: `Saved browser storage (localStorage) is not available (line ${i + 4}).`,
-          fixable: false,
-        }));
         const answer: EffectInspectResponse = {
           ok: true,
-          diagnostics,
-          omitted: 15,
-          fixes: [],
+          diagnostics: [
+            { severity: "error", lines: [8], more_lines: 0, column: 3, code: "runtime_error", kind: "runtime", message: "line 8, col 3: ReferenceError: missingHelper is not defined" },
+            { severity: "warning", lines: [3], more_lines: 0, column: 1, code: "external_script", kind: "missing_api", message: "Scripts loaded from outside this file are skipped (line 3)." },
+            { severity: "warning", lines: [4], more_lines: 0, column: 1, code: "module_script", kind: "missing_api", message: "Module scripts run as ordinary scripts, so import and export do not work (line 4)." },
+            { severity: "warning", lines: [6, 12, 15], more_lines: 0, column: 3, code: "text", kind: "missing_api", message: "Text is not drawn and stops the script here (lines 6, 12 and 15)." },
+            { severity: "warning", lines: [10], more_lines: 0, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored; the rest still draws (line 10)." },
+            { severity: "warning", lines: [14], more_lines: 0, column: 3, code: "ctx_round_rect", kind: "missing_api", message: "roundRect is not available and stops the script here (line 14)." },
+            { severity: "warning", lines: [17], more_lines: 0, column: 3, code: "ctx_arc_to", kind: "missing_api", message: "arcTo is not available and stops the script here (line 17)." },
+            { severity: "warning", lines: [19], more_lines: 0, column: 3, code: "ctx_is_point_in_path", kind: "missing_api", message: "isPointInPath is not available and stops the script here (line 19)." },
+            { severity: "warning", lines: [21], more_lines: 0, column: 3, code: "ctx_create_pattern", kind: "missing_api", message: "Repeating image patterns (createPattern) are not available and stop the script here (line 21)." },
+            { severity: "warning", lines: [24, 28, 30], more_lines: 41, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available and stops the script here (lines 24, 28, 30 and 41 more)." },
+            { severity: "warning", lines: [33], more_lines: 0, column: 3, code: "fetch", kind: "missing_api", message: "Network requests (fetch) are not available and stop the script here (line 33)." },
+            { severity: "warning", lines: [36], more_lines: 0, column: 3, code: "xml_http_request", kind: "missing_api", message: "Network requests (XMLHttpRequest) are not available and stop the script here (line 36)." },
+            { severity: "warning", lines: [39], more_lines: 0, column: 3, code: "web_socket", kind: "missing_api", message: "Live network connections (WebSocket) are not available and stop the script here (line 39)." },
+            { severity: "warning", lines: [42], more_lines: 0, column: 3, code: "engine_zone", kind: "missing_api", message: "Device zone controls (engine.zone) are not available (line 42)." },
+            { severity: "warning", lines: [45], more_lines: 0, column: 3, code: "meter", kind: "missing_api", message: "SignalRGB meters (Meter) are not available and stop the script here (line 45)." },
+          ],
+          omitted: 0,
         };
         return answer;
       }
@@ -2228,12 +2215,11 @@ export async function demoRequest(method: string, path: string, body: unknown): 
           ok: true,
           diagnostics: [],
           omitted: 0,
-          fixes: [],
           clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
         };
         return answer;
       }
-      const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0, fixes: [] };
+      const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0 };
       return answer;
     }
     if (seg[1] === "import" && method === "POST") {
@@ -3302,83 +3288,6 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         patterns: Object.values(s.patterns).map((p) => structuredClone(p)),
       };
       return bundle;
-    }
-    if (seg[1] === "inspect" && method === "POST") {
-      const req = body as EffectInspectRequest;
-      const sc = scenario();
-      if (sc.has("import-findings")) {
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics: [
-            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
-            { severity: "warning", line: 18, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored (line 18).", fixable: false },
-            { severity: "warning", line: 22, column: 3, code: "fetch", kind: "missing_api", message: "Network requests with fetch are not available (line 22).", fixable: false },
-          ],
-          omitted: 0,
-          fixes: [],
-        };
-        return answer;
-      }
-      if (sc.has("import-findings-fixes")) {
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics: [
-            { severity: "warning", line: 1, column: 1, code: "utf8_bom", kind: "fix", message: "Starts with a hidden byte-order mark (line 1).", fixable: true },
-            { severity: "warning", line: 8, column: 9, code: "window_inner_width", kind: "fix", message: "Uses window.innerWidth; this file's canvas is 320 wide (line 8).", fixable: true },
-            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
-          ],
-          omitted: 0,
-          fixes: [
-            { line: 1, label: "Remove hidden start-of-file mark", before: "[BOM]<head><title>Sized</title></head>", after: "<head><title>Sized</title></head>" },
-            { line: 8, label: "Use the canvas width (320)", before: "var w = window.innerWidth;", after: "var w = 320;" },
-          ],
-          fixed_html: req.html.replace(/^\uFEFF/, "").replaceAll("window.innerWidth", "320"),
-        };
-        return answer;
-      }
-      if (sc.has("import-findings-clash")) {
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics: [
-            { severity: "warning", line: 12, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 12).", fixable: false },
-            { severity: "warning", line: 19, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available (line 19).", fixable: false },
-          ],
-          omitted: 0,
-          fixes: [],
-          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
-        };
-        return answer;
-      }
-      if (sc.has("import-findings-many")) {
-        const diagnostics = Array.from({ length: 50 }, (_, i) => ({
-          severity: "warning" as const,
-          line: i + 4,
-          column: 1,
-          code: "local_storage",
-          kind: "missing_api" as const,
-          message: `Saved browser storage (localStorage) is not available (line ${i + 4}).`,
-          fixable: false,
-        }));
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics,
-          omitted: 15,
-          fixes: [],
-        };
-        return answer;
-      }
-      if (sc.has("import-name-taken")) {
-        const answer: EffectInspectResponse = {
-          ok: true,
-          diagnostics: [],
-          omitted: 0,
-          fixes: [],
-          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
-        };
-        return answer;
-      }
-      const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0, fixes: [] };
-      return answer;
     }
     if (seg[1] === "import" && method === "POST") {
       const bundle = body as ExportBundle;

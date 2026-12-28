@@ -177,7 +177,7 @@
     "title": "Inspect effect",
     "hint": "Effects",
     "href": "/docs/api/effects-inspect",
-    "keywords": "inspect effect effects checks an html effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash. /docs/api/effects-inspect"
+    "keywords": "inspect effect effects checks an html effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash. /docs/api/effects-inspect"
   },
   {
     "title": "Effect preview",
