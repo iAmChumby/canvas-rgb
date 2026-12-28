@@ -262,13 +262,25 @@ struct Slot {
     done: Condvar,
 }
 
-/// A check by its kind, the PC it reads, and whether it was asked about lights ([`about_lights`]).
-type Key = (CheckId, usize, bool);
+/// A check by its kind, the PC it reads, and what it was asked about.
+type Key = (CheckId, usize, About);
 type InFlight = HashMap<Key, Arc<Slot>>;
 
-/// PawnIO is asked about fans, except under the two problems that are about lights and devices.
-fn about_lights(problem: ProblemKind) -> bool {
-    matches!(problem, ProblemKind::LightsNotWorking | ProblemKind::DeviceMissing)
+/// What the PawnIO check is asked about. Only a person who says that the fans do not work has a
+/// problem on every PC where canvas-rgb cannot drive them; under "something else" that is a fact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum About {
+    Lights,
+    Fans,
+    Anything,
+}
+
+fn about(problem: ProblemKind) -> About {
+    match problem {
+        ProblemKind::LightsNotWorking | ProblemKind::DeviceMissing => About::Lights,
+        ProblemKind::FansNotWorking => About::Fans,
+        ProblemKind::ServiceDown | ProblemKind::Other => About::Anything,
+    }
 }
 
 /// The checks running now, by kind and PC. A read that hangs cannot be stopped, so it is not
@@ -290,10 +302,10 @@ fn did_not_finish() -> Answer {
 }
 
 /// The running check of this kind, or a new one.
-fn start(id: CheckId, lights: bool, daemon: &Arc<Option<DaemonFacts>>, machine: &Arc<dyn Machine>) -> Arc<Slot> {
+fn start(id: CheckId, asked: About, daemon: &Arc<Option<DaemonFacts>>, machine: &Arc<dyn Machine>) -> Arc<Slot> {
     // The running thread holds `machine`, so its address is not reused while the entry is there.
-    let lights = lights && id == CheckId::Pawnio;
-    let key = (id, Arc::as_ptr(machine).cast::<()>() as usize, lights);
+    let asked = if id == CheckId::Pawnio { asked } else { About::Anything };
+    let key = (id, Arc::as_ptr(machine).cast::<()>() as usize, asked);
     let mut running = lock(&RUNNING);
     if let Some(slot) = running.get(&key) {
         return Arc::clone(slot);
@@ -305,7 +317,7 @@ fn start(id: CheckId, lights: bool, daemon: &Arc<Option<DaemonFacts>>, machine: 
     let spawned = std::thread::Builder::new().name("diag-check".into()).spawn(move || {
         // A check that panics still answers, so its entry does not stay for good.
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_one(id, lights, daemon.as_ref().as_ref(), machine.as_ref())
+            run_one(id, asked, daemon.as_ref().as_ref(), machine.as_ref())
         }));
         finish(key, &theirs, answer.unwrap_or_else(|_| did_not_finish()));
     });
@@ -326,7 +338,7 @@ pub fn run_checks(
 ) -> DiagReport {
     let daemon = Arc::new(daemon);
     let waiting: Vec<(CheckId, Arc<Slot>)> =
-        checks_for(problem).iter().map(|&id| (id, start(id, about_lights(problem), &daemon, &machine))).collect();
+        checks_for(problem).iter().map(|&id| (id, start(id, about(problem), &daemon, &machine))).collect();
     let deadline = Instant::now() + limit;
     let checks = waiting
         .into_iter()
@@ -361,12 +373,12 @@ pub fn or_checked_here<E>(
     asked.unwrap_or_else(|_| local(problem))
 }
 
-fn run_one(id: CheckId, lights: bool, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
+fn run_one(id: CheckId, asked: About, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
     match id {
         CheckId::Service => service(daemon, machine),
         CheckId::OtherRgbApp => other_rgb_app(machine),
         CheckId::Openrgb => openrgb(daemon, machine),
-        CheckId::Pawnio => pawnio(lights, daemon, machine),
+        CheckId::Pawnio => pawnio(asked, daemon, machine),
         CheckId::DeviceMissing => devices(daemon),
         CheckId::SavedFiles => saved_files(daemon, machine),
     }
@@ -621,7 +633,7 @@ fn openrgb(daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
     }
 }
 
-fn pawnio(lights: bool, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
+fn pawnio(asked: About, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> Answer {
     let cannot = || Answer::unknown("Could not check whether PawnIO is installed.").fix(FixAction::Retry);
     let driver = machine.registry().string(system::Hive::Machine, PAWNIO_KEY, "ImagePath").map(|v| v.is_some());
     let home = machine.pawnio_home();
@@ -640,19 +652,19 @@ fn pawnio(lights: bool, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> 
                 }
             }
             if missing.is_empty() {
-                return if lights { there_for_lights(daemon) } else { fans(daemon) };
+                return if asked == About::Lights { there_for_lights(daemon) } else { fans(asked, daemon) };
             }
             let verb = if missing.len() == 1 { "this file is" } else { "these files are" };
             format!("PawnIO is installed, but {verb} missing: {}.", listed(&missing))
         }
     };
-    without_pawnio(what, driver && library, lights, machine)
+    without_pawnio(what, driver && library, asked, machine)
 }
 
 /// PawnIO, or a part of it, is missing. For fans that is a problem where it is needed: a board
 /// canvas-rgb can drive, or saved settings that follow a temperature read through it. For lights,
 /// nobody can say whether this PC's need it.
-fn without_pawnio(what: String, installed: bool, lights: bool, machine: &dyn Machine) -> Answer {
+fn without_pawnio(what: String, installed: bool, asked: About, machine: &dyn Machine) -> Answer {
     const LOSS: &str = "Without it canvas-rgb cannot read or set motherboard fans or the CPU temperature.";
     let with_step = |answer: Answer| {
         if installed {
@@ -661,7 +673,7 @@ fn without_pawnio(what: String, installed: bool, lights: bool, machine: &dyn Mac
             answer.next("Install PawnIO, then restart the PC.").fix(FixAction::OpenPawnIoPage)
         }
     };
-    if lights {
+    if asked == About::Lights {
         // The words of the app's own checklist (`DeviceChecklist.tsx`).
         return with_step(Answer::unknown(format!(
             "{what} RAM, motherboard and graphics card lights can also need the PawnIO driver."
@@ -675,6 +687,12 @@ fn without_pawnio(what: String, installed: bool, lights: bool, machine: &dyn Mac
     if follows == Ok(true) {
         return with_step(Answer::found(format!(
             "Saved fan settings follow a temperature that is read through PawnIO. {what} {LOSS}"
+        )));
+    }
+    if asked == About::Fans {
+        // Which fan chip this board has cannot be read without PawnIO, so nothing more is promised.
+        return with_step(Answer::found(format!(
+            "{what} {LOSS} Whether this motherboard is supported can be read once PawnIO is there."
         )));
     }
     if board.is_err() || follows.is_err() {
@@ -736,7 +754,7 @@ fn not_opened() -> Answer {
 }
 
 /// PawnIO and its files are there; whether the fans are driven is the fan service's answer.
-fn fans(daemon: Option<&DaemonFacts>) -> Answer {
+fn fans(asked: About, daemon: Option<&DaemonFacts>) -> Answer {
     const THERE: &str = "PawnIO and its required files are installed";
     let Some(fans) = daemon.and_then(|d| d.fans.as_ref()) else {
         return Answer::unknown(format!("{THERE}. Whether the fans are driven cannot be checked right now."))
@@ -750,10 +768,13 @@ fn fans(daemon: Option<&DaemonFacts>) -> Answer {
     match fans.chip_problem {
         Some(ChipProblem::PawnIoUnavailable) => return not_opened(),
         Some(ChipProblem::ChipNotFound) => {
-            // Nothing is wrong with PawnIO: the board is one canvas-rgb does not drive.
-            let answer = Answer::ok(format!(
-                "{THERE}. canvas-rgb found no supported fan chip on this motherboard, so it cannot drive the motherboard fans."
-            ));
+            // Nothing is wrong with PawnIO: the board is one canvas-rgb does not drive. To a person
+            // whose fans do not work, that is the answer.
+            const NO_CHIP: &str = "canvas-rgb found no supported fan chip on this motherboard, so it cannot drive the motherboard fans.";
+            if asked == About::Fans {
+                return Answer::found(NO_CHIP).next(graphics.unwrap_or("Set these fans in the motherboard's BIOS."));
+            }
+            let answer = Answer::ok(format!("{THERE}. {NO_CHIP}"));
             return match graphics {
                 Some(next) => answer.next(next),
                 None => answer,

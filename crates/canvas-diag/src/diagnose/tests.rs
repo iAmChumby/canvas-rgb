@@ -784,6 +784,30 @@ fn after_a_crash_stop_the_next_step_is_to_sign_in_again() {
     assert!(include_str!("../../../canvas-svc/src/daemon.rs").contains("it starts again at the next sign-in"));
 }
 
+/// The released 0.27.0 on a clean PC (#559): "Fans aren't working" said "Nothing wrong found" where
+/// PawnIO was not installed.
+#[test]
+fn fans_that_canvas_rgb_cannot_drive_are_found_when_the_fans_are_the_problem() {
+    let got = check_for(ProblemKind::FansNotWorking, None, no_pawnio());
+    says(&got, Found, "The PawnIO driver is not installed.");
+    says(&got, Found, "Install PawnIO, then restart the PC.");
+    assert_eq!(got.fixes, [FixAction::OpenPawnIoPage]);
+    let unsupported = |graphics_fans| DaemonFacts {
+        fans: Some(FanFacts {
+            chip_checked: true,
+            chip_problem: Some(ChipProblem::ChipNotFound),
+            graphics_fans,
+            ..FanFacts::default()
+        }),
+        ..facts()
+    };
+    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(false)), Pc::default());
+    says(&got, Found, "no supported fan chip");
+    says(&got, Found, "BIOS");
+    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(true)), Pc::default());
+    says(&got, Found, "graphics fans");
+}
+
 #[test]
 fn a_supported_board_without_pawnio_is_a_problem_for_fans() {
     const NEEDS: &str = "Fan control on this motherboard needs PawnIO";
@@ -798,7 +822,7 @@ fn a_supported_board_without_pawnio_is_a_problem_for_fans() {
     let got = check_for(ProblemKind::FansNotWorking, None, pc);
     says(&got, Found, NEEDS);
     says(&got, Found, "Install PawnIO, then restart the PC.");
-    let got = check_for(ProblemKind::FansNotWorking, None, no_pawnio());
+    let got = check_for(ProblemKind::Other, None, no_pawnio());
     says(&got, Fine, "Without it canvas-rgb cannot read or set motherboard fans");
     let table = include_str!("../../../canvas-svc/src/board.rs");
     assert!(table.contains(&format!("\"{SUPPORTED_BOARD}\"")));
