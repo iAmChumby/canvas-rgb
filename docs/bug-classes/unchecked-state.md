@@ -793,5 +793,5 @@ or acts as if a step worked without checking that it did.
   check did not ask canvas-rgb, whose heartbeats got no answer. Fixed: `DaemonFacts.service_down`
   carries that to the check (`crates/canvas-diag/src/diagnose.rs`, `service`). Tests:
   `a_service_that_stopped_answering_canvas_rgb_is_found` and
-  `get_diag_check_says_when_the_service_does_not_answer`. No other check reads the service's state
-  from Windows alone.
+  `get_diag_check_says_when_the_service_does_not_answer`. No other check reads the state of
+  canvas-rgb's own service from Windows alone.
