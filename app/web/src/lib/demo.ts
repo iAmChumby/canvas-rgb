@@ -42,6 +42,7 @@ import {
   saveError,
   unknownDevicesScenario,
   untestedDriversScenario,
+  hardwareScenario,
   wakingMs,
 } from "@/lib/demoScenarios";
 import {
@@ -2039,6 +2040,13 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     return bad();
   }
 
+
+  if (head === "hardware") {
+    if (seg.length === 1 && method === "GET") {
+      return hardwareScenario();
+    }
+    return bad();
+  }
 
   if (head === "drivers") {
     if (seg.length === 1 && method === "GET") {

@@ -43,6 +43,10 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb devices unknown`](/docs/cli/devices-unknown)
 - [`canvas-rgb devices request <n> [--print]`](/docs/cli/devices-request)
 
+### hardware
+
+- [`canvas-rgb hardware`](/docs/cli/hardware)
+
 ### lights
 
 - [`canvas-rgb lights list`](/docs/cli/lights-list)

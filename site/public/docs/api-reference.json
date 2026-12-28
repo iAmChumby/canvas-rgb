@@ -4014,6 +4014,62 @@
       "queryType": {}
     },
     {
+      "path": "/api/v1/hardware",
+      "title": "Found hardware",
+      "area": "Devices and lights",
+      "methods": [
+        "GET"
+      ],
+      "pathParams": [],
+      "descriptions": {
+        "GET": "Reports what canvas-rgb found on this PC and what it can control. Built from held state without opening devices, starting a scan or writing anything, with no serial numbers or Bluetooth addresses."
+      },
+      "examples": {
+        "GET": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X GET -H \"Authorization: Bearer $TOKEN\" \"http://127.0.0.1:9430/api/v1/hardware\""
+      },
+      "requestType": {
+        "GET": "none"
+      },
+      "responseType": {
+        "GET": "HardwareReport"
+      },
+      "requestShape": {},
+      "responseShape": {
+        "GET": {
+          "label": "HardwareReport",
+          "fields": [
+            {
+              "name": "board",
+              "type": "string or null",
+              "meaning": "The motherboard product name reported by Windows, when readable.",
+              "optional": true
+            },
+            {
+              "name": "offline",
+              "type": "boolean",
+              "meaning": "True when the command line fell back to Windows' listing because the background service did not answer.",
+              "optional": true
+            },
+            {
+              "name": "note",
+              "type": "string or null",
+              "meaning": "A note qualifying the whole report, for example when only Windows' listing is shown.",
+              "optional": true
+            },
+            {
+              "name": "rows",
+              "type": "array of HardwareRow",
+              "meaning": "One row per found hardware item or category, with what works and what does not."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "GET": []
+      },
+      "queryType": {}
+    },
+    {
       "path": "/api/v1/lights",
       "title": "Lights",
       "area": "Devices and lights",
@@ -8074,6 +8130,34 @@
         }
       ]
     },
+    "HardwareReport": {
+      "fields": [
+        {
+          "name": "board",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "The motherboard product name reported by Windows, when readable."
+        },
+        {
+          "name": "offline",
+          "type": "boolean",
+          "optional": true,
+          "meaning": "True when the command line fell back to Windows' listing because the background service did not answer."
+        },
+        {
+          "name": "note",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "A note qualifying the whole report, for example when only Windows' listing is shown."
+        },
+        {
+          "name": "rows",
+          "type": "array of HardwareRow",
+          "optional": false,
+          "meaning": "One row per found hardware item or category, with what works and what does not."
+        }
+      ]
+    },
     "LightsResponse": {
       "fields": [
         {
@@ -10573,6 +10657,40 @@
         }
       ]
     },
+    "HardwareRow": {
+      "fields": [
+        {
+          "name": "kind",
+          "type": "HardwareKind",
+          "optional": false,
+          "meaning": "Category of the row: lights, fans, temperatures, mouse, controller, keyboard or display."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "optional": false,
+          "meaning": "Sanitized display name with control, invisible and bidirectional characters removed."
+        },
+        {
+          "name": "state",
+          "type": "HardwareState",
+          "optional": false,
+          "meaning": "Whether canvas-rgb can control it: works, partly, read_only, not_controlled or unknown."
+        },
+        {
+          "name": "can",
+          "type": "string",
+          "optional": false,
+          "meaning": "What works right now, in one short sentence."
+        },
+        {
+          "name": "cannot",
+          "type": "string or null",
+          "optional": true,
+          "meaning": "What does not work or what to do next, when applicable."
+        }
+      ]
+    },
     "Arrangement": {
       "fields": [],
       "note": "One of: \"single\", \"strip\", \"ring\", \"grid\".",
@@ -12047,6 +12165,66 @@
         {
           "value": "fan_fault",
           "meaning": "Stopped because a fan slowed, stopped, or did not return."
+        }
+      ]
+    },
+    "HardwareKind": {
+      "fields": [],
+      "note": "One of: \"lights\", \"fans\", \"temperatures\", \"mouse\", \"controller\", \"keyboard\", \"display\".",
+      "values": [
+        {
+          "value": "lights",
+          "meaning": "Lighting devices and OpenRGB lights."
+        },
+        {
+          "value": "fans",
+          "meaning": "Motherboard and graphics card fan headers."
+        },
+        {
+          "value": "temperatures",
+          "meaning": "CPU, GPU and motherboard temperature readings."
+        },
+        {
+          "value": "mouse",
+          "meaning": "A supported mouse peripheral."
+        },
+        {
+          "value": "controller",
+          "meaning": "A supported game controller peripheral."
+        },
+        {
+          "value": "keyboard",
+          "meaning": "A supported keyboard."
+        },
+        {
+          "value": "display",
+          "meaning": "A supported numeric display."
+        }
+      ]
+    },
+    "HardwareState": {
+      "fields": [],
+      "note": "One of: \"works\", \"partly\", \"read_only\", \"not_controlled\", \"unknown\".",
+      "values": [
+        {
+          "value": "works",
+          "meaning": "Found and controlled by canvas-rgb."
+        },
+        {
+          "value": "partly",
+          "meaning": "Works in part; the row says what is limited."
+        },
+        {
+          "value": "read_only",
+          "meaning": "Speeds or readings are shown, without control."
+        },
+        {
+          "value": "not_controlled",
+          "meaning": "Found, but canvas-rgb cannot control it right now."
+        },
+        {
+          "value": "unknown",
+          "meaning": "No answer yet, or not connected right now."
         }
       ]
     },

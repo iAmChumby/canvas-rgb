@@ -21,6 +21,7 @@ vi.mock("@/lib/endpoints", () => ({
     about: vi.fn(async () => Promise.reject(new Error("down"))),
     aboutReport: vi.fn(async () => Promise.reject(new Error("down"))),
     unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
+    hardware: vi.fn(async () => ({ board: null, rows: [] })),
   },
 }));
 

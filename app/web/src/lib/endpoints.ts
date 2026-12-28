@@ -15,6 +15,7 @@ import type { OutputState } from "@/proto/OutputState";
 import type { PatchOutput } from "@/proto/PatchOutput";
 import type { DevicesResponse } from "@/proto/DevicesResponse";
 import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
+import type { HardwareReport } from "@/proto/HardwareReport";
 import type { DriversResponse } from "@/proto/DriversResponse";
 import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
 import type { PatchZone } from "@/proto/PatchZone";
@@ -171,6 +172,8 @@ export const api = {
   devices: () => request<DevicesResponse>("GET", routes.devices),
   /** Unsupported HID devices Windows already lists, without opening them (#1162). */
   unknownDevices: () => request<UnknownDevicesResponse>("GET", routes.devicesUnknown),
+  /** What canvas-rgb found on this PC and what it can control (#1186). */
+  hardware: () => request<HardwareReport>("GET", routes.hardware),
   /** Untested drivers whose device is present (#1168). Empty when none matches. */
   drivers: () => request<DriversResponse>("GET", routes.drivers),
   /** Switches one untested driver on or off for its current firmware release (#1168). */

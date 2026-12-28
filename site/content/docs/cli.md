@@ -73,6 +73,12 @@ Lists unsupported HID devices via Windows HID enumeration (`hidapi` opens each i
 
 Builds a pre-filled GitHub device support request for the numbered entry from `devices unknown`, prints the exact fields and address, and opens it in your browser unless `--print` is given. For a Bluetooth device, or one whose connection Windows does not tell, it opens nothing, because the name often holds a person's name: check the text, then open the address yourself. Nothing is posted until you submit it on GitHub.
 
+## hardware
+
+`canvas-rgb hardware`
+
+Shows one list of what canvas-rgb found on this PC and what it can control: lights, fans, temperatures, mouse, controller, keyboard and displays. Opens no device, starts no scan and writes nothing. Serial numbers and Bluetooth addresses are excluded. When the background service is not answering, it prints the motherboard name and the supported USB devices that Windows lists, and says that this is only what Windows lists.
+
 ## lights
 
 `canvas-rgb lights list`
