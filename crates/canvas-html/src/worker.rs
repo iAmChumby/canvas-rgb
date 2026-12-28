@@ -25,6 +25,9 @@ const MARGIN_MS: u64 = 3_000;
 const TIME_STEP: Duration = Duration::from_millis(16);
 /// How often a waiting caller looks at the deadline.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// The name of every effect's thread. A panic there is caught, so the daemon's panic hook asks
+/// for it.
+pub const EFFECT_THREAD_NAME: &str = "html-effect";
 /// The most files with a given-up thread still running. At this number no other effect starts.
 const MAX_STUCK: usize = 2;
 
@@ -355,7 +358,7 @@ impl HtmlEffect {
         // The caller's log subscriber is the thread's too.
         let log = tracing::dispatcher::get_default(Clone::clone);
         let handle = std::thread::Builder::new()
-            .name("html-effect".to_string())
+            .name(EFFECT_THREAD_NAME.to_string())
             .stack_size(4 * 1024 * 1024)
             .spawn(move || {
                 // Declared first, so it runs after the effect is dropped.
