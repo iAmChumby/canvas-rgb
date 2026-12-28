@@ -1,1 +1,0 @@
-- Added the `Test my fans` flow on the Fans page with clear wording for every phase, stop reason, failed return, and silent service. (#1173)

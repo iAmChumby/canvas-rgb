@@ -1,1 +1,0 @@
-- Fan test stops now avoid claiming fans are back with your BIOS after a slowed, stopped, or unreturned fan, watch every fan for 30 seconds before saving, allow repeat tests from a fast profile, hide fan speeds in the rail deck, displays, and CLI while judging, and drop any header that failed to return from the saved result. (#1146)

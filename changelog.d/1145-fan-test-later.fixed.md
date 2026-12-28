@@ -1,1 +1,0 @@
-- When a fan test stop takes a fan you had set away from canvas-rgb, the message says to restart your PC, another program's change no longer costs a fan its pass, and the last check no longer says speeds are hidden until you answer. (#1145)

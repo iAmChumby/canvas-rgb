@@ -1,1 +1,0 @@
-- Added the fan test API, pipe request, permission ticket helper, and `canvas-rgb fans test` command so only a person at the PC can start the test. (#1173)

@@ -1,1 +1,0 @@
-- The README and site now say which mouse and controller settings need the receiver or a cable, and which jobs still need the maker's app. (#1152)
