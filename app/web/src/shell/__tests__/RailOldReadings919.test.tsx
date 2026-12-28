@@ -142,6 +142,49 @@ describe("the rail after the service stops answering (#919 A-058)", () => {
     act(() => patchSnap({ status: status(), statusError: null, statusFault: null }));
     expect(values()[0]).toContain("54");
   });
+
+  it("shows a dash on the Fans meter while the fan test is in a judging phase (#1146)", () => {
+    render(<RailDeck />);
+    fireEvent.click(screen.getByRole("radio", { name: "System" }));
+    const fanMeter = () =>
+      Array.from(document.querySelectorAll(".rail-meter-value"))[2]?.textContent ?? "";
+    expect(fanMeter()).toContain("900");
+
+    for (const phase of ["spinning", "restoring", "asking"] as const) {
+      act(() =>
+        patchSnap({
+          fans: {
+            headers: [{ id: "cpu_fan", rpm: 900, on_bios: false }],
+            temps: [
+              { source: { type: "cpu" }, celsius: 54 },
+              { source: { type: "gpu" }, celsius: 61 },
+            ],
+            active_profile: "Quiet",
+            test: { phase, step: 2, steps: 8, message: null, results: [] },
+          } as never,
+        }),
+      );
+      expect(fanMeter(), phase).toContain("—");
+      expect(fanMeter(), phase).not.toContain("900");
+    }
+
+    for (const phase of ["ready", "measuring", "done", "stopped"] as const) {
+      act(() =>
+        patchSnap({
+          fans: {
+            headers: [{ id: "cpu_fan", rpm: 900, on_bios: false }],
+            temps: [
+              { source: { type: "cpu" }, celsius: 54 },
+              { source: { type: "gpu" }, celsius: 61 },
+            ],
+            active_profile: "Quiet",
+            test: { phase, step: 2, steps: 8, message: null, results: [] },
+          } as never,
+        }),
+      );
+      expect(fanMeter(), phase).toContain("900");
+    }
+  });
 });
 
 describe("the status details after the service stops (#919 A-265)", () => {

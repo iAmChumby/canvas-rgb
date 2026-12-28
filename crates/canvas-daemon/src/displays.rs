@@ -329,7 +329,18 @@ fn celsius(inputs: &Inputs<'_>, source: &TempSource) -> Option<f32> {
 }
 
 fn rpm(inputs: &Inputs<'_>, header: &str) -> Option<f32> {
-    let status = inputs.fans?.headers.iter().find(|h| h.id.as_str() == header)?;
+    let fans = inputs.fans?;
+    if fans.test.as_ref().is_some_and(|t| {
+        matches!(
+            t.phase,
+            canvas_proto::fans::FanTestPhase::Spinning
+                | canvas_proto::fans::FanTestPhase::Restoring
+                | canvas_proto::fans::FanTestPhase::Asking
+        )
+    }) {
+        return None;
+    }
+    let status = fans.headers.iter().find(|h| h.id.as_str() == header)?;
     status.rpm.map(|r| r as f32)
 }
 
@@ -807,6 +818,30 @@ mod tests {
             &inputs,
         );
         assert_eq!(no_rpm.value, None);
+    }
+
+    #[test]
+    fn a_fan_rpm_is_hidden_while_the_fan_test_is_judging() {
+        for phase in [
+            canvas_proto::fans::FanTestPhase::Spinning,
+            canvas_proto::fans::FanTestPhase::Restoring,
+            canvas_proto::fans::FanTestPhase::Asking,
+        ] {
+            let mut fans = status(vec![], vec![("pump_fan", Some(2400))]);
+            fans.test = Some(canvas_proto::fans::FanTestStatus {
+                phase,
+                step: 2,
+                steps: 8,
+                message: None,
+                results: vec![],
+                stop: None,
+            });
+            let value = display_value(
+                &config(DisplaySource::FanRpm { header: "pump_fan".into() }, DisplayUnit::Celsius, 0, None),
+                &Inputs { fans: Some(&fans), api: None },
+            );
+            assert_eq!(value.value, None, "phase={phase:?}");
+        }
     }
 
     #[test]

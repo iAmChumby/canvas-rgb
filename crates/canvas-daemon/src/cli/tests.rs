@@ -1446,6 +1446,41 @@ fn an_answer_with_no_headers_says_so() {
     assert!(text.contains("no fan headers"), "{text}");
 }
 
+#[test]
+fn fans_status_text_hides_rpm_and_duty_while_fan_test_is_judging() {
+    for phase in ["spinning", "restoring", "asking"] {
+        let mut answer = a_fans_answer(vec![a_header(
+            "cpu_fan",
+            serde_json::json!({ "mode": "bios" }),
+            true,
+            true,
+        )]);
+        answer["test"] = serde_json::json!({
+            "phase": phase,
+            "step": 2,
+            "steps": 8,
+            "message": null,
+            "results": []
+        });
+        let text = fans_status_text(&answer);
+        assert_eq!(the_mode_cell(&text, "cpu_fan"), "cpu_fan - - BIOS", "phase={phase}: {text}");
+    }
+    let mut answer = a_fans_answer(vec![a_header(
+        "cpu_fan",
+        serde_json::json!({ "mode": "bios" }),
+        true,
+        true,
+    )]);
+    answer["test"] = serde_json::json!({
+        "phase": "ready",
+        "step": 2,
+        "steps": 8,
+        "message": null,
+        "results": []
+    });
+    assert_eq!(the_mode_cell(&fans_status_text(&answer), "cpu_fan"), "cpu_fan 1200 40% BIOS");
+}
+
 // ------------------------------------------------ the scenes CLI and the run record (#377)
 
 /// A scratch `CANVAS_RGB_HOME` for one test, removed when the test ends. The variable is

@@ -13,6 +13,7 @@ import { getSnap, patchSnap, refreshAfterOutput, refreshAll, refreshStatus, serv
 import type { FansStatus } from "@/proto/FansStatus";
 import { RailStrip } from "@/shell/RailStrip";
 import { RunningPresetName } from "@/shell/RunningPresetName";
+import { isFanTestJudging } from "@/views/fans/FanTestPanel";
 import styles from "@/shell/RailDeck.module.css";
 
 /**
@@ -281,9 +282,11 @@ function SystemPanel({
   const meters = useMemo<Meter[]>(() => {
     const cpu = fans?.temps.find((t) => t.source.type === "cpu")?.celsius ?? null;
     const gpu = fans?.temps.find((t) => t.source.type === "gpu")?.celsius ?? null;
-    const readings = (fans?.headers ?? [])
-      .map((h) => h.rpm)
-      .filter((r): r is number => r !== null && r !== undefined);
+    const readings = isFanTestJudging(fans?.test)
+      ? []
+      : (fans?.headers ?? [])
+          .map((h) => h.rpm)
+          .filter((r): r is number => r !== null && r !== undefined);
     const rpm = readings.length > 0 ? Math.max(...readings) : null;
     // A whole number says no decimal: "54", not "54.0".
     const places = (v: number | null) => (v === null || Number.isInteger(v) ? 0 : 1);

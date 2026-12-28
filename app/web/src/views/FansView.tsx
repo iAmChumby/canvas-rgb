@@ -26,7 +26,7 @@ import { FansShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
 import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
-import { FanTestPanel, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
+import { FanTestPanel, JUDGING, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
 import fanTestStyles from "@/views/fans/FanTestPanel.module.css";
 import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
@@ -44,7 +44,6 @@ import type { FanMode } from "@/proto/FanMode";
 import type { FanProfile } from "@/proto/FanProfile";
 import type { FansStatus } from "@/proto/FansStatus";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
-import type { FanTestPhase } from "@/proto/FanTestPhase";
 import type { HotKind } from "@/proto/HotKind";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { TempSource } from "@/proto/TempSource";
@@ -162,9 +161,6 @@ function writeKnownHeaders(list: KnownHeader[]): void {
     // Storage can be blocked; the page still works without the memory.
   }
 }
-
-/** The phases in which the speeds would give the answer away: a pass needs the person's own (#1146). */
-const JUDGING: ReadonlySet<FanTestPhase> = new Set(["spinning", "restoring", "asking"]);
 
 export function FansView() {
   const fans = useSnap((s) => s.fans);
