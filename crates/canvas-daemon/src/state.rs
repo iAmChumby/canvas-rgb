@@ -784,6 +784,8 @@ impl App {
             crate::user_effects::html_builder_with_import_load(),
             crate::user_effects::STOCK_EFFECTS,
         ));
+        // Before the first scan of the effects folder.
+        user_effects.remember_given_up_in(&store.home);
         // The stacks are read before the API answers; the effect names they are checked against
         // are the stock ones until the effects folder is scanned (the daemon scans it right
         // after it builds the app and reads the file again then).

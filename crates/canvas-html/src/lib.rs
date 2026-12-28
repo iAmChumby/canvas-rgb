@@ -20,6 +20,8 @@ pub mod lint;
 mod parse;
 pub use parse::Position;
 mod raster;
+mod worker;
+pub use worker::{forget_given_up, given_up, stuck_threads, trust, HtmlEffect, GIVEN_UP_REASON, STUCK_REASON};
 
 use canvas_proto::{
     Canvas, Effect, InputNeeds, Inputs, PropKind, PropValue, PropertyDef, PropertySchema, Props,
@@ -37,6 +39,12 @@ pub enum HtmlError {
     /// The script ran longer than its budget and was stopped.
     #[error("timeout: {0}")]
     Timeout(String),
+    /// The script did not come back from a call, so its thread was left behind (#1150).
+    #[error("{}", worker::GIVEN_UP_REASON)]
+    GivenUp,
+    /// Too many such threads are still running for another effect to start.
+    #[error("{}", worker::STUCK_REASON)]
+    Stuck,
 }
 
 /// The frame rate the effect's animation is defined at. SignalRGB effects are written
@@ -246,8 +254,8 @@ pub const FRAME_BUDGET_MS: u64 = 100;
 /// script that never returns is stopped, and that is an error the tile render reports.
 pub const TILE_FRAME_BUDGET_MS: u64 = 30_000;
 
-/// One HTML effect instance: its own JS context and 2D canvas.
-pub struct HtmlEffect {
+/// The effect as it lives on its own thread; [`HtmlEffect`] is the caller's end of it.
+struct Script {
     /// The effect's schema: id, name, description and the property definitions.
     schema: PropertySchema,
     /// The script bodies, in file order.
@@ -307,42 +315,20 @@ pub struct HtmlEffect {
     /// Last audio spectrum pushed into QuickJS (`None` while showing silence or when
     /// `schema.needs.audio` is false). Held only so `Arc::ptr_eq` cannot suffer ABA reuse.
     last_audio: Option<std::sync::Arc<canvas_proto::AudioSpectrum>>,
+    /// Whether this update wrote the picture.
+    drawn: bool,
 }
 
-impl HtmlEffect {
-    /// `id` becomes `schema.id`; name/description/properties come from the file's
-    /// `<title>` and `<meta>` tags. `default_overrides` replace the file's declared
-    /// defaults for the keys given (keys are the file's `property` names, e.g. `speed`).
-    pub fn from_source(id: &str, html: &str, default_overrides: &Props) -> Result<Self, HtmlError> {
-        Self::from_source_seeded(id, html, default_overrides, entropy_seed())
-    }
-
-    /// The same as [`HtmlEffect::from_source`], with the random seed given. Two instances
-    /// built with the same seed draw the same random sequence, so their pictures match.
-    pub fn from_source_seeded(
+impl Script {
+    /// A script run on the calling thread, for the tests that look inside it.
+    #[cfg(test)]
+    fn from_source_seeded(
         id: &str,
         html: &str,
         default_overrides: &Props,
         seed: u32,
     ) -> Result<Self, HtmlError> {
-        Self::build(id, html, default_overrides, seed, LOAD_BUDGET_MS)
-    }
-
-    /// The same as [`HtmlEffect::from_source`], with the time the top-level scripts may take
-    /// given in milliseconds instead of [`LOAD_BUDGET_MS`].
-    ///
-    /// An import runs one load at a longer budget when the normal one ran out of time: a
-    /// machine that is busy with a game or a build can push an ordinary effect past two
-    /// seconds, and a script that really never returns needs the longer budget to be told
-    /// apart from it (#75). Every other load — the rescan, the lights, a tile — keeps the
-    /// normal budget.
-    pub fn from_source_with_load_budget(
-        id: &str,
-        html: &str,
-        default_overrides: &Props,
-        load_budget_ms: u64,
-    ) -> Result<Self, HtmlError> {
-        Self::build(id, html, default_overrides, entropy_seed(), load_budget_ms)
+        Self::build(id, html, default_overrides, seed, LOAD_BUDGET_MS, Default::default())
     }
 
     fn build(
@@ -351,6 +337,7 @@ impl HtmlEffect {
         default_overrides: &Props,
         seed: u32,
         load_budget_ms: u64,
+        watch: std::sync::Arc<worker::Watch>,
     ) -> Result<Self, HtmlError> {
         let parsed = parse::parse(html);
 
@@ -443,7 +430,7 @@ impl HtmlEffect {
         apply_overrides(&mut schema, default_overrides);
 
         // The JS engine. `Math.random` is seeded from `seed`.
-        let runtime = JsRuntime::new(width, height).map_err(|e| HtmlError::Script(e.to_string()))?;
+        let runtime = JsRuntime::watched(width, height, watch).map_err(|e| HtmlError::Script(e.to_string()))?;
         runtime
             .context
             .with(|ctx| {
@@ -485,6 +472,7 @@ impl HtmlEffect {
             blit_cols: Vec::new(),
             blit_rows: Vec::new(),
             last_audio: None,
+            drawn: false,
         };
 
         // Run the script now so a broken script is reported at load time, as the brief
@@ -508,41 +496,6 @@ impl HtmlEffect {
         effect.loaded = true;
 
         Ok(effect)
-    }
-
-    /// Puts the instance in tile mode: no frame is dropped for being slow.
-    ///
-    /// On the lights a frame that overruns [`FRAME_BUDGET_MS`] is dropped and the last good
-    /// one stays, so the render loop keeps its rate. A library tile has no rate to keep and
-    /// has to be the same picture on every machine, so a tile frame runs to its end and is
-    /// held to [`TILE_FRAME_BUDGET_MS`] only. A frame that fails for any reason is still
-    /// reported by [`HtmlEffect::errors`], and the tile render turns that into a failure.
-    pub fn tile_mode(mut self) -> Self {
-        self.frame_budget_ms = TILE_FRAME_BUDGET_MS;
-        self
-    }
-
-    /// Holds every later frame to the time left until `at`, as well as to its own budget.
-    /// A tile render passes the end of its render budget here, so a render never holds its
-    /// slot much past that budget however many frames one update asks for.
-    pub fn set_give_up_at(&mut self, at: Option<std::time::Instant>) {
-        self.give_up_at = at;
-    }
-
-    /// Whether a frame was stopped for running past its deadline. That says how busy the
-    /// machine was, not what the script does.
-    pub fn timed_out(&self) -> bool {
-        self.timed_out
-    }
-
-    /// The canvas' logical size.
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// The canvas element's id.
-    pub fn canvas_id(&self) -> &str {
-        &self.canvas_id
     }
 
     /// Installs the property values as globals.
@@ -614,6 +567,9 @@ impl HtmlEffect {
         let scripts = self.scripts.clone();
         // One budget for the whole load, not one per <script>.
         for (i, body) in scripts.into_iter().enumerate() {
+            if self.runtime.deadline.abandoned() {
+                break;
+            }
             // Browsers run page scripts in sloppy mode unless they say "use strict"; SignalRGB
             // effects rely on that (they assign an undeclared `i` in a `for`). rquickjs
             // defaults to strict, so the option is turned off here.
@@ -777,6 +733,9 @@ impl HtmlEffect {
             // cap its own functions hold it to.
             let queued_frames = callbacks.len().min(js::MAX_QUEUED_FRAMES);
             for i in 0..queued_frames {
+                if self.runtime.deadline.abandoned() {
+                    break;
+                }
                 // Each entry is `[id, callback]`; one canceled during this frame holds `null`.
                 let entry = callbacks.get::<rquickjs::Array<'_>>(i)?;
                 let callback = entry.get::<Value<'_>>(1)?;
@@ -828,6 +787,9 @@ impl HtmlEffect {
                 globals.set(js::TIMEOUT_SLOT, fresh.clone())?;
                 globals.set(js::TIMEOUT_RUNNING_SLOT, timers.clone())?;
                 for i in 0..count {
+                    if self.runtime.deadline.abandoned() {
+                        break;
+                    }
                     // Each entry is `[id, due_ms, callback]`. One cleared during this frame holds `null`.
                     let entry = timers.get::<rquickjs::Array<'_>>(i)?;
                     let timer = entry.get::<Value<'_>>(2)?;
@@ -870,6 +832,9 @@ impl HtmlEffect {
                 globals.set(js::INTERVAL_SLOT, fresh_intervals.clone())?;
                 globals.set(js::INTERVAL_RUNNING_SLOT, intervals.clone())?;
                 for i in 0..icount {
+                    if self.runtime.deadline.abandoned() {
+                        break;
+                    }
                     // Each entry is `[id, next_due_ms, interval_ms, callback]`.
                     let entry = intervals.get::<rquickjs::Array<'_>>(i)?;
                     let cb = entry.get::<Value<'_>>(3)?;
@@ -1014,30 +979,13 @@ impl HtmlEffect {
 
     /// The memory the effect holds in Rust, as counted against its limit.
     #[cfg(test)]
-    pub(crate) fn held_bytes(&self) -> usize {
+    fn held_bytes(&self) -> usize {
         self.runtime.deadline.held.used()
     }
 
-    /// The distinct errors this instance has reported so far. Empty means no script error
-    /// has occurred since the instance was created.
-    pub fn errors(&self) -> &[String] {
+    /// The distinct errors this instance has reported so far.
+    fn errors(&self) -> &[String] {
         &self.reported
-    }
-
-    /// The property values the effect is running with, after they were held to their ranges.
-    pub fn values(&self) -> &Props {
-        &self.values
-    }
-
-    /// What the loader ignored while the effect still loaded: a `<meta thumbnail>` tag that
-    /// did not parse. The effect runs as if the tag were not there.
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
-    }
-
-    /// The file line of each entry of [`HtmlEffect::warnings`].
-    pub fn warning_lines(&self) -> &[u32] {
-        &self.warning_lines
     }
 
     /// Pushes the latest audio spectrum into the JS runtime when this effect needs
@@ -1088,6 +1036,7 @@ impl HtmlEffect {
             self.blit_rows = (0..dst_h).map(|y| (y * src_h / dst_h).min(src_h - 1)).collect();
             self.blit_key = key;
         }
+        self.drawn = true;
         // A byte-to-float table replaces a division per channel.
         let lut: [f32; 256] = std::array::from_fn(|i| i as f32 * (1.0 / 255.0));
         for (y, &sy) in self.blit_rows.iter().enumerate() {
@@ -1419,7 +1368,7 @@ fn apply_overrides(schema: &mut PropertySchema, overrides: &Props) {
     }
 }
 
-impl Effect for HtmlEffect {
+impl Effect for Script {
     fn schema(&self) -> PropertySchema {
         self.schema.clone()
     }
@@ -1486,7 +1435,10 @@ impl Effect for HtmlEffect {
         // step into whole 60 Hz frames.
         self.accumulator += dt * EFFECT_FPS;
         let mut frames = 0u32;
-        while self.accumulator >= 1.0 && frames < MAX_FRAMES_PER_UPDATE && self.stopped.is_none() {
+        while self.accumulator >= 1.0 && frames < MAX_FRAMES_PER_UPDATE
+            && self.stopped.is_none()
+            && !self.runtime.deadline.abandoned()
+        {
             self.accumulator -= 1.0;
             frames += 1;
             match self.run_frame() {
@@ -1551,9 +1503,9 @@ mod tests {
                 requestAnimationFrame(f);
               }
               requestAnimationFrame(f);</script>"#;
-            let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1)
-                .expect("loads")
-                .tile_mode();
+            let mut effect = super::Script::from_source_seeded("t", html, &Props::new(), 1)
+                .expect("loads");
+            effect.frame_budget_ms = crate::TILE_FRAME_BUDGET_MS;
             let mut canvas = Canvas::new(8, 8);
             let mut held = Vec::new();
             for _ in 0..600 {
@@ -1578,7 +1530,7 @@ mod tests {
           var ctx = document.getElementById('c').getContext('2d');
           var g = ctx.createLinearGradient(0, 0, 8, 8); for (var i = 0; i < 16384; i++) { g.addColorStop(i / 16383, '#f00'); }
           ctx.fillStyle = g; ctx.strokeStyle = g; for (var j = 0; j < 256; j++) { ctx.save(); }</script>"#;
-        let effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        let effect = super::Script::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
         assert!(effect.held_bytes() < 1024 * 1024, "{}", effect.held_bytes());
     }
 
@@ -1587,7 +1539,7 @@ mod tests {
     fn a_broken_canvas_is_reported() {
         use canvas_proto::{Canvas, Effect, Inputs, Props};
         let html = r#"<canvas id="c" width="8" height="8"></canvas><script>var x = 1;</script>"#;
-        let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        let mut effect = super::Script::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
         let raster = effect.runtime.host.lock().expect("the host").raster.clone();
         let panicked = std::thread::spawn(move || {
             let _held = raster.lock().expect("the raster");
@@ -1611,14 +1563,14 @@ mod tests {
           var g = ctx.createLinearGradient(0, 0, 2048, 2048); g.addColorStop(0, '#f00'); g.addColorStop(1, '#00f');
           function f() { requestAnimationFrame(f); calls++; if (slow) { ctx.fillStyle = g; ctx.fillRect(0, 0, 2048, 2048); } }
           requestAnimationFrame(f);</script>"##;
-        let mut effect = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+        let mut effect = super::Script::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
         // The device size the script draws at is the incoming canvas's.
         let mut canvas = Canvas::new(1024, 1024);
         let inputs = Inputs::default();
-        let set = |effect: &super::HtmlEffect, slow: bool| {
+        let set = |effect: &super::Script, slow: bool| {
             effect.runtime.context.with(|ctx| ctx.globals().set("slow", slow).expect("sets"));
         };
-        let frame = |effect: &mut super::HtmlEffect, canvas: &mut Canvas, slow: bool| {
+        let frame = |effect: &mut super::Script, canvas: &mut Canvas, slow: bool| {
             set(effect, slow);
             effect.frame_budget_ms = if slow { 1 } else { 1000 };
             effect.update(1.001 / 60.0, canvas, &inputs);
@@ -1634,7 +1586,7 @@ mod tests {
         frame(&mut effect, &mut canvas, true);
         let why = effect.failure().expect("sixty slow frames in a row");
         assert!(why.contains("too slow"), "{why}");
-        let calls = |effect: &super::HtmlEffect| {
+        let calls = |effect: &super::Script| {
             effect.runtime.context.with(|ctx| ctx.globals().get::<_, u32>("calls").expect("calls"))
         };
         let before = calls(&effect);
@@ -1644,6 +1596,39 @@ mod tests {
         assert_eq!(calls(&effect), before, "it is not called again");
         assert_eq!(effect.failure(), Some(why), "and stays failed");
         assert!(canvas.pixels.iter().any(|p| p[0] > 0.0 || p[2] > 0.0), "the last picture stays");
+    }
+
+    /// What the effect's own thread costs a frame: 600 frames of each shipped effect, run on the
+    /// calling thread (as before #1150) and on a thread of its own, in turns.
+    #[test]
+    #[ignore = "timing benchmark; run with --release -- --ignored --nocapture"]
+    fn measure_the_cost_of_an_effects_own_thread() {
+        use canvas_proto::{Canvas, Effect, Inputs, Props};
+        fn six_hundred(effect: &mut dyn Effect) -> f64 {
+            let mut canvas = Canvas::new(80, 50);
+            let started = std::time::Instant::now();
+            for _ in 0..600 {
+                effect.update(1.001 / 60.0, &mut canvas, &Inputs::default());
+            }
+            started.elapsed().as_secs_f64() * 1000.0
+        }
+        for (name, html) in [
+            ("ink-drop", include_str!("../../canvas-daemon/stock-effects/ink-drop.html")),
+            ("wet-smear", include_str!("../../canvas-daemon/stock-effects/wet-smear.html")),
+            ("palette-knife", include_str!("../../canvas-daemon/stock-effects/palette-knife.html")),
+        ] {
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            for _ in 0..5 {
+                let mut direct = super::Script::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+                before.push(six_hundred(&mut direct));
+                let mut threaded = super::HtmlEffect::from_source_seeded("t", html, &Props::new(), 1).expect("loads");
+                after.push(six_hundred(&mut threaded));
+                assert!(threaded.errors().is_empty(), "{:?}", threaded.errors());
+            }
+            before.sort_by(f64::total_cmp);
+            after.sort_by(f64::total_cmp);
+            eprintln!("{name}: 600 frames, median of 5: before {:.1} ms, after {:.1} ms; all before {before:.1?}, after {after:.1?}", before[2], after[2]);
+        }
     }
 
     /// #1136: error columns count characters as an editor shows them, not UTF-8 bytes, across

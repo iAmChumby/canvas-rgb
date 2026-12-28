@@ -23,7 +23,7 @@ use canvas_proto::traits::Effect;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime};
 
 /// The id prefix every user HTML effect carries.
@@ -186,7 +186,7 @@ pub fn error_position(error: &str) -> (Option<u32>, Option<u32>) {
 /// said in words a person can read instead of the runtime's `timeout: ` prefix. Any other
 /// error is the runtime's own text, which names the script and, where it has one, the line.
 pub fn load_error_sentence_for(subject: &str, error: &str) -> String {
-    if crate::thumbnail::build_error_depends_on_load(error) {
+    if error.starts_with("timeout: ") {
         format!(
             "the {subject} took too long to load and was stopped: {}",
             error.trim_start_matches("timeout: ")
@@ -532,7 +532,9 @@ impl ParseFailure {
     /// starts with `timeout: `, which is not what a person needs to read, and the file is
     /// tried again, so the words say so.
     fn from_error(error: String) -> Self {
-        if crate::thumbnail::build_error_depends_on_load(&error) {
+        if error == canvas_html::STUCK_REASON {
+            Self { error, depends_on_load: true }
+        } else if crate::thumbnail::build_error_depends_on_load(&error) {
             let detail = error.trim_start_matches("timeout: ");
             Self {
                 error: format!(
@@ -542,6 +544,44 @@ impl ParseFailure {
             }
         } else {
             Self { error, depends_on_load: false }
+        }
+    }
+}
+
+/// The files given up during their load (#1150), in the daemon's folder: file name to
+/// [`source_hash`]. Such a file is not loaded again until it changes or is imported again.
+pub const GIVEN_UP_FILE: &str = "effects-given-up.json";
+const GIVEN_UP_SCHEMA: u32 = 1;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct GivenUpFile {
+    schema_version: u32,
+    files: BTreeMap<String, String>,
+}
+
+impl crate::storage::SchemaVersioned for GivenUpFile {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+}
+
+#[derive(Default)]
+struct GivenUp {
+    /// Where the record is kept; `None` in memory only, also when the file could not be read,
+    /// so that nothing is written over it.
+    path: Option<PathBuf>,
+    record: GivenUpFile,
+}
+
+impl GivenUp {
+    /// Changes the record and writes it. A write that fails keeps the change in memory, so this
+    /// run still skips the file; the next change writes the whole record again.
+    fn change(&mut self, change: impl FnOnce(&mut BTreeMap<String, String>)) {
+        change(&mut self.record.files);
+        self.record.schema_version = GIVEN_UP_SCHEMA;
+        let Some(path) = &self.path else { return };
+        if let Err(error) = crate::storage::write_json(path, &self.record) {
+            tracing::warn!(path = %path.display(), %error, "the list of effects that were turned off was not saved");
         }
     }
 }
@@ -580,6 +620,8 @@ pub struct UserEffects {
     /// ends before anything is written.
     import_builder: Builder,
     state: RwLock<State>,
+    /// The files given up during their load.
+    given_up: Mutex<GivenUp>,
     /// The longest a file whose load ran out of time waits before it is parsed again.
     max_retry_after: Duration,
     /// The clock that back-off is measured against.
@@ -675,6 +717,8 @@ impl UserEffects {
         let now = clock();
         let mut state = State::default();
         for (stem, source) in stock {
+            // A shipped effect starts however many of the person's effects are stuck.
+            canvas_html::trust(source);
             let id = format!("{USER_EFFECT_PREFIX}{stem}");
             match builder(&id, source) {
                 Ok(effect) => {
@@ -702,10 +746,30 @@ impl UserEffects {
             tile_builder,
             import_builder,
             state: RwLock::new(state),
+            given_up: Mutex::default(),
             max_retry_after,
             clock,
             generation: AtomicU64::new(0),
         }
+    }
+
+    /// Keeps the files given up during their load in `home`, and reads the ones kept there.
+    /// Called before the first [`UserEffects::rescan`].
+    pub fn remember_given_up_in(&self, home: &Path) {
+        let path = home.join(GIVEN_UP_FILE);
+        let read = crate::storage::read_parsed::<GivenUpFile>(&path, GIVEN_UP_SCHEMA, GIVEN_UP_FILE);
+        let mut given_up = self.given_up();
+        match read {
+            Ok(record) => {
+                given_up.record = record.unwrap_or_default();
+                given_up.path = Some(path);
+            }
+            Err(error) => tracing::error!(%error, "{GIVEN_UP_FILE} could not be read; it is left as it is"),
+        }
+    }
+
+    fn given_up(&self) -> MutexGuard<'_, GivenUp> {
+        self.given_up.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The current generation. It changes exactly when a rescan changes the set.
@@ -804,6 +868,20 @@ impl UserEffects {
     ///
     /// Tests that inject a builder inject it here too.
     pub fn check_import(&self, id: &str, html: &str) -> ImportCheck {
+        // The person asks for this file again.
+        canvas_html::forget_given_up(html);
+        let check = self.check_load(id, html);
+        if matches!(check, ImportCheck::Loads) {
+            let hash = source_hash(html);
+            let mut given_up = self.given_up();
+            if given_up.record.files.values().any(|kept| *kept == hash) {
+                given_up.change(|files| files.retain(|_, kept| *kept != hash));
+            }
+        }
+        check
+    }
+
+    fn check_load(&self, id: &str, html: &str) -> ImportCheck {
         match (self.builder)(id, html) {
             Ok(_) => ImportCheck::Loads,
             Err(error) if crate::thumbnail::build_error_depends_on_load(&error) => {
@@ -1041,7 +1119,21 @@ impl UserEffects {
                     .to_string(),
             )
         })?;
-        let effect = (self.builder)(&id, &source).map_err(ParseFailure::from_error)?;
+        let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let hash = source_hash(&source);
+        if self.given_up().record.files.get(&file_name) == Some(&hash) {
+            return Err(ParseFailure::plain(canvas_html::GIVEN_UP_REASON.to_string()));
+        }
+        // Given up by an earlier call in this run, not by this load: nothing new to keep.
+        let before = canvas_html::given_up(&source);
+        let effect = (self.builder)(&id, &source).map_err(|error| {
+            if !before && canvas_html::given_up(&source) {
+                self.given_up().change(|files| {
+                    files.insert(file_name, hash);
+                });
+            }
+            ParseFailure::from_error(error)
+        })?;
         let mut schema = effect.schema();
         // The id is the file's, whatever the effect reports.
         schema.id = id;
