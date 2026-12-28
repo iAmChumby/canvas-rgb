@@ -1,0 +1,1 @@
+- When a light cannot be flashed from the group device list, the editor says so once for that light. (#473)
