@@ -16,6 +16,7 @@ mod audio;
 mod color;
 mod js;
 mod limits;
+pub mod lint;
 mod parse;
 pub use parse::Position;
 mod raster;
@@ -1116,7 +1117,7 @@ impl HtmlEffect {
 /// break included, becomes a space, so it cannot pass for a line of its own where it is listed.
 /// So does an invisible or right-to-left character, as in a preset name, so a name reads as it
 /// is stored.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.replace(|c: char| c.is_control() || canvas_proto::text::is_format_char(c), " ")
 }
 

@@ -158,15 +158,15 @@ enum Chain {
     EngineDot,
 }
 
-fn is_ident_start(b: u8) -> bool {
+pub(crate) fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b == b'$' || b >= 0x80
 }
 
-fn is_ident_part(b: u8) -> bool {
+pub(crate) fn is_ident_part(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
 }
 
-fn keyword_allows_regex(word: &str) -> bool {
+pub(crate) fn keyword_allows_regex(word: &str) -> bool {
     matches!(
         word,
         "return"
@@ -186,7 +186,7 @@ fn keyword_allows_regex(word: &str) -> bool {
     )
 }
 
-fn skip_quoted(bytes: &[u8], mut i: usize, quote: u8) -> usize {
+pub(crate) fn skip_quoted(bytes: &[u8], mut i: usize, quote: u8) -> usize {
     // `i` points right after the opening quote.
     while i < bytes.len() {
         match bytes[i] {
@@ -200,7 +200,7 @@ fn skip_quoted(bytes: &[u8], mut i: usize, quote: u8) -> usize {
 
 /// Scans template literal text starting right after `` ` `` or a closing `}`
 /// of a `${...}` expression. Returns `(next_index, entered_interpolation)`.
-fn skip_template_text(bytes: &[u8], mut i: usize) -> (usize, bool) {
+pub(crate) fn skip_template_text(bytes: &[u8], mut i: usize) -> (usize, bool) {
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i = (i + 2).min(bytes.len()),
@@ -212,7 +212,7 @@ fn skip_template_text(bytes: &[u8], mut i: usize) -> (usize, bool) {
     (bytes.len(), false)
 }
 
-fn skip_regex(bytes: &[u8], mut i: usize) -> usize {
+pub(crate) fn skip_regex(bytes: &[u8], mut i: usize) -> usize {
     // `i` points right after the opening `/`.
     let mut in_class = false;
     while i < bytes.len() {
