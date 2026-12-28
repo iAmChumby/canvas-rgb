@@ -148,7 +148,7 @@ pub fn run_allow_fan_test(service_exe: &Path) -> Result<(), RunError> {
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
     let request = allow_fan_test_request();
-    let verb = wide(std::ffi::OsStr::new(request.verb.unwrap_or("runas")));
+    let verb = request.verb.map(|v| wide(std::ffi::OsStr::new(v)));
     let file = wide(service_exe.as_os_str());
     let params = wide(std::ffi::OsStr::new(request.args));
     let dir = service_exe.parent().map(|d| wide(d.as_os_str()));
@@ -159,13 +159,14 @@ pub fn run_allow_fan_test(service_exe: &Path) -> Result<(), RunError> {
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
-            lpVerb: PCWSTR(verb.as_ptr()),
+            lpVerb: verb.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
             lpFile: PCWSTR(file.as_ptr()),
             lpParameters: PCWSTR(params.as_ptr()),
             lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             nShow: SW_HIDE.0,
             ..Default::default()
         };
+        // token: administrator, after the person says yes to the Windows permission prompt.
         let result = ShellExecuteExW(&mut info);
         if com {
             CoUninitialize();
