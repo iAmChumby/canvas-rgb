@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/Button";
+import { FixLink } from "@/components/FixLink";
 import { Panel, StateDot, type DotTone } from "@/components/Panel";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
 import type { FanTestResult } from "@/proto/FanTestResult";
@@ -88,6 +89,7 @@ export function FanTestPanel({
   onRunNext,
   onAnswer,
   onCancel,
+  onRetry,
   onClose,
 }: {
   test: FanTestStatus | null;
@@ -98,6 +100,7 @@ export function FanTestPanel({
   onRunNext: () => void | Promise<void>;
   onAnswer: (answer: FanTestAnswer) => void | Promise<void>;
   onCancel: () => void | Promise<void>;
+  onRetry?: () => void | Promise<void>;
   onClose: () => void;
 }) {
   return (
@@ -107,6 +110,17 @@ export function FanTestPanel({
         <div className={s.panel} role="alert" data-slot="fan-test-silent">
           <StateDot tone="down">Service not answering</StateDot>
           <p className={s.body}>{FAN_TEST_SILENT_MESSAGE}</p>
+          <div className={s.actions}>
+            {onRetry && (
+              <Button variant="primary" busy={busy} onClick={() => void onRetry()}>
+                Try again
+              </Button>
+            )}
+            <FixLink problem="fans_not_working" />
+            <Button disabled={busy} onClick={onClose}>
+              Back to Fans
+            </Button>
+          </div>
         </div>
       ) : test === null ? (
         <>

@@ -27,6 +27,7 @@ import { notify } from "@/components/Notify";
 import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
 import { FanTestPanel, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
+import fanTestStyles from "@/views/fans/FanTestPanel.module.css";
 import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
 import { allowFanTest } from "@/lib/host";
@@ -209,11 +210,13 @@ export function FansView() {
   const [testError, setTestError] = useState<string | null>(null);
   const [dismissedTest, setDismissedTest] = useState<string | null>(null);
   const [seenActiveTest, setSeenActiveTest] = useState(false);
+  const [silentDismissed, setSilentDismissed] = useState(false);
   const currentTest = fans?.test ?? null;
   const activeTest = isFanTestActive(currentTest);
   if (activeTest && !seenActiveTest) setSeenActiveTest(true);
   if (!activeTest && seenActiveTest && fansError === null) setSeenActiveTest(false);
-  const testSilent = seenActiveTest && fansError !== null;
+  if (fansError === null && silentDismissed) setSilentDismissed(false);
+  const testSilent = seenActiveTest && fansError !== null && !silentDismissed;
   const testKey = fanTestDismissKey(currentTest);
   const testPanelOpen =
     testSilent || testIntroOpen || activeTest || (currentTest !== null && testKey !== dismissedTest);
@@ -247,6 +250,7 @@ export function FansView() {
   const closeFanTest = () => {
     setTestIntroOpen(false);
     setTestError(null);
+    if (testSilent) setSilentDismissed(true);
     if (testKey) setDismissedTest(testKey);
   };
 
@@ -410,17 +414,21 @@ export function FansView() {
       />
 
       {testSilent ? (
-        <FanTestPanel
-          test={currentTest}
-          silent
-          busy={testBusy}
-          error={testError}
-          onStart={() => void startFanTest()}
-          onRunNext={() => void runNextFanTest()}
-          onAnswer={(a) => void answerFanTest(a)}
-          onCancel={() => void cancelFanTest()}
-          onClose={closeFanTest}
-        />
+        <div className="stack">
+          <FanTestPanel
+            test={currentTest}
+            silent
+            busy={testBusy}
+            error={testError}
+            onStart={() => void startFanTest()}
+            onRunNext={() => void runNextFanTest()}
+            onAnswer={(a) => void answerFanTest(a)}
+            onCancel={() => void cancelFanTest()}
+            onRetry={() => void retryFans()}
+            onClose={closeFanTest}
+          />
+          {fans && <FanLiveCards headers={fans.headers} rpm={rpm} title="Last reading" />}
+        </div>
       ) : (
       <LoadFrame
         className="stack"
@@ -430,17 +438,20 @@ export function FansView() {
         error={errorNode}
       >
       {fans && testPanelOpen ? (
-        <FanTestPanel
-          test={currentTest}
-          silent={false}
-          busy={testBusy}
-          error={testError}
-          onStart={() => void startFanTest()}
-          onRunNext={() => void runNextFanTest()}
-          onAnswer={(a) => void answerFanTest(a)}
-          onCancel={() => void cancelFanTest()}
-          onClose={closeFanTest}
-        />
+        <div className="stack">
+          <FanTestPanel
+            test={currentTest}
+            silent={false}
+            busy={testBusy}
+            error={testError}
+            onStart={() => void startFanTest()}
+            onRunNext={() => void runNextFanTest()}
+            onAnswer={(a) => void answerFanTest(a)}
+            onCancel={() => void cancelFanTest()}
+            onClose={closeFanTest}
+          />
+          <FanLiveCards headers={fans.headers} rpm={rpm} title="Live fan speeds" />
+        </div>
       ) : fans && (
       <div className="rd-fans-grid">
         <div className="rd-fans-left" inert={sheetOpen || undefined}>
@@ -859,6 +870,66 @@ function FanCard({
         <Sparkline values={history} max={peak} label={`${header.label} RPM over the last 60 seconds`} />
       </span>
     </button>
+  );
+}
+
+/**
+ * Read-only fan speed cards shown beneath the fan test panel in every phase (#1173).
+ * Never marks any fan as the active or blind round.
+ */
+function FanLiveCards({
+  headers,
+  rpm,
+  title,
+}: {
+  headers: FanHeaderStatus[];
+  rpm: Record<string, (number | null)[]>;
+  title: string;
+}) {
+  if (headers.length === 0) return null;
+  return (
+    <Panel title={title}>
+      <div className={fanTestStyles.liveGrid} data-slot="fan-test-live-cards" aria-label={title}>
+        {headers.map((h) => {
+          const history = rpm[h.id] ?? [];
+          const peak = peakOf(history, 2000);
+          const duty = h.pwm_percent;
+          const unavailable = isUnavailable(h);
+          return (
+            <div key={h.id} className={unavailable ? "fan-card fan-unavailable" : "fan-card"}>
+              <span className="fan-card-head">
+                <span className="fig fan-card-name">{plainLabel(h.label)}</span>
+                <ModeState mode={h.mode} />
+              </span>
+              <span className="fan-card-readouts">
+                <span className="fan-card-rpm">
+                  {h.rpm === null ? (
+                    <UnreadValue label="RPM" words="speed not read" />
+                  ) : (
+                    <AnimatedNumber value={h.rpm} />
+                  )}
+                  {h.rpm !== null && <span className="unit">RPM</span>}
+                </span>
+                <span className="meter" aria-hidden="true" data-unread={duty === null ? "true" : undefined}>
+                  {duty !== null && (
+                    <span
+                      className="meter-fill"
+                      style={{ "--p": clamp(duty / 100, 0, 1), "--tone": "var(--a3)" } as CSSProperties}
+                    />
+                  )}
+                </span>
+                <span className="fig">
+                  {duty === null ? <UnreadValue label="Duty" /> : <><AnimatedNumber value={duty} />%</>}
+                </span>
+              </span>
+              <span className="fan-card-spark">
+                <Sparkline values={history} max={peak} label={`${h.label} RPM over the last 60 seconds`} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Panel>
   );
 }
 

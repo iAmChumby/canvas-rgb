@@ -155,4 +155,20 @@ describe("FanTestPanel", () => {
       unmount();
     }
   });
+
+  it("offers retry, Fix a problem, and a way back to Fans when the service is silent", () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const { onClose } = renderPanel({
+      test: { phase: "spinning", step: 2, steps: 8, message: null, results: [] },
+      silent: true,
+      onRetry,
+    });
+    expect(screen.getByText("Service not answering")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    const fix = screen.getByRole("link", { name: "Fix a problem" });
+    expect(fix.getAttribute("href")).toMatch(/^\/help\/?$/);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Fans" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
