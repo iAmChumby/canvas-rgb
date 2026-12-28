@@ -583,6 +583,9 @@ pub struct FanController {
     bios_state: BiosState,
     /// Issue #1145: what the fan test saved in `chip.toml`.
     tested: Option<TestedBoard>,
+    /// Headers that lost their pass to a fault stop since this service started. A driven one stays
+    /// in `tested` until the next start, and must not be saved back from there.
+    dropped_passes: BTreeSet<String>,
     /// The BIOS version the registry reports; `None` when it could not be read.
     bios_version: Option<String>,
     /// #1146: the fan test that runs now, or the last one.
@@ -667,6 +670,7 @@ impl FanController {
             busy_sources: BTreeSet::new(),
             bios_state: BiosState::default(),
             tested: None,
+            dropped_passes: BTreeSet::new(),
             bios_version: None,
             test: None,
             test_seed: None,
