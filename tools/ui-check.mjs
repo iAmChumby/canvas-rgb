@@ -140,7 +140,9 @@ const VIEWS = [
   { name: "fans-test-measuring", url: "/fans/?state=fan-test-measuring", busy: true },
   { name: "fans-test-spinning", url: "/fans/?state=fan-test-spinning", busy: true },
   { name: "fans-test-restoring", url: "/fans/?state=fan-test-restoring", busy: true },
+  { name: "fans-test-final-watch", url: "/fans/?state=fan-test-final-watch", busy: true },
   { name: "fans-test-asking", url: "/fans/?state=fan-test-asking" },
+  { name: "fans-test-asking-rail", url: "/fans/?state=fan-test-asking", minWidth: 1100, steps: [{ click: "System" }] },
   { name: "fans-test-done", url: "/fans/?state=fan-test-done" },
   { name: "fans-test-done-none", url: "/fans/?state=fan-test-done-none" },
   { name: "fans-test-stopped", url: "/fans/?state=fan-test-stopped" },
@@ -422,7 +424,7 @@ async function run() {
   const sizes = (flag("--sizes") ?? SIZES_FLAG).split(",").map((s) => s.split("x").map(Number));
   const views = VIEWS.filter((v) => !only || only.some((o) => v.name === o || v.name.startsWith(`${o}-`)));
   if (views.length === 0) throw new Error(`--views names no row: ${VIEWS.map((v) => v.name).join(", ")}`);
-  const jobs = sizes.flatMap(([w, h]) => ["dark", "light"].flatMap((scheme) => views.map((view) => ({ view, w, h, scheme })))).filter((_, i) => i % parts === part - 1);
+  const jobs = sizes.flatMap(([w, h]) => ["dark", "light"].flatMap((scheme) => views.filter((view) => !view.minWidth || w >= view.minWidth).map((view) => ({ view, w, h, scheme })))).filter((_, i) => i % parts === part - 1);
   const total = jobs.length;
   if (shots) fs.mkdirSync(shots, { recursive: true });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
