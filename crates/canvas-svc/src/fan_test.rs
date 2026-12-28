@@ -51,6 +51,8 @@ pub const DUTY_SETTLE: Duration = Duration::from_secs(3);
 pub const MIN_RESTORE_TIME: Duration = Duration::from_secs(3);
 /// How long a returned fan has to come back to its old speed.
 pub const RETURN_TIME: Duration = Duration::from_secs(30);
+/// How long every fan is watched against the first baseline after the last round before saving.
+pub const FINAL_WATCH_TIME: Duration = Duration::from_secs(30);
 /// Between the samples of the baseline.
 pub const SAMPLE_GAP: Duration = Duration::from_secs(1);
 const SAMPLES: usize = 3;
@@ -78,6 +80,7 @@ pub const BLIND_MESSAGE: &str = "The answers did not line up, so nothing was sav
 const WARM_MESSAGE: &str = "The CPU is too warm to test now. Wait a moment and try again.";
 const KEPT_MESSAGE: &str = "Another program kept using the fan chip.";
 pub const NO_RETURN_MESSAGE: &str = "A fan did not return to its old speed. Restart your PC, and please report this.";
+pub const FINAL_WATCH_MESSAGE: &str = "Checking that every fan is back";
 
 /// What the person says they heard or saw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +223,8 @@ pub(super) struct Session {
     wrote: bool,
     /// How this session stopped, once `phase` is [`TestPhase::Stopped`].
     stop: Option<FanTestStop>,
+    /// When the 30-second watch after the last round began.
+    final_watch: Option<Instant>,
 }
 
 impl Session {
@@ -509,6 +514,7 @@ impl FanController {
             released_sources,
             wrote: !ours.is_empty(),
             stop: None,
+            final_watch: None,
         });
         // Fans this service drives go back to the BIOS: the test measures against it. With the
         // session in place, nothing takes them again until the test ends.
@@ -755,6 +761,7 @@ impl FanController {
             test.phase = TestPhase::Stopped;
             test.results.clear();
             test.round = None;
+            test.final_watch = None;
             test.message = Some(why.to_string());
             test.stop = Some(if fault {
                 FanTestStop::FanFault
@@ -789,6 +796,7 @@ impl FanController {
             test.phase = TestPhase::Stopped;
             test.results.clear();
             test.round = None;
+            test.final_watch = None;
             test.message = Some(why.to_string());
             test.stop = Some(if test.wrote { FanTestStop::AfterWrite } else { FanTestStop::BeforeWrite });
             tracing::warn!(reason = why, "fan test: stopped, nothing saved");
@@ -871,7 +879,17 @@ impl FanController {
     fn test_wait_for_chip(&mut self, now: Instant) {
         let Some(test) = self.test.as_mut() else { return };
         // Between rounds nothing is at full speed, so it may keep the chip as long as it likes.
+        // During the final watch before saving, a busy chip must stop the test rather than pass it.
         let Some(step) = test.round.as_ref().map(|r| r.step) else {
+            if let Some(started) = test.final_watch {
+                let since = *test.busy_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= Duration::from_millis(SENSOR_LOSS_TIMEOUT_MS)
+                    || now.saturating_duration_since(started) >= FINAL_WATCH_TIME
+                {
+                    self.test_stop_fault(KEPT_MESSAGE, now);
+                }
+                return;
+            }
             if test.baseline.is_some() {
                 test.busy_since = None;
                 return;
@@ -970,6 +988,12 @@ impl FanController {
         let Some(round) = test.round.as_ref() else {
             if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(initial.rpm[ch], rpm)) {
                 self.test_stop_fault("A fan slowed down or stopped.", now);
+                return;
+            }
+            if let Some(started) = test.final_watch {
+                if now.saturating_duration_since(started) >= FINAL_WATCH_TIME {
+                    self.finish_test(now);
+                }
             }
             return;
         };
@@ -1154,7 +1178,10 @@ impl FanController {
         if test.at < test.rounds.len() {
             test.phase = TestPhase::Ready;
         } else {
-            self.finish_test(now);
+            test.final_watch = Some(now);
+            test.busy_since = None;
+            test.phase = TestPhase::Restoring;
+            test.message = Some(FINAL_WATCH_MESSAGE.into());
         }
     }
 
@@ -1203,6 +1230,8 @@ impl FanController {
                 self.tested = Some(tested);
                 if let Some(test) = self.test.as_mut() {
                     test.phase = TestPhase::Done;
+                    test.final_watch = None;
+                    test.message = None;
                 }
                 self.apply_profile(now);
             }
