@@ -36,7 +36,7 @@
 
 /* As wide as the table, where a popover is otherwise a short list. */
 :global(.popover).connPopover {
-  width: min(640px, calc(100vw - 16px));
+  width: min(760px, calc(100vw - 16px));
   max-width: none;
 }
 
@@ -57,6 +57,11 @@
   text-align: left;
   vertical-align: middle;
   font-size: var(--t14);
+}
+
+.connPopover .connTable th,
+.connPopover .connTable td {
+  padding-inline: var(--s2);
 }
 
 .connTable th {
@@ -80,6 +85,9 @@
   .connTable th,
   .connTable td {
     padding-block: var(--s1);
+  }
+  .connTable th {
+    padding-top: 0;
   }
 }
 

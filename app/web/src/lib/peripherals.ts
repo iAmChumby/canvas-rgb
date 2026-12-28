@@ -137,7 +137,7 @@ export function noProfileMode(problem: string | null | undefined): string | null
 
 /** The confirmation sentence shown before creating a first saved profile (#1172). */
 export function createProfilePrompt(mode: string): string {
-  return `This saves a default profile to the controller for the mode it is in (${mode}). It stays on the controller. canvas-rgb keeps a copy of what was there first.`;
+  return `This saves a default profile to the controller for the mode it is in (${mode}). canvas-rgb keeps a copy of what was there first.`;
 }
 
 /** The words for a setting the device did not report: a tooltip and the screen reader's text (#276). */

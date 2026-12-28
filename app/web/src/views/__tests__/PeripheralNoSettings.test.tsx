@@ -360,7 +360,7 @@ describe("a connection with no settings", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByText(
-        "This saves a default profile to the controller for the mode it is in (DInput). It stays on the controller. canvas-rgb keeps a copy of what was there first.",
+        "This saves a default profile to the controller for the mode it is in (DInput). canvas-rgb keeps a copy of what was there first.",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();

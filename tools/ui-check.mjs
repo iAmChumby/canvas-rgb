@@ -49,6 +49,7 @@ const VIEWS = [
   { name: "peripherals-read", url: "/peripherals/?state=reads-on" },
   { name: "peripherals-connections", url: "/peripherals/?state=reads-on", steps: [{ click: "Connected over 2.4G receiver", still: ".peripheral-detail" }] },
   { name: "peripherals-pad-receiver", url: "/peripherals/?state=reads-on,pad-receiver" },
+  { name: "peripherals-pad-connections", url: "/peripherals/?state=reads-on,pad-receiver", steps: [{ click: "Connected over 2.4G receiver or cable", still: ".peripheral-detail" }] },
   { name: "peripherals-pad-bluetooth", url: "/peripherals/?state=reads-on,pad-bluetooth" },
   { name: "peripherals-pad-offline", url: "/peripherals/?state=reads-on,pad-offline" },
   { name: "peripherals-pad-no-profile", url: "/peripherals/?state=writes-on,pad-no-profile" },
@@ -98,6 +99,8 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" });
   fs.createReadStream(file).pipe(res);
 });
+// Node closes an idle connection after 5 s, and a request sent on it at that moment is lost.
+server.keepAliveTimeout = 0;
 
 function browserPath() {
   const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
@@ -241,6 +244,16 @@ function inPage() {
   const waiting = (busy) => {
     const why = [];
     if (document.readyState !== "complete") why.push(`document ${document.readyState}`);
+    // A stylesheet whose connection dropped leaves the page unstyled, and "complete" all the same.
+    // The browser gives it a sheet whose rules cannot be read.
+    const styled = (l) => {
+      try {
+        return l.sheet.cssRules.length > 0;
+      } catch {
+        return false;
+      }
+    };
+    for (const l of document.querySelectorAll('link[rel="stylesheet"]')) if (!styled(l)) why.push(`stylesheet ${l.getAttribute("href")}`);
     if (document.fonts.status !== "loaded") why.push(`fonts ${document.fonts.status}`);
     for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) if (!(busy && e.matches("button"))) why.push(`loading ${name(e)}`);
     if (cards().length === 0) why.push("no card");
@@ -338,9 +351,15 @@ async function run() {
     };
     const settle = async (what) => {
       const until = Date.now() + WAIT_MS;
+      let again = what === "the page";
       for (;;) {
         const why = await js(`window.__ui ? window.__ui.waiting(${view.busy === true}) : ["the page to load"]`).catch((e) => [e.message]);
         if (why.length === 0) return;
+        if (again && why.every((w) => w.startsWith("stylesheet "))) {
+          again = false;
+          console.log(`note ${view.name} ${w}x${h} ${scheme}: ${why.join("; ")} did not load, opened the page again`);
+          await s("Page.navigate", { url: base + view.url });
+        }
         if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
         await sleep(50);
       }
