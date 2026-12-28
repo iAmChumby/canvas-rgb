@@ -334,4 +334,70 @@ describe("the Help & About page", () => {
       expect(screen.getByTestId("receipt-text").textContent).toBe(report.markdown),
     );
   });
+
+  it("shows the full copyable AI agent prompt with every ask-first item from AGENTS.md", async () => {
+    render(<HelpView />);
+    const promptEl = await screen.findByTestId("agent-prompt");
+    const details = promptEl.closest("details");
+    expect(details).not.toBeNull();
+    expect(details?.hasAttribute("open")).toBe(false);
+    expect(screen.getByText("Copy this into your AI agent. It says what the agent may do and what needs your yes.")).toBeTruthy();
+    expect(screen.getByText("Show the text")).toBeTruthy();
+    const prompt = promptEl.textContent ?? "";
+
+    expect(prompt).toContain("canvas-rgb --help");
+    expect(prompt).toContain("canvas-rgb status");
+    expect(prompt).toContain("skills\\");
+    expect(prompt).toContain("Never read the api-token file");
+    expect(prompt).toContain("Never post, comment, or open an issue on GitHub without my OK");
+    expect(prompt).not.toMatch(/C:\\Program Files/i);
+    expect(prompt).not.toMatch(/\bdaemon\b/i);
+
+    const agentsPath = ["AGENTS.md", "../../AGENTS.md"]
+      .map((p) => resolve(process.cwd(), p))
+      .find((p) => existsSync(p));
+    expect(agentsPath).toBeDefined();
+    const agents = readFileSync(agentsPath!, "utf8").replace(/\r\n/g, "\n");
+    const starts = [
+      "- These change the person",
+      "These show on the lights at once",
+      "- Fans cool the PC",
+      "- `quit`, `safe-start`",
+    ];
+    const needed: string[] = [
+      "devices list --rescan",
+      "peripherals show --fresh",
+      "audio test start --listen",
+      "diag fail-sensor",
+      "--force",
+    ];
+    for (const start of starts) {
+      const idx = agents.indexOf(start);
+      expect(idx, `missing section ${start} in AGENTS.md`).toBeGreaterThanOrEqual(0);
+      const rest = agents.slice(idx);
+      const end = rest.search(/\n- |\n\n/);
+      const block = (end >= 0 ? rest.slice(0, end) : rest).split("Do not run")[0]!;
+      const matches = [...block.matchAll(/`([a-z][a-z -]*)`/g)].map((m) => m[1]!);
+      expect(matches.length).toBeGreaterThan(0);
+      needed.push(...matches);
+    }
+    const missing = [...new Set(needed)].filter((cmd) => !prompt.includes(`\`${cmd}`));
+    expect(missing).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(prompt));
+    await screen.findByRole("button", { name: "Copied" });
+  });
+
+  it("reports a refused clipboard copy for the AI agent prompt and opens the text without touching the report button", async () => {
+    writeText.mockRejectedValueOnce(new Error("clipboard refused"));
+    render(<HelpView />);
+    const promptEl = await screen.findByTestId("agent-prompt");
+    expect(promptEl.closest("details")?.hasAttribute("open")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+    await screen.findByText(/The prompt could not be copied: the clipboard refused it/);
+    expect(promptEl.closest("details")?.hasAttribute("open")).toBe(true);
+    expect(screen.getByRole("button", { name: "Copy prompt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+  });
 });
