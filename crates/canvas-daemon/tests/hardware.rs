@@ -14,7 +14,7 @@ use canvas_proto::device::{
 };
 use canvas_proto::fans::{
     ChipProblem, FanHeaderStatus, FanMode, FanTestHeaderResult, FanTestPhase, FanTestResult,
-    FanTestStatus, FansStatus, TempReading, TempSource, DID_NOT_PASS_REASON, NO_CPU_REASON,
+    FanTestStatus, FansStatus, TempReading, TempSource, DID_NOT_PASS_REASON, GPU_FAN_HEADER_PREFIX, NO_CPU_REASON,
     RUN_TEST_REASON, UNLISTED_REASON,
 };
 use canvas_proto::hardware::{HardwareKind, HardwareReport, HardwareState};
@@ -274,7 +274,8 @@ fn listed_board_after_fan_test_reports_all_partial_and_none_results() {
         &no_scrub,
     );
     let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
-    assert_eq!(fan.state, HardwareState::Works);
+    assert_eq!(fan.state, HardwareState::Partly);
+    assert_eq!(fan.can, "1 of 2 fans can be controlled.");
     assert_eq!(fan.cannot.as_deref(), Some(NO_CPU_REASON));
 
     let mut partial = base_fans();
@@ -342,6 +343,63 @@ fn listed_board_after_fan_test_reports_all_partial_and_none_results() {
     let fan = report.rows.iter().find(|r| r.kind == HardwareKind::Fans).unwrap();
     assert_eq!(fan.state, HardwareState::ReadOnly);
     assert!(fan.can.contains("No fan passed"), "{}", fan.can);
+}
+
+fn fan_row(board: &str, headers: Vec<FanHeaderStatus>, name: &str) -> canvas_proto::hardware::HardwareRow {
+    let mut fans = base_fans();
+    fans.headers = headers;
+    let report = build_hardware_report(
+        &HardwareInput { board: Some(board.into()), fans: Some(&fans), ..empty_input() },
+        &no_scrub,
+    );
+    report
+        .rows
+        .into_iter()
+        .find(|r| r.kind == HardwareKind::Fans && (r.name == "Graphics fans") == (name == "Graphics fans"))
+        .unwrap()
+}
+
+/// A fan safety handed back is on BIOS, so it is never counted as controlled: on the confirmed
+/// board, on a listed one, and on a graphics card.
+#[test]
+fn a_fan_handed_back_for_safety_is_not_counted_as_controlled() {
+    let lost = Some("the sensor was lost");
+    for board in [OWNER_BOARD, LISTED_BOARD] {
+        let one = fan_row(board, vec![header("cpu_fan", None), header("sys_fan1", lost)], "board");
+        assert_eq!(one.state, HardwareState::Partly, "{board}");
+        assert_eq!(one.can, "1 of 2 fans can be controlled.", "{board}");
+        assert_eq!(one.cannot.as_deref(), Some("The sensor was lost."), "{board}");
+
+        let all = fan_row(board, vec![header("cpu_fan", lost), header("sys_fan1", lost)], "board");
+        assert_eq!(all.state, HardwareState::ReadOnly, "{board}");
+        assert_eq!(all.can, "Speeds shown.", "{board}");
+        assert_eq!(all.cannot.as_deref(), Some("The sensor was lost."), "{board}");
+    }
+
+    let gpu = |n: usize, reason| header(&format!("{GPU_FAN_HEADER_PREFIX}{n}"), reason);
+    let one = fan_row(OWNER_BOARD, vec![gpu(1, None), gpu(2, lost)], "Graphics fans");
+    assert_eq!(one.state, HardwareState::Partly);
+    assert_eq!(one.can, "1 of 2 fans can be controlled (NVIDIA only).");
+    let all = fan_row(OWNER_BOARD, vec![gpu(1, lost)], "Graphics fans");
+    assert_eq!(all.state, HardwareState::ReadOnly);
+    assert_eq!(all.cannot.as_deref(), Some("The sensor was lost."));
+}
+
+/// The hot limit also writes a reason, on a fan canvas-rgb is driving: that fan is controlled.
+/// One that could not go back to BIOS is not, though it is not on BIOS either.
+#[test]
+fn a_fan_the_hot_limit_speeds_up_still_counts_as_controlled_and_a_stuck_one_does_not() {
+    let mut hot = header("cpu_fan", Some("above the hot limit"));
+    hot.on_bios = false;
+    let row = fan_row(OWNER_BOARD, vec![hot, header("sys_fan1", None)], "board");
+    assert_eq!(row.state, HardwareState::Works);
+    assert_eq!(row.cannot, None);
+
+    let mut stuck = header("cpu_fan", Some("could not return to BIOS yet; trying again"));
+    stuck.on_bios = false;
+    let row = fan_row(OWNER_BOARD, vec![stuck, header("sys_fan1", None)], "board");
+    assert_eq!(row.state, HardwareState::Partly);
+    assert_eq!(row.cannot.as_deref(), Some("Could not return to BIOS yet; trying again."));
 }
 
 #[test]
@@ -552,6 +610,30 @@ fn untested_driver_off_is_not_controlled() {
     let row = report.rows.iter().find(|r| r.name == "Demo Strip").unwrap();
     assert_eq!(row.state, HardwareState::NotControlled);
     assert!(row.can.contains("switched off"), "{}", row.can);
+    assert!(row.cannot.as_deref().unwrap_or("").contains("Nobody has tested"), "{:?}", row.cannot);
+
+    // A release someone did test is never called untested, on or off.
+    let mut tested = drivers[0].clone();
+    tested.tested = true;
+    let mut changed = drivers[0].clone();
+    changed.changed_from_release = Some(0x0099);
+    let mut on = drivers[0].clone();
+    on.on = true;
+    for (driver, can, cannot) in [
+        (tested, "Found, switched off.", "Turn it on in Devices to use it."),
+        (changed, "Found, switched off.", "Its firmware changed, so it turned off. Turn it on again in Devices."),
+        (
+            on,
+            "On. Only changes forgotten when you unplug it are allowed.",
+            "Not confirmed on real hardware yet.",
+        ),
+    ] {
+        let one = [driver];
+        let report = build_hardware_report(&HardwareInput { drivers: &one, ..empty_input() }, &no_scrub);
+        let row = report.rows.iter().find(|r| r.name == "Demo Strip").unwrap();
+        assert_eq!(row.can, can);
+        assert_eq!(row.cannot.as_deref(), Some(cannot));
+    }
 }
 
 #[test]
