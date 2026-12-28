@@ -56,6 +56,7 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("FAN_PROFILE", "patch"),
     ("FAN_PROFILES", "put"),
     ("FAN_PROFILES", "delete"),
+    ("FAN_PROFILE_RENAME", "put"),
     // Chain setup needs an open session: `chains.rs` fails each of its writes.
     ("CHAIN_SETUP", "post"),
     ("CHAIN_SETUP", "delete"),
