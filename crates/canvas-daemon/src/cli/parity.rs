@@ -98,6 +98,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("GET", "FAN_PROFILES", "fans profile-show"),
     ("PUT", "FAN_PROFILES", "fans profile-save"),
     ("DELETE", "FAN_PROFILES", "fans profile-delete"),
+    ("PUT", "FAN_PROFILE_RENAME", "fans profile-rename"),
     ("GET", "SETTINGS", "settings show"),
     ("PUT", "SETTINGS", "settings set"),
     ("GET", "AUDIO_SOURCES", "audio list"),

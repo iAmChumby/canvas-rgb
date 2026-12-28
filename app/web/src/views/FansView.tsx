@@ -1125,34 +1125,31 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
               value=""
               onCommit={(name) => {
                 const old = fans.active_profile;
-                // Issue #910: a rename is a write under the new name then a delete of the old one.
-                // A name another profile already has would overwrite that profile and then delete
-                // this one, losing both; refuse it before anything is sent.
-                if (name !== old && fans.profiles.includes(name)) {
+                const renamedTo = name.trim();
+                if (!renamedTo || renamedTo === old) return;
+                // Issue #910: a name another profile already has is refused before anything is
+                // sent, so both profiles stay. The daemon refuses it too (#473 row 4).
+                if (fans.profiles.includes(renamedTo)) {
                   setSaveErr(null);
-                  setErr(`${name} is already a fan profile. Pick another name.`);
+                  setErr(`${renamedTo} is already a fan profile. Pick another name.`);
                   return;
                 }
+                // #473 row 4: one rename call, whole or nothing. The active profile stays
+                // active under its new name and the headers the chip does not report now stay
+                // in it, because the daemon renames the profile the service holds.
                 void run(async () => {
-                  // A new name is a new document, so it checks no revision; a write under the
-                  // name this window has saved before names the revision it saved at.
-                  const saved = await api.putFanProfile(
-                    name,
-                    { name, headers: await everyHeader() },
-                    name === old ? revs.current.get(old) : undefined,
-                  );
-                  remember(saved);
                   try {
-                    await api.switchFanProfile(name);
-                  } catch (e) {
-                    // The rename did not happen: take the new name back, so the same rename can be
-                    // tried again. The service refuses this if it did switch after all.
-                    if (old !== name) await api.deleteFanProfile(name).then(() => revs.current.delete(name), () => {});
-                    throw e;
-                  }
-                  if (old !== name) {
-                    await api.deleteFanProfile(old);
+                    const saved = await api.renameFanProfile(old, renamedTo, revFor(old));
+                    remember(saved);
                     revs.current.delete(old);
+                  } catch (e) {
+                    const stale = staleWriteOf<FanProfile>(e);
+                    if (stale) {
+                      if (stale.current?.rev !== undefined) revs.current.set(old, stale.current.rev);
+                      else revs.current.delete(old);
+                      throw new Error(stale.current ? CONFLICT_MESSAGE : removedMessage("fan profile"));
+                    }
+                    throw e;
                   }
                 });
               }}

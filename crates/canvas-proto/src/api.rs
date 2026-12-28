@@ -144,6 +144,10 @@ pub mod routes {
     /// `PUT` a [`crate::fans::FanProfile`] to create or replace it. `DELETE` removes it
     /// (409 `conflict` for the active profile or the last remaining one).
     pub const FAN_PROFILES: &str = "/api/v1/fans/profiles/{name}";
+    /// `PUT` with [`FanProfileName`]: renames a fan profile in one whole-config push to the
+    /// service, so the rename lands whole or changes nothing (#473). The active profile stays
+    /// active under the new name, and `?expected_rev=N` names the renamed profile's `rev`.
+    pub const FAN_PROFILE_RENAME: &str = "/api/v1/fans/profiles/{name}/rename";
     /// `GET`: every numeric display with its config and the value it shows now ([`super::DisplayStatus`]).
     pub const DISPLAYS: &str = "/api/v1/displays";
     /// `PUT` a [`crate::display::DisplayConfig`] for one display (its `device` must match `{id}`).

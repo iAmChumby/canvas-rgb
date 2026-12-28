@@ -69,6 +69,8 @@ export const routes = {
   fanProfile: "/api/v1/fans/profile",
   // PUT a FanProfile; DELETE removes it (409 for the active or last profile).
   fanProfiles: (name: string) => `/api/v1/fans/profiles/${encodeURIComponent(name)}`,
+  // PUT a FanProfileName: renames a profile whole or not at all (#473).
+  fanProfileRename: (name: string) => `/api/v1/fans/profiles/${encodeURIComponent(name)}/rename`,
   settings: "/api/v1/settings",
   audioSources: "/api/v1/audio/sources",
   audioSource: "/api/v1/audio/source",

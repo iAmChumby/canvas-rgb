@@ -3857,6 +3857,81 @@
       }
     },
     {
+      "path": "/api/v1/fans/profiles/{name}/rename",
+      "title": "Rename a fan profile",
+      "area": "Fans",
+      "methods": [
+        "PUT"
+      ],
+      "pathParams": [
+        {
+          "name": "name",
+          "type": "string",
+          "meaning": "The name of the saved item the route names."
+        }
+      ],
+      "descriptions": {
+        "PUT": "Renames a named fan profile in one step: the active profile stays active under its new name, and a taken name or an older revision leaves every profile as it was. Answers the renamed profile with its new revision."
+      },
+      "examples": {
+        "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"name\":\"Gaming\"}' \"http://127.0.0.1:9430/api/v1/fans/profiles/<name>/rename\""
+      },
+      "requestType": {
+        "PUT": "FanProfileName"
+      },
+      "responseType": {
+        "PUT": "FanProfile"
+      },
+      "requestShape": {
+        "PUT": {
+          "label": "FanProfileName",
+          "fields": [
+            {
+              "name": "name",
+              "type": "string",
+              "meaning": "The name of the fan profile."
+            }
+          ]
+        }
+      },
+      "responseShape": {
+        "PUT": {
+          "label": "FanProfile",
+          "fields": [
+            {
+              "name": "name",
+              "type": "string",
+              "meaning": "The name of the fan profile."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused",
+              "optional": true
+            },
+            {
+              "name": "headers",
+              "type": "an object keyed by text, with FanMode values",
+              "meaning": "The mode of each fan header, by header id. Headers that are not listed stay on BIOS."
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ]
+      },
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
+    },
+    {
       "path": "/api/v1/fans/test",
       "title": "Fan test",
       "area": "Fans",

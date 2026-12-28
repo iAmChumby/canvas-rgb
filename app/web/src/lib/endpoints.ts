@@ -429,6 +429,9 @@ export const api = {
   putFanProfile: (name: string, profile: FanProfile, expectedRev?: number) =>
     request<FanProfile>("PUT", writeQuery(routes.fanProfiles(name), expectedRev), profile),
   deleteFanProfile: (name: string) => request<unknown>("DELETE", routes.fanProfiles(name)),
+  /** Renames a profile whole or not at all (#473): one call, checked at the rev it was read at. */
+  renameFanProfile: (name: string, newName: string, expectedRev?: number) =>
+    request<FanProfile>("PUT", writeQuery(routes.fanProfileRename(name), expectedRev), { name: newName }),
 
   settings: () => request<Settings>("GET", routes.settings),
   /** The whole settings in, saved at the `rev` they were read at (#473). */

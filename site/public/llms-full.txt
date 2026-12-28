@@ -256,6 +256,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT | `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE | `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT | `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST | `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ### Scenes and chains
@@ -3962,6 +3963,7 @@ No field list is published for this body.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4050,6 +4052,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4140,6 +4143,7 @@ The fields the daemon sends: the header whose mode changed and the mode that was
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4238,6 +4242,7 @@ The fields of `FansStatus`, the fan status after the change. When the status can
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4332,6 +4337,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4442,6 +4448,7 @@ No field list is published for this body.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4604,6 +4611,7 @@ The fields the daemon sends: the profile that was deleted.
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -4630,6 +4638,94 @@ Creates or replaces a named fan profile. A name in the body that differs from th
 Deletes a named fan profile.
 
 This route takes no request body.
+
+## Rename a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/fans-profiles-name-rename.md
+
+# Rename a fan profile
+
+Method and path: PUT /api/v1/fans/profiles/{name}/rename.
+
+Area: Fans.
+
+## Request
+
+**PUT /api/v1/fans/profiles/{name}/rename**
+
+Renames a named fan profile in one step: the active profile stays active under its new name, and a taken name or an older revision leaves every profile as it was. Answers the renamed profile with its new revision.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Gaming"}' "http://127.0.0.1:9430/api/v1/fans/profiles/<name>/rename"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/fans/profiles/<name>/rename", {
+  method: "PUT",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"name":"Gaming"}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**PUT**
+
+**Request body**: `FanProfileName`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the fan profile. |
+
+**Answer body**: `FanProfile`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the fan profile. |
+| `rev` | `number` | Goes up by one with every saved change. A write names the `rev` it was made from as `expected_rev`, and a stale one is refused Optional. |
+| `headers` | `an object keyed by text, with FanMode values` | The mode of each fan header, by header id. Headers that are not listed stay on BIOS. |
+
+| Query | Type | What it holds |
+| --- | --- | --- |
+| `expected_rev` | `number` | The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does. |
+
+| Path | Type | What it holds |
+| --- | --- | --- |
+| `name` | `string` | The name of the saved item the route names. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/fans` | none | FansStatus |
+| PUT `/api/v1/fans/gpu-without-board` | PutGpuFansWithoutBoard | FansStatus |
+| PATCH `/api/v1/fans/headers/{h}` | FanMode | JSON object |
+| PUT `/api/v1/fans/headers/{h}/availability` | PutFanHeaderAvailability | JSON object |
+| PUT `/api/v1/fans/hot` | HotLimits | FansStatus |
+| GET `/api/v1/fans/profile` | none | FanProfileName |
+| PATCH `/api/v1/fans/profile` | FanProfileName | FanProfileName |
+| GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
+| PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
+| DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
+| POST `/api/v1/fans/test` | FanTestAction | JSON object |
+
+## Example
+
+**PUT**
+
+Renames a named fan profile in one step: the active profile stays active under its new name, and a taken name or an older revision leaves every profile as it was. Answers the renamed profile with its new revision.
+
+```json
+{
+  "name": "Gaming"
+}
+```
 
 ## Fan test
 
@@ -4714,6 +4810,7 @@ The fields of `FansStatus`, the fan status after the action. When the status can
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example
@@ -8578,6 +8675,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb fans profile-show <name>`](/docs/cli/fans-profile-show)
 - [`canvas-rgb fans profile-save <name> [--from <file>] [--run <run>]`](/docs/cli/fans-profile-save)
 - [`canvas-rgb fans profile-delete <name> --run <run> [--dry-run]`](/docs/cli/fans-profile-delete)
+- [`canvas-rgb fans profile-rename <name> <new name> [--dry-run]`](/docs/cli/fans-profile-rename)
 - [`canvas-rgb fans hot [--cpu <c|auto>] [--gpu <c|auto>] [--board <c|auto>]`](/docs/cli/fans-hot)
 - [`canvas-rgb fans gpu-without-board <on|off>`](/docs/cli/fans-gpu-without-board)
 - [`canvas-rgb fans availability <header> <shown|hidden|auto>`](/docs/cli/fans-availability)
@@ -11343,6 +11441,43 @@ Deletes a fan profile this run saved, after copying it into the run's folder. `-
 | --- | --- | --- |
 | `--run` | `<run>` | The run that saved the profile: its record is `agent-runs/<run>.json`. |
 | `--dry-run` | `—` | Run the checks and print what would happen; delete nothing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Rename a fan profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/fans-profile-rename.md
+
+# Rename a fan profile
+
+## Syntax
+
+```sh
+canvas-rgb fans profile-rename <name> <new name> [--dry-run]
+```
+
+Renames one saved fan profile in one step: the active profile stays active under its new name, header entries for headers the chip does not report now stay in the profile, and when the fan service refuses the push nothing changes. A new name another profile already has is refused, and the rename names the profile's current revision, so a profile another window saved first is a conflict and nothing is renamed. It takes no `--run`: it may rename a profile a person made. `--dry-run` runs the checks and saves nothing.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--dry-run` | `—` | Run the checks and print what would happen; rename nothing. |
 
 ## Exit codes
 

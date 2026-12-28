@@ -1943,6 +1943,31 @@
         }
       ]
     },
+    "fans-profile-rename": {
+      "title": "Rename a fan profile",
+      "flags": [
+        {
+          "flag": "--dry-run",
+          "meaning": "Run the checks and print what would happen; rename nothing.",
+          "value": "—"
+        }
+      ],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
     "fans-hot": {
       "title": "Set temperature limits",
       "flags": [

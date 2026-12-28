@@ -74,6 +74,7 @@ const data = await response.json();
 | GET `/api/v1/fans/profiles/{name}` | none | FanProfile |
 | PUT `/api/v1/fans/profiles/{name}` | FanProfile | FanProfile |
 | DELETE `/api/v1/fans/profiles/{name}` | none | JSON object |
+| PUT `/api/v1/fans/profiles/{name}/rename` | FanProfileName | FanProfile |
 | POST `/api/v1/fans/test` | FanTestAction | JSON object |
 
 ## Example

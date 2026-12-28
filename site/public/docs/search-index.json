@@ -270,6 +270,12 @@
     "keywords": "fan profiles fans returns one saved fan profile with its `rev`, as the fan service holds it. an unknown name answers 404. /docs/api/fans-profiles-name"
   },
   {
+    "title": "Rename a fan profile",
+    "hint": "Fans",
+    "href": "/docs/api/fans-profiles-name-rename",
+    "keywords": "rename a fan profile fans renames a named fan profile in one step: the active profile stays active under its new name, and a taken name or an older revision leaves every profile as it was. answers the renamed profile with its new revision. /docs/api/fans-profiles-name-rename"
+  },
+  {
     "title": "Fan test",
     "hint": "Fans",
     "href": "/docs/api/fans-test",
@@ -952,6 +958,12 @@
     "hint": "fans",
     "href": "/docs/cli/fans-profile-delete",
     "keywords": "delete a fan profile fans deletes a fan profile this run saved, after copying it into the run's folder. `--run` is the run that saved it. the delete is refused when the profile's content has changed since the run saved it. `--dry-run` runs the checks and saves nothing. the daemon refuses to delete the active profile or the last one. /docs/cli/fans-profile-delete"
+  },
+  {
+    "title": "Rename a fan profile",
+    "hint": "fans",
+    "href": "/docs/cli/fans-profile-rename",
+    "keywords": "rename a fan profile fans renames one saved fan profile in one step: the active profile stays active under its new name, header entries for headers the chip does not report now stay in the profile, and when the fan service refuses the push nothing changes. a new name another profile already has is refused, and the rename names the profile's current revision, so a profile another window saved first is a conflict and nothing is renamed. it takes no `--run`: it may rename a profile a person made. `--dry-run` runs the checks and saves nothing. /docs/cli/fans-profile-rename"
   },
   {
     "title": "Set temperature limits",
