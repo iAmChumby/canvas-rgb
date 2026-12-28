@@ -154,6 +154,11 @@ const ELEVATION_ALLOWED: &[(&str, &str, &str)] = &[
         "Start-Process -FilePath 'powershell.exe' -ArgumentList $childArgs -Verb RunAs",
         "script uninstall: elevates its machine-wide child (uninstall-elevated.ps1)",
     ),
+    (
+        "crates/canvas-client/src/launch.rs",
+        "StartRequest { verb: Some(\"runas\"), args: \"--allow-fan-test\" }",
+        "the fan test's permission prompt (#1173): one fixed flag, which writes the single-use ticket and ends",
+    ),
 ];
 
 /// Rule 4 allow-list, one entry per line: (path suffix, text the line must contain, why). A process

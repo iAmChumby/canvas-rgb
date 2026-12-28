@@ -200,6 +200,7 @@ const NOT_A_WRITE: &[&str] = &[
     "the fan header mode does not parse",
     "the fan profile does not parse",
     "the fan hot limits do not parse",
+    "the fan test action does not parse",
     "the peripheral access does not parse",
     "the scenes write does not parse",
     "the settings do not parse",
