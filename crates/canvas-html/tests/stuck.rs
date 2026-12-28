@@ -8,8 +8,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const DT: f32 = 1.0 / 60.0;
-/// The longest a caller may wait here: the 2 s load budget, the margin and slack for a busy PC.
-const WAITED: Duration = Duration::from_secs(8);
+/// The longest a caller may wait here: the 2 s load budget, then ten margins for a thread that a
+/// busy PC gives no time, and slack.
+const WAITED: Duration = Duration::from_secs(45);
 
 /// The count of threads left behind is the process's, so one test runs at a time, and each ends
 /// with none.

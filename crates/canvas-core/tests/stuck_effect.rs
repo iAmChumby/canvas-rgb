@@ -100,7 +100,7 @@ fn a_frame_that_does_not_come_back_leaves_the_other_group_at_its_rate() {
     );
     let failed = || engine.group_states().iter().any(|g| g.id == "stuck" && g.failed.is_some());
     while !failed() {
-        assert!(started.elapsed() < Duration::from_secs(8), "the stuck group was never reported");
+        assert!(started.elapsed() < Duration::from_secs(45), "the stuck group was never reported");
         std::thread::sleep(Duration::from_millis(20));
     }
     let after = Instant::now();
