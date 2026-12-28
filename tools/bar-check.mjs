@@ -779,6 +779,14 @@ const standsStill = (locator) => locator.evaluate((el) => new Promise((resolve, 
   look();
 }), undefined, { timeout: 5000 });
 
+/** Rename in the scene's menu. The bar can still move just after the page loads. */
+async function openSceneRename(page) {
+  const more = page.getByRole("button", { name: "More about this scene" });
+  await standsStill(more);
+  await more.click({ timeout: 5000 });
+  await page.getByRole("dialog", { name: "More about this scene" }).getByRole("button", { name: "Rename", exact: true }).click({ timeout: 5000 });
+}
+
 /** One change that is not on the device yet: writes are allowed, then one setting is picked. */
 async function stageChange(page) {
   await page.getByRole("switch", { name: "Change settings on this peripheral" }).click({ timeout: 5000 });
@@ -814,12 +822,10 @@ export async function driveState(page, state) {
     await page.locator("[data-bar-primary]").click({ timeout: 5000 });
     await page.getByRole("dialog", { name: "Name the stack" }).waitFor({ timeout: 5000 });
   } else if (state.name === "scenes" && state.state === "renaming") {
-    await page.getByRole("button", { name: "More about this scene" }).click({ timeout: 5000 });
-    await page.getByRole("dialog", { name: "More about this scene" }).getByRole("button", { name: "Rename", exact: true }).click({ timeout: 5000 });
+    await openSceneRename(page);
     await page.locator('input[aria-label="Scene name"]:visible').waitFor({ timeout: 5000 });
   } else if (state.state === "long-scene") {
-    await page.getByRole("button", { name: "More about this scene" }).click({ timeout: 5000 });
-    await page.getByRole("dialog", { name: "More about this scene" }).getByRole("button", { name: "Rename", exact: true }).click({ timeout: 5000 });
+    await openSceneRename(page);
     const field = page.locator('input[aria-label="Scene name"]:visible');
     await field.fill(LONG_SCENE, { timeout: 5000 });
     await field.press("Enter");
