@@ -240,12 +240,14 @@ export function ScenesView() {
   const newScene = (empty: boolean) => {
     if (!scene) return;
     // A scene's name is at most 40 characters; the copy keeps room for " copy". The first copy
-    // is "X copy", and the next takes the free number ("X copy 2"), as saved presets do.
-    const base = `${[...scene.name].slice(0, 35).join("")} copy`;
+    // is "X copy", and the next takes the free number ("X copy 2"), as saved presets do, with
+    // room for that number too.
+    const copyOf = (letters: number) => `${[...scene.name].slice(0, letters).join("").trimEnd()} copy`;
+    const base = copyOf(35);
     const taken = [use.scenes.map((s) => ({ name: s.name }))];
     const made = empty
       ? use.create("New scene")
-      : use.create(nameTaken(base, taken) ? nextFreeName(base, taken) : base, scene.id);
+      : use.create(nameTaken(base, taken) ? nextFreeName(copyOf(32), taken) : base, scene.id);
     // Only a make the daemon accepted earns the rename box, and only for the scene it made
     // (#918 A-224): a refused make earns none, and a scene that becomes active while this
     // create is in flight is not ours.

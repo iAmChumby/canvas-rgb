@@ -109,6 +109,18 @@ describe("the devices in a group", () => {
     expect(edits).toHaveLength(0);
   });
 
+  it("a drag that comes back to where it started leaves the order as it was", () => {
+    const { edits, rows } = setup();
+    const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });
+    fireEvent.pointerDown(grip, { pointerType: "mouse", pointerId: 1, button: 0, clientY: 58 });
+    fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientY: 66 });
+    expect(order()).toEqual(["b", "a", "c"]);
+    fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientY: 57 });
+    expect(order()).toEqual(["a", "b", "c"]);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(edits).toHaveLength(0);
+  });
+
   it("a drag whose buttons let go before release does not strand the order", () => {
     const { edits, rows } = setup();
     const grip = within(rows[0] as HTMLElement).getByRole("button", { name: "Move Strip A" });

@@ -84,9 +84,10 @@ afterEach(() => {
 });
 
 describe("duplicating a scene", () => {
-  it("a second copy of a scene is named 'X copy 2'", async () => {
+  /** Duplicates a scene of this name twice, and returns the names the copies asked for. */
+  async function twoCopiesOf(sceneName: string): Promise<{ name: string; from: string }[]> {
     const created: { name: string; from: string }[] = [];
-    const first = structuredClone(DEMO_SCENES.scenes[0] as Scene);
+    const first = { ...structuredClone(DEMO_SCENES.scenes[0] as Scene), name: sceneName };
     const use = {
       scene: first,
       scenes: structuredClone(DEMO_SCENES.scenes),
@@ -131,9 +132,19 @@ describe("duplicating a scene", () => {
       });
     }
 
-    expect(created).toEqual([
+    return created;
+  }
+
+  it("a second copy of a scene is named 'X copy 2'", async () => {
+    expect(await twoCopiesOf("Gaming")).toEqual([
       { name: "Gaming copy", from: "gaming" },
       { name: "Gaming copy 2", from: "gaming" },
     ]);
+  });
+
+  it("a second copy of a scene with the longest name still fits the 40 characters", async () => {
+    const names = (await twoCopiesOf("N".repeat(40))).map((c) => c.name);
+    expect(new Set(names).size).toBe(2);
+    expect(names.map((n) => n.length <= 40)).toEqual([true, true]);
   });
 });

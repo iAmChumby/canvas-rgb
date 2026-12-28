@@ -49,7 +49,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
    */
   const [preview, setPreview] = useState<string[] | null>(null);
   const previewRef = useRef<string[] | null>(null);
-  const drag = useRef<{ id: string; pointerId: number; x: number; y: number } | null>(null);
+  const drag = useRef<{ id: string; pointerId: number; x: number; y: number; moved: boolean } | null>(null);
   /** Takes the drag's listeners off the window: cleared when the drag ends or the list goes. */
   const stopListening = useRef<(() => void) | null>(null);
   /** What the keyboard is told: where a device went, as on the group rows. */
@@ -131,7 +131,7 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
       // One drag at a time: a second pointer (a second finger, a second button) neither takes
       // the held member nor ends the drag that is running.
       if (drag.current || event.button > 0) return;
-      drag.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      drag.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
       setHeld(id);
       previewRef.current = [...members];
       setPreview(previewRef.current);
@@ -170,7 +170,9 @@ export function MemberList({ groupId, lights, use }: MemberListProps) {
           return;
         }
         // A press is not a drag: the pointer travels past the usual threshold before anything moves.
-        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
+        // From then on it is one, also when it comes back to where it started.
+        if (!start.moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
+        start.moved = true;
         const at = indexAt(e.clientY, id);
         if (at === null) return;
         const current = previewRef.current;
