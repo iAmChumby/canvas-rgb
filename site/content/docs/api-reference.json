@@ -2909,7 +2909,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "POST": "Checks an HTML effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash."
+        "POST": "Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash."
       },
       "examples": {
         "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"file_name\":\"new-effect.html\",\"html\":\"<head><title>Demo</title><meta description=\\\"A short demo.\\\" /></head><body><canvas id=\\\"stage\\\" width=\\\"320\\\" height=\\\"200\\\"></canvas></body><script>function draw(){ window.requestAnimationFrame(draw); } window.requestAnimationFrame(draw);</script>\"}' \"http://127.0.0.1:9430/api/v1/effects/inspect\""
@@ -2949,23 +2949,12 @@
             {
               "name": "diagnostics",
               "type": "array of EffectDiagnostic",
-              "meaning": "Errors, warnings, and fixable notes found by scanning and smoke-running the file (at most 50)."
+              "meaning": "Errors and warnings found by scanning and smoke-running the file, grouped into one entry per kind."
             },
             {
               "name": "omitted",
               "type": "number",
               "meaning": "How many findings were omitted past the cap"
-            },
-            {
-              "name": "fixes",
-              "type": "array of EffectTextFix",
-              "meaning": "Safe line-by-line text changes that can be applied before importing."
-            },
-            {
-              "name": "fixed_html",
-              "type": "string",
-              "meaning": "The full HTML text with every safe fix applied, or omitted when no fix applies.",
-              "optional": true
             },
             {
               "name": "clash",
@@ -7937,25 +7926,13 @@
           "name": "diagnostics",
           "type": "array of EffectDiagnostic",
           "optional": false,
-          "meaning": "Errors, warnings, and fixable notes found by scanning and smoke-running the file (at most 50)."
+          "meaning": "Errors and warnings found by scanning and smoke-running the file, grouped into one entry per kind."
         },
         {
           "name": "omitted",
           "type": "number",
           "optional": false,
           "meaning": "How many findings were omitted past the cap"
-        },
-        {
-          "name": "fixes",
-          "type": "array of EffectTextFix",
-          "optional": false,
-          "meaning": "Safe line-by-line text changes that can be applied before importing."
-        },
-        {
-          "name": "fixed_html",
-          "type": "string",
-          "optional": true,
-          "meaning": "The full HTML text with every safe fix applied, or omitted when no fix applies."
         },
         {
           "name": "clash",
@@ -10524,16 +10501,22 @@
           "meaning": "Whether the finding is an error or a warning."
         },
         {
-          "name": "line",
-          "type": "number or null",
+          "name": "lines",
+          "type": "array of number",
           "optional": false,
-          "meaning": "The 1-based line number in the original file, when known."
+          "meaning": "The 1-based line numbers in the original file, at most 50 per kind."
+        },
+        {
+          "name": "more_lines",
+          "type": "number",
+          "optional": false,
+          "meaning": "How many additional unique lines were found beyond the 50 listed."
         },
         {
           "name": "column",
           "type": "number or null",
           "optional": false,
-          "meaning": "The 1-based column number in the original file, when known."
+          "meaning": "The 1-based column number of the first occurrence in the original file, when known."
         },
         {
           "name": "code",
@@ -10551,41 +10534,7 @@
           "name": "message",
           "type": "string",
           "optional": false,
-          "meaning": "Plain-language explanation of what will happen, with the line number."
-        },
-        {
-          "name": "fixable",
-          "type": "boolean",
-          "optional": false,
-          "meaning": "True when a safe automatic fix is offered for this finding."
-        }
-      ]
-    },
-    "EffectTextFix": {
-      "fields": [
-        {
-          "name": "line",
-          "type": "number",
-          "optional": false,
-          "meaning": "The 1-based line number in the original file."
-        },
-        {
-          "name": "label",
-          "type": "string",
-          "optional": false,
-          "meaning": "Short description of the safe fix."
-        },
-        {
-          "name": "before",
-          "type": "string",
-          "optional": false,
-          "meaning": "The original line before the fix, with control and invisible characters scrubbed."
-        },
-        {
-          "name": "after",
-          "type": "string",
-          "optional": false,
-          "meaning": "The updated line after the fix, with control and invisible characters scrubbed."
+          "meaning": "Plain-language explanation of what will happen on the lights, with the line numbers."
         }
       ]
     },
@@ -12319,13 +12268,13 @@
         },
         {
           "value": "warning",
-          "meaning": "A guess from reading the file, or an optional safe fix."
+          "meaning": "A guess from reading the file."
         }
       ]
     },
     "EffectDiagnosticKind": {
       "fields": [],
-      "note": "One of: \"missing_api\", \"syntax\", \"runtime\", \"meta\", \"fix\".",
+      "note": "One of: \"missing_api\", \"syntax\", \"runtime\", \"meta\".",
       "values": [
         {
           "value": "missing_api",
@@ -12342,10 +12291,6 @@
         {
           "value": "meta",
           "meaning": "A property or thumbnail tag that was ignored or replaced."
-        },
-        {
-          "value": "fix",
-          "meaning": "An optional safe text change offered before importing."
         }
       ]
     },

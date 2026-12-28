@@ -8,7 +8,7 @@ Area: Effects.
 
 **POST /api/v1/effects/inspect**
 
-Checks an HTML effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash.
+Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.
 
 ```sh
 # Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
@@ -43,10 +43,8 @@ const data = await response.json();
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `ok` | `boolean` | True when the file loaded; only a failed load blocks importing |
-| `diagnostics` | `array of EffectDiagnostic` | Errors, warnings, and fixable notes found by scanning and smoke-running the file (at most 50). |
+| `diagnostics` | `array of EffectDiagnostic` | Errors and warnings found by scanning and smoke-running the file, grouped into one entry per kind. |
 | `omitted` | `number` | How many findings were omitted past the cap |
-| `fixes` | `array of EffectTextFix` | Safe line-by-line text changes that can be applied before importing. |
-| `fixed_html` | `string` | The full HTML text with every safe fix applied, or omitted when no fix applies. Optional. |
 | `clash` | `EffectImportClash` | Whether importing under this file name would clash with an existing effect. Optional. |
 
 ## Route index
@@ -76,7 +74,7 @@ const data = await response.json();
 
 **POST**
 
-Checks an HTML effect without saving it, returning line-numbered findings, safe optional fixes, a 5-frame smoke check and any name clash.
+Checks an HTML effect without saving it, returning grouped findings with line numbers, a 5-frame smoke check and any name clash.
 
 ```json
 {

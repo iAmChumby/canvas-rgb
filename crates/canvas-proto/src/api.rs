@@ -943,30 +943,20 @@ pub enum EffectDiagnosticKind {
     Syntax,
     Runtime,
     Meta,
-    Fix,
 }
 
-/// One error, warning or fixable note reported for an HTML effect file (#1182).
+/// One error or warning reported for an HTML effect file (#1182).
+/// Grouped into one entry per kind of problem, with up to 50 lines plus `more_lines`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct EffectDiagnostic {
     pub severity: EffectDiagnosticSeverity,
-    pub line: Option<u32>,
+    pub lines: Vec<u32>,
+    pub more_lines: u32,
     pub column: Option<u32>,
     pub code: String,
     pub kind: EffectDiagnosticKind,
     pub message: String,
-    pub fixable: bool,
-}
-
-/// One safe line-by-line fix offered before importing an HTML effect (#1182).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct EffectTextFix {
-    pub line: u32,
-    pub label: String,
-    pub before: String,
-    pub after: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -995,10 +985,6 @@ pub struct EffectInspectResponse {
     pub diagnostics: Vec<EffectDiagnostic>,
     /// How many findings were omitted past the cap.
     pub omitted: u32,
-    pub fixes: Vec<EffectTextFix>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub fixed_html: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub clash: Option<EffectImportClash>,

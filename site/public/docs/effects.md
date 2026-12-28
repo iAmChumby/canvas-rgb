@@ -460,11 +460,11 @@ By default, `effects check` separates findings into two kinds:
   the library tile render), a time limit, a file that does not load, or a picture that stays
   fully black on every frame.
 - **`note`** (exit 0): a picture that never moves, a picture of one solid color, ignored
-  `<meta>` tags, static import findings for unsupported calls (up to 50, then `and N more`),
-  a warning when more than a quarter of the picture flashes strongly more than 3 times in a
-  second (`This effect flashes quickly.`), and library-picture notes written in plain words
-  (dark, jumps on restart, sudden change, dark rows). A solid color or breathing effect passes
-  with exit 0.
+  `<meta>` tags, grouped static import findings for unsupported calls (one entry per kind,
+  with up to 50 lines per kind), a warning when more than a quarter of the picture flashes
+  strongly more than 3 times in a second (`This effect flashes quickly.`), and library-picture
+  notes written in plain words (dark, jumps on restart, sudden change, dark rows). A solid
+  color or breathing effect passes with exit 0.
 
 With `--json`, `problems` and `notes` are separate arrays alongside the existing fields, and
 `black` reports whether every rendered frame stayed fully black.

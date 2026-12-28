@@ -1118,8 +1118,8 @@ const INSPECT_SMOKE_FRAMES: u32 = 5;
 
 /// `POST /api/v1/effects/inspect` (#1182).
 ///
-/// Inspects an HTML effect without writing anything to disk: static scan findings with line
-/// numbers, optional safe fixes, a 5-frame smoke check, and whether the name clashes.
+/// Inspects an HTML effect without writing anything to disk: grouped static scan findings with
+/// line numbers, a 5-frame smoke check, and whether the name clashes.
 pub async fn inspect_effect(
     State(app): State<Arc<App>>,
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
@@ -1151,7 +1151,7 @@ fn inspect_source_blocking(
 ) -> canvas_proto::api::EffectInspectResponse {
     use canvas_proto::api::{
         EffectDiagnostic, EffectDiagnosticKind, EffectDiagnosticSeverity, EffectImportClash,
-        EffectImportClashKind, EffectInspectResponse, EffectTextFix,
+        EffectImportClashKind, EffectInspectResponse,
     };
     use canvas_proto::traits::Effect as _;
 
@@ -1185,23 +1185,24 @@ fn inspect_source_blocking(
                 "meta" => EffectDiagnosticKind::Meta,
                 _ => EffectDiagnosticKind::Runtime,
             };
+            let line = diag.line.or_else(|| {
+                if raw.contains("per edge") {
+                    canvas_html::canvas_line(&request.html)
+                } else {
+                    None
+                }
+            });
             push_diag(
                 &mut diagnostics,
                 &mut omitted,
                 EffectDiagnostic {
                     severity: EffectDiagnosticSeverity::Error,
-                    line: diag.line.or_else(|| {
-                        if raw.contains("per edge") {
-                            canvas_html::canvas_line(&request.html)
-                        } else {
-                            None
-                        }
-                    }),
+                    lines: line.into_iter().collect(),
+                    more_lines: 0,
                     column: diag.column,
                     code: "load_error".to_string(),
                     kind,
                     message,
-                    fixable: false,
                 },
             );
             false
@@ -1214,12 +1215,12 @@ fn inspect_source_blocking(
                     &mut omitted,
                     EffectDiagnostic {
                         severity: EffectDiagnosticSeverity::Warning,
-                        line: w.line,
+                        lines: w.lines,
+                        more_lines: w.more_lines,
                         column: w.column,
                         code: "meta_warning".to_string(),
                         kind: EffectDiagnosticKind::Meta,
                         message: w.message,
-                        fixable: false,
                     },
                 );
             }
@@ -1258,12 +1259,12 @@ fn inspect_source_blocking(
                     &mut omitted,
                     EffectDiagnostic {
                         severity: EffectDiagnosticSeverity::Error,
-                        line: diag.line,
+                        lines: diag.lines,
+                        more_lines: diag.more_lines,
                         column: diag.column,
                         code: "runtime_error".to_string(),
                         kind,
                         message: diag.message,
-                        fixable: false,
                     },
                 );
             }
@@ -1281,33 +1282,30 @@ fn inspect_source_blocking(
             canvas_html::lint::Kind::Syntax => EffectDiagnosticKind::Syntax,
             canvas_html::lint::Kind::Runtime => EffectDiagnosticKind::Runtime,
             canvas_html::lint::Kind::Meta => EffectDiagnosticKind::Meta,
-            canvas_html::lint::Kind::Fix => EffectDiagnosticKind::Fix,
         };
         push_diag(
             &mut diagnostics,
             &mut omitted,
             EffectDiagnostic {
                 severity,
-                line: Some(finding.line),
+                lines: finding.lines,
+                more_lines: finding.more_lines as u32,
                 column: finding.column,
                 code: finding.code.to_string(),
                 kind,
                 message: finding.message,
-                fixable: finding.fixable,
             },
         );
     }
 
-    let fixes = lint
-        .fixes
-        .into_iter()
-        .map(|f| EffectTextFix {
-            line: f.line,
-            label: f.label,
-            before: f.before,
-            after: f.after,
-        })
-        .collect();
+    // Order: errors first, then by first line.
+    diagnostics.sort_by_key(|d| {
+        let rank = match d.severity {
+            EffectDiagnosticSeverity::Error => 0u8,
+            EffectDiagnosticSeverity::Warning => 1u8,
+        };
+        (rank, d.lines.first().copied().unwrap_or(u32::MAX))
+    });
 
     let clash = if crate::user_effects::check_file_name(&request.file_name).is_ok() {
         let existing = crate::user_effects::existing_file(&app.effects_dir, &request.file_name);
@@ -1351,8 +1349,6 @@ fn inspect_source_blocking(
         ok,
         diagnostics,
         omitted,
-        fixes,
-        fixed_html: lint.fixed_html,
         clash,
     }
 }

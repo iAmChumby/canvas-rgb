@@ -6979,50 +6979,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   font-size: var(--t14);
 }
 
-.import-check-fixes {
-  display: grid;
-  gap: var(--s2);
-  padding-top: var(--s2);
-  border-top: 1px solid var(--line-2);
-}
-
-.import-check-fixes-title {
-  margin: 0;
-  font-size: var(--t14);
-  font-weight: 600;
-}
-
-.import-check-fix {
-  display: grid;
-  gap: var(--s1);
-}
-
-.import-check-fix-label {
-  font-size: var(--t14);
-  color: var(--dim);
-}
-
-.import-check-diff {
-  display: grid;
-  gap: var(--s05);
-  padding: var(--s15) var(--s2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-xs);
-  background: var(--sunk);
-  font-size: var(--t14);
-  overflow-x: auto;
-}
-
-.import-check-before {
-  color: var(--error-ink);
-  white-space: pre;
-}
-
-.import-check-after {
-  color: var(--ok);
-  white-space: pre;
-}
-
 .import-check-clash {
   display: grid;
   gap: var(--s2);
