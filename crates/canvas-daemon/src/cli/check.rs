@@ -244,9 +244,11 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         .map_err(|e| canvas_html::shown_text(&load_failure(source, &e.to_string())))?;
     let schema = effect.schema();
     let mut props = schema.defaults();
-    props.extend(typed_props(&pairs, |key| {
+    let typed = typed_props(&pairs, |key| {
         Ok(schema.properties.iter().find(|p| p.key == key).map(|p| p.kind.clone()))
-    })?);
+    });
+    // A refusal may list the file's own choices.
+    props.extend(typed.map_err(|e| canvas_html::shown_text(&e))?);
     effect.init(&props);
 
     let mut canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
@@ -377,15 +379,16 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
     });
 
     Ok(CheckReport {
-        name: schema.name,
-        description: schema.description,
+        // Words of the file, held to the same cut as the messages.
+        name: canvas_html::shown_text(&schema.name),
+        description: canvas_html::shown_text(&schema.description),
         properties: schema
             .properties
             .iter()
             .map(|p| CheckedProperty {
-                key: p.key.clone(),
+                key: canvas_html::shown_text(&p.key),
                 kind: prop_kind_name(&p.kind).to_string(),
-                default: prop_default(&p.kind),
+                default: canvas_html::shown_text(&prop_default(&p.kind)),
             })
             .collect(),
         frames: times.len() as u32,
@@ -677,19 +680,29 @@ fn check_tile_inner(source: &str, path: &str, preview_dir: Option<&str>) -> Resu
         &canvas_proto::props::Props::new(),
         crate::thumbnail::TILE_SEED,
     )
-    .map_err(|e| load_failure(source, &e.to_string()))?
+    .map_err(|e| canvas_html::shown_text(&load_failure(source, &e.to_string())))?
     // A tile frame is never dropped for being slow, so the check scores the same picture on
     // any machine.
     .tile_mode();
-    let schema = effect.schema();
-    let body = crate::thumbnail::render(&mut effect, &schema.defaults())?;
+    let mut schema = effect.schema();
+    if let Some(recipe) = &mut schema.thumbnail {
+        for reason in [&mut recipe.dark_on_purpose, &mut recipe.loop_jump_on_purpose].into_iter().flatten() {
+            *reason = canvas_html::shown_text(reason);
+        }
+    }
+    let body = crate::thumbnail::render(&mut effect, &schema.defaults())
+        .map_err(|e| canvas_html::shown_text(&e.to_string()))?;
     let score = crate::thumbnail::score(&body).ok_or("the tile render was malformed")?;
-    let warnings: Vec<String> = warning_diagnostics(&effect).into_iter().map(|d| d.message).collect();
+    let warnings: Vec<String> =
+        warning_diagnostics(&effect).into_iter().map(|d| canvas_html::shown_text(&d.message)).collect();
     // A frame that failed is a failure of the tile, not a quietly different picture.
     let errors: Vec<String> = effect
         .errors()
         .iter()
-        .map(|e| format!("the script failed while the tile was drawn: {}", script_diagnostic(source, e).message))
+        .map(|e| {
+            let said = script_diagnostic(source, e).message;
+            canvas_html::shown_text(&format!("the script failed while the tile was drawn: {said}"))
+        })
         .collect();
     let notes = crate::thumbnail::notes(&score, schema.thumbnail.as_ref());
     let mut problems = warnings.clone();
