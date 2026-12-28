@@ -1040,13 +1040,14 @@ pub async fn put_fan_hot(
     crate::api::strict_object_keys(&body, "fan hot limits", &["cpu_c", "gpu_c", "board_c"])?;
     let limits: PutFanHot = {
         let serde_json::Value::Object(map) = &body else {
-            return Err(ApiFailure::validation("the fan hot limits body must be a JSON object"));
+            return Err(ApiFailure::validation("the fan hot limits body must be a JSON object").into());
         };
         for kind in ["cpu_c", "gpu_c", "board_c"] {
             if !map.contains_key(kind) {
                 return Err(ApiFailure::validation(format!(
                     "the fan hot limits body must name all three limits (`cpu_c`, `gpu_c`, `board_c`); `{kind}` is missing"
-                )));
+                ))
+                .into());
             }
         }
         serde_json::from_value(body)
@@ -1113,7 +1114,7 @@ async fn put_the_hot_limits(app: Arc<App>, query: WriteQuery, limits: PutFanHot)
     // recomputed for the limits just saved.
     let mut new_status = match refreshed.or(status) {
         Some(status) => status,
-        None => return Err(ApiFailure::service_unavailable("the fan service is not reachable")),
+        None => return Err(ApiFailure::service_unavailable("the fan service is not reachable").into()),
     };
     new_status.hot = hot_rows(&limits, rated_cpu, rated_gpu);
     new_status.hot_limits_rev = saved_rev;
