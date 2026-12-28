@@ -890,6 +890,9 @@ pub async fn import_stack_pack_bytes(
     let mut reserved_stems: BTreeSet<String> = BTreeSet::new();
     let mut id_remap: BTreeMap<String, String> = BTreeMap::new();
 
+    // The bundled effects a preview reports as a clash, so nobody has chosen what happens to them.
+    let mut undecided: BTreeSet<String> = BTreeSet::new();
+
     for eff in &pack.effects {
         let orig_stem = stem_of(&eff.file_name).expect("validated above");
         let orig_id_lower = format!("{USER_EFFECT_PREFIX}{}", orig_stem.to_ascii_lowercase());
@@ -1010,6 +1013,9 @@ pub async fn import_stack_pack_bytes(
             });
         }
 
+        if effect_clashes.last().is_some_and(|clash| clash.file_name == eff.file_name) {
+            undecided.insert(orig_id_lower.clone());
+        }
         if was_renamed {
             renamed_effects.insert(eff.file_name.clone(), final_file_name.clone());
         }
@@ -1226,7 +1232,7 @@ pub async fn import_stack_pack_bytes(
         .collect();
     let replaced_effects: Vec<String> = planned
         .iter()
-        .filter(|p| p.replacing)
+        .filter(|p| p.replacing && !undecided.contains(&p.orig_id_lower))
         .map(|p| p.final_file_name.clone())
         .collect();
 
@@ -1241,7 +1247,7 @@ pub async fn import_stack_pack_bytes(
     {
         let schemas = app.user_effects.schemas();
         let store = app.store.read().await;
-        for item in &planned {
+        for item in planned.iter().filter(|p| !undecided.contains(&p.orig_id_lower)) {
             let Some(incoming) = presets_by_lower.get(&item.orig_id_lower) else { continue };
             let key = preset_key(&store.effects.presets, &item.final_id);
             let mine = store.effects.presets.get(&key).map(Vec::as_slice).unwrap_or_default();
