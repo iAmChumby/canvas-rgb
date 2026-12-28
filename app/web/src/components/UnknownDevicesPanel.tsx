@@ -21,7 +21,8 @@ function hex4(value: number): string {
 }
 
 function busWords(bus: UnknownDevice["bus"]): string {
-  return bus === "bluetooth" ? "Bluetooth" : "USB";
+  if (bus === "usb") return "USB";
+  return bus === "bluetooth" ? "Bluetooth" : "Connection not known";
 }
 
 function deviceKey(d: UnknownDevice): string {
@@ -90,7 +91,7 @@ function DeviceRequestDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            {device.bus === "bluetooth" && (
+            {device.bus !== "usb" && (
               <span className={s.hint}>Check the name: it may contain yours.</span>
             )}
           </div>

@@ -166,7 +166,7 @@ const LEDS_PREFIX = "LED count and zones:";
  * Never reads serial numbers, device paths, or container ids.
  */
 export function defaultDeviceRequestDetails(device: UnknownDevice): string {
-  const busLabel = device.bus === "bluetooth" ? "Bluetooth" : "USB";
+  const busLabel = { usb: "USB", bluetooth: "Bluetooth", unknown: "not known" }[device.bus];
   const vidPid = `VID_${hex4(device.vid)}&PID_${hex4(device.pid)}`;
   const ifaces = device.interfaces
     .map((i) => `if=${i.interface} usage_page=0x${hex4(i.usage_page)} usage=0x${hex4(i.usage)}`)

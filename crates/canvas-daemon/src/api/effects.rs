@@ -473,24 +473,6 @@ const PRESET_MAX_BYTES: usize = 8 * 1024;
 /// The most user presets one effect may have.
 const PRESETS_PER_EFFECT_MAX: usize = 100;
 
-/// Invisible format characters (bidirectional controls, zero-width marks, the soft hyphen,
-/// the byte order mark). `char::is_control` does not see them; in a name they can make two
-/// presets look the same or reorder the text around them.
-fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-    )
-}
-
 /// A preset name as it is stored: trimmed, not empty, short, no control or format characters.
 pub(crate) fn clean_preset_name(name: &str) -> Result<String, ApiFailure> {
     let name = name.trim();
@@ -502,7 +484,7 @@ pub(crate) fn clean_preset_name(name: &str) -> Result<String, ApiFailure> {
             "a preset name is at most {PRESET_NAME_MAX} characters"
         )));
     }
-    if name.chars().any(|c| c.is_control() || is_format_char(c)) {
+    if name.chars().any(|c| c.is_control() || canvas_proto::text::is_format_char(c)) {
         return Err(ApiFailure::validation(
             "a preset name has no control, bidirectional or invisible characters",
         ));

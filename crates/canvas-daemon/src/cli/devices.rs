@@ -368,6 +368,7 @@ fn bus_label(bus: canvas_proto::device::DeviceBus) -> &'static str {
     match bus {
         canvas_proto::device::DeviceBus::Usb => "USB",
         canvas_proto::device::DeviceBus::Bluetooth => "Bluetooth",
+        canvas_proto::device::DeviceBus::Unknown => "connection not known",
     }
 }
 
@@ -385,7 +386,7 @@ pub fn build_device_request_url(device: &canvas_proto::device::UnknownDevice) ->
         .join(", ");
     let notes = canvas_diag::scrub::scrub_device_ids(&format!(
         "Connection: {}\nRelease: 0x{:04X}\nInterfaces: {}",
-        bus_label(device.bus),
+        if device.bus == canvas_proto::device::DeviceBus::Unknown { "not known" } else { bus_label(device.bus) },
         device.release,
         if ifaces.is_empty() { "none" } else { &ifaces }
     ));
@@ -492,9 +493,9 @@ pub fn devices_request(
     };
     let (url, fields) = build_device_request_url(device);
     // The address carries the name, so opening it sends the name to GitHub. A Bluetooth name often
-    // holds a person's name: the person reads it first.
-    let bluetooth = device.bus == canvas_proto::device::DeviceBus::Bluetooth;
-    let open = !print && !json && !bluetooth;
+    // holds a person's name: unless the device is known to be USB, the person reads it first.
+    let check_name = device.bus != canvas_proto::device::DeviceBus::Usb;
+    let open = !print && !json && !check_name;
     if open {
         open_url(&url).map_err(|e| CliError::Other(format!("could not open the browser: {e}")))?;
     }
@@ -524,9 +525,9 @@ pub fn devices_request(
     text.push_str(&format!("url: {url}\n"));
     if print {
         text.push_str("Not opened (--print).\n");
-    } else if bluetooth {
+    } else if check_name {
         text.push_str(
-            "Not opened: a Bluetooth name often holds a person's name. Check the device line, then open the address yourself.\n",
+            "Not opened: the name of a Bluetooth device often holds a person's name. Check the device line, then open the address yourself.\n",
         );
     } else {
         text.push_str("Opened in your browser. Nothing is posted until you submit it on GitHub.\n");
@@ -540,6 +541,7 @@ fn open_issue_in_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
+        // token: the caller's own; opens the address checked above in the person's browser.
         std::process::Command::new("rundll32")
             .args(["url.dll,FileProtocolHandler", url])
             .spawn()

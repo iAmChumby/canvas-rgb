@@ -3,4 +3,4 @@
 /**
  * The bus Windows reported for an unsupported HID device (#1162).
  */
-export type DeviceBus = "usb" | "bluetooth";
+export type DeviceBus = "usb" | "bluetooth" | "unknown";

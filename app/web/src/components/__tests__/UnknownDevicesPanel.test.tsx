@@ -118,8 +118,8 @@ describe("UnknownDevicesPanel (#1162)", () => {
     expect(params.get("leds-zones")).toBe("unknown");
   });
 
-  it("shows the Bluetooth name check hint only for Bluetooth devices", async () => {
-    vi.mocked(api.unknownDevices).mockResolvedValue({ devices: [btSample], other: [] });
+  it.each(["bluetooth", "unknown"] as const)("asks to check the name when the connection is %s", async (bus) => {
+    vi.mocked(api.unknownDevices).mockResolvedValue({ devices: [{ ...btSample, bus }], other: [] });
     render(<UnknownDevicesPanel embedded />);
     const sendBtn = await screen.findByRole("button", { name: "Send a request" });
     await act(async () => {

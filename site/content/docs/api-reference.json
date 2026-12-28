@@ -10581,7 +10581,7 @@
     },
     "DeviceBus": {
       "fields": [],
-      "note": "One of: \"usb\", \"bluetooth\".",
+      "note": "One of: \"usb\", \"bluetooth\", \"unknown\".",
       "values": [
         {
           "value": "usb",
@@ -10590,6 +10590,10 @@
         {
           "value": "bluetooth",
           "meaning": "Connected over Bluetooth."
+        },
+        {
+          "value": "unknown",
+          "meaning": "Windows did not say how it is connected. It may be Bluetooth."
         }
       ]
     },
