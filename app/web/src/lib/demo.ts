@@ -121,6 +121,8 @@ import type { AudioTestState } from "@/proto/AudioTestState";
 import type { ResolvedAudioSource } from "@/proto/ResolvedAudioSource";
 import type { ImportEffect } from "@/proto/ImportEffect";
 import type { ImportEffectResponse } from "@/proto/ImportEffectResponse";
+import type { EffectInspectRequest } from "@/proto/EffectInspectRequest";
+import type { EffectInspectResponse } from "@/proto/EffectInspectResponse";
 import type { FailedEffect } from "@/proto/FailedEffect";
 import type { EffectError } from "@/proto/EffectError";
 import type { EffectPreviewRequest } from "@/proto/EffectPreviewRequest";
@@ -2157,6 +2159,83 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       return { effects: list, active: s.activeEffect, failed: s.failedEffects };
     }
+    if (seg[1] === "inspect" && method === "POST") {
+      const req = body as EffectInspectRequest;
+      const sc = scenario();
+      if (sc.has("import-findings")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
+            { severity: "warning", line: 18, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored (line 18).", fixable: false },
+            { severity: "warning", line: 22, column: 3, code: "fetch", kind: "missing_api", message: "Network requests with fetch are not available (line 22).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [],
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-fixes")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 1, column: 1, code: "utf8_bom", kind: "fix", message: "Starts with a hidden byte-order mark (line 1).", fixable: true },
+            { severity: "warning", line: 8, column: 9, code: "window_inner_width", kind: "fix", message: "Uses window.innerWidth; this file's canvas is 320 wide (line 8).", fixable: true },
+            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [
+            { line: 1, label: "Remove hidden start-of-file mark", before: "[BOM]<head><title>Sized</title></head>", after: "<head><title>Sized</title></head>" },
+            { line: 8, label: "Use the canvas width (320)", before: "var w = window.innerWidth;", after: "var w = 320;" },
+          ],
+          fixed_html: req.html.replace(/^\uFEFF/, "").replaceAll("window.innerWidth", "320"),
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-clash")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 12, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 12).", fixable: false },
+            { severity: "warning", line: 19, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available (line 19).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [],
+          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-many")) {
+        const diagnostics = Array.from({ length: 50 }, (_, i) => ({
+          severity: "warning" as const,
+          line: i + 4,
+          column: 1,
+          code: "local_storage",
+          kind: "missing_api" as const,
+          message: `Saved browser storage (localStorage) is not available (line ${i + 4}).`,
+          fixable: false,
+        }));
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics,
+          omitted: 15,
+          fixes: [],
+        };
+        return answer;
+      }
+      if (sc.has("import-name-taken")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [],
+          omitted: 0,
+          fixes: [],
+          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
+        };
+        return answer;
+      }
+      const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0, fixes: [] };
+      return answer;
+    }
     if (seg[1] === "import" && method === "POST") {
       const req = body as ImportEffect;
       // A `name` of the person's makes the file name and the title, as the daemon does.
@@ -3223,6 +3302,83 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         patterns: Object.values(s.patterns).map((p) => structuredClone(p)),
       };
       return bundle;
+    }
+    if (seg[1] === "inspect" && method === "POST") {
+      const req = body as EffectInspectRequest;
+      const sc = scenario();
+      if (sc.has("import-findings")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
+            { severity: "warning", line: 18, column: 3, code: "ctx_filter", kind: "missing_api", message: "Canvas filters (such as blur) are ignored (line 18).", fixable: false },
+            { severity: "warning", line: 22, column: 3, code: "fetch", kind: "missing_api", message: "Network requests with fetch are not available (line 22).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [],
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-fixes")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 1, column: 1, code: "utf8_bom", kind: "fix", message: "Starts with a hidden byte-order mark (line 1).", fixable: true },
+            { severity: "warning", line: 8, column: 9, code: "window_inner_width", kind: "fix", message: "Uses window.innerWidth; this file's canvas is 320 wide (line 8).", fixable: true },
+            { severity: "warning", line: 14, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 14).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [
+            { line: 1, label: "Remove hidden start-of-file mark", before: "[BOM]<head><title>Sized</title></head>", after: "<head><title>Sized</title></head>" },
+            { line: 8, label: "Use the canvas width (320)", before: "var w = window.innerWidth;", after: "var w = 320;" },
+          ],
+          fixed_html: req.html.replace(/^\uFEFF/, "").replaceAll("window.innerWidth", "320"),
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-clash")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [
+            { severity: "warning", line: 12, column: 3, code: "ctx_fill_text", kind: "missing_api", message: "Text is not drawn (line 12).", fixable: false },
+            { severity: "warning", line: 19, column: 3, code: "local_storage", kind: "missing_api", message: "Saved browser storage (localStorage) is not available (line 19).", fixable: false },
+          ],
+          omitted: 0,
+          fixes: [],
+          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
+        };
+        return answer;
+      }
+      if (sc.has("import-findings-many")) {
+        const diagnostics = Array.from({ length: 50 }, (_, i) => ({
+          severity: "warning" as const,
+          line: i + 4,
+          column: 1,
+          code: "local_storage",
+          kind: "missing_api" as const,
+          message: `Saved browser storage (localStorage) is not available (line ${i + 4}).`,
+          fixable: false,
+        }));
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics,
+          omitted: 15,
+          fixes: [],
+        };
+        return answer;
+      }
+      if (sc.has("import-name-taken")) {
+        const answer: EffectInspectResponse = {
+          ok: true,
+          diagnostics: [],
+          omitted: 0,
+          fixes: [],
+          clash: { kind: "name_taken", message: "An effect is already called Ink Drop." },
+        };
+        return answer;
+      }
+      const answer: EffectInspectResponse = { ok: true, diagnostics: [], omitted: 0, fixes: [] };
+      return answer;
     }
     if (seg[1] === "import" && method === "POST") {
       const bundle = body as ExportBundle;

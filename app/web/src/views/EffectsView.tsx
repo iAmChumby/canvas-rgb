@@ -41,6 +41,7 @@ import { PropertyControls, type Values } from "@/views/PropertyControls";
 import { PresetStrip } from "@/views/PresetStrip";
 import { EffectEditor, unsavedCodeAt, type EffectEditorHandle, type EditorTarget, type SavedEffect } from "@/views/effects/EffectEditor";
 import { NewEffectChooser } from "@/views/effects/NewEffectChooser";
+import { ImportCheckPanel, type ImportCheckDraft } from "@/views/effects/ImportCheckPanel";
 import { NewEffectMenu } from "@/views/effects/NewEffectMenu";
 import { BuildOnStep } from "@/views/effects/BuildOnStep";
 import { PatternNew } from "@/views/effects/PatternNew";
@@ -74,6 +75,7 @@ import { useRovingList } from "@/lib/useRovingList";
 import s from "@/views/EffectsSearch.module.css";
 import type { BuiltOn } from "@/proto/BuiltOn";
 import type { EffectDetail } from "@/proto/EffectDetail";
+import type { EffectImportClash } from "@/proto/EffectImportClash";
 import type { Stack } from "@/proto/Stack";
 import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
@@ -316,6 +318,8 @@ export function EffectsView() {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<Failure | null>(null);
   const [replaceWith, setReplaceWith] = useState<{ fileName: string; html: string } | null>(null);
+  // Pre-import inspection panel (#1182): combines findings, safe fixes, and any name clash in one panel.
+  const [checkDraft, setCheckDraft] = useState<ImportCheckDraft | null>(null);
   // A file is over the page: the drop overlay shows.
   // A file whose name an effect already has, waiting for another one. `why` is the refusal.
   const [renaming, setRenaming] = useState<{ file: File; name: string; why: Failure } | null>(null);
@@ -851,12 +855,12 @@ export function EffectsView() {
   };
 
   /**
-   * Sends an HTML effect or `.canvas-stack.json` stack pack to the daemon. A clash with a file
-   * of the person's asks for a replace first; a name another effect has asks for another one,
-   * which `name` then carries.
+   * Checks a new HTML file with `POST /api/v1/effects/inspect` before importing (#1182).
+   * Clean files import immediately with no extra click. Findings, fixes, load errors, or
+   * name clashes open one inline panel where the name clash prompt lives.
    */
-  const sendImport = async (file: File, replace: boolean, name?: string) => {
-    if (!replace && name === undefined && isStackPackFileName(file.name)) {
+  const startImport = async (file: File) => {
+    if (isStackPackFileName(file.name)) {
       await previewStackPack(file);
       return;
     }
@@ -864,8 +868,48 @@ export function EffectsView() {
     setImporting(true);
     try {
       const html = await file.text();
+      const inspect = await api.inspectEffect({ file_name: file.name, html });
+      const needsReview =
+        !inspect.ok ||
+        inspect.diagnostics.length > 0 ||
+        inspect.omitted > 0 ||
+        inspect.fixes.length > 0 ||
+        !!inspect.clash;
+      if (!needsReview) {
+        setCheckDraft(null);
+        await sendImport(file, false, undefined, html);
+        return;
+      }
+      const clash = inspect.clash ?? null;
+      const suggested =
+        clash?.kind === "name_taken"
+          ? freeName(titleOf(html) || fileStem(file.name), getSnap().effects ?? [])
+          : "";
+      setRenaming(null);
+      setReplaceWith(null);
+      setImportError(null);
+      setCheckDraft({ file, fileName: file.name, html, inspect, rename: suggested, clash, error: null });
+    } catch (e) {
+      setCheckDraft(null);
+      setRenaming(null);
+      setReplaceWith(null);
+      setImportError(caught(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  /**
+   * Sends an HTML effect to the daemon. A clash with a file of the person's asks for a replace
+   * first; a name another effect has asks for another one, which `name` then carries.
+   */
+  const sendImport = async (file: File, replace: boolean, name?: string, preReadHtml?: string, keepDraft?: ImportCheckDraft) => {
+    setImporting(true);
+    try {
+      const html = preReadHtml ?? (await file.text());
       const r = await api.importEffect({ file_name: file.name, html, replace, ...(name !== undefined && { name }) });
       await refreshAll();
+      setCheckDraft(null);
       setRenaming(null);
       setPicked(r.effect.id);
       setReplaceWith(null);
@@ -880,20 +924,50 @@ export function EffectsView() {
       if (!inLibrary) notify(r.effect.description);
     } catch (e) {
       const taken = e instanceof ApiFailure && e.code === "name_taken";
+      const html = preReadHtml ?? (await file.text());
       if (taken || (name !== undefined && e instanceof ApiFailure && e.status === 422 && !isEffectFileFault(e))) {
         // The field stays for as long as the name is the thing to change.
         const suggested =
-          name ?? freeName(titleOf(await file.text()) || fileStem(file.name), getSnap().effects ?? []);
+          name ?? freeName(titleOf(html) || fileStem(file.name), getSnap().effects ?? []);
+        if (keepDraft) {
+          const clash: EffectImportClash = {
+            kind: "name_taken",
+            message: e.message,
+          };
+          setCheckDraft({
+            ...keepDraft,
+            rename: suggested,
+            clash: taken ? clash : keepDraft.clash,
+            error: taken ? null : caught(e),
+          });
+          setRenaming(null);
+          setReplaceWith(null);
+          setImportError(null);
+          return;
+        }
         setRenaming({ file, name: suggested, why: caught(e) });
         setReplaceWith(null);
         setImportError(null);
         return;
       }
-      setRenaming(null);
       if (e instanceof ApiFailure && e.status === 409) {
-        setReplaceWith({ fileName: file.name, html: await file.text() });
+        if (keepDraft) {
+          setCheckDraft({
+            ...keepDraft,
+            clash: { kind: "file_exists", message: e.message },
+            error: null,
+          });
+          setRenaming(null);
+          setReplaceWith(null);
+          setImportError(null);
+          return;
+        }
+        setRenaming(null);
+        setReplaceWith({ fileName: file.name, html });
         setImportError(null);
       } else {
+        setCheckDraft(null);
+        setRenaming(null);
         setReplaceWith(null);
         setImportError(caught(e));
       }
@@ -1538,7 +1612,7 @@ export function EffectsView() {
                     icon={<UploadSimple size={16} />}
                     variant="primary"
                     label="Import an effect"
-                    onFile={(file) => void sendImport(file, false)}
+                    onFile={(file) => void startImport(file)}
                   >
                     Import an effect
                   </FileButton>
@@ -2236,7 +2310,7 @@ export function EffectsView() {
         setDragging(false);
         if (editing) return;
         const file = e.dataTransfer.files?.[0];
-        if (file) void sendImport(file, false);
+        if (file) void startImport(file);
       }}
     >
       <PageTitle
@@ -2294,7 +2368,7 @@ export function EffectsView() {
           disabled={editing}
           busy={importing}
           label="Import"
-          onFile={(file) => void sendImport(file, false)}
+          onFile={(file) => void startImport(file)}
         >
           <span className="rd-btn-text">Import</span>
         </FileButton>
@@ -2306,7 +2380,7 @@ export function EffectsView() {
               <span className="rd-btn-text">{groupName ? `Back to ${groupName}` : "Back to the scene"}</span>
             </ButtonLink>
           )}
-          <FileButton accept=".html,.json,text/html,application/json" icon={<UploadSimple size={16} />} disabled={editing} busy={importing} label="Import" onFile={(file) => void sendImport(file, false)}>
+          <FileButton accept=".html,.json,text/html,application/json" icon={<UploadSimple size={16} />} disabled={editing} busy={importing} label="Import" onFile={(file) => void startImport(file)}>
             <span className="rd-btn-text">Import</span>
           </FileButton>
         </BarOverflow>
@@ -2507,11 +2581,12 @@ export function EffectsView() {
         </Popover>
       </div>
 
-      {(stackPack || renaming || replaceWith || importError) && (
+      {(stackPack || checkDraft || renaming || replaceWith || importError) && (
         <div
           className="import-note"
-          data-tone={stackPack || renaming || replaceWith ? "ask" : "down"}
+          data-tone={stackPack ? "ask" : checkDraft ? (checkDraft.inspect.ok ? "ask" : "down") : renaming || replaceWith ? "ask" : "down"}
           data-name={renaming ? "" : undefined}
+          data-check={checkDraft ? "" : undefined}
           data-stack-pack={stackPack ? "" : undefined}
         >
           {stackPack ? (
@@ -2521,6 +2596,24 @@ export function EffectsView() {
               onChange={setStackPack}
               onConfirm={() => void confirmStackPack()}
               onCancel={() => setStackPack(null)}
+          ) : checkDraft ? (
+            <ImportCheckPanel
+              draft={checkDraft}
+              busy={importing}
+              onRename={(rename) => setCheckDraft({ ...checkDraft, rename, error: null })}
+              onApplyFixes={() => {
+                const fixed = checkDraft.inspect.fixed_html;
+                if (!fixed) return;
+                const replace = checkDraft.clash?.kind === "file_exists";
+                const name = checkDraft.clash?.kind === "name_taken" ? checkDraft.rename : undefined;
+                void sendImport(new File([fixed], checkDraft.fileName, { type: "text/html" }), replace, name, fixed, checkDraft);
+              }}
+              onImportAnyway={() => {
+                const replace = checkDraft.clash?.kind === "file_exists";
+                const name = checkDraft.clash?.kind === "name_taken" ? checkDraft.rename : undefined;
+                void sendImport(checkDraft.file, replace, name, checkDraft.html, checkDraft);
+              }}
+              onCancel={() => setCheckDraft(null)}
             />
           ) : renaming ? (
             <>

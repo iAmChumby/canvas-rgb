@@ -9,7 +9,7 @@ import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 // and takes another name right there, for the Import button and for a dropped file alike.
 
 const { api } = vi.hoisted(() => ({
-  api: { effect: vi.fn(), effectThumbnail: vi.fn(), importEffect: vi.fn() },
+  api: { effect: vi.fn(), effectThumbnail: vi.fn(), importEffect: vi.fn(), inspectEffect: vi.fn() },
 }));
 
 vi.mock("@/lib/endpoints", () => ({ api }));
@@ -54,6 +54,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   api.effect.mockRejectedValue(new Error("no detail"));
   api.effectThumbnail.mockResolvedValue(new ArrayBuffer(0));
+  api.inspectEffect.mockResolvedValue({ ok: true, diagnostics: [], omitted: 0, fixes: [] });
   patchSnap({
     effects: [
       { id: "html:ink-drop", name: "Ink Drop", ...SUMMARY },
