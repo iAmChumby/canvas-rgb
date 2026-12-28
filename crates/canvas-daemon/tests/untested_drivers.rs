@@ -635,7 +635,7 @@ async fn unplug_drops_the_handle_and_replug_brings_the_driver_back() {
     assert_eq!(rows_of_driver(&rig.app).await, 0);
     assert!(rig.app.untested.is_driven(&copy.id), "OpenRGB stayed suppressed");
     let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
-    assert!(!row.on && row.blocked_reason.is_some_and(|r| r.contains("unplugged")));
+    assert!(!row.on && row.waiting && row.blocked_reason.is_some_and(|r| r.contains("unplugged")));
     assert!(saved_text(&home).contains("fake-kb"), "unplugging erased the choice");
 
     *rig.hid.0.lock().unwrap() = vec![hid_entry(0x0100)];
@@ -644,6 +644,26 @@ async fn unplug_drops_the_handle_and_replug_brings_the_driver_back() {
     assert!(driver_runs(&rig.app).await, "it did not come back by itself");
     assert_eq!(rows_of_driver(&rig.app).await, 1);
     assert_eq!(rig.opens.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_driver_turned_off_while_unplugged_stays_off_after_the_replug() {
+    let home = temp_home("off-unplugged");
+    let copy = openrgb_serial_copy();
+    let rig = make_rig(home.clone(), vec![hid_entry(0x0100)], vec![copy.clone()]).await;
+    put_driver(Arc::clone(&rig.app), "fake-kb", true).await;
+    rig.hid.0.lock().unwrap().clear();
+    rig.app.untested.poll(&rig.app).await;
+
+    put_driver(Arc::clone(&rig.app), "fake-kb", false).await;
+    assert!(!saved_text(&home).contains("fake-kb"), "the choice is still saved");
+    *rig.hid.0.lock().unwrap() = vec![hid_entry(0x0100)];
+    rig.app.untested.poll(&rig.app).await;
+    rig.app.untested.poll(&rig.app).await;
+    assert!(!driver_runs(&rig.app).await, "it came back after it was turned off");
+    assert_eq!(rig.opens.load(Ordering::SeqCst), 1);
+    let row = get_drivers(Arc::clone(&rig.app)).await.drivers.remove(0);
+    assert!(!row.on && !row.waiting);
 }
 
 #[tokio::test]

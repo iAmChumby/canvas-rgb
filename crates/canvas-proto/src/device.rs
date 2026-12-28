@@ -150,6 +150,10 @@ pub struct UntestedDriverInfo {
     pub release: u16,
     /// True only when this driver is switched on for this exact firmware release.
     pub on: bool,
+    /// True while it is off but switched on: it comes back by itself, for example when the device
+    /// is plugged in again. Turning it off ends that.
+    #[serde(default)]
+    pub waiting: bool,
     /// Previous saved firmware release when the device's release changed since it was turned on.
     #[serde(default)]
     #[ts(optional = nullable)]

@@ -592,7 +592,12 @@ pub fn devices_drivers(api: &dyn Api, json: bool) -> Result<Output, CliError> {
         let pid = d.get("pid").and_then(|v| v.as_u64()).unwrap_or(0);
         let release = d.get("release").and_then(|v| v.as_u64()).unwrap_or(0);
         let on = d.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
-        let state = if on { "on" } else { "off" };
+        let waiting = d.get("waiting").and_then(|v| v.as_bool()).unwrap_or(false);
+        let state = match (on, waiting) {
+            (true, _) => "on",
+            (false, true) => "waiting",
+            (false, false) => "off",
+        };
         text.push_str(&format!("{id}  {name} ({vid:04X}:{pid:04X}, release 0x{release:04X})  {state}\n"));
         if let Some(prev) = d.get("changed_from_release").and_then(|v| v.as_u64()) {
             text.push_str(&format!(

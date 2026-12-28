@@ -13,6 +13,11 @@ release: number,
  */
 on: boolean, 
 /**
+ * True while it is off but switched on: it comes back by itself, for example when the device
+ * is plugged in again. Turning it off ends that.
+ */
+waiting: boolean, 
+/**
  * Previous saved firmware release when the device's release changed since it was turned on.
  */
 changed_from_release?: number | null, 

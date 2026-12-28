@@ -28,6 +28,7 @@ const base: UntestedDriverInfo = {
   pid: 0x1234,
   release: 0x0200,
   on: false,
+  waiting: false,
   changed_from_release: null,
   tested: false,
   blocked_reason: null,
@@ -133,6 +134,25 @@ describe("UntestedDriverBlock (#1168)", () => {
     expect(screen.getByText("OpenRGB also lists an ExampleCorp device.")).toBeTruthy();
     const btn = screen.getByRole("button", { name: "Try it: Example Keyboard" }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
+  });
+
+  it("offers Turn off while the driver waits for its device to come back", async () => {
+    const off = { ...base };
+    vi.mocked(api.setDriver).mockResolvedValue(off);
+    const onChanged = vi.fn();
+    render(
+      <UntestedDriverBlock
+        driver={{ ...base, waiting: true, blocked_reason: "Example Keyboard is unplugged." }}
+        onChanged={onChanged}
+      />,
+    );
+    expect(screen.getByText("Waiting")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try it: Example Keyboard" })).toBeNull();
+    await act(async () => {
+      screen.getByRole("button", { name: "Turn off Example Keyboard" }).click();
+    });
+    expect(api.setDriver).toHaveBeenCalledWith("example-kb", false);
+    expect(onChanged).toHaveBeenCalledWith(off);
   });
 
   it("shows last_error through ErrorState", () => {

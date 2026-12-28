@@ -2042,6 +2042,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       const on = Boolean((body as { on?: boolean }).on);
       if (on && driver.blocked_reason) fail(409, "conflict", driver.blocked_reason);
       driver.on = on;
+      driver.waiting = false;
       driver.changed_from_release = null;
       driver.last_error = null;
       return { ...driver };

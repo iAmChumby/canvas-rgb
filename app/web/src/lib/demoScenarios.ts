@@ -742,6 +742,7 @@ export function untestedDriversScenario(): UntestedDriverInfo[] {
     pid: 0x1234,
     release: 0x0200,
     on: false,
+    waiting: false,
     changed_from_release: null,
     tested: false,
     blocked_reason: null,
@@ -763,6 +764,7 @@ export function untestedDriversScenario(): UntestedDriverInfo[] {
     return [
       {
         ...base,
+        waiting: true,
         blocked_reason:
           "Example Mechanical Keyboard is unplugged. It turns on again by itself when you plug it back in.",
       },
