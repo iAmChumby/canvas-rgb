@@ -1,1 +1,1 @@
-- Closing the window while a builder draft is on the lights ends the draft at once, instead of leaving it running until its lease runs out. (#473)
+- Closing the window while you try an effect on your lights gives the lights back at once. It could take 15 seconds. (#473)

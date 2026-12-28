@@ -178,6 +178,9 @@ export function useDraftOnLights({
     const onHide = () => {
       if (!draftOn.current) return;
       draftOn.current = false;
+      cancelRestorePolling();
+      // For a window that is shown again before it is destroyed: the draft is off, and says so.
+      setDraftState("off");
       void api.deleteDraft(session.current?.epoch, { keepalive: true }).catch(() => undefined);
     };
     window.addEventListener("pagehide", onHide);

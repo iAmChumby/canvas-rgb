@@ -446,7 +446,28 @@ export function PatternEditor({
       }, Math.max(1_000, heartbeat.current));
     };
     beat();
+    // A closing window runs no unmount (`lib/windowClose.ts`): the draft ends here instead, with a
+    // request that outlives the page. A window shown again before it is destroyed goes on.
+    let closed = false;
+    const onHide = () => {
+      if (closed) return;
+      closed = true;
+      if (timer !== null) clearTimeout(timer);
+      void api.deleteDraft(epoch, { keepalive: true }).catch(() => undefined);
+    };
+    const onShow = () => {
+      if (!closed || document.visibilityState === "hidden") return;
+      closed = false;
+      void send(latest.current);
+      beat();
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
     return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("focus", onShow);
+      document.removeEventListener("visibilitychange", onShow);
       alive.current = false;
       if (timer !== null) clearTimeout(timer);
       // Closing the editor ends its draft: the custom scene goes back on the lights. The epoch
