@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost, dismissNotifications } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { ApiFailure } from "@/lib/errors";
 import { getSnap, patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -210,7 +211,10 @@ describe("deleting a fan profile (#473 row 3)", () => {
   it("a deleted fan profile can be put back with one undo", async () => {
     await page();
     const held: FanProfile = { name: "Quiet", rev: 3, headers: { cpu_fan: { mode: "fixed", percent: 44 } } };
-    vi.spyOn(api, "savedFanProfile").mockResolvedValue(held);
+    // Read before the delete; after it the daemon has none.
+    vi.spyOn(api, "savedFanProfile")
+      .mockResolvedValueOnce(held)
+      .mockRejectedValue(new ApiFailure(404, "not_found", "no fan profile named Quiet"));
     const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
     const put = vi
       .spyOn(api, "putFanProfile")
@@ -228,5 +232,30 @@ describe("deleting a fan profile (#473 row 3)", () => {
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0]?.[0]).toBe("Quiet");
     expect(put.mock.calls[0]?.[1]).toEqual(held);
+  });
+
+  it("an undo leaves a new profile saved under the same name alone", async () => {
+    await page();
+    const held: FanProfile = { name: "Quiet", rev: 3, headers: { cpu_fan: { mode: "fixed", percent: 44 } } };
+    // After the delete the command line saves a new one under that name.
+    vi.spyOn(api, "savedFanProfile")
+      .mockResolvedValueOnce(held)
+      .mockResolvedValue({ name: "Quiet", rev: 1, headers: {} });
+    const remove = vi.spyOn(api, "deleteFanProfile").mockResolvedValue({});
+    const put = vi
+      .spyOn(api, "putFanProfile")
+      .mockImplementation(async (name, profile) => ({ name, rev: 1, headers: profile.headers }));
+
+    fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
+    await screen.findByRole("dialog", { name: "The fan profiles" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete profile Quiet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("Quiet"));
+    expect(await screen.findByText("Deleted Quiet")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText(/There is a new Quiet now/)).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
   });
 });

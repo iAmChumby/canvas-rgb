@@ -36,6 +36,7 @@ import { writeFanMode } from "@/lib/fanWrites";
 import { caught, messageOf, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { canTakeEditorKey } from "@/lib/browserGuard";
+import { stillGone } from "@/lib/undoDelete";
 import { canRedo, canUndo, historyOf, record as recordStep, redo as redoStep, reset as resetStep, undo as undoStep, type History } from "@/lib/draftHistory";
 import { FAST_POLL_MS, getSnap, refreshFans, refreshStatus, retryFans as retryFansNow, useSnap } from "@/lib/store";
 import { baseFloor, CPU_IDLE_LIMIT_C, cpuLimitInIdleRange, hotRuleShortText, hotRuleText } from "@/lib/fan-rules";
@@ -1185,6 +1186,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
                         if (used) return;
                         used = true;
                         try {
+                          await stillGone(() => api.savedFanProfile(name), name);
                           remember(await api.putFanProfile(name, held));
                           await refreshFans();
                         } catch (e) {

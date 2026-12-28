@@ -2486,7 +2486,19 @@ impl FanController {
         // heat built against the old line says nothing about the new one.
         let previous_limits = self.config.hot_limits;
         let new_limits = file.hot_limits;
-        let active_changed = file.active_profile != self.config.active_profile;
+        // #473: a rename is no switch. The old name is gone and the same modes stand under the new
+        // one, so nothing is applied again and a header the safety hand-back returned to the BIOS
+        // stays there.
+        let renamed = {
+            let was = &self.config.active_profile;
+            let headers = |file: &FansFile, name: &str| {
+                file.profiles.iter().find(|p| p.name == name).map(|p| p.headers.clone())
+            };
+            headers(&file, was).is_none()
+                && headers(&self.config, &file.active_profile).is_none()
+                && headers(&file, &file.active_profile) == headers(&self.config, was)
+        };
+        let active_changed = file.active_profile != self.config.active_profile && !renamed;
         let previous_modes: Vec<FanMode> = (0..self.slots.len()).map(|ch| self.desired(ch)).collect();
         self.commit(file)?;
         self.reset_boost_for_changed_limits(&previous_limits, &new_limits);

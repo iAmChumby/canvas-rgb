@@ -3167,7 +3167,16 @@ pub fn import_bundle_with_saved(
 
     // Replaces displays.json like the other files. A bundle from before displays has no list and
     // reads as an empty one, so it clears the saved display configs, as it clears the rest.
-    let displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone(), extra: Default::default() };
+    // Each one is saved over the config that was there, so its `rev` goes up (#473): a Displays page
+    // that read the old one is refused on its next save.
+    let mut displays = DisplaysFile { schema_version: DISPLAYS_SCHEMA, displays: bundle.displays.clone(), extra: Default::default() };
+    let saved_displays = read_parsed::<DisplaysFile>(&home.join(DISPLAYS_FILE), DISPLAYS_SCHEMA, DISPLAYS_FILE)
+        .map_err(|e| unreadable_for_import(DISPLAYS_FILE, e.into()))?
+        .unwrap_or_default();
+    for config in &mut displays.displays {
+        let saved = saved_displays.displays.iter().find(|c| c.device == config.device);
+        config.rev = bumped_rev(saved.map(|c| c.rev), config.rev);
+    }
 
     // The whole import is one set (#632): the store files, the stacks and the patterns all land,
     // or a reported error leaves every one of them as it was. With no lights or scenes in the
