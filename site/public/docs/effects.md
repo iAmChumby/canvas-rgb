@@ -443,7 +443,8 @@ too.
 
 A script error and an ignored part of the file are reported with the line and column in the
 file, the ones an editor shows. With `--json`, `diagnostics` holds each with `severity`,
-`message`, `line`, `column` and `kind`. An error the script gives no position for (a thrown
+`message`, `line`, `column`, `lines`, `more_lines` and `kind`. `lines` lists up to 50 lines of a
+grouped finding and `more_lines` counts the others; `line` is the first. An error the script gives no position for (a thrown
 string, a frame that ran too long) has no line.
 
 In a checkout, `tools/check-signalrgb-batch.ps1 -Dir <folder> -Cli <canvas-rgb>` checks a folder
@@ -461,7 +462,8 @@ By default, `effects check` separates findings into two kinds:
   fully black on every frame.
 - **`note`** (exit 0): a picture that never moves, a picture of one solid color, ignored
   `<meta>` tags, grouped static import findings for unsupported calls (one entry per kind,
-  with up to 50 lines per kind; a call the script guards, or a name of its own, is not listed), a warning when more than a quarter of the picture flashes
+  with up to 50 lines per kind; a call the script guards, a name of its own, or a canvas call on a variable that was not
+  given `getContext` is not listed), a warning when more than a quarter of the picture flashes
   strongly more than 3 times in a second (`This effect flashes quickly.`), and library-picture
   notes written in plain words (dark, jumps on restart, sudden change, dark rows). A solid
   color or breathing effect passes with exit 0.
@@ -471,7 +473,8 @@ With `--json`, `problems` and `notes` are separate arrays alongside the existing
 
 Pass `--strict` to apply the full standard used for effects shipped in this repository:
 it prints the tile scores and exits non-zero when a load warning is reported, when every frame
-is the same or the picture is one flat color, or when the library tile is under the bar.
+is the same or the picture is one flat color, or when the library tile is under the bar. The
+notes of the default check are shown too.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png

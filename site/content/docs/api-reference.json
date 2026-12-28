@@ -2944,7 +2944,7 @@
             {
               "name": "ok",
               "type": "boolean",
-              "meaning": "True when the file loaded; only a failed load blocks importing"
+              "meaning": "False when the file failed to load, which blocks importing. Also true when the load outlasted the check (`slow_load`): the import decides then"
             },
             {
               "name": "diagnostics",
@@ -7920,7 +7920,7 @@
           "name": "ok",
           "type": "boolean",
           "optional": false,
-          "meaning": "True when the file loaded; only a failed load blocks importing"
+          "meaning": "False when the file failed to load, which blocks importing. Also true when the load outlasted the check (`slow_load`): the import decides then"
         },
         {
           "name": "diagnostics",
@@ -12268,7 +12268,7 @@
         },
         {
           "value": "warning",
-          "meaning": "A guess from reading the file."
+          "meaning": "Does not block the import: a finding from reading the file, a tag that was ignored or replaced, or a load that outlasted the check."
         }
       ]
     },
@@ -12278,7 +12278,7 @@
       "values": [
         {
           "value": "missing_api",
-          "meaning": "A browser or SignalRGB call that the runtime leaves out or ignores."
+          "meaning": "A browser or SignalRGB call that the runtime leaves out or ignores, or a script tag it does not load as written."
         },
         {
           "value": "syntax",
@@ -12286,7 +12286,7 @@
         },
         {
           "value": "runtime",
-          "meaning": "A runtime error thrown during the first frames."
+          "meaning": "A script error while the file loads or during the first frames, or a load that outlasted the check."
         },
         {
           "value": "meta",
