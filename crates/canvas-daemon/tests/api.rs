@@ -3086,7 +3086,7 @@ async fn a_saved_config_is_written_to_displays_json_and_reloaded() {
     let file = home.path.join("displays.json");
     assert!(file.exists(), "displays.json is in the user directory");
     let reloaded = canvas_daemon::storage::Store::load_from(&home.path);
-    assert_eq!(reloaded.displays.displays, vec![saved.clone()]);
+    assert_eq!(reloaded.displays.displays, vec![canvas_proto::display::DisplayConfig { rev: 1, ..saved }]);
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("\"schema_version\": 1"), "{text}");
 }
@@ -3423,6 +3423,8 @@ async fn displays_are_exported_and_a_bundle_without_the_field_still_imports() {
     let (router, app, home, _log) = build_with_display(true);
     let saved = config(DisplaySource::BoardTemp { sensor: "board_temp0".into() }, DisplayUnit::Fahrenheit, 1, Some(90.0));
     put_config(&router, &saved).await;
+    // The first save of a display is at rev 1, and the export carries it.
+    let saved = canvas_proto::display::DisplayConfig { rev: 1, ..saved };
 
     let bundle = json(router.clone().oneshot(request("GET", routes::CONFIG_EXPORT)).await.unwrap()).await;
     assert_eq!(bundle["displays"].as_array().map(Vec::len), Some(1), "the export carries the display configs");
