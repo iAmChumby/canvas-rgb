@@ -179,9 +179,13 @@ export function Slider({
     release("pointer");
   };
 
+  // An interrupted drag (pointercancel or lost capture) goes back to the value before the
+  // drag, commits nothing, and ends the gesture: one way however the browser ends it. A lost
+  // capture after a normal release finds no owner and does nothing, so it cannot undo a save.
   const onPointerCancel = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== owner.current) return;
     end(e);
+    if (sent.current !== before.current) onChange(before.current);
     release("pointer");
   };
 

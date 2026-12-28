@@ -250,13 +250,24 @@ describe("dragging a rectangle area on the preview", () => {
     });
   });
 
-  it("ends the drag when the pointer capture is lost", async () => {
+  it("a lost capture mid area drag reverts like a cancel", async () => {
     await openBuilderWith("Heat");
     act(() => {
       fireEvent.pointerDown(frame(), { ...mouse, clientX: px(71), clientY: px(173) });
       fireEvent.pointerMove(frame(), { ...mouse, clientX: px(71) + 40, clientY: px(173) - 20 });
       fireEvent.lostPointerCapture(frame(), { ...mouse });
       fireEvent.pointerMove(frame(), { ...mouse, clientX: px(71) + 200, clientY: px(173) - 20 });
+    });
+    expect(readout()).toContain("x 16, y 150");
+  });
+
+  it("a lost capture right after a release does not undo the release", async () => {
+    await openBuilderWith("Heat");
+    act(() => {
+      fireEvent.pointerDown(frame(), { ...mouse, clientX: px(71), clientY: px(173) });
+      fireEvent.pointerMove(frame(), { ...mouse, clientX: px(71) + 40, clientY: px(173) - 20 });
+      fireEvent.pointerUp(frame(), { ...mouse, buttons: 0, clientX: px(71) + 40, clientY: px(173) - 20 });
+      fireEvent.lostPointerCapture(frame(), { ...mouse });
     });
     expect(readout()).toContain("x 36, y 140");
   });
