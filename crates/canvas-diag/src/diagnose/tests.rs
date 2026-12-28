@@ -801,11 +801,16 @@ fn fans_that_canvas_rgb_cannot_drive_are_found_when_the_fans_are_the_problem() {
         }),
         ..facts()
     };
-    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(false)), Pc::default());
+    let other_board = || Pc { chip_file: Ok(None), ..Pc::default() };
+    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(false)), other_board());
     says(&got, Found, "no supported fan chip");
     says(&got, Found, "BIOS");
-    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(true)), Pc::default());
+    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(true)), other_board());
     says(&got, Found, "graphics fans");
+    // A supported board whose chip did not answer: the service reports it the same way.
+    let got = check_for(ProblemKind::FansNotWorking, Some(unsupported(false)), Pc::default());
+    says(&got, Found, "could not read its fan chip");
+    says(&got, Found, "Restart the PC.");
 }
 
 #[test]
