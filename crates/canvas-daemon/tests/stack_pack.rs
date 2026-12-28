@@ -1503,3 +1503,19 @@ async fn a_stack_saved_while_the_import_runs_wins() {
         assert!(speeds(&app).await.is_empty());
     }
 }
+
+#[tokio::test]
+async fn a_preview_shows_a_replacement_only_once_it_is_chosen() {
+    let (router, app, _home, folder, _engine) = build();
+    seed_user_effect(&app, &folder, "sky.html", VALID_SKY);
+    let mut body = serde_json::json!({ "pack": sky_pack_with_preset("Night", VALID_SKY_V2, 10.0) });
+    let (status, preview) = post_import(router.clone(), "/api/v1/stacks/import?dry_run=true", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["effect_clashes"].as_array().unwrap().len(), 1, "{preview}");
+    assert_eq!(preview["replaced_effects"], serde_json::json!([]), "{preview}");
+    assert_eq!(preview["added_presets"], serde_json::json!([]), "{preview}");
+    body["replace_effects"] = serde_json::json!(true);
+    let (_, preview) = post_import(router, "/api/v1/stacks/import?dry_run=true", body).await;
+    assert_eq!(preview["replaced_effects"], serde_json::json!(["sky.html"]), "{preview}");
+    assert_eq!(preview["added_presets"][0]["name"], "Bright", "{preview}");
+}
