@@ -6,15 +6,16 @@
 //! default config, so the editor can set them up. Listing one is not driving it: it is still
 //! never opened or written.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use crate::api::ObjectJson;
 use canvas_proto::api::{DisplayStatus, SetDisplayValue};
 use canvas_proto::device::DeviceId;
 use canvas_proto::display::{DisplayConfig, DisplayInfo, DisplaySource};
+use canvas_proto::rev::WriteQuery;
 use std::sync::Arc;
 
-use crate::api::{ApiFailure, ApiResult};
+use crate::api::{ApiFailure, ApiResult, WriteFailure};
 use crate::displays::{default_config, validate};
 use crate::state::App;
 
@@ -78,11 +79,15 @@ pub async fn list_displays(State(app): State<Arc<App>>) -> Json<Vec<DisplayStatu
 ///
 /// 422 `validation` for a config that does not match the path, a decimal count other than 0 or 1,
 /// or a fan RPM with decimals. Saving is atomic; the task starts writing at its next pass.
+/// `?expected_rev=N` names the `rev` the config was made from: a save from an older one is 409
+/// with `error` `stale` and the saved config in `current`, and nothing is written (#473). The
+/// answer carries the `rev` it was saved at.
 pub async fn put_display(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
+    Query(query): Query<WriteQuery>,
     Json(mut body): Json<serde_json::Value>,
-) -> ApiResult<Json<DisplayConfig>> {
+) -> Result<Json<DisplayConfig>, WriteFailure> {
     // `DisplayConfig` is also the shape saved in `displays.json`, so it stays lenient
     // for files; the route refuses an unknown field by name (#913 A-256). A field the
     // saved config holds in `extra` may be echoed back whole: stripped
@@ -100,28 +105,45 @@ pub async fn put_display(
     crate::api::strict_object_keys_saved(
         &mut body,
         "display",
-        &["device", "source", "unit", "decimals", "blink_above"],
+        &["device", "source", "unit", "decimals", "blink_above", "rev"],
         &saved_extra,
     )?;
     let config: DisplayConfig = serde_json::from_value(body)
         .map_err(|e| ApiFailure::validation(format!("the display config does not parse: {e}")))?;
     validate(&id, &config).map_err(ApiFailure::validation)?;
-    crate::unit::on_its_own("saving the display config", put_the_display(app, id, config)).await
+    crate::unit::on_its_own("saving the display config", put_the_display(app, id, query, config)).await
 }
 
 /// The save and its wake, on its own task: the wake happens after the request leaves.
 async fn put_the_display(
     app: Arc<App>,
     id: String,
+    query: WriteQuery,
     config: DisplayConfig,
-) -> ApiResult<Json<DisplayConfig>> {
+) -> Result<Json<DisplayConfig>, WriteFailure> {
     let persisted = config.clone();
     // The config is published to memory only after the file is written: a failed save changes
     // nothing (`GET` and the display task see what they saw before the PUT).
     // The answer is the config as stored (#913), kept fields included, not the stripped body.
-    let (changed, stored) = crate::store_io::store_publish(
+    // The `rev` is checked under the store write lock the save holds, so two windows cannot both
+    // start from the same config: the one that read the older rev is `stale` and nothing is
+    // written (#473). A `rev` in the body is ignored.
+    let outcome = crate::store_io::store_publish(
         &app,
         |store| {
+            let saved_rev = store
+                .displays
+                .displays
+                .iter()
+                .find(|c| c.device == persisted.device)
+                .map(|c| c.rev);
+            let rev = canvas_proto::rev::check_rev(query.expected_rev, saved_rev).map_err(|_| {
+                ApiFailure::new(
+                    axum::http::StatusCode::CONFLICT,
+                    canvas_proto::api::error_codes::STALE,
+                    "the display config is stale",
+                )
+            })?;
             let outcome = match store.displays.displays.iter_mut().find(|c| c.device == persisted.device) {
                 Some(existing) => {
                     // The replacement keeps the saved config's fields this build does not
@@ -130,16 +152,23 @@ async fn put_the_display(
                     for (key, value) in &existing.extra {
                         next.extra.entry(key.clone()).or_insert_with(|| value.clone());
                     }
-                    if *existing == next {
+                    // The same config again (a client that PUTs on a timer) saves at the rev it
+                    // already has: nothing changed, so nothing is written or woken.
+                    let mut unchanged = next.clone();
+                    unchanged.rev = existing.rev;
+                    if *existing == unchanged {
                         (false, existing.clone())
                     } else {
+                        next.rev = rev;
                         *existing = next;
                         (true, existing.clone())
                     }
                 }
                 None => {
-                    store.displays.displays.push(persisted.clone());
-                    (true, persisted.clone())
+                    let mut next = persisted.clone();
+                    next.rev = rev;
+                    store.displays.displays.push(next.clone());
+                    (true, next)
                 }
             };
             Ok(outcome)
@@ -159,7 +188,18 @@ async fn put_the_display(
             }
         },
     )
-    .await?;
+    .await;
+    let (changed, stored) = match outcome {
+        Ok(outcome) => outcome,
+        Err(failure) if failure.code == canvas_proto::api::error_codes::STALE => {
+            let store = app.store.read().await;
+            return Err(match store.displays.displays.iter().find(|c| c.device.0 == id) {
+                Some(current) => WriteFailure::changed("display", current),
+                None => WriteFailure::removed("display"),
+            });
+        }
+        Err(failure) => return Err(WriteFailure::Api(failure)),
+    };
     // Only a real change wakes the task and drops its retry pacing. A repeated PUT of the same
     // config (a client that PUTs on a timer) must not reset a backoff in progress.
     if changed {

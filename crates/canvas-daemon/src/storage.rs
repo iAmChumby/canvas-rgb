@@ -3747,6 +3747,7 @@ power = "running"
         use canvas_proto::display::{DisplayConfig, DisplaySource, DisplayUnit};
         let dir = temp_home("duplicate-display");
         let config = |decimals| DisplayConfig {
+            rev: 0,
             device: DeviceId("chione:1".into()),
             source: DisplaySource::CpuTemp,
             unit: DisplayUnit::Celsius,

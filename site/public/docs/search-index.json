@@ -255,7 +255,7 @@
     "title": "Fan hot temperatures",
     "hint": "Fans",
     "href": "/docs/api/fans-hot",
-    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. the body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. all three nulls puts every limit back to automatic. /docs/api/fans-hot"
+    "keywords": "fan hot temperatures fans sets the temperatures at which fans are driven at full duty. the body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. all three nulls puts every limit back to automatic. with `?expected_rev=n` naming the fans status's `hot_limits_rev`, a save made from an older revision is refused with 409 `stale` and the saved limits; without it the save always goes ahead. /docs/api/fans-hot"
   },
   {
     "title": "Fan profile",
@@ -393,7 +393,7 @@
     "title": "Display",
     "hint": "Displays and peripherals",
     "href": "/docs/api/displays-id",
-    "keywords": "display displays and peripherals changes the settings of one display. /docs/api/displays-id"
+    "keywords": "display displays and peripherals changes the settings of one display. with `?expected_rev=n` naming the saved config's `rev`, a save made from an older revision is refused with 409 `stale` and the saved config; without it the save always goes ahead. the answer carries the config at its new `rev`. /docs/api/displays-id"
   },
   {
     "title": "Display value",

@@ -347,6 +347,7 @@ async fn a_failed_displays_save_leaves_memory_as_it_was() {
     let id = "chione:1b80:b53c";
     let config = |decimals: u8| {
         serde_json::to_string(&DisplayConfig {
+            rev: 0,
             device: DeviceId(id.into()),
             source: DisplaySource::BoardTemp { sensor: "board_temp0".into() },
             unit: DisplayUnit::Celsius,

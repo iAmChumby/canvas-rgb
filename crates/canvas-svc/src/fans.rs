@@ -2628,6 +2628,7 @@ impl FanController {
             profile_revs: self.config.profiles.iter().map(|p| (p.name.clone(), p.rev)).collect(),
             floor_percent: self.config.floor_percent,
             hot: self.hot_statuses(),
+            hot_limits_rev: self.config.hot_limits_rev,
             gpu_fans_without_board: self.gpu_fans_without_board,
             read_only: self.chip.is_some() && !any_writable,
             newer_files: self.newer_files.clone(),

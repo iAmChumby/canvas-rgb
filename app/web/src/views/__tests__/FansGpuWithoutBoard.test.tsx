@@ -93,7 +93,7 @@ describe("graphics fans without a motherboard chip", () => {
     const input = await screen.findByLabelText("Don't exceed temperature");
     fireEvent.change(input, { target: { value: "70" } });
     fireEvent.blur(input);
-    await waitFor(() => expect(hot).toHaveBeenCalledWith({ cpu_c: null, gpu_c: 70, board_c: null }));
+    await waitFor(() => expect(hot).toHaveBeenCalledWith({ cpu_c: null, gpu_c: 70, board_c: null }, expect.any(Number)));
   });
 
   it("says a refusal", async () => {

@@ -1584,7 +1584,7 @@
         }
       ],
       "descriptions": {
-        "PUT": "Changes the settings of one display.",
+        "PUT": "Changes the settings of one display. With `?expected_rev=N` naming the saved config's `rev`, a save made from an older revision is refused with 409 `stale` and the saved config; without it the save always goes ahead. The answer carries the config at its new `rev`.",
         "DELETE": "Removes one display's saved config and closes the device."
       },
       "examples": {
@@ -1627,6 +1627,12 @@
               "name": "blink_above",
               "type": "number or null",
               "meaning": "The value at or above which the display blinks; null leaves it steady.",
+              "optional": true
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "The config's revision: it goes up by one with every saved change, and a save names the revision it was made from as `expected_rev`. Absent in configs saved before revisions existed.",
               "optional": true
             }
           ]
@@ -1676,15 +1682,30 @@
               "name": "blink_above",
               "type": "number or null",
               "meaning": "The value at or above which the display blinks; null leaves it steady."
+            },
+            {
+              "name": "rev",
+              "type": "number",
+              "meaning": "The config's revision: it goes up by one with every saved change, and a save names the revision it was made from as `expected_rev`. Absent in configs saved before revisions existed.",
+              "optional": true
             }
           ]
         }
       },
       "queryParams": {
-        "PUT": [],
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ],
         "DELETE": []
       },
-      "queryType": {}
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
     },
     {
       "path": "/api/v1/displays/{id}/value",
@@ -3122,6 +3143,12 @@
               "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
             },
             {
+              "name": "hot_limits_rev",
+              "type": "number",
+              "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0.",
+              "optional": true
+            },
+            {
               "name": "chip_problem",
               "type": "ChipProblem or null",
               "meaning": "Why the fan chip could not be reached, when it could not.",
@@ -3250,6 +3277,12 @@
               "name": "hot",
               "type": "array of HotLimitStatus",
               "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+            },
+            {
+              "name": "hot_limits_rev",
+              "type": "number",
+              "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0.",
+              "optional": true
             },
             {
               "name": "chip_problem",
@@ -3474,6 +3507,11 @@
               "meaning": "The hot line in force for each source kind."
             },
             {
+              "name": "hot_limits_rev",
+              "type": "number",
+              "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. Absent from older services."
+            },
+            {
               "name": "chip_problem",
               "type": "string or null",
               "meaning": "Why the fan chip could not be reached, when it could not."
@@ -3525,7 +3563,7 @@
       ],
       "pathParams": [],
       "descriptions": {
-        "PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic."
+        "PUT": "Sets the temperatures at which fans are driven at full duty. The body must name all three limits (`cpu_c`, `gpu_c`, `board_c`, each a number or null for automatic); a partial body or an unknown field is refused with 422 naming the field. All three nulls puts every limit back to automatic. With `?expected_rev=N` naming the fans status's `hot_limits_rev`, a save made from an older revision is refused with 409 `stale` and the saved limits; without it the save always goes ahead."
       },
       "examples": {
         "PUT": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X PUT -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"cpu_c\":75,\"gpu_c\":null,\"board_c\":null}' \"http://127.0.0.1:9430/api/v1/fans/hot\""
@@ -3609,6 +3647,12 @@
               "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
             },
             {
+              "name": "hot_limits_rev",
+              "type": "number",
+              "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0.",
+              "optional": true
+            },
+            {
               "name": "chip_problem",
               "type": "ChipProblem or null",
               "meaning": "Why the fan chip could not be reached, when it could not.",
@@ -3652,9 +3696,18 @@
         }
       },
       "queryParams": {
-        "PUT": []
+        "PUT": [
+          {
+            "name": "expected_rev",
+            "type": "number",
+            "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does.",
+            "value": "1"
+          }
+        ]
       },
-      "queryType": {}
+      "queryType": {
+        "PUT": "WriteQuery"
+      }
     },
     {
       "path": "/api/v1/fans/profile",
@@ -4019,6 +4072,11 @@
               "name": "hot",
               "type": "array of JSON objects",
               "meaning": "The hot line in force for each source kind."
+            },
+            {
+              "name": "hot_limits_rev",
+              "type": "number",
+              "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. Absent from older services."
             },
             {
               "name": "chip_problem",
@@ -7522,6 +7580,12 @@
           "type": "number or null",
           "optional": false,
           "meaning": "The value at or above which the display blinks; null leaves it steady."
+        },
+        {
+          "name": "rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The config's revision: it goes up by one with every saved change, and a save names the revision it was made from as `expected_rev`. Absent in configs saved before revisions existed."
         }
       ]
     },
@@ -8128,6 +8192,12 @@
           "type": "array of HotLimitStatus",
           "optional": false,
           "meaning": "The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty."
+        },
+        {
+          "name": "hot_limits_rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0."
         },
         {
           "name": "chip_problem",
@@ -9462,6 +9532,16 @@
     "CheckQuery": {
       "fields": []
     },
+    "WriteQuery": {
+      "fields": [
+        {
+          "name": "expected_rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does."
+        }
+      ]
+    },
     "DeleteEffectQuery": {
       "fields": [
         {
@@ -9485,16 +9565,6 @@
           "type": "string",
           "optional": true,
           "meaning": "The page's epoch: the editor page's session counter. A delete from a page that does not own the draft leaves the draft running."
-        }
-      ]
-    },
-    "WriteQuery": {
-      "fields": [
-        {
-          "name": "expected_rev",
-          "type": "number",
-          "optional": true,
-          "meaning": "The rev the written document was made from, read from its last GET. A save from an older one answers 409 with the error stale and the document as it is now in current; leave it out to save anyway, as the command line does."
         }
       ]
     },
@@ -9956,6 +10026,12 @@
           "type": "HotLimits",
           "optional": false,
           "meaning": "The temperatures the person set as the hot limits. Old files without them read as all automatic."
+        },
+        {
+          "name": "hot_limits_rev",
+          "type": "number",
+          "optional": true,
+          "meaning": "The hot limits' revision: it goes up by one with every saved hot-limit change. Old files without it read as 0."
         }
       ]
     },

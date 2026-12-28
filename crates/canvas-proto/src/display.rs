@@ -79,6 +79,12 @@ pub struct DisplayConfig {
     pub unit: DisplayUnit,
     pub decimals: u8,
     pub blink_above: Option<f32>,
+    /// Goes up by one with every saved change. A write names the `rev` it was made from as
+    /// `expected_rev`, and a stale one is refused. The daemon sets it, so a `rev` in a written body
+    /// is ignored; a config saved before revisions existed loads as `0` (see `crate::rev`).
+    #[serde(default)]
+    #[ts(as = "Option<u32>", optional)]
+    pub rev: u64,
     /// Fields a later version wrote. Kept as they are (#913).
     #[serde(flatten)]
     #[ts(skip)]

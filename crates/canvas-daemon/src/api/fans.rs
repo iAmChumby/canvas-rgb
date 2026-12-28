@@ -735,6 +735,9 @@ async fn restore_the_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFa
         let now = base.profiles.iter().find(|p| p.name == profile.name).map(|p| p.rev);
         profile.rev = crate::storage::bumped_rev(now, profile.rev);
     }
+    // The hot limits' rev goes past the one it replaces for the same reason (#473), so a Fans
+    // page that read the old limits is refused on its next save.
+    next.hot_limits_rev = crate::storage::bumped_rev(Some(base.hot_limits_rev), next.hot_limits_rev);
 
     let sent = push_checked(app, &next).await;
     // A push with no answer may still have landed, so a failure asks the service what it holds. A
@@ -767,6 +770,7 @@ async fn restore_the_fans(app: &Arc<App>, bundle: &FansFile) -> Result<(), ApiFa
             status.active_profile = held.active_profile.clone();
             status.profiles = held.profiles.iter().map(|p| p.name.clone()).collect();
             status.profile_revs = held.profiles.iter().map(|p| (p.name.clone(), p.rev)).collect();
+            status.hot_limits_rev = held.hot_limits_rev;
         })
         .await;
     }
@@ -1030,8 +1034,9 @@ async fn put_the_profile(
 /// The all-null object is the way back to automatic, and keeps working.
 pub async fn put_fan_hot(
     State(app): State<Arc<App>>,
+    Query(query): Query<WriteQuery>,
     Json(body): Json<serde_json::Value>,
-) -> ApiResult<Json<FansStatus>> {
+) -> Result<Json<FansStatus>, WriteFailure> {
     crate::api::strict_object_keys(&body, "fan hot limits", &["cpu_c", "gpu_c", "board_c"])?;
     let limits: PutFanHot = {
         let serde_json::Value::Object(map) = &body else {
@@ -1049,12 +1054,12 @@ pub async fn put_fan_hot(
     };
     // The save runs on its own task (F7): a client that goes away while the copy is written
     // drops only the wait, and the write and the memory update still finish together.
-    crate::unit::on_its_own("saving the fan hot limits", put_the_hot_limits(app, limits)).await
+    crate::unit::on_its_own("saving the fan hot limits", put_the_hot_limits(app, query, limits)).await
 }
 
 /// The save itself, on its own task: the validation, the lock, the send, the copy and the
 /// status refresh.
-async fn put_the_hot_limits(app: Arc<App>, limits: PutFanHot) -> ApiResult<Json<FansStatus>> {
+async fn put_the_hot_limits(app: Arc<App>, query: WriteQuery, limits: PutFanHot) -> Result<Json<FansStatus>, WriteFailure> {
     let status = app.fans.read().await.clone();
     let rated_of = |s: &FansStatus, kind: HotKind| {
         s.hot.iter().find(|h| h.kind == kind).and_then(|h| h.rated_max_c)
@@ -1072,18 +1077,34 @@ async fn put_the_hot_limits(app: Arc<App>, limits: PutFanHot) -> ApiResult<Json<
     // so two PUTs cannot lose each other's change. Send first: the daemon's copy is
     // saved only after the service said Ok; a refusal (a pipe `Error`, like
     // `delete_profile` maps) saves nothing.
-    let refreshed = {
+    let (refreshed, saved_rev) = {
         let (home, fans_last_blocked) = home_and_fans_copy(&app).await;
         let mut guard = app.fans_last.write().await;
         // The base is the config the service holds (`GetFanConfig`), and its `floor_percent` is the
         // service's own floor: the push keeps it rather than lowering it to the daemon's cached copy.
         let mut next = base_fans_config(&app).await?;
+        // Checked under the `fans_last` lock, against the config the service holds: a save made
+        // from an older hot-limit rev is `stale` and nothing is sent (#473). No `expected_rev`
+        // (the command line, an older editor) goes ahead, and the rev still goes up by one.
+        let saved_rev = match canvas_proto::rev::check_rev(query.expected_rev, Some(next.hot_limits_rev)) {
+            Ok(rev) => rev,
+            Err(canvas_proto::rev::Stale::Changed { .. }) => {
+                return Err(WriteFailure::changed("fan hot limits", &next.hot_limits));
+            }
+            Err(canvas_proto::rev::Stale::Removed) => return Err(WriteFailure::removed("fan hot limits")),
+        };
+        next.hot_limits_rev = saved_rev;
         next.hot_limits = limits;
         let response = send_under_fans_lock(&app, &canvas_proto::pipe::PipeRequest::PutFanConfig { config: next.clone() }).await?;
         expect_ok(response)?;
         crate::logging::warn_if_err("could not save the daemon's copy of the fans file", write_fans_copy(&home, &next, fans_last_blocked).await);
         *guard = Some(next.clone());
-        refresh_fan_status(&app, |status| status.hot = hot_rows(&limits, rated_cpu, rated_gpu)).await
+        let refreshed = refresh_fan_status(&app, |status| {
+            status.hot = hot_rows(&limits, rated_cpu, rated_gpu);
+            status.hot_limits_rev = saved_rev;
+        })
+        .await;
+        (refreshed, saved_rev)
     };
 
     tracing::info!(?limits, "the fan hot limits changed");
@@ -1095,6 +1116,7 @@ async fn put_the_hot_limits(app: Arc<App>, limits: PutFanHot) -> ApiResult<Json<
         None => return Err(ApiFailure::service_unavailable("the fan service is not reachable")),
     };
     new_status.hot = hot_rows(&limits, rated_cpu, rated_gpu);
+    new_status.hot_limits_rev = saved_rev;
     Ok(Json(new_status))
 }
 

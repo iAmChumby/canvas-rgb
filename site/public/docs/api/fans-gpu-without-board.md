@@ -50,6 +50,7 @@ const data = await response.json();
 | `profile_revs` | `an object keyed by text, with number values` | Each saved profile's revision, by name, for the `expected_rev` of its next save. An older service sends none. Optional. |
 | `floor_percent` | `number` | The lowest duty the fan service allows, in percent. |
 | `hot` | `array of HotLimitStatus` | The hot line in force per kind of source, for the curve chart. Old payloads without it parse as empty. |
+| `hot_limits_rev` | `number` | The saved hot limits' revision, for the `expected_rev` of their next save. An older service sends none and it reads 0. Optional. |
 | `chip_problem` | `ChipProblem or null` | Why the fan chip could not be reached, when it could not. Optional. |
 | `chip_checked` | `boolean` | True once the fan service tried to open the chip. An older service leaves it false. |
 | `gpu_fans_without_board` | `boolean` | True when the graphics fans are set to be controlled with no motherboard fan chip. |

@@ -121,7 +121,7 @@ describe("the hot line on the fan curve chart", () => {
     const input = await screen.findByLabelText("Don't exceed temperature");
     fireEvent.change(input, { target: { value: "70" } });
     fireEvent.blur(input);
-    await waitFor(() => expect(spy).toHaveBeenCalledWith({ cpu_c: 70, gpu_c: null, board_c: null }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ cpu_c: 70, gpu_c: null, board_c: null }, expect.any(Number)));
     await waitFor(() => expect(hotText()).toBe("Don't exceed 70 °C · set by you"));
     expect(screen.getByRole("slider", { name: "Don't exceed temperature line" }).getAttribute("aria-valuenow")).toBe("70");
   });
@@ -135,7 +135,7 @@ describe("the hot line on the fan curve chart", () => {
     await waitFor(() => expect(hotText()).toBe("Don't exceed 70 °C · set by you"));
 
     fireEvent.click(screen.getByRole("button", { name: "Reset to automatic" }));
-    await waitFor(() => expect(spy).toHaveBeenLastCalledWith({ cpu_c: null, gpu_c: null, board_c: null }));
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith({ cpu_c: null, gpu_c: null, board_c: null }, expect.any(Number)));
     await waitFor(() => expect(hotText()).toBe("Don't exceed 74 °C · automatic"));
     expect(screen.queryByRole("button", { name: "Reset to automatic" })).toBeNull();
   });

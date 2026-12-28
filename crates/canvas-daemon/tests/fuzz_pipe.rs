@@ -177,6 +177,7 @@ fn valid_frames() -> Vec<Vec<u8>> {
         PipeResponse::Ok,
         PipeResponse::FanStatus {
             status: canvas_proto::fans::FansStatus {
+                hot_limits_rev: 0,
                 chip_problem: None,
                 chip_checked: true,
                 gpu_fans_without_board: false,

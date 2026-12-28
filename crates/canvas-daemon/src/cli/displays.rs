@@ -169,6 +169,7 @@ pub fn displays_set(api: &dyn Api, args: &DisplaySetArgs, json: bool) -> Result<
                 && source.is_some() =>
         {
             DisplayConfig {
+                rev: 0,
                 device: DeviceId(args.id.clone()),
                 source: DisplaySource::CpuTemp,
                 unit: DisplayUnit::Celsius,

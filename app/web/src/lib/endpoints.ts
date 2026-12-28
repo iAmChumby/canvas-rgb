@@ -409,7 +409,8 @@ export const api = {
 
   fans: () => request<FansStatus>("GET", routes.fans),
   /** The user's "don't exceed" temperatures, one per kind of source (`null` = automatic). */
-  putFanHot: (body: HotLimits) => request<FansStatus>("PUT", routes.fanHot, body),
+  putFanHot: (body: HotLimits, expectedRev?: number) =>
+    request<FansStatus>("PUT", writeQuery(routes.fanHot, expectedRev), body),
   /** Control the graphics fans with no motherboard fan chip (#925). Answers the new fan status. */
   putGpuFansWithoutBoard: (body: PutGpuFansWithoutBoard) =>
     request<FansStatus>("PUT", routes.fanGpuWithoutBoard, body),
@@ -461,7 +462,8 @@ export const api = {
   /** Every numeric display with its config and the value it shows now. */
   displays: () => request<DisplayStatus[]>("GET", routes.displays),
   /** Saves a display's config. The daemon starts driving the display from it. */
-  putDisplay: (id: string, body: DisplayConfig) => request<DisplayConfig>("PUT", routes.display(id), body),
+  putDisplay: (id: string, body: DisplayConfig, expectedRev?: number) =>
+    request<DisplayConfig>("PUT", writeQuery(routes.display(id), expectedRev), body),
   /** Removes the config: the daemon stops writing and closes the device. */
   deleteDisplay: (id: string) => request<unknown>("DELETE", routes.display(id)),
   /** The number a display with the `api` source shows. */

@@ -6,13 +6,18 @@ import type { Rgb8 } from "./Rgb8";
 /**
  * `fans.toml` (in `%ProgramData%\canvas-rgb\`)
  */
-export type FansFile = { schema_version: number, floor_percent: number, active_profile: string, profiles: Array<FanProfile>, 
+export type FansFile = { schema_version: number, floor_percent: number, active_profile: string, profiles: Array<FanProfile>,
 /**
  * G5 boot color, mirrored here so the service has it with nobody logged in.
  */
-boot_color: Rgb8 | null, 
+boot_color: Rgb8 | null,
 /**
  * Issue #130: the user's "don't exceed" temperatures. Old files without it read as
  * all automatic.
  */
-hot_limits: HotLimits, };
+hot_limits: HotLimits,
+/**
+ * Goes up by one with every saved hot-limit change, so a save made from an older one is
+ * refused (`?expected_rev=`, #473). Old files without it read as `0`.
+ */
+hot_limits_rev?: number, };

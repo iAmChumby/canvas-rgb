@@ -20,6 +20,7 @@ import { ApiFailure, caught, detailsOf, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
+import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import type { DisplayConfig } from "@/proto/DisplayConfig";
 import type { DisplaySource } from "@/proto/DisplaySource";
 import type { DisplayStatus } from "@/proto/DisplayStatus";
@@ -333,13 +334,23 @@ function DisplayCard({
     setSent(JSON.stringify(draft));
     const at = edits.current;
     try {
-      await api.putDisplay(row.info.id, draft);
+      // A stored config saves at the rev it was read at (#473); a display with nothing saved
+      // yet sends none, and the daemon creates it.
+      await api.putDisplay(row.info.id, draft, stored ? draft.rev : undefined);
       await refreshDisplays();
       // An edit made while the write was out is not saved.
       return edits.current === at ? "saved" : "edited";
     } catch (e) {
       // Nothing was saved, so nothing counts as sent.
       setSent(null);
+      // Another window saved this display first (#473): say so, and read the saved config
+      // back so the card shows what is in force.
+      const stale = staleWriteOf<DisplayConfig>(e);
+      if (stale) {
+        setError(new Error(stale.current ? CONFLICT_MESSAGE : removedMessage("that display's setup")));
+        await refreshDisplays();
+        return "failed";
+      }
       setError(caught(e));
       return "failed";
     } finally {

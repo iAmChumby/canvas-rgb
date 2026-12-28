@@ -68,6 +68,7 @@ fn header(id: &str, override_reason: Option<&str>) -> FanHeaderStatus {
 
 fn base_fans() -> FansStatus {
     FansStatus {
+        hot_limits_rev: 0,
         chip: Some("NCT6687D-R @ 0xA20".into()),
         hardware_watchdog: Some(true),
         headers: vec![header("cpu_fan", None), header("sys_fan1", None)],
