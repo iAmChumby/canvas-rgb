@@ -42,7 +42,7 @@ const writeText = vi.fn(async (text: string) => {
 });
 
 const { api } = vi.hoisted(() => ({
-  api: { about: vi.fn(), aboutReport: vi.fn(), setSafeStart: vi.fn(), unknownDevices: vi.fn(async () => ({ devices: [], other: [] })) },
+  api: { about: vi.fn(), aboutReport: vi.fn(), setSafeStart: vi.fn(), unknownDevices: vi.fn(async () => ({ devices: [], other: [] })), hardware: vi.fn(async () => ({ board: null, rows: [] })) },
 }));
 
 vi.mock("@/lib/endpoints", () => ({ api }));

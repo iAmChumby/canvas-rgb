@@ -1,0 +1,268 @@
+/* "What canvas-rgb found" panel (#1186).
+ * Every color, gap, font size, radius and duration comes from tokens.css.
+ * Single line per row inside wide containers (Help at 1440); at most two lines in compact
+ * containers (Setup checklist, narrow Help column at 900). The list scrolls in its own pane (R1).
+ */
+
+.root {
+  container-type: inline-size;
+  container-name: found-hw;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.embedded {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.compact {
+  gap: var(--s15);
+}
+
+.headingRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+.heading {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t15);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.count {
+  color: var(--mute);
+  font-size: var(--t14);
+}
+
+.note {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+
+.board {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scroll {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow: auto;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunk);
+}
+
+.compact .scroll {
+  max-height: 216px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: var(--s2);
+  row-gap: var(--s05);
+  align-items: center;
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row[data-state="works"] {
+  --hw-tone: var(--ok);
+}
+
+.row[data-state="partly"] {
+  --hw-tone: var(--warn);
+}
+
+.row[data-state="read_only"] {
+  --hw-tone: var(--a3);
+}
+
+.row[data-state="not_controlled"] {
+  --hw-tone: var(--down);
+}
+
+.row[data-state="unknown"] {
+  --hw-tone: var(--mute);
+}
+
+.kindIcon {
+  grid-column: 1;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+}
+
+.name {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--ink);
+  font-size: var(--t14);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.badge {
+  grid-column: 3;
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s05) var(--s15);
+  border: 1px solid color-mix(in srgb, var(--hw-tone) 45%, var(--line));
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--hw-tone) 12%, var(--panel));
+  color: var(--hw-tone);
+  font-size: var(--t14);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex: none;
+}
+
+.summary {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  color: var(--dim);
+  font-size: var(--t14);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Wide container (Help at 1440): every row sits cleanly on one line. */
+@container found-hw (min-width: 560px) {
+  .row {
+    grid-template-columns: 18px minmax(120px, 0.34fr) auto minmax(0, 1fr);
+    grid-template-rows: auto;
+    column-gap: var(--s3);
+    row-gap: 0;
+  }
+
+  .kindIcon {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .name {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .badge {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .summary {
+    grid-column: 4;
+    grid-row: 1;
+  }
+}
+
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+}
+
+.loadingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--s3);
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.4;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding-top: var(--s1);
+  color: var(--mute);
+  font-size: var(--t14);
+  line-height: 1.3;
+}
+
+.requestBtn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--a1);
+  font-size: var(--t14);
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.requestBtn:hover {
+  color: var(--ink);
+}
+
+.requestBtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-2xs);
+}
+
+@media (max-height: 680px) {
+  .scroll {
+    max-height: 192px;
+  }
+
+  .compact .scroll {
+    max-height: 156px;
+  }
+}

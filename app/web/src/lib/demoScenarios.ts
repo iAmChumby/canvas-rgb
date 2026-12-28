@@ -35,6 +35,7 @@ import type { Scene } from "@/proto/Scene";
 import type { ScenesResponse } from "@/proto/ScenesResponse";
 import type { Status } from "@/proto/Status";
 import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
+import type { HardwareReport } from "@/proto/HardwareReport";
 import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
 import { SEEN_LIGHTS_KEY } from "@/lib/seenLights";
 
@@ -897,4 +898,201 @@ export function untestedDriversScenario(): UntestedDriverInfo[] {
     return [base];
   }
   return [];
+}
+
+/**
+ * Hardware report scenarios (#1186) for Help and the finished setup checklist:
+ * - default / `?state=hardware-typical`: owner board, working lights/fans/temps, mouse & pad
+ * - `?state=hardware-stranger`: stranger's PC where little works (listed untested board, no CPU
+ *   temp, pad over Bluetooth, untested driver off, vendor-blocked display)
+ * - `?state=hardware-many`: many devices with long names to exercise the scrolling pane and
+ *   single-line (1440) / two-line (900) truncation rules
+ */
+export function hardwareScenario(): HardwareReport {
+  if (has("hardware-stranger")) {
+    return {
+      board: "MAG X870 TOMAHAWK WIFI (MS-7E51)",
+      rows: [
+        {
+          kind: "lights",
+          name: "OpenRGB lights",
+          state: "unknown",
+          can: "OpenRGB is not answering right now.",
+          cannot: "Restart your PC if it stays like this.",
+        },
+        {
+          kind: "lights",
+          name: "Example Mechanical Keyboard",
+          state: "not_controlled",
+          can: "Found, switched off.",
+          cannot: "Nobody has tested this driver yet. Turn it on in Devices to try it.",
+        },
+        {
+          kind: "fans",
+          name: "MAG X870 TOMAHAWK WIFI (MS-7E51)",
+          state: "read_only",
+          can: "Speeds shown. Run the fan test to control them.",
+        },
+        {
+          kind: "temperatures",
+          name: "Temperatures",
+          state: "partly",
+          can: "GPU shown.",
+          cannot: "CPU temperature is not readable.",
+        },
+        {
+          kind: "controller",
+          name: "8BitDo Ultimate 2 Wireless",
+          state: "partly",
+          can: "Connected over Bluetooth: buttons and sticks and battery percent shown.",
+          cannot: "Settings need the 2.4G receiver or a cable.",
+        },
+        {
+          kind: "display",
+          name: "GAMDIAS CHIONE Digital Display",
+          state: "not_controlled",
+          can: "Found.",
+          cannot: "Close ZEUS CAST to control this display.",
+        },
+      ],
+    };
+  }
+  if (has("hardware-many")) {
+    return {
+      board: "MAG X870E TOMAHAWK MAX WIFI PZ (MS-7E84)",
+      rows: [
+        {
+          kind: "lights",
+          name: "ARGB Motherboard Header 1 — Front Mesh Intake Ring Array",
+          state: "works",
+          can: "48 LEDs controlled.",
+        },
+        {
+          kind: "lights",
+          name: "ARGB Motherboard Header 2 — Top Radiator Exhaust Trio",
+          state: "works",
+          can: "36 LEDs controlled.",
+        },
+        {
+          kind: "lights",
+          name: "DDR5 Memory Kit Channel A and B Diffused Light Bars",
+          state: "works",
+          can: "16 LEDs controlled.",
+        },
+        {
+          kind: "lights",
+          name: "Graphics Card Side Shroud and Backplate Accent Strip",
+          state: "works",
+          can: "12 LEDs controlled.",
+        },
+        {
+          kind: "keyboard",
+          name: "ROYUAN MonsGeek M1 V5 HE Rapid Trigger RGB Mechanical Keyboard",
+          state: "works",
+          can: "128 LEDs controlled.",
+        },
+        {
+          kind: "lights",
+          name: "Desk Backlight Bias LED Strip Behind Ultrawide Monitor",
+          state: "unknown",
+          can: "Not connected right now.",
+        },
+        {
+          kind: "lights",
+          name: "Prototype USB Macro Pad With Sixteen Underglow LEDs",
+          state: "not_controlled",
+          can: "Found, switched off.",
+          cannot: "Nobody has tested this driver yet. Turn it on in Devices to try it.",
+        },
+        {
+          kind: "fans",
+          name: "MAG X870E TOMAHAWK MAX WIFI PZ (MS-7E84)",
+          state: "partly",
+          can: "4 of 6 fans can be controlled.",
+          cannot: "The rest stay with your BIOS.",
+        },
+        {
+          kind: "fans",
+          name: "Graphics fans",
+          state: "read_only",
+          can: "Speeds shown (NVIDIA only).",
+          cannot: "Your graphics card controls these fans until a motherboard fan passes the test.",
+        },
+        {
+          kind: "temperatures",
+          name: "Temperatures",
+          state: "works",
+          can: "CPU, GPU and board shown.",
+        },
+        {
+          kind: "mouse",
+          name: "Attack Shark X6 Wireless Gaming Mouse",
+          state: "read_only",
+          can: "Connected over 2.4G receiver. Settings can be read.",
+          cannot: "Turn on writes on the Mouse and Controller page to change settings.",
+        },
+        {
+          kind: "controller",
+          name: "8BitDo Ultimate 2 Wireless",
+          state: "partly",
+          can: "Connected over Bluetooth: buttons and sticks and battery percent shown.",
+          cannot: "Settings need the 2.4G receiver or a cable.",
+        },
+        {
+          kind: "display",
+          name: "GAMDIAS CHIONE Digital Display",
+          state: "works",
+          can: "Showing its configured number.",
+        },
+      ],
+    };
+  }
+  return {
+    board: "PRO B850-P WIFI (MS-7E56)",
+    rows: [
+      {
+        kind: "lights",
+        name: "Case fans and ARGB strips",
+        state: "works",
+        can: "72 LEDs controlled.",
+      },
+      {
+        kind: "keyboard",
+        name: "ROYUAN MonsGeek Keyboard",
+        state: "works",
+        can: "128 LEDs controlled.",
+      },
+      {
+        kind: "fans",
+        name: "PRO B850-P WIFI (MS-7E56)",
+        state: "works",
+        can: "Speeds shown and fans can be controlled.",
+      },
+      {
+        kind: "temperatures",
+        name: "Temperatures",
+        state: "works",
+        can: "CPU, GPU and board shown.",
+      },
+      {
+        kind: "mouse",
+        name: "Attack Shark X6",
+        state: "works",
+        can: "Connected over 2.4G receiver. Settings can be read and changed.",
+      },
+      {
+        kind: "controller",
+        name: "8BitDo Ultimate 2 Wireless",
+        state: "works",
+        can: "Connected over 2.4G receiver or cable. Settings can be read and changed.",
+      },
+      {
+        kind: "display",
+        name: "GAMDIAS CHIONE Digital Display",
+        state: "partly",
+        can: "Found, not set up yet.",
+        cannot: "Set a source on the Displays page.",
+      },
+    ],
+  };
 }

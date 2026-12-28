@@ -238,6 +238,25 @@
         }
       ]
     },
+    "hardware": {
+      "title": "List found hardware",
+      "flags": [],
+      "needsDaemon": true,
+      "exitCodes": [
+        {
+          "code": "0",
+          "meaning": "The command succeeded."
+        },
+        {
+          "code": "1",
+          "meaning": "The API refused the request, or a local check failed."
+        },
+        {
+          "code": "2",
+          "meaning": "The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2."
+        }
+      ]
+    },
     "lights-list": {
       "title": "List lights",
       "flags": [],

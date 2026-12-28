@@ -9,6 +9,7 @@ import { useAccessKeys } from "@/lib/useAccessKeys";
 import { useAltHeld } from "@/lib/useAltHeld";
 import { ErrorState } from "@/components/ErrorState";
 import { Figure } from "@/components/Readout";
+import { FoundHardware } from "@/components/FoundHardware";
 import { UnknownDevicesPanel } from "@/components/UnknownDevicesPanel";
 import { api } from "@/lib/endpoints";
 import { useInlinePlace } from "@/lib/useInlinePlace";
@@ -165,12 +166,29 @@ export function SetupChecklist({
           <SetupCount rows={rows} />
         </span>
       </div>
-      <UnknownDevicesPanel embedded compact />
+      <div id="setup-unknown-devices" tabIndex={-1}>
+        <UnknownDevicesPanel embedded compact />
+      </div>
       <ol className={s.rows}>
         {rows.map((row) => (
           <Row key={row.id} row={row} onTroubleshoot={onTroubleshoot} signalConflict={signalConflict} />
         ))}
       </ol>
+      {finished && (
+        <FoundHardware
+          embedded
+          compact
+          onRequestDevice={() => {
+            const target = document.getElementById("setup-unknown-devices");
+            if (target && target.childElementCount > 0) {
+              target.scrollIntoView({ block: "nearest" });
+              target.focus();
+            } else {
+              window.location.assign("/help/#checklist");
+            }
+          }}
+        />
+      )}
       {/* The key row wraps rather than clips in the narrow column, and the last key stays on the
           right. Each key names its lifetime; the line under them says where the way back is. */}
       <div className={s.keys}>

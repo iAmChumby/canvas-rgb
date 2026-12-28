@@ -47,7 +47,7 @@ for each one. The skills quote the ones they use. In a checkout, build and run i
 
 Every operation of the local API has a command.
 
-- Read freely: every `list`, `show` and `status`, `about`, `fans profile-show`, `effects source`,
+- Read freely: every `list`, `show` and `status`, `about`, `hardware`, `fans profile-show`, `effects source`,
   `effects thumbnail`, `diag readback`, `diag check`, `preview effect` and `preview lights`. Add `--json` for an
   answer a script can read. `audio test status` is the exception: it keeps a running audio test open.
   `preview group` and `stacks preview` take the preview away from an open editor window.

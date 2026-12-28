@@ -50,6 +50,7 @@ const COMMAND_TITLES = {
   status: "Read daemon status",
   "devices-list": "List devices",
   "devices-unknown": "List unsupported devices",
+  hardware: "List found hardware",
   "devices-request": "Request device support",
   "devices-drivers": "List untested drivers",
   "devices-driver": "Switch an untested driver on or off",

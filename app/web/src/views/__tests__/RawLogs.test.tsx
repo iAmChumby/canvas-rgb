@@ -13,6 +13,7 @@ vi.mock("@/lib/endpoints", () => ({
     aboutReport: vi.fn(() => new Promise(() => {})),
     setSafeStart: vi.fn(),
     unknownDevices: vi.fn(async () => ({ devices: [], other: [] })),
+    hardware: vi.fn(async () => ({ board: null, rows: [] })),
   },
 }));
 vi.mock("next/navigation", () => ({

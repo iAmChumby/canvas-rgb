@@ -68,10 +68,13 @@ and keep going — the next steps still work for gathering the bundle.
 
 ```
 canvas-rgb about --json
+canvas-rgb hardware --json
 ```
 
 If the background service answered, note the version, commit, Windows version, background service
-version, and last exit state. If `about` exits `2`, record that it could not reach the background
+version, and last exit state. `hardware` lists what canvas-rgb found and what it can control; with
+the background service stopped it prints the motherboard and supported USB devices Windows lists.
+If `about` exits `2`, record that it could not reach the background
 service and ask the person for the Windows version and the version shown in Help if `canvas-rgb
 --version` is missing it.
 

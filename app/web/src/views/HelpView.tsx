@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { Button, ButtonLink } from "@/components/Button";
 import { DeviceChecklist } from "@/components/DeviceChecklist";
+import { FoundHardware } from "@/components/FoundHardware";
 import { BrandMark, Wordmark } from "@/components/BrandMark";
 import { DiagnosticsPanel } from "@/components/DiagnosticsPanel";
 import { ErrorState } from "@/components/ErrorState";
@@ -302,6 +303,9 @@ export function HelpView() {
                 />
               ) : null}
             </Panel>
+
+            {/* #1186: one list of what canvas-rgb found and what it can control. */}
+            <FoundHardware />
 
             <Panel
               title="System report"
