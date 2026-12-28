@@ -4469,6 +4469,72 @@
       "queryType": {}
     },
     {
+      "path": "/api/v1/peripherals/{id}/profile",
+      "title": "Create peripheral profile",
+      "area": "Displays and peripherals",
+      "methods": [
+        "POST"
+      ],
+      "pathParams": [
+        {
+          "name": "id",
+          "type": "string",
+          "meaning": "The id of the controller to create a first saved profile on."
+        }
+      ],
+      "descriptions": {
+        "POST": "Creates a first saved profile on a controller whose fresh read shows a blank image. Saves and verifies a copy of the old image first, writes the default profile, reads it back byte for byte, and restores the copy if anything does not match."
+      },
+      "examples": {
+        "POST": "# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" -d '{\"dry_run\":true}' \"http://127.0.0.1:9430/api/v1/peripherals/<id>/profile\""
+      },
+      "requestType": {
+        "POST": "Bytes"
+      },
+      "responseType": {
+        "POST": "CreateProfileResponse"
+      },
+      "requestShape": {
+        "POST": {
+          "label": "Bytes",
+          "fields": [],
+          "note": "A free-form JSON object."
+        }
+      },
+      "responseShape": {
+        "POST": {
+          "label": "CreateProfileResponse",
+          "fields": [
+            {
+              "name": "created",
+              "type": "boolean",
+              "meaning": "True when the profile was written and read back byte for byte; false for a dry run"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "meaning": "The mode the controller reported and the new profile keeps (for example, `\"DInput\"`)"
+            },
+            {
+              "name": "backup",
+              "type": "string",
+              "meaning": "The file name of the backup copy kept in `peripheral-backups/`, when one was saved",
+              "optional": true
+            },
+            {
+              "name": "message",
+              "type": "string",
+              "meaning": "What happened, in plain words for the person"
+            }
+          ]
+        }
+      },
+      "queryParams": {
+        "POST": []
+      },
+      "queryType": {}
+    },
+    {
       "path": "/api/v1/peripherals/{id}/read",
       "title": "Peripheral read",
       "area": "Displays and peripherals",
@@ -7618,6 +7684,38 @@
           "type": "boolean",
           "optional": false,
           "meaning": "True sends config writes. It needs reads, because a write patches what the device last reported; `writes` without `reads` answers 422."
+        }
+      ]
+    },
+    "Bytes": {
+      "fields": [],
+      "note": "A free-form JSON object."
+    },
+    "CreateProfileResponse": {
+      "fields": [
+        {
+          "name": "created",
+          "type": "boolean",
+          "optional": false,
+          "meaning": "True when the profile was written and read back byte for byte; false for a dry run"
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "optional": false,
+          "meaning": "The mode the controller reported and the new profile keeps (for example, `\"DInput\"`)"
+        },
+        {
+          "name": "backup",
+          "type": "string",
+          "optional": true,
+          "meaning": "The file name of the backup copy kept in `peripheral-backups/`, when one was saved"
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "optional": false,
+          "meaning": "What happened, in plain words for the person"
         }
       ]
     },

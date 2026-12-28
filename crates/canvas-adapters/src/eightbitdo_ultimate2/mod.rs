@@ -341,6 +341,9 @@ Turn the controller on in 2.4G mode, then press Read again.";
 const PAD_SILENT: &str = "The controller did not answer properly, so its settings were not read. \
 Press a button on it to wake it, then press Read again.";
 
+/// Returned when a second create-profile call arrives while one is already in flight (#1172).
+pub const CREATE_IN_PROGRESS: &str = "A profile is already being created on this controller.";
+
 /// A change that does not fit what the pad holds.
 const NOT_IN_PROFILE: &str = "The controller's saved profile does not take that change, so nothing was changed. \
 Press Read again, then check the profile in 8BitDo's own software.";
@@ -1245,6 +1248,8 @@ struct HandleInner {
     pending: std::sync::Mutex<Option<Pending>>,
     /// Set while the pad on this connection was last seen with no saved profile (#1089).
     no_profile: std::sync::Mutex<Option<NoProfile>>,
+    /// True while a first-profile write is in progress on this handle (#1172 Rule 6).
+    creating_profile: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -1287,6 +1292,7 @@ impl Default for VendorHandle {
                 open: std::sync::atomic::AtomicBool::new(false),
                 pending: std::sync::Mutex::new(None),
                 no_profile: std::sync::Mutex::new(None),
+                creating_profile: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -1533,6 +1539,192 @@ impl EightBitDoUltimate2 {
             Some(_) => None,
             None => self.vendor.no_profile(),
         }
+    }
+
+    /// True when the pad is on the cable or 2.4G receiver and the last read saw a blank image
+    /// with a known mode (#1172).
+    pub fn can_create_profile(&self) -> bool {
+        self.bound == Some(Personality::XInput)
+            && self.unavailable.is_none()
+            && self.no_saved_profile().is_some_and(|w| w.contains('('))
+    }
+
+    /// Creates a first saved profile on a controller whose fresh read shows a blank image (#1172).
+    ///
+    /// Rules enforced here, right before the write:
+    /// 1. Only one create may run at a time on the same [`VendorHandle`].
+    /// 2. Writes must be enabled, the pad must be on XInput (cable or 2.4G receiver), a fresh read
+    ///    must show a blank image, and its mode must be one [`codec::mode_name`] knows.
+    /// 3. The old image is saved to `backup_path`, synced to disk, and read back and compared byte
+    ///    for byte before the first write chunk goes out.
+    /// 4. The write reuses [`ring::put_and_verify_for`] (chunking, commit, byte-for-byte read-back
+    ///    and exact restore).
+    ///
+    /// Returns the mode name the controller reported.
+    pub async fn create_profile(
+        &mut self,
+        device: &DeviceId,
+        backup_path: &std::path::Path,
+        dry_run: bool,
+    ) -> Result<String, AdapterError> {
+        self.create_profile_inner(device, backup_path, dry_run, s3::save_and_verify_backup)
+            .await
+    }
+
+    async fn create_profile_inner(
+        &mut self,
+        device: &DeviceId,
+        backup_path: &std::path::Path,
+        dry_run: bool,
+        save_backup: impl FnOnce(&std::path::Path, &probe::ProfileCapture) -> Result<(), String>
+            + Send
+            + 'static,
+    ) -> Result<String, AdapterError> {
+        self.check_id(device)?;
+        // Rule 6: prevent concurrent create-profile writes on the same controller handle.
+        if self
+            .vendor
+            .inner
+            .creating_profile
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return Err(AdapterError::Unsupported(CREATE_IN_PROGRESS));
+        }
+        struct CreateGuard(VendorHandle);
+        impl Drop for CreateGuard {
+            fn drop(&mut self) {
+                self.0
+                    .inner
+                    .creating_profile
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = CreateGuard(self.vendor.clone());
+
+        self.rebind_if_personality_changed().await?;
+        if self.bound != Some(Personality::XInput) {
+            return Err(refuse(
+                "A profile can only be created through the 2.4G receiver or a USB cable.",
+            ));
+        }
+        if !self.vendor.is_open() {
+            return Err(self.not_connected());
+        }
+        if !self.vendor.writes_enabled() {
+            return Err(AdapterError::Unsupported(
+                "Changes are turned off for this controller. Turn Change on, then try again.",
+            ));
+        }
+
+        let pace = self.pace;
+        let handle = self.vendor.clone();
+        let bound = self.bound;
+        let backup = backup_path.to_path_buf();
+        let backup_label = backup_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| backup_path.display().to_string());
+        let outcome = tokio::task::spawn_blocking(move || {
+            handle.with(|v| {
+                // Rule 1 (checked right before the write, under the channel lock):
+                // writes on, cable or 2.4G receiver, fresh blank image, known mode.
+                if !handle.writes_enabled() {
+                    return Err(AdapterError::Unsupported(
+                        "Changes are turned off for this controller. Turn Change on, then try again.",
+                    ));
+                }
+                if bound != Some(Personality::XInput) {
+                    return Err(refuse(
+                        "A profile can only be created through the 2.4G receiver or a USB cable.",
+                    ));
+                }
+                let (saved, replies) = read_image_raw(v, pace)?;
+                if !codec::is_blank_image(&saved) {
+                    return Err(refuse(
+                        "This controller already has saved profile data, so nothing was written.",
+                    ));
+                }
+                let Some(mode) = codec::stored_mode(&saved) else {
+                    return Err(refuse(
+                        "This controller reports an unknown mode, so no profile was created and nothing was written.",
+                    ));
+                };
+                let new_image = codec::new_profile_image(&saved).map_err(refuse)?;
+                if dry_run {
+                    return Ok((mode.to_string(), None));
+                }
+
+                // Rule 2: save the old image to disk and read it back before the first write byte.
+                let capture = probe::ProfileCapture {
+                    personality: Some(Personality::XInput.label().to_string()),
+                    requests_sent: replies.len(),
+                    replies,
+                    image: saved.clone(),
+                };
+                save_backup(&backup, &capture).map_err(|e| {
+                    refuse(format!(
+                        "The backup copy could not be saved and verified ({e}); nothing was written."
+                    ))
+                })?;
+
+                // Re-check the write gate and re-read right before the first write chunk so an
+                // unplug, a mode-switch move, or a newly saved profile during backup I/O never
+                // gets overwritten.
+                if !handle.writes_enabled() {
+                    return Err(refuse(format!(
+                        "Changes were turned off before writing; nothing was written. A copy of what was on the controller is at peripheral-backups/{backup_label}."
+                    )));
+                }
+                let (again, _) = read_image_raw(v, pace).map_err(|e| {
+                    refuse(format!(
+                        "The controller could not be re-read before writing ({e}); nothing was written. A copy of what was on the controller is at peripheral-backups/{backup_label}."
+                    ))
+                })?;
+                if again != saved {
+                    return Err(refuse(format!(
+                        "The controller's mode or saved data changed before writing; nothing was written. A copy of what was on the controller is at peripheral-backups/{backup_label}."
+                    )));
+                }
+
+                // Rules 3 and 4: reuse ring.rs / s3.rs chunking, commit, read-back and restore.
+                let prepared = ring::Prepared {
+                    saved,
+                    active: 0,
+                    at: 0,
+                    record: new_image.clone(),
+                };
+                if let Err(e) =
+                    ring::put_and_verify_for(v, pace, &prepared, "the controller's profile")
+                {
+                    let detail = match e {
+                        AdapterError::Protocol(m) => m,
+                        other => other.to_string(),
+                    };
+                    return Err(refuse(format!(
+                        "{detail} A copy of what was on the controller is at peripheral-backups/{backup_label}."
+                    )));
+                }
+                Ok((mode.to_string(), Some(new_image)))
+            })
+        })
+        .await
+        .map_err(join_error)?;
+
+        let Some(result) = outcome else {
+            return Err(self.not_connected());
+        };
+        let (mode, written) = result?;
+        if let Some(image) = written {
+            self.image = Some(image);
+            self.vendor.set_no_profile(None);
+        }
+        Ok(mode)
     }
 
     /// Asks the opener which personality comes first, and keeps it together with why it carries
@@ -2755,6 +2947,446 @@ so there are no settings to show and its ring lights cannot be set.";
             handle.set_no_profile(Some(BLANK_WORDS));
         });
         assert_eq!(handle.no_profile(), None, "a closed channel says nothing");
+    }
+
+    // ------------------------------------------------------------------- create first profile
+
+    fn temp_backup(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("canvas-rgb-1172-{tag}-{}-{nanos}.txt", std::process::id()))
+    }
+
+    fn fake_pad_adapter(
+        image: Vec<u8>,
+        personality: Personality,
+    ) -> (EightBitDoUltimate2, crate::fake_pad::FakePad) {
+        let pad = crate::fake_pad::FakePad::with_image(image, personality);
+        let mut a = EightBitDoUltimate2::with_opener(Arc::new(pad.clone()));
+        a.pace = Pace {
+            poll_ms: 1,
+            chunk_pause: Duration::ZERO,
+            write_pause: Duration::ZERO,
+            session_pause: Duration::ZERO,
+        };
+        (a, pad)
+    }
+
+    #[tokio::test]
+    async fn create_is_refused_when_a_profile_exists_1172() {
+        // Real profile image.
+        let (mut a, pad) = fake_pad_adapter(
+            crate::fake_pad::real_profile_capture().image,
+            Personality::XInput,
+        );
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("exists-real");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(err.to_string().contains("already has saved profile"), "{err}");
+        assert_eq!(pad.report_counts().1, 0, "no write chunks sent");
+        assert!(!path.exists(), "no backup written when refused");
+
+        // Invalid cur_slot (3) but slot 0 flag is ENABLED: still NOT blank.
+        let mut partial = crate::fake_pad::blank_profile_image();
+        partial[codec::FLAGS..codec::FLAGS + 4].copy_from_slice(&codec::ENABLED.to_le_bytes());
+        let (mut a2, pad2) = fake_pad_adapter(partial, Personality::XInput);
+        a2.set_writes_enabled(true);
+        a2.connect().await.unwrap();
+        let path2 = temp_backup("exists-flag");
+        let err2 = a2.create_profile(&a2.device_id(), &path2, false).await.unwrap_err();
+        assert!(err2.to_string().contains("already has saved profile"), "{err2}");
+        assert_eq!(pad2.report_counts().1, 0, "no write chunks sent");
+        assert!(!path2.exists());
+    }
+
+    #[tokio::test]
+    async fn create_is_refused_with_writes_off_1172() {
+        let (mut a, pad) = fake_pad_adapter(
+            crate::fake_pad::blank_profile_image(),
+            Personality::XInput,
+        );
+        a.connect().await.unwrap();
+        let path = temp_backup("writes-off");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(err.to_string().contains("turned off"), "{err}");
+        assert_eq!(pad.report_counts(), (0, 0, 0, 0), "nothing sent at all");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn create_is_refused_if_writes_turn_off_before_blocking_write_1172() {
+        let (mut a, pad) = fake_pad_adapter(
+            crate::fake_pad::blank_profile_image(),
+            Personality::XInput,
+        );
+        a.connect().await.unwrap();
+        // Flip the shared handle gate directly while leaving the adapter's cached flag true,
+        // proving the adapter checks the live gate right before writing.
+        a.writes_enabled = true;
+        a.vendor.set_writes_enabled(false);
+        let path = temp_backup("writes-off-late");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(err.to_string().contains("turned off"), "{err}");
+        assert_eq!(pad.report_counts(), (0, 0, 0, 0), "nothing sent at all");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn create_is_refused_over_bluetooth_1172() {
+        let (mut a, pad) = fake_pad_adapter(
+            crate::fake_pad::blank_profile_image(),
+            Personality::Bluetooth,
+        );
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("bt");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(err.to_string().contains("2.4G receiver or a USB cable"), "{err}");
+        assert!(pad.sent_reports().is_empty(), "nothing sent over Bluetooth");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn create_is_refused_on_idle_dinput_and_unknown_mode_1172() {
+        for p in [Personality::Idle, Personality::DInput] {
+            let (mut a, pad) = fake_pad_adapter(crate::fake_pad::blank_profile_image(), p);
+            a.set_writes_enabled(true);
+            a.connect().await.unwrap();
+            let path = temp_backup("personality");
+            let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+            assert!(err.to_string().contains("2.4G receiver or a USB cable"), "{p:?}: {err}");
+            assert_eq!(pad.report_counts().1, 0, "{p:?}: no write chunks");
+            assert!(!path.exists());
+        }
+
+        let mut bad_mode = crate::fake_pad::blank_profile_image();
+        bad_mode[codec::MODE..codec::MODE + 2].copy_from_slice(&9u16.to_le_bytes());
+        let (mut a, pad) = fake_pad_adapter(bad_mode, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("unknown-mode");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(err.to_string().contains("unknown mode"), "{err}");
+        assert_eq!(pad.report_counts().1, 0, "no write chunks for unknown mode");
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn create_saves_a_copy_before_the_first_write_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("saved-copy");
+        let mode = a.create_profile(&a.device_id(), &path, false).await.unwrap();
+        assert_eq!(mode, "DInput");
+        let text = std::fs::read_to_string(&path).expect("backup file exists");
+        let parsed = probe::ProfileCapture::from_text(&text).expect("backup parses");
+        assert_eq!(parsed.image, blank, "backup holds the exact old blank image");
+        let _ = std::fs::remove_file(&path);
+        assert!(pad.report_counts().1 > 0);
+
+        // Failed save sends zero write chunks.
+        let (mut a2, pad2) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a2.set_writes_enabled(true);
+        a2.connect().await.unwrap();
+        let bad_path = temp_backup("save-fail");
+        std::fs::create_dir_all(&bad_path).unwrap();
+        let err = a2.create_profile(&a2.device_id(), &bad_path, false).await.unwrap_err();
+        assert!(err.to_string().contains("backup copy could not be saved"), "{err}");
+        assert_eq!(pad2.report_counts().1, 0, "zero write chunks when save fails");
+        let _ = std::fs::remove_dir_all(&bad_path);
+
+        // Failed read-back verification sends zero write chunks.
+        fn corrupt_backup(_: &std::path::Path, _: &probe::ProfileCapture) -> Result<(), String> {
+            Err("the saved backup did not match what was read from the controller".into())
+        }
+        let (mut a3, pad3) = fake_pad_adapter(blank, Personality::XInput);
+        a3.set_writes_enabled(true);
+        a3.connect().await.unwrap();
+        let err3 = a3
+            .create_profile_inner(&a3.device_id(), &temp_backup("verify-fail"), false, corrupt_backup)
+            .await
+            .unwrap_err();
+        assert!(err3.to_string().contains("did not match"), "{err3}");
+        assert_eq!(pad3.report_counts().1, 0, "zero write chunks when backup verify fails");
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_back_restores_the_copy_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        pad.scribble_on_next_commit(codec::NAME);
+        let path = temp_backup("restore-ok");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("did not read back as written"), "{msg}");
+        assert!(msg.contains("read back as saved"), "{msg}");
+        assert_eq!(pad.image(), blank, "copy was restored byte for byte");
+        let _ = std::fs::remove_file(&path);
+
+        // When restore itself cannot be confirmed (write landed wrong, then pad stops taking
+        // writes), error says so and names the copy.
+        let (mut a2, pad2) = fake_pad_adapter(blank, Personality::XInput);
+        a2.set_writes_enabled(true);
+        a2.connect().await.unwrap();
+        pad2.scribble_on_next_commit(codec::NAME);
+        pad2.vanish_after_write_chunks(37); // vanishes during the restore's first write chunk
+        let path2 = temp_backup("restore-fail");
+        let name2 = path2.file_name().unwrap().to_string_lossy().into_owned();
+        let err2 = a2.create_profile(&a2.device_id(), &path2, false).await.unwrap_err();
+        let msg2 = err2.to_string();
+        assert!(msg2.contains("could not be confirmed back"), "{msg2}");
+        assert!(msg2.contains(&name2), "error names backup file: {msg2}");
+        let _ = std::fs::remove_file(&path2);
+    }
+
+    #[tokio::test]
+    async fn pad_vanishes_after_first_chunk_says_what_is_known_and_where_the_copy_is_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        pad.vanish_after_write_chunks(1);
+        let path = temp_backup("vanish-chunk1");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("could not be confirmed back"), "{msg}");
+        assert!(msg.contains("may be partly written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "error names backup file: {msg}");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn pad_vanishes_mid_write_reports_partly_written_and_backup_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        pad.vanish_after_write_chunks(5);
+        let path = temp_backup("vanish-chunk5");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("could not be confirmed back"), "{msg}");
+        assert!(msg.contains("may be partly written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "error names backup file: {msg}");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn pad_unplugged_between_backup_and_write_sends_zero_write_chunks_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("unplug-after-backup");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let pad_hook = pad.clone();
+        let err = a
+            .create_profile_inner(&a.device_id(), &path, false, move |p, c| {
+                s3::save_and_verify_backup(p, c)?;
+                pad_hook.vanish_now();
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("could not be re-read before writing"), "{msg}");
+        assert!(msg.contains("nothing was written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "{msg}");
+        assert_eq!(pad.report_counts().1, 0, "zero write chunks sent");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn mode_changes_between_read_and_write_sends_zero_write_chunks_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let mut shifted = blank.clone();
+        shifted[codec::MODE..codec::MODE + 2].copy_from_slice(&3u16.to_le_bytes());
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("mode-change");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let pad_hook = pad.clone();
+        let shifted_hook = shifted.clone();
+        let err = a
+            .create_profile_inner(&a.device_id(), &path, false, move |p, c| {
+                s3::save_and_verify_backup(p, c)?;
+                pad_hook.set_image(shifted_hook);
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("mode or saved data changed before writing"), "{msg}");
+        assert!(msg.contains("nothing was written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "{msg}");
+        assert_eq!(pad.report_counts().1, 0, "zero write chunks sent");
+        assert_eq!(pad.image(), shifted, "pad's new mode image was untouched");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn writes_turned_off_between_backup_and_write_sends_zero_write_chunks_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("writes-off-after-backup");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let handle_hook = a.vendor.clone();
+        let err = a
+            .create_profile_inner(&a.device_id(), &path, false, move |p, c| {
+                s3::save_and_verify_backup(p, c)?;
+                handle_hook.set_writes_enabled(false);
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("turned off before writing"), "{msg}");
+        assert!(msg.contains("nothing was written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "{msg}");
+        assert_eq!(pad.report_counts().1, 0, "zero write chunks sent");
+        assert_eq!(pad.image(), blank);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn restore_fails_when_pad_ignores_writes_tells_person_what_happened_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        pad.scribble_on_next_commit(codec::NAME);
+        pad.ignore_writes_after_commit();
+        let path = temp_backup("restore-ignored");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("did not read back as written"), "{msg}");
+        assert!(msg.contains("could not be confirmed back"), "{msg}");
+        assert!(msg.contains("still differs"), "{msg}");
+        assert!(msg.contains("may be partly written"), "{msg}");
+        assert!(msg.contains(&format!("peripheral-backups/{name}")), "{msg}");
+        assert_ne!(pad.image(), blank, "pad really did not return to blank");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn pad_vanishes_after_commit_says_what_is_known_and_where_the_copy_is_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        pad.vanish_after_commit();
+        let path = temp_backup("vanish-commit");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("commit was sent"), "{msg}");
+        assert!(msg.contains("could not be read back"), "{msg}");
+        assert!(msg.contains(&name), "error names backup file: {msg}");
+        assert!(path.exists(), "backup file stays on disk");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn the_new_image_keeps_the_mode_and_selects_slot_0_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let id = a.device_id();
+        let path = temp_backup("happy");
+        let mode = a.create_profile(&id, &path, false).await.unwrap();
+        assert_eq!(mode, "DInput");
+        let img = pad.image();
+        assert_eq!(codec::stored_mode(&img), Some("DInput"), "mode kept");
+        assert_eq!(codec::active_profile(&img), Some(0), "slot 0 selected");
+        assert_eq!(&img[codec::FLAGS..codec::FLAGS + 4], &codec::ENABLED.to_le_bytes());
+        // Unknown fields stay untouched as read from the blank pad.
+        assert_eq!(&img[0x0C..0x10], &blank[0x0C..0x10], "crc_value kept");
+        assert_eq!(&img[codec::SINGLE + ring::SINGLE_LEN..], &blank[codec::SINGLE + ring::SINGLE_LEN..]);
+
+        // Settings read now succeeds.
+        let props = a.read_settings(&id).await.unwrap();
+        assert_eq!(props["active-profile"], PropValue::Choice("1".into()));
+
+        // A ring write is now accepted on the same handle.
+        let handle = a.vendor_handle();
+        handle.set_idle_source(Arc::new(|| Duration::from_secs(60)));
+        let mut rings = ring::RingLightAdapter::without_store(handle).without_pauses();
+        use canvas_proto::traits::DeviceAdapter as _;
+        let red = vec![canvas_proto::color::Rgb8::new(255, 0, 0); ring::RING_LEDS];
+        rings.write_frame(&ring::ring_device_id(), &red).await.unwrap();
+        assert!(rings.status().complete, "ring write succeeded: {:?}", rings.status());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_concurrent_create_cannot_start_a_second_write_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        // Simulate an in-flight create on the shared handle (e.g. CLI while UI clicked).
+        a.vendor
+            .inner
+            .creating_profile
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let path = temp_backup("concurrent");
+        let err = a.create_profile(&a.device_id(), &path, false).await.unwrap_err();
+        assert!(matches!(err, AdapterError::Unsupported(CREATE_IN_PROGRESS)), "{err:?}");
+        assert_eq!(pad.report_counts(), (0, 0, 0, 0), "zero reports sent");
+        assert!(!path.exists());
+        a.vendor
+            .inner
+            .creating_profile
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn dry_run_checks_everything_without_writing_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
+        a.set_writes_enabled(true);
+        a.connect().await.unwrap();
+        let path = temp_backup("dry-run");
+        let mode = a.create_profile(&a.device_id(), &path, true).await.unwrap();
+        assert_eq!(mode, "DInput");
+        assert_eq!(pad.report_counts(), (36, 0, 0, 0), "only the fresh read ran");
+        assert_eq!(pad.image(), blank);
+        assert!(!path.exists(), "dry run writes no backup file");
+    }
+
+    #[test]
+    fn save_and_verify_backup_rejects_corrupted_file_1172() {
+        let path = temp_backup("verify-corrupt");
+        let capture = crate::fake_pad::capture_of(
+            &crate::fake_pad::blank_profile_image(),
+            Personality::XInput,
+        );
+        s3::save_and_verify_backup(&path, &capture).unwrap();
+        let mut wrong = capture.image.clone();
+        wrong[0] ^= 0x01;
+        let err = s3::verify_backup_file(&path, &wrong).unwrap_err();
+        assert!(err.contains("did not match"), "{err}");
+        let _ = std::fs::remove_file(&path);
     }
 
     // -------------------------------------------------------------------------------- describe

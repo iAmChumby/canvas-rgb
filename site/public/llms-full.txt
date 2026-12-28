@@ -303,6 +303,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH | `/api/v1/peripherals/{id}` | Props | Props |
 | PUT | `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST | `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET | `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ### Settings and update
@@ -5949,6 +5950,7 @@ A list of DisplayStatus objects, with the fields below.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6066,6 +6068,7 @@ The fields the daemon sends: the display whose config was removed.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6157,6 +6160,7 @@ const data = await response.json();
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6228,6 +6232,7 @@ No field list is published for this body.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6340,6 +6345,7 @@ A map of property id to PropValue.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6430,6 +6436,7 @@ const data = await response.json();
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -6442,6 +6449,87 @@ Turns reads and configuration writes on or off for one peripheral. `writes` with
 {
   "reads": true,
   "writes": true
+}
+```
+
+## Create peripheral profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/api/peripherals-id-profile.md
+
+# Create peripheral profile
+
+Method and path: POST /api/v1/peripherals/{id}/profile.
+
+Area: Displays and peripherals.
+
+## Request
+
+**POST /api/v1/peripherals/{id}/profile**
+
+Creates a first saved profile on a controller whose fresh read shows a blank image. Saves and verifies a copy of the old image first, writes the default profile, reads it back byte for byte, and restores the copy if anything does not match.
+
+```sh
+# Check who owns port 9430 first; see the Verify the listener before you send the token section of the getting-started page
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"dry_run":true}' "http://127.0.0.1:9430/api/v1/peripherals/<id>/profile"
+```
+
+```js
+const response = await fetch("http://127.0.0.1:9430/api/v1/peripherals/<id>/profile", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({"dry_run":true}),
+});
+const data = await response.json();
+```
+
+## Types
+
+**POST**
+
+**Request body**: `Bytes`.
+
+A free-form JSON object.
+
+**Answer body**: `CreateProfileResponse`.
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `created` | `boolean` | True when the profile was written and read back byte for byte; false for a dry run |
+| `mode` | `string` | The mode the controller reported and the new profile keeps (for example, `"DInput"`) |
+| `backup` | `string` | The file name of the backup copy kept in `peripheral-backups/`, when one was saved Optional. |
+| `message` | `string` | What happened, in plain words for the person |
+
+| Path | Type | What it holds |
+| --- | --- | --- |
+| `id` | `string` | The id of the controller to create a first saved profile on. |
+
+## Route index
+
+| Method / path | Body | Answer |
+| --- | --- | --- |
+| GET `/api/v1/displays` | none | array of DisplayStatus |
+| PUT `/api/v1/displays/{id}` | DisplayConfig | DisplayConfig |
+| DELETE `/api/v1/displays/{id}` | none | JSON object |
+| PUT `/api/v1/displays/{id}/value` | SetDisplayValue | SetDisplayValue |
+| GET `/api/v1/peripherals` | none | PeripheralsResponse |
+| GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
+| PATCH `/api/v1/peripherals/{id}` | Props | Props |
+| PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
+| GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
+
+## Example
+
+**POST**
+
+Creates a first saved profile on a controller whose fresh read shows a blank image. Saves and verifies a copy of the old image first, writes the default profile, reads it back byte for byte, and restores the copy if anything does not match.
+
+```json
+{
+  "dry_run": true
 }
 ```
 
@@ -6508,6 +6596,7 @@ No field list is published for this body.
 | GET `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH `/api/v1/peripherals/{id}` | Props | Props |
 | PUT `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ## Example
@@ -7861,6 +7950,7 @@ With `--json`, every `chains` command prints the API's answer unchanged.
 - [`canvas-rgb peripherals access <id> [--reads on|off] [--writes on|off]`](/docs/cli/peripherals-access)
 - [`canvas-rgb peripherals set <id> --prop <key=value>...`](/docs/cli/peripherals-set)
 - [`canvas-rgb peripherals read <id>`](/docs/cli/peripherals-read)
+- [`canvas-rgb peripherals create-profile <id> [--dry-run]`](/docs/cli/peripherals-create-profile)
 
 ### audio
 
@@ -10924,6 +11014,43 @@ Shows the stage of a peripheral read that is running now (`idle`, `opening`, `wa
 ## Flags
 
 No command-specific flags. Global flags still apply.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded. |
+| 1 | The API refused the request, or a local check failed. |
+| 2 | The API port has no listener, its listener is outside the client's trusted programs, or the daemon went past its request limit. A wrong argument also exits 2. |
+
+## Global flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--json` | `—` | Print the answer as JSON. Honored by every command. |
+| `--api <URL>` | `<url>` | The API base URL. Defaults to http://127.0.0.1:9430. Also read from CANVAS_RGB_API. |
+| `-h, --help` | `—` | Print help. No daemon needed. |
+| `-V, --version` | `—` | Print the version. |
+
+## Create first controller profile
+
+Source: https://iamchumby.github.io/canvas-rgb/docs/cli/peripherals-create-profile.md
+
+# Create first controller profile
+
+## Syntax
+
+```sh
+canvas-rgb peripherals create-profile <id> [--dry-run]
+```
+
+Creates a first saved default profile on a controller whose fresh read shows a blank image. Saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. With `--dry-run`, checks every precondition without saving a copy or writing to the controller.
+
+## Flags
+
+| Flag | VALUE | What it does |
+| --- | --- | --- |
+| `--dry-run` | `—` | Check preconditions on a fresh read without saving a copy or writing. |
 
 ## Exit codes
 

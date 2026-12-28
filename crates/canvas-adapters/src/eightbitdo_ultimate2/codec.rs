@@ -609,6 +609,102 @@ pub fn stored_mode(img: &[u8]) -> Option<&'static str> {
     mode_name(u16_at(img, MODE))
 }
 
+/// True when `img` is a blank profile image: 1592 bytes, no active slot (`cur_slot >= 3`), and
+/// every byte outside `MODE..MODE + 4` is erased flash (`0xFF`).
+pub fn is_blank_image(img: &[u8]) -> bool {
+    if img.len() != IMAGE_LEN || active_profile(img).is_some() {
+        return false;
+    }
+    img.iter()
+        .enumerate()
+        .all(|(i, &b)| (MODE..MODE + 4).contains(&i) || b == 0xFF)
+}
+
+/// The default 22 button-map masks for a new profile, from `Ultimate2_4Advance2UI.getKeys()`
+/// (verified against the real XInput capture `tests/fixtures/pad_profile_real.txt`, with P1..P4
+/// set to 0). Switch Pro (`mode == 0`) swaps A/B, X/Y and uses Screenshot for Menu.
+const DEFAULT_MAP_STANDARD: [u32; MAP_SLOTS] = [
+    0x2000, 0x1000, 0x10, 0x20, 0x400, 0x800, 0x4000, 0x8000, 0x2, 0x4, 0x8, 0x1, 0x10000,
+    0x20000, 0x200, 0x100, 0x80, 0x40, 0, 0, 0, 0,
+];
+const DEFAULT_MAP_SWITCH_PRO: [u32; MAP_SLOTS] = [
+    0x1000, 0x2000, 0x20, 0x10, 0x400, 0x800, 0x4000, 0x8000, 0x2, 0x4, 0x8, 0x1, 0x400000,
+    0x20000, 0x200, 0x100, 0x80, 0x40, 0, 0, 0, 0,
+];
+
+/// The vendor app's "this record is not customised" mark (`Ultimate2_4Advance2UI.notenableFlag`).
+const NOT_ENABLED: u32 = 0x2019_0000;
+
+/// The name a first profile gets. The pad stores names as UTF-16, big end first (read on the real
+/// pad: `00 63 00 68 ...` is "ch...").
+const NEW_PROFILE_NAME: &str = "Profile 1";
+
+/// Builds a first profile image in slot 0 from a blank image read from the pad (#1172).
+///
+/// Refuses unless `saved` is a blank image whose mode [`mode_name`] knows. Every record of slot 0
+/// gets the values 8BitDo's own app gives a new profile (`Ultimate2_4Advance2.temp_new`). The
+/// profile that app stored on the real pad in XInput mode
+/// (`tests/fixtures/pad_profile_real.txt`) holds the same bytes for slot 0, apart from the name,
+/// the gyro sensitivity, the ring colours and P1's mapping its owner picked; a test holds this
+/// function to it.
+///
+/// Slots 1 and 2 stay erased and `crc_value` stays as read (in `pad_profile_real.txt`, the two
+/// unused macro records carry zeros in their count high bytes and entry `+38..+40` fields).
+pub fn new_profile_image(saved: &[u8]) -> Result<Vec<u8>, String> {
+    if !is_blank_image(saved) {
+        return Err("the controller's image is not blank; refusing to overwrite it".into());
+    }
+    let mode = u16_at(saved, MODE);
+    if mode_name(mode).is_none() {
+        return Err(format!("the controller reports an unknown mode ({mode})"));
+    }
+    let mut img = saved.to_vec();
+    // One slot-0 record: its flag word, then its bytes; the rest of the record is zero.
+    let mut record = |at: usize, len: usize, flag: u32, data: &[u8]| {
+        img[at..at + len].fill(0);
+        img[at..at + 4].copy_from_slice(&flag.to_le_bytes());
+        img[at + 4..at + 4 + data.len()].copy_from_slice(data);
+    };
+
+    let one = 1.0f32.to_le_bytes();
+    record(RUMBLE, RUMBLE_RECORD_LEN, ENABLED, &[one, one].concat());
+    record(JOYSTICK, RANGE_RECORD_LEN, ENABLED, &[17, 128, 17, 128]);
+    let start = if mode == 0 { 77 } else { 0 };
+    record(TRIGGER, RANGE_RECORD_LEN, ENABLED, &[start, 255, start, 255]);
+    record(SPECIAL, RANGE_RECORD_LEN, ENABLED, &[]);
+
+    let map = if mode == 0 { DEFAULT_MAP_SWITCH_PRO } else { DEFAULT_MAP_STANDARD };
+    let map: Vec<u8> = map.iter().flat_map(|mask| mask.to_le_bytes()).collect();
+    record(MAP_KEY, MAP_RECORD_LEN, ENABLED, &map);
+
+    // No macros: a count of zero, then four empty entries that each name the mode after their
+    // 32-byte name.
+    const MACRO_ENTRY: usize = 52;
+    let mut macros = vec![0u8; 4 + 4 * MACRO_ENTRY];
+    for entry in macros[4..].as_chunks_mut::<MACRO_ENTRY>().0 {
+        entry[NAME_LEN] = mode as u8;
+    }
+    record(MACRO, 4 + macros.len(), ENABLED, &macros);
+
+    record(X_RUMBLE, 8, ENABLED, &[1, 100, 1, 100]);
+    // Gyro mapping off: no key, trigger mode 0, sensitivity 10, dead zone 40, mapping type 0.
+    record(SIXAXIS, 12, NOT_ENABLED, &[0, 0, 0, 0, 0, 10, 40, 0]);
+
+    // The three ring themes, with the app's own colours for a new profile.
+    let words = |colors: &[u32]| -> Vec<u8> { colors.iter().flat_map(|c| c.to_le_bytes()).collect() };
+    record(DYNAMIC, 12, ENABLED, &words(&[0x26_0032, 0x08_4E50]));
+    record(HOTWHEEL, 16, ENABLED, &words(&[0xCC_6200, 0xCC_0000, 7]));
+    record(SINGLE, 100, ENABLED, &words(&[0x7E_3200; 24]));
+
+    img[NAME..NAME + NAME_LEN].fill(0);
+    for (i, unit) in NEW_PROFILE_NAME.encode_utf16().enumerate() {
+        img[NAME + 2 * i..NAME + 2 * i + 2].copy_from_slice(&unit.to_be_bytes());
+    }
+    img[FLAGS..FLAGS + 4].copy_from_slice(&ENABLED.to_le_bytes());
+    img[CUR_SLOT..CUR_SLOT + 2].copy_from_slice(&0u16.to_le_bytes());
+    Ok(img)
+}
+
 /// The bytes of the record that holds `key`, with the byte replaced by `value`, ready for a field
 /// write.
 ///
@@ -2040,4 +2136,92 @@ mod tests {
         assert_eq!((ble_capture::LT[7], lt.buttons2), (0xff, 0x01), "the left trigger axis and its bit");
     }
 
+    #[test]
+    fn blank_image_and_new_profile_image_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        assert!(is_blank_image(&blank));
+        assert!(!is_blank_image(&synthetic_image()));
+
+        let mut with_extra = blank.clone();
+        with_extra[0] = 0;
+        assert!(!is_blank_image(&with_extra), "non-FF byte outside mode/slot is not blank");
+
+        let built = new_profile_image(&blank).unwrap();
+        assert_eq!(built.len(), IMAGE_LEN);
+        assert_eq!(stored_mode(&built), Some("DInput"));
+        assert_eq!(active_profile(&built), Some(0));
+        assert_eq!(u32_at(&built, FLAGS), ENABLED);
+        assert_eq!(&built[0x0C..0x10], &blank[0x0C..0x10], "crc_value kept");
+        assert_eq!(&built[FLAGS + 4..FLAGS + 12], &[0xFF; 8], "slots 1 and 2 stay unused");
+
+        let mut unknown = blank;
+        unknown[MODE..MODE + 2].copy_from_slice(&7u16.to_le_bytes());
+        assert!(new_profile_image(&unknown).is_err());
+    }
+
+    /// Real blank reading served by the pad on a cable (`as-served-202114.bin`): 1592 bytes of
+    /// `0xFF` except mode 1 (DInput) and slot 3 at `0x010..0x014`.
+    #[test]
+    fn real_as_served_blank_image_is_accepted_1172() {
+        let raw = include_bytes!("../../tests/fixtures/pad_profile_blank_as_served.bin");
+        assert_eq!(raw.len(), IMAGE_LEN);
+        assert!(is_blank_image(raw), "real as-served reading must count as blank");
+        assert_eq!(stored_mode(raw), Some("DInput"));
+        assert_eq!(active_profile(raw), None);
+        let built = new_profile_image(raw).expect("new_profile_image accepts real blank reading");
+        assert_eq!(stored_mode(&built), Some("DInput"));
+        assert_eq!(active_profile(&built), Some(0));
+    }
+
+    /// A new profile is the profile 8BitDo's app stored on the real pad, byte for byte, apart from
+    /// what that pad's owner chose: the name, the gyro sensitivity and the ring colours.
+    #[test]
+    fn a_new_profile_matches_the_one_the_vendor_app_stored_1172() {
+        let real = crate::fake_pad::real_profile_capture().image;
+        let mut blank = crate::fake_pad::blank_profile_image();
+        blank[MODE..MODE + 2].copy_from_slice(&3u16.to_le_bytes());
+        let built = new_profile_image(&blank).unwrap();
+        // In the real capture, P1 (slot 18) is mapped to A (0x2000) by the pad's owner, and the
+        // two unused macro records (slots 1 and 2, flag 0xFFFFFFFF) have 0x00 instead of 0xFF in
+        // the high 3 bytes of count (+5..+8) and the 2-byte field at +38..+40 of each 52-byte
+        // entry. Keep slots 1 and 2 erased in new_profile_image; allow only those exact bytes.
+        let unused_macro_zero = |at: usize| {
+            [1usize, 2].iter().any(|&slot| {
+                let base = MACRO + slot * 216;
+                (base + 5..base + 8).contains(&at)
+                    || (0..4).any(|e| {
+                        let start = base + 8 + e * 52 + 38;
+                        (start..start + 2).contains(&at)
+                    })
+            })
+        };
+        let p1_a = |at: usize| at == MAP_KEY + 4 + 18 * 4 + 1 && real[at] == 0x20 && built[at] == 0x00;
+        let chosen = |at: usize| {
+            (NAME..NAME + NAME_LEN).contains(&at)
+                || at == SIXAXIS + 9
+                || (DYNAMIC + 4..DYNAMIC + 12).contains(&at)
+                || (HOTWHEEL + 4..HOTWHEEL + 16).contains(&at)
+                || (SINGLE + 4..SINGLE + 100).contains(&at)
+                || p1_a(at)
+                || (unused_macro_zero(at) && real[at] == 0x00 && built[at] == 0xFF)
+        };
+        let wrong: Vec<String> = (0..IMAGE_LEN)
+            .filter(|&at| built[at] != real[at] && !chosen(at))
+            .map(|at| format!("{at:#05x}: {:02x}, the real pad has {:02x}", built[at], real[at]))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// In DInput mode only the mode differs, in the header and in the four macro entries.
+    #[test]
+    fn a_new_dinput_profile_differs_from_the_xinput_one_by_its_mode_1172() {
+        let blank = crate::fake_pad::blank_profile_image();
+        let mut xinput = blank.clone();
+        xinput[MODE..MODE + 2].copy_from_slice(&3u16.to_le_bytes());
+        let (d, x) = (new_profile_image(&blank).unwrap(), new_profile_image(&xinput).unwrap());
+        let differ: Vec<usize> = (0..IMAGE_LEN).filter(|&at| d[at] != x[at]).collect();
+        let entry = |i: usize| MACRO + 8 + 52 * i + NAME_LEN;
+        assert_eq!(differ, [MODE, entry(0), entry(1), entry(2), entry(3)]);
+        assert!(differ.iter().all(|&at| d[at] == 1 && x[at] == 3));
+    }
 }

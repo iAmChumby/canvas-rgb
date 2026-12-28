@@ -19,6 +19,7 @@ const { api } = vi.hoisted(() => ({
     patchPeripheral: vi.fn(),
     putPeripheralAccess: vi.fn(),
     peripheralRead: vi.fn(),
+    createPeripheralProfile: vi.fn(),
   },
 }));
 
@@ -311,5 +312,107 @@ describe("a connection with no settings", () => {
     expect(toggle("Change settings on this peripheral").disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(true);
     expect(toggle("Read settings from this peripheral").disabled).toBe(false);
+  });
+
+  it("offers Create a profile when blank on receiver or cable, asks inline with exact words, and never offers it over Bluetooth or with a profile (#1172)", async () => {
+    const noProfileSentence =
+      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+    const blankPad = pad("eightbitdo-ultimate-2:2dc8", {
+      info: {
+        ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,
+        connection: "receiver_or_cable",
+      },
+      problem: noProfileSentence,
+    });
+    const createdPad = pad(
+      "eightbitdo-ultimate-2:2dc8",
+      {
+        info: {
+          ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,
+          connection: "receiver_or_cable",
+        },
+        values: { "active-profile": { type: "choice", value: "1" } },
+        problem: null,
+      },
+      true,
+    );
+    let current = blankPad;
+    api.peripherals.mockResolvedValue({ peripherals: [blankPad.info] });
+    api.peripheral.mockImplementation(async () => current);
+    api.createPeripheralProfile.mockImplementation(async () => {
+      current = createdPad;
+      return { created: true, mode: "DInput", backup: "copy.txt", message: "ok" };
+    });
+
+    render(<PeripheralsView />);
+    expect(await screen.findByText(noProfileSentence)).toBeTruthy();
+    const askKey = screen.getByRole("button", { name: "Create a profile" }) as HTMLButtonElement;
+    expect(askKey.disabled).toBe(false);
+
+    await act(async () => {
+      askKey.click();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.getByText(
+        "This saves a default profile to the controller for the mode it is in (DInput). It stays on the controller. canvas-rgb keeps a copy of what was there first.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+    await act(async () => {
+      screen.getByRole("button", { name: "Cancel" }).click();
+    });
+    expect(screen.getByText(noProfileSentence)).toBeTruthy();
+    expect(api.createPeripheralProfile).not.toHaveBeenCalled();
+
+    await act(async () => {
+      screen.getByRole("button", { name: "Create a profile" }).click();
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "Create profile" }).click();
+    });
+    expect(api.createPeripheralProfile).toHaveBeenCalledTimes(1);
+    expect(api.createPeripheralProfile).toHaveBeenCalledWith("eightbitdo-ultimate-2:2dc8", { dry_run: false });
+    expect(await screen.findByText("Profiles")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create a profile" })).toBeNull();
+  });
+
+  it("never offers Create a profile over Bluetooth or when the mode is unknown (#1172)", async () => {
+    const unknownMode = pad("eightbitdo-ultimate-2:2dc8", {
+      info: {
+        ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,
+        connection: "receiver_or_cable",
+      },
+      problem:
+        "This controller has no saved profile for the mode it is in, so there are no settings to show and its ring lights cannot be set.",
+    });
+    api.peripherals.mockResolvedValue({ peripherals: [unknownMode.info] });
+    api.peripheral.mockResolvedValue(unknownMode);
+    render(<PeripheralsView />);
+    expect(await screen.findByText(unknownMode.problem!)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create a profile" })).toBeNull();
+  });
+
+  it("keeps Change enabled when blank on receiver or cable with writes off so the person is not deadlocked (#1172)", async () => {
+    const noProfileSentence =
+      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+    const blankWritesOff = pad("eightbitdo-ultimate-2:2dc8", {
+      info: {
+        ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,
+        connection: "receiver_or_cable",
+      },
+      access: { reads: true, writes: false },
+      problem: noProfileSentence,
+    });
+    api.peripherals.mockResolvedValue({ peripherals: [blankWritesOff.info] });
+    api.peripheral.mockResolvedValue(blankWritesOff);
+    render(<PeripheralsView />);
+    expect(await screen.findByText(noProfileSentence)).toBeTruthy();
+    const change = screen.getByRole("switch", { name: "Change settings on this peripheral" }) as HTMLButtonElement;
+    expect(change.disabled).toBe(false);
+    expect(change.getAttribute("aria-checked")).toBe("false");
+    const askKey = screen.getByRole("button", { name: "Create a profile" }) as HTMLButtonElement;
+    expect(askKey.disabled).toBe(true);
   });
 });

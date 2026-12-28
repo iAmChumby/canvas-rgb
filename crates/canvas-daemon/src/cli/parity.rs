@@ -80,6 +80,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("PATCH", "PERIPHERAL", "peripherals set"),
     ("PUT", "PERIPHERAL_ACCESS", "peripherals access"),
     ("GET", "PERIPHERAL_READ", "peripherals read"),
+    ("POST", "PERIPHERAL_CREATE_PROFILE", "peripherals create-profile"),
     ("GET", "FANS", "fans status"),
     ("PUT", "FAN_HOT", "fans hot"),
     ("PUT", "FAN_GPU_WITHOUT_BOARD", "fans gpu-without-board"),

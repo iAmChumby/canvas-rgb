@@ -144,6 +144,10 @@ pub mod routes {
     /// (`stage: "idle"` when none is). Answers at once, even while `GET` on [`PERIPHERAL`] waits for
     /// the device; the editor polls it to say what a long read is doing.
     pub const PERIPHERAL_READ: &str = "/api/v1/peripherals/{id}/read";
+    /// `POST` with [`crate::peripheral::CreateProfileRequest`] (or an empty body): creates a
+    /// first saved profile on a controller whose fresh read shows a blank image (#1172). Saves and
+    /// reads back a copy of what was on the controller before writing anything.
+    pub const PERIPHERAL_CREATE_PROFILE: &str = "/api/v1/peripherals/{id}/profile";
     /// `GET` / `PUT` a [`crate::config::Settings`].
     pub const SETTINGS: &str = "/api/v1/settings";
     /// `GET` [`crate::audio::AudioSources`] (issue #166): the endpoints to pick from and what

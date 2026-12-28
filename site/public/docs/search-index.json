@@ -384,6 +384,12 @@
     "keywords": "peripheral access displays and peripherals turns reads and configuration writes on or off for one peripheral. `writes` without `reads` answers 422, because a write patches what the device last reported. a new device id is 1 to 256 bytes and the file holds at most 128 devices; an id over either limit answers 422, and an access of both off removes the entry. /docs/api/peripherals-id-access"
   },
   {
+    "title": "Create peripheral profile",
+    "hint": "Displays and peripherals",
+    "href": "/docs/api/peripherals-id-profile",
+    "keywords": "create peripheral profile displays and peripherals creates a first saved profile on a controller whose fresh read shows a blank image. saves and verifies a copy of the old image first, writes the default profile, reads it back byte for byte, and restores the copy if anything does not match. /docs/api/peripherals-id-profile"
+  },
+  {
     "title": "Peripheral read",
     "hint": "Displays and peripherals",
     "href": "/docs/api/peripherals-id-read",
@@ -958,6 +964,12 @@
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-read",
     "keywords": "check peripheral read progress peripherals shows the stage of a peripheral read that is running now (`idle`, `opening`, `waking` or `reading`). /docs/cli/peripherals-read"
+  },
+  {
+    "title": "Create first controller profile",
+    "hint": "peripherals",
+    "href": "/docs/cli/peripherals-create-profile",
+    "keywords": "create first controller profile peripherals creates a first saved default profile on a controller whose fresh read shows a blank image. saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. with `--dry-run`, checks every precondition without saving a copy or writing to the controller. /docs/cli/peripherals-create-profile"
   },
   {
     "title": "List audio sources",

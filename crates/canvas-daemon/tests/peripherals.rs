@@ -2694,3 +2694,57 @@ async fn a_write_while_disconnected_keeps_values() {
         .expect("kept values survive a failed reconnect on write");
     assert_eq!(kept_at, read_at);
 }
+
+/// #1172: POST /api/v1/peripherals/{id}/profile checks access, supports dry_run, saves a backup,
+/// creates the first profile, and refuses a second create or a Bluetooth pad.
+#[tokio::test]
+async fn create_profile_route_enforces_access_dry_run_backup_and_bluetooth() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad;
+
+    let pad = fake_pad::FakePad::with_image(fake_pad::blank_profile_image(), Personality::XInput);
+    let (router, home, id) = build_pad(pad.clone());
+    let profile_path = format!("{}/profile", path_of(&id));
+
+    // Refused with writes off.
+    let res = call_with_body(&router, "POST", &profile_path, r#"{"dry_run":false}"#).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pad.report_counts().1, 0);
+
+    // Turn reads and writes on.
+    let put = call_with_body(&router, "PUT", &access_path_of(&id), r#"{"reads":true,"writes":true}"#).await;
+    assert_eq!(put.status(), StatusCode::OK);
+
+    // Dry run checks without writing backup or pad.
+    let dry = call_with_body(&router, "POST", &profile_path, r#"{"dry_run":true}"#).await;
+    assert_eq!(dry.status(), StatusCode::OK);
+    let dry_json = json(dry).await;
+    assert_eq!(dry_json["created"], false);
+    assert_eq!(dry_json["mode"], "DInput");
+    assert_eq!(pad.report_counts().1, 0);
+    assert!(!home.path.join("peripheral-backups").exists());
+
+    // Bluetooth is refused with zero write chunks.
+    pad.set_personality(Personality::Bluetooth);
+    let _ = call(&router, "GET", routes::PERIPHERALS).await;
+    let bt = call_with_body(&router, "POST", &profile_path, r#"{"dry_run":false}"#).await;
+    assert_eq!(bt.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pad.report_counts().1, 0);
+
+    // Switch back to XInput and create the profile.
+    pad.set_personality(Personality::XInput);
+    let created = call_with_body(&router, "POST", &profile_path, r#"{}"#).await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let created_json = json(created).await;
+    assert_eq!(created_json["created"], true);
+    assert_eq!(created_json["mode"], "DInput");
+    let backup = created_json["backup"].as_str().expect("backup file name");
+    assert!(home.path.join("peripheral-backups").join(backup).is_file());
+    assert!(pad.report_counts().1 > 0);
+
+    // Second call is refused because a profile now exists.
+    let writes_after_first = pad.report_counts().1;
+    let second = call_with_body(&router, "POST", &profile_path, r#"{"dry_run":false}"#).await;
+    assert_eq!(second.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pad.report_counts().1, writes_after_first);
+}

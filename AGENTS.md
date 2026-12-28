@@ -68,7 +68,7 @@ Every operation of the local API has a command.
   `settings set`, `devices zone`, `devices white-balance`, `lights edit`, `lights delete`,
   `scenes group`, `scenes order`, `scenes rename`, `effects defaults`, `effects edit`, `effects favorite`,
   `chains setup`, `displays set`, `displays value`, `displays delete`, `peripherals set`,
-  `peripherals access`, `audio set`, `config import`, `faults`, `setup`.
+  `peripherals access`, `peripherals create-profile`, `audio set`, `config import`, `faults`, `setup`.
 - `audio test start --listen` opens a microphone or line-in, and `diag fail-sensor` makes the fan
   service treat a temperature sensor as failed. Run them only when asked, and end them after:
   `audio test stop`, `diag fail-sensor <source> --clear`.

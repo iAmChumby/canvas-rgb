@@ -136,6 +136,7 @@ The editor drives the lights through this API, and so do the CLI and the tray. T
 | GET | `/api/v1/peripherals/{id}` | none | PeripheralDetail |
 | PATCH | `/api/v1/peripherals/{id}` | Props | Props |
 | PUT | `/api/v1/peripherals/{id}/access` | PeripheralAccess | PeripheralAccess |
+| POST | `/api/v1/peripherals/{id}/profile` | Bytes | CreateProfileResponse |
 | GET | `/api/v1/peripherals/{id}/read` | none | ReadProgress |
 
 ### Settings and update

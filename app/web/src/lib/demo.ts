@@ -230,6 +230,8 @@ interface DemoState {
   peripherals: DemoPeripheral[];
   /** What the daemon may do with each peripheral. Nothing is on until the owner says so. */
   peripheralAccess: Record<string, PeripheralAccess>;
+  /** Tracks whether a demo controller with `pad-no-profile` has had a profile created (#1172). */
+  padProfileCreated: boolean;
   /** The user effect files that did not load (a parse error or a load timeout). */
   failedEffects: FailedEffect[];
   /** The draft on the lights, in memory only, as the daemon holds one. */
@@ -478,9 +480,12 @@ function initialState(): DemoState {
     // The daemon never opens a device it was not told to: both start with reads off.
     peripherals: PERIPHERALS.map((p) => ({ ...p, values: { ...p.values } })),
     // `?state=reads-on` starts with reads allowed for every device, as a configured PC has.
-    peripheralAccess: s.has("reads-on")
+    peripheralAccess: s.has("writes-on")
+      ? Object.fromEntries(PERIPHERALS.map((p) => [p.info.id, { reads: true, writes: true }]))
+      : s.has("reads-on")
       ? Object.fromEntries(PERIPHERALS.map((p) => [p.info.id, { reads: true, writes: false }]))
       : {},
+    padProfileCreated: false,
     // A user effect file that did not load: the author sees why.
     // `?state=no-failed` has none, as most PCs do.
     failedEffects: s.has("no-failed") ? [] : [
@@ -2450,7 +2455,11 @@ export async function demoRequest(method: string, path: string, body: unknown): 
 
   if (head === "peripherals") {
     const flags = scenario();
-    const padFirst = flags.has("pad-receiver") || flags.has("pad-bluetooth") || flags.has("pad-offline");
+    const padFirst =
+      flags.has("pad-receiver") ||
+      flags.has("pad-bluetooth") ||
+      flags.has("pad-offline") ||
+      flags.has("pad-no-profile");
     const infoFor = (p: DemoPeripheral) => {
       if (p.info.kind !== "game_controller") return { ...p.info };
       if (flags.has("pad-bluetooth")) {
@@ -2476,12 +2485,38 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     const access = s.peripheralAccess[id] ?? { reads: false, writes: false };
     const isPadBt = device.info.kind === "game_controller" && flags.has("pad-bluetooth");
     const isPadOffline = device.info.kind === "game_controller" && flags.has("pad-offline");
+    const isPadNoProfile =
+      device.info.kind === "game_controller" && flags.has("pad-no-profile") && !s.padProfileCreated;
     // The stage of the read that is open: answers at once, like the daemon's route.
     if (seg.length === 3 && seg[2] === "read" && method === "GET") return readProgressNow(id);
+    if (seg.length === 3 && seg[2] === "profile" && method === "POST") {
+      const req = (body ?? {}) as { dry_run?: boolean };
+      if (!access.writes) {
+        fail(422, "validation", `Changes are off for ${device.info.name}. Turn on Change first.`);
+      }
+      if (!access.reads) {
+        fail(422, "validation", `Changes need reads for ${device.info.name}. Turn on Read first.`);
+      }
+      if (!isPadNoProfile) {
+        fail(422, "validation", "This controller already has saved profile data, so nothing was written.");
+      }
+      if (!req.dry_run) {
+        s.padProfileCreated = true;
+        keptReads.set(id, Date.now());
+      }
+      return {
+        created: !req.dry_run,
+        mode: "DInput",
+        backup: req.dry_run ? undefined : "8bitdo-ultimate-2-profile-demo.txt",
+        message: req.dry_run
+          ? "Ready to save a default profile for the mode the controller is in (DInput). Nothing was written."
+          : "Created a default profile for DInput. The old image was saved to peripheral-backups/8bitdo-ultimate-2-profile-demo.txt.",
+      };
+    }
     if (seg.length === 2 && method === "GET") {
       const detail: PeripheralDetail = {
         info: shownInfo,
-        schema: device.schema,
+        schema: isPadNoProfile ? { ...device.schema, sections: [], read_only: [], unreported: [] } : device.schema,
         values: {},
         access,
         problem: READS_OFF,
@@ -2495,6 +2530,11 @@ export async function demoRequest(method: string, path: string, body: unknown): 
         readStartedAt.set(id, Date.now());
         await new Promise((resolve) => setTimeout(resolve, SLOW_READ_TOTAL_MS));
         readStartedAt.delete(id);
+      }
+      if (isPadNoProfile) {
+        detail.problem =
+          "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+        return detail;
       }
       if (isPadBt) {
         const readAt = keptReads.get(id) ?? Date.now() - SEEDED_AGE_MS;

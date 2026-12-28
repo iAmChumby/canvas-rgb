@@ -49,8 +49,10 @@ import {
   connectionLacksSettings,
   connectionLabel,
   connectionStateText,
+  createProfilePrompt,
   isUnread,
   NO_PROFILE_PROBLEM,
+  noProfileMode,
   known,
   kindWord,
   NOT_READ_WORDS,
@@ -289,6 +291,8 @@ export function PeripheralsView() {
     });
   }, []);
   const [saving, setSaving] = useState(false);
+  const [creatingProfile, setCreatingProfile] = useState(false);
+  const [askingCreate, setAskingCreate] = useState(false);
   // A failed write's error, per device key: one device's read must not clear another
   // device's failure (#156). Only the selected device's own message is shown.
   const [saveErrors, setSaveErrors] = useState<Record<string, Failure>>({});
@@ -694,6 +698,24 @@ export function PeripheralsView() {
     setDeviceSaveError(selectedId, null);
   };
 
+  const createProfile = async () => {
+    if (!detail || creatingProfile) return;
+    const id = detail.info.id;
+    setCreatingProfile(true);
+    setDeviceSaveError(id, null);
+    try {
+      await api.createPeripheralProfile(id, { dry_run: false });
+    } catch (e) {
+      noteFailure(id, false);
+      setDeviceSaveError(id, caught(e));
+      setCreatingProfile(false);
+      return;
+    }
+    setAskingCreate(false);
+    await loadDetail(id, true, true);
+    setCreatingProfile(false);
+  };
+
   const setAccess = async (next: { reads?: boolean; writes?: boolean }) => {
     if (!detail) return;
     const reads = next.reads ?? detail.access.reads;
@@ -822,6 +844,11 @@ export function PeripheralsView() {
           onAccess={(next) => void setAccess(next)}
           reading={reading}
           onReadAgain={() => selectedId && void loadDetail(selectedId, false, true)}
+          askingCreate={askingCreate}
+          creatingProfile={creatingProfile}
+          onAskCreate={() => setAskingCreate(true)}
+          onCancelCreate={() => setAskingCreate(false)}
+          onCreateProfile={() => void createProfile()}
         />
       )}
     </LoadFrame>
@@ -918,6 +945,7 @@ export function PeripheralsView() {
                   // Another device is another object: the write note belongs to the one it was
                   // made on.
                   setWritten(null);
+                  setAskingCreate(false);
                   setSelectedId(p.id);
                 }}
               >
@@ -972,9 +1000,19 @@ function PeripheralDetail({
   onAccess,
   reading,
   onReadAgain,
+  askingCreate,
+  creatingProfile,
+  onAskCreate,
+  onCancelCreate,
+  onCreateProfile,
 }: {
   reading: boolean;
   onReadAgain: () => void;
+  askingCreate: boolean;
+  creatingProfile: boolean;
+  onAskCreate: () => void;
+  onCancelCreate: () => void;
+  onCreateProfile: () => void;
   detail: PeripheralDetail;
   values: Values;
   /** A write just landed on this device: the head says so until a read replaces it. */
@@ -1003,6 +1041,9 @@ function PeripheralDetail({
   // No settings because the pad holds no saved profile, not because of its connection: one can be
   // saved at any time, so Read again stays (#1089).
   const noProfile = noSettings && (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM);
+  const modeForCreate = noProfile ? noProfileMode(detail.problem) : null;
+  const canCreateProfile =
+    noProfile && !offline && info.connection === "receiver_or_cable" && modeForCreate !== null;
   const noRead = (noSettings && !noProfile) || offline;
   const controlsDisabled = !writes || offline || noSettings;
   // Nothing was read yet: a frame that says so replaces the controls (no setting is made up).
@@ -1015,10 +1056,11 @@ function PeripheralDetail({
   const noun = nounOf(info.kind);
   const singleSentenceConn =
     noSettings &&
-    !noProfile &&
-    (info.connection === "bluetooth" ||
-      info.connection === "dinput" ||
-      (info.connection === "receiver" && info.kind === "game_controller"));
+    (canCreateProfile ||
+      (!noProfile &&
+        (info.connection === "bluetooth" ||
+          info.connection === "dinput" ||
+          (info.connection === "receiver" && info.kind === "game_controller"))));
   // The "Read again" tooltip (#374). Only the mouse's read is known to hitch: it is five report
   // exchanges with the pointer's own reports among them. The pad's read is 36 chunks of its
   // profile image with no pointer in it, so the pad's tooltip promises the read and no more
@@ -1202,6 +1244,8 @@ function PeripheralDetail({
               label={
                 offline
                   ? `The ${noun} is not connected.`
+                  : canCreateProfile
+                  ? `Lets canvas-rgb create a profile for this mode on the ${noun}.`
                   : noProfile
                   ? `The ${noun} has no saved profile to change.`
                   : noSettings
@@ -1214,8 +1258,8 @@ function PeripheralDetail({
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
                   label="Change settings on this peripheral"
-                  checked={!noSettings && !offline && writes}
-                  disabled={noSettings || offline || !reads}
+                  checked={(!noSettings || canCreateProfile) && !offline && writes}
+                  disabled={(!canCreateProfile && noSettings) || offline || !reads}
                   onChange={(v) => onAccess({ writes: v })}
                 />
               </span>
@@ -1237,7 +1281,51 @@ function PeripheralDetail({
               <span className={w.connNoteIcon} aria-hidden="true">
                 <Warning size={18} weight="fill" />
               </span>
-              <p className={w.connNoteText}>{detail.problem}</p>
+              <p className={w.connNoteText}>
+                {canCreateProfile && askingCreate && modeForCreate
+                  ? createProfilePrompt(modeForCreate)
+                  : detail.problem}
+              </p>
+              {canCreateProfile && !askingCreate && (
+                <Tooltip
+                  label={
+                    writes
+                      ? "Creates a default profile for this mode on the controller."
+                      : "Turn on Change first to create a profile on this controller."
+                  }
+                >
+                  <span>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!writes || !reads}
+                      onClick={onAskCreate}
+                    >
+                      Create a profile
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              {canCreateProfile && askingCreate && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    busy={creatingProfile}
+                    onClick={onCreateProfile}
+                  >
+                    Create profile
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={creatingProfile}
+                    onClick={onCancelCreate}
+                  >
+                    Cancel
+                  </Button>
+                </>
+              )}
               <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
                 Why isn&apos;t my peripheral here?
               </ButtonLink>
