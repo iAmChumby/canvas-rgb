@@ -43,8 +43,9 @@ const ANSWER_KEYS: ReadonlyArray<{ label: string; answer: FanTestAnswer }> = [
   { label: "A fan slowed or stopped", answer: "something_slowed" },
 ];
 
-/** The phases in which fan speeds would give the answer away: a pass needs the person's own (#1146). */
-export const JUDGING: ReadonlySet<FanTestPhase> = new Set(["spinning", "restoring", "asking"]);
+/** The phases in which fan speeds would give the answer away: a pass needs the person's own (#1146).
+ * Measuring counts too: before the second pulse, the graph still holds the first one. */
+export const JUDGING: ReadonlySet<FanTestPhase> = new Set(["measuring", "spinning", "restoring", "asking"]);
 
 export function isFanTestJudging(test: FanTestStatus | null | undefined): boolean {
   return !!test && JUDGING.has(test.phase);

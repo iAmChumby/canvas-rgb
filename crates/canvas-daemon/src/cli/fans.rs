@@ -250,7 +250,7 @@ pub fn fans_status_text(answer: &serde_json::Value) -> String {
             .get("test")
             .and_then(|t| t.get("phase"))
             .and_then(|v| v.as_str())
-            .is_some_and(|p| matches!(p, "spinning" | "restoring" | "asking"));
+            .is_some_and(|p| matches!(p, "measuring" | "spinning" | "restoring" | "asking"));
         for header in &headers {
             let id = header.get("id").and_then(|v| v.as_str()).unwrap_or("?");
             let rpm = if hide_speeds {

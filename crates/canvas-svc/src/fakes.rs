@@ -64,6 +64,7 @@ struct Sim {
     /// Fan-mode writes are ignored while this is set, so a restore to BIOS cannot be read
     /// back (the safe-start retry case).
     drop_mode_writes: bool,
+    keep_manual: bool,
     /// The duty write is accepted by the EC, but the duty the chip reports never moves
     /// (the fan is stuck): readbacks stay at the BIOS value. Per header.
     stuck_duty: [bool; CHANNELS],
@@ -147,6 +148,7 @@ impl FakeChip {
             keeps_speed: [false; CHANNELS],
             follows: [None; CHANNELS],
             drop_mode_writes: false,
+            keep_manual: false,
             stuck_duty: [false; CHANNELS],
             stuck_zero_duty: [false; CHANNELS],
             firmware_owned: false,
@@ -193,6 +195,11 @@ impl FakeChip {
     /// Simulates a chip that ignores fan-mode writes, so a restore to BIOS fails its readback.
     pub fn set_drop_mode_writes(&self, drop: bool) {
         lock(&self.sim).drop_mode_writes = drop;
+    }
+
+    /// Simulates a chip that takes a header into manual mode and never lets it out again.
+    pub fn set_keep_manual(&self, keep: bool) {
+        lock(&self.sim).keep_manual = keep;
     }
 
     /// Simulates a resume (issue #29): every header drops out of manual mode, every duty is back at
@@ -438,6 +445,7 @@ impl Sim {
             if self.owned() || self.drop_mode_writes {
                 return;
             }
+            let value = if self.keep_manual { value | self.regs.get(&reg).copied().unwrap_or(0) } else { value };
             for (ch, c) in self.map.channels.iter().enumerate() {
                 if let (true, Some(bit)) = (c.mode_reg == reg, c.mode_bit) {
                     self.manual[ch] = value & (1 << bit) != 0;

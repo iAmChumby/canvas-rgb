@@ -333,7 +333,8 @@ fn rpm(inputs: &Inputs<'_>, header: &str) -> Option<f32> {
     if fans.test.as_ref().is_some_and(|t| {
         matches!(
             t.phase,
-            canvas_proto::fans::FanTestPhase::Spinning
+            canvas_proto::fans::FanTestPhase::Measuring
+                | canvas_proto::fans::FanTestPhase::Spinning
                 | canvas_proto::fans::FanTestPhase::Restoring
                 | canvas_proto::fans::FanTestPhase::Asking
         )
@@ -823,6 +824,7 @@ mod tests {
     #[test]
     fn a_fan_rpm_is_hidden_while_the_fan_test_is_judging() {
         for phase in [
+            canvas_proto::fans::FanTestPhase::Measuring,
             canvas_proto::fans::FanTestPhase::Spinning,
             canvas_proto::fans::FanTestPhase::Restoring,
             canvas_proto::fans::FanTestPhase::Asking,

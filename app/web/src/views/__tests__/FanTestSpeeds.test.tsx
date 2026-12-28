@@ -48,13 +48,13 @@ async function show(phase: FanTestPhase) {
 }
 
 describe("the live speeds during a fan test", () => {
-  it.each<FanTestPhase>(["spinning", "restoring", "asking"])("are hidden while the person has to judge: %s", async (phase) => {
+  it.each<FanTestPhase>(["measuring", "spinning", "restoring", "asking"])("are hidden while the person has to judge: %s", async (phase) => {
     await show(phase);
     expect(cards()).toBeNull();
     expect(screen.getByText(/^Hidden until you answer/)).toBeTruthy();
   });
 
-  it.each<FanTestPhase>(["ready", "measuring"])("are there otherwise: %s", async (phase) => {
+  it.each<FanTestPhase>(["ready"])("are there otherwise: %s", async (phase) => {
     await show(phase);
     expect(cards()).not.toBeNull();
   });

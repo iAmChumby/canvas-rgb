@@ -274,6 +274,11 @@ fn slowed(base: u32, rpm: u32) -> bool {
     rpm < base - base / 4 && (base - rpm > 200 || (base >= 100 && rpm < 100))
 }
 
+/// Every header that lost speed against `base`.
+fn slowed_headers(base: &[u32], rpm: &[u32]) -> Vec<usize> {
+    base.iter().zip(rpm).enumerate().filter(|(_, (&b, &r))| slowed(b, r)).map(|(ch, _)| ch).collect()
+}
+
 /// A header that was handed back and still runs near its full speed: far above its own readings,
 /// which a BIOS curve moving is not.
 fn held_high(base: u32, pulse_peak: u32, rpm: u32) -> bool {
@@ -564,8 +569,9 @@ impl FanController {
             }
         };
         if let Some(baseline) = self.test.as_ref().and_then(|t| t.baseline.as_ref()) {
-            if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(baseline.rpm[ch], rpm)) {
-                self.test_stop_fault("A fan slowed down or stopped.", now);
+            let lost = slowed_headers(&baseline.rpm, &reading.rpm);
+            if !lost.is_empty() {
+                self.test_stop_fault_drop("A fan slowed down or stopped.", lost, now);
                 return Err(conflict("A fan slowed down or stopped."));
             }
         }
@@ -661,8 +667,11 @@ impl FanController {
         drop(turn);
         if let Err(e) = written {
             // Part of the write may have landed: the header goes back at once.
-            self.test_return(ch, now);
-            self.test_stop(&format!("The fan chip did not take the speed: {e}."), now);
+            if self.test_return(ch, now) {
+                self.test_stop(&format!("The fan chip did not take the speed: {e}."), now);
+            } else {
+                self.test_stop_fault_drop(NO_RETURN_MESSAGE, vec![ch], now);
+            }
             return false;
         }
         true
@@ -680,7 +689,9 @@ impl FanController {
             return Err(conflict("There is no question to answer."));
         }
         if answer == TestAnswer::SomethingSlowed {
-            self.test_stop_fault("You said a fan slowed or stopped.", now);
+            // The fan under test is the likely one, and it was heard, not measured: its pass goes.
+            let current = self.test.as_ref().and_then(|t| t.rounds.get(t.at).copied().flatten());
+            self.test_stop_fault_drop("You said a fan slowed or stopped.", current.into_iter().collect(), now);
             return Ok(());
         }
         let Some(test) = self.test.as_mut() else { return Ok(()) };
@@ -710,7 +721,7 @@ impl FanController {
         test.phase = TestPhase::Restoring;
         if let Some(ch) = ch {
             if !self.test_return(ch, now) {
-                self.test_stop_fault_drop(NO_RETURN_MESSAGE, Some(ch), now);
+                self.test_stop_fault_drop(NO_RETURN_MESSAGE, vec![ch], now);
             }
         }
     }
@@ -743,7 +754,11 @@ impl FanController {
 
     /// Removes one header from the saved test result, in memory and in `chip.toml`.
     /// Returns a note when `chip.toml` could not be saved; memory is still updated first.
-    fn drop_tested_header(&mut self, ch: usize) -> Option<String> {
+    ///
+    /// `driven`: canvas-rgb was driving this fan when the test began. It leaves only `chip.toml`
+    /// then, so the profile takes it back and it turns now, instead of standing still on the BIOS;
+    /// from the next start the BIOS has it.
+    fn drop_tested_header(&mut self, ch: usize, driven: bool) -> Option<String> {
         let id = self.header_id(ch);
         if id.is_empty() {
             return None;
@@ -756,7 +771,7 @@ impl FanController {
             return None;
         }
         // Leave memory first so `header_writable` is false at once, even if saving fails.
-        if let Some(tested) = self.tested.as_mut() {
+        if let Some(tested) = self.tested.as_mut().filter(|_| !driven) {
             tested.headers.remove(id);
         }
         let path = paths::chip_path(&self.home);
@@ -780,21 +795,22 @@ impl FanController {
 
     /// Ends the test with nothing saved because a fan slowed, stopped, or did not return.
     fn test_stop_fault(&mut self, why: &str, now: Instant) {
-        self.test_stop_inner(why, true, None, now);
+        self.test_stop_inner(why, true, Vec::new(), now);
     }
 
-    /// Like [`Self::test_stop_fault`], also dropping the header under test from the saved result.
-    fn test_stop_fault_drop(&mut self, why: &str, drop_header: Option<usize>, now: Instant) {
-        self.test_stop_inner(why, true, drop_header, now);
+    /// Like [`Self::test_stop_fault`], also dropping the headers that failed from the saved
+    /// result: a fan that slowed or stopped on the BIOS must not be driven, and released, again.
+    fn test_stop_fault_drop(&mut self, why: &str, failed: Vec<usize>, now: Instant) {
+        self.test_stop_inner(why, true, failed, now);
     }
 
     /// Ends the test with nothing saved: the fan in hand goes back, and then the profile is
     /// applied again, which safe start and a sleep hold back as always.
     pub(super) fn test_stop(&mut self, why: &str, now: Instant) {
-        self.test_stop_inner(why, false, None, now);
+        self.test_stop_inner(why, false, Vec::new(), now);
     }
 
-    fn test_stop_inner(&mut self, why: &str, mut fault: bool, mut drop_header: Option<usize>, now: Instant) {
+    fn test_stop_inner(&mut self, why: &str, mut fault: bool, mut failed: Vec<usize>, now: Instant) {
         if !self.test_active() {
             return;
         }
@@ -804,14 +820,19 @@ impl FanController {
             if !self.test_return(ch, now) {
                 message = NO_RETURN_MESSAGE.into();
                 fault = true;
-                drop_header = Some(ch);
+                if !failed.contains(&ch) {
+                    failed.push(ch);
+                }
             }
         }
-        // Drop the failed header before the session shows as stopped.
-        if let Some(ch) = drop_header {
-            if let Some(note) = self.drop_tested_header(ch) {
-                message = format!("{message} {note}");
-            }
+        // Drop the failed headers before the session shows as stopped. One note is enough.
+        let mut note = None;
+        for ch in failed {
+            let driven = self.test.as_ref().is_some_and(|t| t.released.iter().any(|&(released, _)| released == ch));
+            note = self.drop_tested_header(ch, driven).or(note);
+        }
+        if let Some(note) = note {
+            message = format!("{message} {note}");
         }
         if let Some(test) = self.test.as_mut() {
             test.phase = TestPhase::Stopped;
@@ -979,12 +1000,15 @@ impl FanController {
         }
         let samples = std::mem::take(&mut test.samples);
         let baseline = baseline_of(&samples);
-        let released_stopped = test
+        let stopped: Vec<usize> = test
             .released
             .iter()
-            .any(|&(ch, before)| before >= 100 && baseline.rpm.get(ch).is_some_and(|&rpm| rpm < 100));
-        if released_stopped {
-            self.test_stop_fault("A fan canvas-rgb was controlling slowed down or stopped on the BIOS.", now);
+            .filter(|&&(ch, before)| before >= 100 && baseline.rpm.get(ch).is_some_and(|&rpm| rpm < 100))
+            .map(|&(ch, _)| ch)
+            .collect();
+        if !stopped.is_empty() {
+            let why = "A fan canvas-rgb was controlling slowed down or stopped on the BIOS.";
+            self.test_stop_fault_drop(why, stopped, now);
             return;
         }
         let Some(last) = samples.last() else { return };
@@ -1034,8 +1058,9 @@ impl FanController {
             return;
         }
         let Some(round) = test.round.as_ref() else {
-            if reading.rpm.iter().enumerate().any(|(ch, &rpm)| slowed(initial.rpm[ch], rpm)) {
-                self.test_stop_fault("A fan slowed down or stopped.", now);
+            let lost = slowed_headers(&initial.rpm, &reading.rpm);
+            if !lost.is_empty() {
+                self.test_stop_fault_drop("A fan slowed down or stopped.", lost, now);
                 return;
             }
             if let Some(started) = test.final_watch {
@@ -1052,16 +1077,10 @@ impl FanController {
             Some(base) => Some(&base.rpm),
             None => round.samples.first().map(|s| &s.rpm),
         };
-        let lost = before.is_some_and(|before| {
-            reading.rpm.iter().enumerate().any(|(ch, &rpm)| !(pulsing && current == Some(ch)) && slowed(before[ch], rpm))
-        });
-        if lost {
-            let drop_header = if round.step == Step::Asking {
-                current.filter(|&ch| before.is_some_and(|b| slowed(b[ch], reading.rpm[ch])))
-            } else {
-                None
-            };
-            self.test_stop_fault_drop("A fan slowed down or stopped.", drop_header, now);
+        let mut lost = before.map_or_else(Vec::new, |before| slowed_headers(before, &reading.rpm));
+        lost.retain(|&ch| !(pulsing && current == Some(ch)));
+        if !lost.is_empty() {
+            self.test_stop_fault_drop("A fan slowed down or stopped.", lost, now);
             return;
         }
         match round.step {
@@ -1151,14 +1170,14 @@ impl FanController {
             // The pulse is not kept, so the header cannot pass.
             // Stop whenever the pulsed fan came back slowed or stopped, early answer or not.
             if current.is_some_and(|ch| slowed(base.rpm[ch], reading.rpm[ch])) {
-                self.test_stop_fault_drop("A fan slowed down or stopped.", current, now);
+                self.test_stop_fault_drop("A fan slowed down or stopped.", current.into_iter().collect(), now);
                 return;
             }
             // The chip has taken the return. A header far above its speed with no other fan up is
             // one that did not come down; anything else is the fans moving on their own.
             let alone = !round.pulse.rose.iter().enumerate().any(|(ch, &up)| up && current != Some(ch));
             if current.is_some_and(|ch| alone && held_high(base.rpm[ch], round.pulse.peak, reading.rpm[ch])) {
-                self.test_stop_fault_drop(NO_RETURN_MESSAGE, current, now);
+                self.test_stop_fault_drop(NO_RETURN_MESSAGE, current.into_iter().collect(), now);
                 return;
             }
         } else {
