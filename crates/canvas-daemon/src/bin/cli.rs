@@ -165,6 +165,12 @@ fn effects_check(cli: &Cli, args: &canvas_daemon::cli::CheckArgs) -> Result<(), 
             Some(tile) => {
                 problems.extend(tile.errors.iter().map(|e| format!("tile: {e}")));
                 notes.extend(tile.warnings.iter().cloned());
+                // Include static scanner and flashing findings that the tile check does not emit (#1182).
+                for warning in &report.warnings {
+                    if !tile.warnings.contains(warning) {
+                        notes.push(warning.clone());
+                    }
+                }
                 notes.extend(tile.notes.iter().cloned());
             }
             None => notes.extend(report.warnings.iter().cloned()),

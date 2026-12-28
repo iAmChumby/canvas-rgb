@@ -23,6 +23,8 @@ export const routes = {
   // POST an ImportEffect: a SignalRGB-format HTML effect to add to the effects folder.
   // 409 when the name is taken and no replace is asked for; 422 when the file does not parse.
   effectsImport: "/api/v1/effects/import",
+  // POST an EffectInspectRequest: dry-check an HTML effect without writing anything to disk (#1182).
+  effectsInspect: "/api/v1/effects/inspect",
   // GET an EffectSource: the HTML of an `html:` effect (user or stock) and the file name Save
   // writes. A Rust built-in answers 404.
   effectSource: (id: string) => `/api/v1/effects/${id}/source`,

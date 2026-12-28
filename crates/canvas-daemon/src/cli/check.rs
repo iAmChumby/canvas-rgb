@@ -88,7 +88,7 @@ pub struct Diagnostic {
 
 /// A script error with the line and column an editor shows. An error with no position keeps
 /// the runtime's own words.
-fn script_diagnostic(source: &str, raw: &str) -> Diagnostic {
+pub(crate) fn script_diagnostic(source: &str, raw: &str) -> Diagnostic {
     let position = canvas_html::error_position(source, raw);
     // The engine calls a syntax error plain `Error`; its stack names no function.
     let syntax = raw.contains("\n    at eval_script:");
@@ -126,7 +126,7 @@ fn script_diagnostic(source: &str, raw: &str) -> Diagnostic {
 }
 
 /// The sentence for a file that did not load.
-fn load_failure(source: &str, raw: &str) -> String {
+pub(crate) fn load_failure(source: &str, raw: &str) -> String {
     let diagnostic = script_diagnostic(source, raw);
     if diagnostic.line.is_some() {
         return diagnostic.message;
@@ -139,7 +139,7 @@ fn load_failure(source: &str, raw: &str) -> String {
 }
 
 /// The loader's warnings, each behind the line of the tag it is about.
-fn warning_diagnostics(effect: &canvas_html::HtmlEffect) -> Vec<Diagnostic> {
+pub(crate) fn warning_diagnostics(effect: &canvas_html::HtmlEffect) -> Vec<Diagnostic> {
     effect
         .warnings()
         .iter()
@@ -250,6 +250,7 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
 
     let mut times: Vec<f64> = Vec::with_capacity(CHECK_FRAMES as usize);
     let mut hashes: Vec<u64> = Vec::with_capacity(CHECK_FRAMES as usize);
+    let mut flash = FlashTracker::new(CHECK_WIDTH as usize, CHECK_HEIGHT as usize);
     let mut all_black = true;
     let mut shot: Option<Vec<u8>> = None;
 
@@ -269,6 +270,7 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
         effect.update(step, &mut canvas, &inputs);
         times.push(started.elapsed().as_secs_f64() * 1000.0);
         hashes.push(frame_hash(&canvas));
+        flash.observe(frame, &canvas);
         if all_black && !is_all_black(&canvas) {
             all_black = false;
         }
@@ -310,7 +312,48 @@ fn check_source_inner(source: &str, png: Option<&str>, prop_args: &[String]) -> 
     let mut diagnostics: Vec<Diagnostic> =
         effect.errors().iter().map(|e| script_diagnostic(source, e)).collect();
     let errors = diagnostics.iter().map(|d| d.message.clone()).collect();
-    let warned = warning_diagnostics(&effect);
+    let mut warned = warning_diagnostics(&effect);
+    // Shared static import scanner (#1182): same findings as POST /api/v1/effects/inspect.
+    let lint = canvas_html::lint::inspect(source);
+    for finding in lint.findings {
+        let kind = match finding.kind {
+            canvas_html::lint::Kind::MissingApi => "missing_api",
+            canvas_html::lint::Kind::Syntax => "syntax",
+            canvas_html::lint::Kind::Runtime => "runtime",
+            canvas_html::lint::Kind::Meta => "meta",
+            canvas_html::lint::Kind::Fix => "fix",
+        };
+        let severity = match finding.severity {
+            canvas_html::lint::Severity::Error => "error",
+            canvas_html::lint::Severity::Warning => "warning",
+        };
+        warned.push(Diagnostic {
+            severity,
+            message: finding.message,
+            line: Some(finding.line),
+            column: finding.column,
+            kind,
+        });
+    }
+    if lint.omitted > 0 {
+        warned.push(Diagnostic {
+            severity: "warning",
+            message: format!("and {} more", lint.omitted),
+            line: None,
+            column: None,
+            kind: "missing_api",
+        });
+    }
+    // WCAG 2.2 SC 2.3.1: > 25% of sampled pixels flashing strongly > 3 times in 1 second.
+    if flash.flashes_quickly(times.len() as u32) {
+        warned.push(Diagnostic {
+            severity: "warning",
+            message: "This effect flashes quickly.".to_string(),
+            line: None,
+            column: None,
+            kind: "runtime",
+        });
+    }
     let warnings = warned.iter().map(|d| d.message.clone()).collect();
     diagnostics.extend(warned);
 
@@ -377,6 +420,144 @@ pub(super) fn frame_hash(canvas: &canvas_proto::Canvas) -> u64 {
         }
     }
     hash
+}
+
+/// Tracks strong opposing relative-luminance transitions per sampled pixel across up to 120
+/// 60 Hz frames to check WCAG 2.2 SC 2.3.1 (general flash: > 25% of area flashing > 3 times
+/// in any 1-second window).
+struct FlashTracker {
+    width: usize,
+    stride: usize,
+    cols: usize,
+    rows: usize,
+    extreme: Vec<f32>,
+    dir: Vec<i8>,
+    up_bits: Vec<u128>,
+    down_bits: Vec<u128>,
+}
+
+impl FlashTracker {
+    const STRIDE: usize = 4;
+    const MIN_DELTA: f32 = 0.1;
+    const DARK_CEILING: f32 = 0.8;
+    const WINDOW_FRAMES: u32 = 60;
+
+    fn new(width: usize, height: usize) -> Self {
+        let cols = width.div_ceil(Self::STRIDE);
+        let rows = height.div_ceil(Self::STRIDE);
+        let count = cols * rows;
+        Self {
+            width,
+            stride: Self::STRIDE,
+            cols,
+            rows,
+            extreme: vec![0.0; count],
+            dir: vec![0; count],
+            up_bits: vec![0; count],
+            down_bits: vec![0; count],
+        }
+    }
+
+    fn linearize(c: f32) -> f32 {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn observe(&mut self, frame: u32, canvas: &canvas_proto::Canvas) {
+        if frame >= 128 {
+            return;
+        }
+        let bit = 1u128 << frame;
+        let mut idx = 0usize;
+        for row in 0..self.rows {
+            let y = row * self.stride;
+            for col in 0..self.cols {
+                let x = col * self.stride;
+                let px = canvas.pixels[y * self.width + x];
+                let lum = 0.2126 * Self::linearize(px[0])
+                    + 0.7152 * Self::linearize(px[1])
+                    + 0.0722 * Self::linearize(px[2]);
+                if frame == 0 {
+                    self.extreme[idx] = lum;
+                } else {
+                    match self.dir[idx] {
+                        0 => {
+                            if lum - self.extreme[idx] >= Self::MIN_DELTA
+                                && self.extreme[idx] < Self::DARK_CEILING
+                            {
+                                self.dir[idx] = 1;
+                                self.extreme[idx] = lum;
+                                self.up_bits[idx] |= bit;
+                            } else if self.extreme[idx] - lum >= Self::MIN_DELTA
+                                && lum < Self::DARK_CEILING
+                            {
+                                self.dir[idx] = -1;
+                                self.extreme[idx] = lum;
+                                self.down_bits[idx] |= bit;
+                            }
+                        }
+                        1 => {
+                            if lum > self.extreme[idx] {
+                                self.extreme[idx] = lum;
+                            } else if self.extreme[idx] - lum >= Self::MIN_DELTA
+                                && lum < Self::DARK_CEILING
+                            {
+                                self.dir[idx] = -1;
+                                self.extreme[idx] = lum;
+                                self.down_bits[idx] |= bit;
+                            }
+                        }
+                        _ => {
+                            if lum < self.extreme[idx] {
+                                self.extreme[idx] = lum;
+                            } else if lum - self.extreme[idx] >= Self::MIN_DELTA
+                                && self.extreme[idx] < Self::DARK_CEILING
+                            {
+                                self.dir[idx] = 1;
+                                self.extreme[idx] = lum;
+                                self.up_bits[idx] |= bit;
+                            }
+                        }
+                    }
+                }
+                idx += 1;
+            }
+        }
+    }
+
+    fn flashes_quickly(&self, frames: u32) -> bool {
+        let total = self.extreme.len();
+        if total == 0 || frames < 8 {
+            return false;
+        }
+        let max_start = frames.saturating_sub(Self::WINDOW_FRAMES);
+        let window_len = frames.min(Self::WINDOW_FRAMES);
+        let base_mask: u128 = if window_len >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << window_len) - 1
+        };
+        let threshold = total / 4;
+        for start in 0..=max_start {
+            let mask = base_mask << start;
+            let mut flashing = 0usize;
+            for i in 0..total {
+                let ups = (self.up_bits[i] & mask).count_ones();
+                let downs = (self.down_bits[i] & mask).count_ones();
+                if ups.min(downs) > 3 {
+                    flashing += 1;
+                    if flashing > threshold {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 /// True when every pixel on the canvas rounds to black.
@@ -574,4 +755,65 @@ pub fn write_tile_sheet(path: &std::path::Path, body: &[u8]) -> Result<(), Strin
         }
     }
     write_png(&path.to_string_lossy(), sw as u32, sh as u32, &sheet)
+}
+
+#[cfg(test)]
+mod flash_tests {
+    use super::*;
+
+    fn fill_canvas(canvas: &mut canvas_proto::Canvas, rgb: [f32; 3]) {
+        for px in &mut canvas.pixels {
+            *px = rgb;
+        }
+    }
+
+    #[test]
+    fn flash_tracker_flags_4hz_full_canvas_strobe() {
+        let mut tracker = FlashTracker::new(CHECK_WIDTH as usize, CHECK_HEIGHT as usize);
+        let mut canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
+        for frame in 0..CHECK_FRAMES {
+            // 4 Hz strobe at 60 Hz: toggles every 7 frames (~4.3 cycles/s).
+            let bright = (frame / 7) % 2 == 1;
+            fill_canvas(&mut canvas, if bright { [1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0] });
+            tracker.observe(frame, &canvas);
+        }
+        assert!(tracker.flashes_quickly(CHECK_FRAMES));
+    }
+
+    #[test]
+    fn flash_tracker_ignores_slow_pulse_and_small_area_and_bright_pair() {
+        let mut slow = FlashTracker::new(CHECK_WIDTH as usize, CHECK_HEIGHT as usize);
+        let mut small = FlashTracker::new(CHECK_WIDTH as usize, CHECK_HEIGHT as usize);
+        let mut bright = FlashTracker::new(CHECK_WIDTH as usize, CHECK_HEIGHT as usize);
+        let mut canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
+        let mut small_canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
+        let mut bright_canvas = canvas_proto::Canvas::new(CHECK_WIDTH, CHECK_HEIGHT);
+
+        for frame in 0..CHECK_FRAMES {
+            // 2 Hz pulse: toggles every 15 frames (2 cycles/s).
+            let on_slow = (frame / 15) % 2 == 1;
+            fill_canvas(&mut canvas, if on_slow { [1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0] });
+            slow.observe(frame, &canvas);
+
+            // Fast strobe on only ~10% of the canvas (width 32 of 320).
+            let on_fast = (frame / 7) % 2 == 1;
+            fill_canvas(&mut small_canvas, [0.0, 0.0, 0.0]);
+            if on_fast {
+                for y in 0..CHECK_HEIGHT as usize {
+                    for x in 0..32 {
+                        small_canvas.pixels[y * CHECK_WIDTH as usize + x] = [1.0, 1.0, 1.0];
+                    }
+                }
+            }
+            small.observe(frame, &small_canvas);
+
+            // Fast alternation where darker state is already above WCAG 0.8 luminance.
+            fill_canvas(&mut bright_canvas, if on_fast { [1.0, 1.0, 1.0] } else { [0.94, 0.94, 0.94] });
+            bright.observe(frame, &bright_canvas);
+        }
+
+        assert!(!slow.flashes_quickly(CHECK_FRAMES), "2 Hz must not warn");
+        assert!(!small.flashes_quickly(CHECK_FRAMES), "10% area must not warn");
+        assert!(!bright.flashes_quickly(CHECK_FRAMES), "luminance >= 0.8 must not warn");
+    }
 }

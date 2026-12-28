@@ -33,6 +33,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("PUT", "EFFECT", "effects edit"),
     ("DELETE", "EFFECT", "effects delete"),
     ("POST", "EFFECTS_IMPORT", "effects import"),
+    ("POST", "EFFECTS_INSPECT", "effects check"),
     ("POST", "EFFECT_PRESETS", "effects preset save"),
     ("PUT", "EFFECT_PRESET", "effects preset replace"),
     ("DELETE", "EFFECT_PRESET", "effects preset delete"),

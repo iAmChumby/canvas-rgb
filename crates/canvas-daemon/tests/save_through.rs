@@ -29,6 +29,7 @@ const NO_STORE_WRITE: &[(&str, &str)] = &[
     ("SAFE_START", "put"),
     ("DEVICE_IDENTIFY", "post"),
     ("EFFECT_PREVIEW", "post"),
+    ("EFFECTS_INSPECT", "post"),
     ("EFFECT_DRAFT", "put"),
     ("EFFECT_DRAFT", "delete"),
     ("STACK_PREVIEW", "put"),
