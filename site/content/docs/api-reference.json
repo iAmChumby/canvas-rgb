@@ -8633,10 +8633,6 @@
         }
       ]
     },
-    "Bytes": {
-      "fields": [],
-      "note": "A free-form JSON object."
-    },
     "StackPackImportResponse": {
       "fields": [
         {
