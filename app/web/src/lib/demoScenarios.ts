@@ -27,6 +27,7 @@
 import { storeLocal } from "@/lib/storage";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { FansStatus } from "@/proto/FansStatus";
+import type { FanTestStatus } from "@/proto/FanTestStatus";
 import type { ChainView } from "@/proto/ChainView";
 import type { Group } from "@/proto/Group";
 import type { LightView } from "@/proto/LightView";
@@ -244,6 +245,95 @@ export const FAN_STOPPED = "fan-stopped";
 /** `?state=fan-read-only`: a board whose fan layout nobody confirmed, which canvas-rgb only reads (#1085). */
 export const FAN_READ_ONLY = "fan-read-only";
 
+/** Fan test phase demo scenarios (#1173). */
+export const FAN_TEST_LISTED = "fan-test-listed";
+export const FAN_TEST_BASELINE = "fan-test-baseline";
+export const FAN_TEST_READY = "fan-test-ready";
+export const FAN_TEST_MEASURING = "fan-test-measuring";
+export const FAN_TEST_SPINNING = "fan-test-spinning";
+export const FAN_TEST_RESTORING = "fan-test-restoring";
+export const FAN_TEST_ASKING = "fan-test-asking";
+export const FAN_TEST_DONE = "fan-test-done";
+export const FAN_TEST_DONE_NONE = "fan-test-done-none";
+export const FAN_TEST_STOPPED = "fan-test-stopped";
+export const FAN_TEST_BLIND = "fan-test-blind";
+export const FAN_TEST_NO_RETURN = "fan-test-no-return";
+export const FAN_TEST_INELIGIBLE = "fan-test-ineligible";
+export const FAN_TEST_SILENT = "fan-test-silent";
+
+/** True when `?state=fan-test-silent` should fail fan polls after the first active reading. */
+export function fanTestSilent(): boolean {
+  return has(FAN_TEST_SILENT);
+}
+
+function fanTestScenario(): FanTestStatus | null {
+  if (has(FAN_TEST_BASELINE)) return { phase: "ready", step: 0, steps: 0, message: null, results: [] };
+  if (has(FAN_TEST_READY)) return { phase: "ready", step: 2, steps: 8, message: null, results: [] };
+  if (has(FAN_TEST_MEASURING)) return { phase: "measuring", step: 2, steps: 8, message: null, results: [] };
+  if (has(FAN_TEST_SPINNING) || has(FAN_TEST_SILENT)) {
+    return { phase: "spinning", step: 2, steps: 8, message: null, results: [] };
+  }
+  if (has(FAN_TEST_RESTORING)) return { phase: "restoring", step: 2, steps: 8, message: null, results: [] };
+  if (has(FAN_TEST_ASKING)) return { phase: "asking", step: 2, steps: 8, message: null, results: [] };
+  if (has(FAN_TEST_DONE)) {
+    return {
+      phase: "done",
+      step: 4,
+      steps: 4,
+      message: null,
+      results: [
+        { header: "cpu_fan", result: { kind: "passed" } },
+        { header: "sys_fan1", result: { kind: "passed" } },
+        { header: "sys_fan2", result: { kind: "passed" } },
+        { header: "sys_fan3", result: { kind: "no_rise" } },
+      ],
+    };
+  }
+  if (has(FAN_TEST_DONE_NONE)) {
+    return {
+      phase: "done",
+      step: 2,
+      steps: 2,
+      message: null,
+      results: [
+        { header: "cpu_fan", result: { kind: "no_rise" } },
+        { header: "sys_fan1", result: { kind: "mismatch" } },
+      ],
+    };
+  }
+  if (has(FAN_TEST_STOPPED)) {
+    return { phase: "stopped", step: 2, steps: 8, message: "The CPU got too hot.", results: [] };
+  }
+  if (has(FAN_TEST_BLIND)) {
+    return {
+      phase: "stopped",
+      step: 3,
+      steps: 8,
+      message: "The answers did not line up, so nothing was saved. You can try again.",
+      results: [],
+    };
+  }
+  if (has(FAN_TEST_NO_RETURN)) {
+    return {
+      phase: "stopped",
+      step: 2,
+      steps: 8,
+      message: "A fan did not return to its old speed. Restart your PC, and please report this.",
+      results: [],
+    };
+  }
+  if (has(FAN_TEST_INELIGIBLE)) {
+    return {
+      phase: "stopped",
+      step: 0,
+      steps: 0,
+      message: "Another program is controlling a fan. Close it and try again.",
+      results: [],
+    };
+  }
+  return null;
+}
+
 /** The header the two fan-reading scenarios change. */
 const SCENARIO_HEADER = "cpu_fan";
 
@@ -284,6 +374,10 @@ export function applyFanScenarios(status: FansStatus): FansStatus {
   if (has(FAN_READ_ONLY)) {
     const override_reason = "canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown.";
     next = { ...next, read_only: true, headers: next.headers.map((h) => ({ ...h, on_bios: true, override_reason })) };
+  }
+  const test = fanTestScenario();
+  if (has(FAN_TEST_LISTED) || test !== null) {
+    next = { ...next, can_test: true, test: test ?? next.test ?? null };
   }
   return next;
 }

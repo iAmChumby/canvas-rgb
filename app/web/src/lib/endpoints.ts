@@ -63,6 +63,7 @@ import type { SetupCommitted } from "@/proto/SetupCommitted";
 import type { FansStatus } from "@/proto/FansStatus";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { FanMode } from "@/proto/FanMode";
+import type { FanTestAction } from "@/proto/FanTestAction";
 import type { PutFanHeaderAvailability } from "@/proto/PutFanHeaderAvailability";
 import type { PutGpuFansWithoutBoard } from "@/proto/PutGpuFansWithoutBoard";
 import type { FanProfile } from "@/proto/FanProfile";
@@ -399,6 +400,8 @@ export const api = {
   /** Control the graphics fans with no motherboard fan chip (#925). Answers the new fan status. */
   putGpuFansWithoutBoard: (body: PutGpuFansWithoutBoard) =>
     request<FansStatus>("PUT", routes.fanGpuWithoutBoard, body),
+  /** Advance or cancel the fan test (#1173). Progress is in `GET /api/v1/fans`. */
+  fanTest: (body: FanTestAction) => request<FansStatus>("POST", routes.fanTest, body),
   patchFanHeader: (header: string, mode: FanMode) =>
     request<unknown>("PATCH", routes.fanHeader(header), mode),
   /** The owner's word on whether a header is on this board (#146): `false` "Not on my board",

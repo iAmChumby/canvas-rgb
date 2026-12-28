@@ -26,8 +26,10 @@ import { FansShape } from "@/components/LoadShapes";
 import { notify } from "@/components/Notify";
 import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
+import { FanTestPanel, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
 import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
+import { allowFanTest } from "@/lib/host";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
 import { caught, type Failure, toastText } from "@/lib/errors";
@@ -40,6 +42,7 @@ import type { FanHeaderStatus } from "@/proto/FanHeaderStatus";
 import type { FanMode } from "@/proto/FanMode";
 import type { FanProfile } from "@/proto/FanProfile";
 import type { FansStatus } from "@/proto/FansStatus";
+import type { FanTestAnswer } from "@/proto/FanTestAnswer";
 import type { HotKind } from "@/proto/HotKind";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { TempSource } from "@/proto/TempSource";
@@ -199,6 +202,54 @@ export function FansView() {
   // The bulk bar is applying: the Select/Done key waits, so the run is not cut off from its report.
   const [bulkBusy, setBulkBusy] = useState(false);
 
+  // Fan test panel state (#1173). Remembers an active test so a silent service mid-test shows the
+  // warning instead of the generic error state.
+  const [testIntroOpen, setTestIntroOpen] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [dismissedTest, setDismissedTest] = useState<string | null>(null);
+  const [seenActiveTest, setSeenActiveTest] = useState(false);
+  const currentTest = fans?.test ?? null;
+  const activeTest = isFanTestActive(currentTest);
+  if (activeTest && !seenActiveTest) setSeenActiveTest(true);
+  if (!activeTest && seenActiveTest && fansError === null) setSeenActiveTest(false);
+  const testSilent = seenActiveTest && fansError !== null;
+  const testKey = fanTestDismissKey(currentTest);
+  const testPanelOpen =
+    testSilent || testIntroOpen || activeTest || (currentTest !== null && testKey !== dismissedTest);
+
+  const runTestAction = async (fn: () => Promise<unknown>) => {
+    setTestBusy(true);
+    setTestError(null);
+    try {
+      await fn();
+      await refreshFans();
+    } catch (e) {
+      setTestError(toastText(e));
+    } finally {
+      setTestBusy(false);
+    }
+  };
+  const startFanTest = () =>
+    runTestAction(async () => {
+      await allowFanTest();
+      await api.fanTest({ action: "start" });
+      setTestIntroOpen(false);
+      setDismissedTest(null);
+    });
+  const runNextFanTest = () => runTestAction(() => api.fanTest({ action: "run_next" }));
+  const answerFanTest = (answer: FanTestAnswer) => runTestAction(() => api.fanTest({ action: "answer", answer }));
+  const cancelFanTest = () =>
+    runTestAction(async () => {
+      await api.fanTest({ action: "cancel" });
+      setTestIntroOpen(false);
+    });
+  const closeFanTest = () => {
+    setTestIntroOpen(false);
+    setTestError(null);
+    if (testKey) setDismissedTest(testKey);
+  };
+
   // The headers last read: from this session if there was one, else from the viewer's memory.
   const [saved] = useState<KnownHeader[]>(() => readKnownHeaders());
   const known: KnownHeader[] = fans ? knownHeaders(fans) : saved;
@@ -353,11 +404,24 @@ export function FansView() {
       <StaleNotice
         area="fans"
         message="The fan readings may be out of date."
-        error={stale ? fansError : null}
+        error={stale && !testSilent ? fansError : null}
         everyMs={FAST_POLL_MS}
         onRetry={() => void retryFans()}
       />
 
+      {testSilent ? (
+        <FanTestPanel
+          test={currentTest}
+          silent
+          busy={testBusy}
+          error={testError}
+          onStart={() => void startFanTest()}
+          onRunNext={() => void runNextFanTest()}
+          onAnswer={(a) => void answerFanTest(a)}
+          onCancel={() => void cancelFanTest()}
+          onClose={closeFanTest}
+        />
+      ) : (
       <LoadFrame
         className="stack"
         state={retrying ? "loading" : fansError && fans === null ? "error" : fans ? "ready" : "loading"}
@@ -365,7 +429,19 @@ export function FansView() {
         label="Reading the fans"
         error={errorNode}
       >
-      {fans && (
+      {fans && testPanelOpen ? (
+        <FanTestPanel
+          test={currentTest}
+          silent={false}
+          busy={testBusy}
+          error={testError}
+          onStart={() => void startFanTest()}
+          onRunNext={() => void runNextFanTest()}
+          onAnswer={(a) => void answerFanTest(a)}
+          onCancel={() => void cancelFanTest()}
+          onClose={closeFanTest}
+        />
+      ) : fans && (
       <div className="rd-fans-grid">
         <div className="rd-fans-left" inert={sheetOpen || undefined}>
           <Panel title="Temperatures">
@@ -415,22 +491,29 @@ export function FansView() {
             title="Headers"
             className="rd-headers"
             actions={
-              narrow ? (
-                <Button
-                  size="sm"
-                  variant={selectMode ? "primary" : "default"}
-                  icon={<ListChecks size={14} />}
-                  aria-pressed={selectMode}
-                  disabled={bulkBusy || headers.length === 0}
-                  className="fan-select-key"
-                  onClick={() => {
-                    if (selectMode) clearTicks();
-                    setSelectMode(!selectMode);
-                  }}
-                >
-                  {selectMode ? "Done" : "Select"}
-                </Button>
-              ) : undefined
+              <div className="row-wrap">
+                {fans.can_test && !testPanelOpen && (
+                  <Button size="sm" onClick={() => setTestIntroOpen(true)}>
+                    Test my fans
+                  </Button>
+                )}
+                {narrow && (
+                  <Button
+                    size="sm"
+                    variant={selectMode ? "primary" : "default"}
+                    icon={<ListChecks size={14} />}
+                    aria-pressed={selectMode}
+                    disabled={bulkBusy || headers.length === 0}
+                    className="fan-select-key"
+                    onClick={() => {
+                      if (selectMode) clearTicks();
+                      setSelectMode(!selectMode);
+                    }}
+                  >
+                    {selectMode ? "Done" : "Select"}
+                  </Button>
+                )}
+              </div>
             }
           >
           <GraphicsWithoutBoard fans={fans} />
@@ -526,6 +609,7 @@ export function FansView() {
       </div>
       )}
       </LoadFrame>
+      )}
     </div>
   );
 }

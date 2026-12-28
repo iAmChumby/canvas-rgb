@@ -32,6 +32,7 @@ import {
   emptyArea,
   engineDown,
   failsArea,
+  fanTestSilent,
   holdMs,
   slowRead,
   unavailableHeaders,
@@ -92,6 +93,8 @@ import type { FanMode } from "@/proto/FanMode";
 import type { FanProfile } from "@/proto/FanProfile";
 import type { FanHeaderStatus } from "@/proto/FanHeaderStatus";
 import type { FansStatus } from "@/proto/FansStatus";
+import type { FanTestAction } from "@/proto/FanTestAction";
+import type { FanTestStatus } from "@/proto/FanTestStatus";
 import type { HotLimitStatus } from "@/proto/HotLimitStatus";
 import type { HotLimits } from "@/proto/HotLimits";
 import type { TempReading } from "@/proto/TempReading";
@@ -2953,7 +2956,35 @@ export async function demoRequest(method: string, path: string, body: unknown): 
   if (head === "fans") {
     if (seg.length === 1 && method === "GET") {
       if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
+      if (fanTestSilent()) {
+        const g = globalThis as { __fanTestSilentServed?: boolean };
+        if (g.__fanTestSilentServed) fail(503, "service_unavailable", "the fan service is not reachable");
+        g.__fanTestSilentServed = true;
+      }
       return applyFanScenarios(fansStatus());
+    }
+    if (seg[1] === "test" && method === "POST") {
+      if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
+      const req = body as FanTestAction;
+      const base = applyFanScenarios(fansStatus());
+      const cur: FanTestStatus | null = base.test ?? null;
+      let nextTest: FanTestStatus;
+      if (req.action === "start") {
+        nextTest = { phase: "ready", step: 1, steps: 4, message: null, results: [] };
+      } else if (req.action === "run_next") {
+        nextTest = { phase: "asking", step: cur?.step ?? 1, steps: cur?.steps ?? 4, message: null, results: cur?.results ?? [] };
+      } else if (req.action === "answer") {
+        const step = (cur?.step ?? 1) + 1;
+        const steps = cur?.steps ?? 4;
+        nextTest = req.answer === "something_slowed"
+          ? { phase: "stopped", step: cur?.step ?? 1, steps, message: "You said a fan slowed or stopped.", results: [] }
+          : step > steps
+            ? { phase: "done", step: steps, steps, message: null, results: [] }
+            : { phase: "ready", step, steps, message: null, results: cur?.results ?? [] };
+      } else {
+        nextTest = { phase: "stopped", step: cur?.step ?? 0, steps: cur?.steps ?? 0, message: "You stopped the test.", results: [] };
+      }
+      return { ...base, can_test: true, test: nextTest };
     }
     if (seg[1] === "headers" && seg[3] === "availability" && method === "PUT") {
       if (!s.serviceUp) fail(503, "service_unavailable", "the fan service is not reachable");
