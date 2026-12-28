@@ -192,6 +192,18 @@ pub struct StackPackEffectClash {
     pub can_replace: bool,
 }
 
+/// One preset from the file that the import adds. The person's own presets stay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StackPackPresetAdd {
+    /// The effect's file name after the import.
+    pub file_name: String,
+    /// The preset's name in the stack file.
+    pub name: String,
+    /// The name it comes in under: another one when the person has that name with other values.
+    pub saved_as: String,
+}
+
 /// One layer targeting a device or zone that does not exist on this PC.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -224,6 +236,12 @@ pub struct StackPackImportResponse {
     pub imported_effects: Vec<String>,
     #[serde(default)]
     pub reused_effects: Vec<String>,
+    /// The files of the person's that the import writes over (only with `replace_effects`).
+    #[serde(default)]
+    pub replaced_effects: Vec<String>,
+    /// The presets that come in from the file.
+    #[serde(default)]
+    pub added_presets: Vec<StackPackPresetAdd>,
     #[serde(default)]
     pub renamed_effects: BTreeMap<String, String>,
     #[serde(default)]

@@ -848,6 +848,28 @@ impl Stacks {
         Ok(parsed)
     }
 
+    /// Writes a stack back as it was before a change that has to be undone. Nothing is checked:
+    /// it was the person's saved stack, and a part it cannot run is no reason to lose it. Its
+    /// `rev` moves on from the one now saved.
+    pub fn restore(&self, mut stack: Stack) -> Result<(), StacksError> {
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        self.refuse_unreadable()?;
+        let mut file = read_recovering(&self.file).clone();
+        match file.stacks.iter_mut().find(|existing| existing.id == stack.id) {
+            Some(existing) => {
+                stack.rev = existing.rev + 1;
+                *existing = stack;
+            }
+            None => file.stacks.push(stack),
+        }
+        self.keep_aside_after_a_dropped_load()?;
+        crate::storage::write_json(&self.path(), &file)
+            .map_err(|e| StacksError::Io(e.to_string()))?;
+        *write_recovering(&self.file) = file;
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Removes a stack. `Ok(None)` when there was none.
     ///
     /// The file is written first, so a delete that cannot be written is an error to the caller

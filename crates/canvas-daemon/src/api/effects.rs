@@ -465,7 +465,7 @@ pub async fn put_effect(
 }
 
 /// The longest preset name, in characters.
-const PRESET_NAME_MAX: usize = 40;
+pub(crate) const PRESET_NAME_MAX: usize = 40;
 /// The most properties one preset may hold, and the most bytes its props may take as JSON.
 /// Far above any effect's schema; they stop a client from filling `effects.json`.
 const PRESET_MAX_KEYS: usize = 64;

@@ -6,19 +6,22 @@
 //! - Imports check raw JSON bytes for duplicate keys and deep nesting before typed decoding,
 //!   check `format`/`format_version` before strict `deny_unknown_fields` decoding, run the exact
 //!   same `check_import` and `#1137` `name_taken` rules as single-effect import, serialize writes
-//!   under `app.effect_writes`, and roll back only files this import created if a later write fails.
+//!   under `app.effect_writes`, and a later failure removes the files this import created, puts
+//!   back the ones it wrote over and puts back the stack it replaced.
+//! - Imports only add presets: the person's own stay.
+//! - An export passes the import's own checks, or says what stops it.
 //! - Imports never play the stack and never touch lights, scenes, fans, or settings.
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use canvas_proto::api::error_codes;
 use canvas_proto::device::DeviceInfo;
-use canvas_proto::props::{Preset, PropertySchema};
+use canvas_proto::props::{Preset, PropertySchema, Props};
 use canvas_proto::stack::{LayerArea, LayerMask, Stack, StackLayer, STACK_ID_PREFIX};
 use canvas_proto::stack_pack::{
     validate_json_bytes, PackedEffect, PackedLayer, PackedLayerArea, PackedMask, PackedPreset,
     PackedStack, StackPack, StackPackEffectClash, StackPackImportRequest, StackPackImportResponse,
-    StackPackMissingArea, STACK_PACK_FORMAT, STACK_PACK_MAX_BYTES, STACK_PACK_MAX_EFFECTS,
+    StackPackMissingArea, StackPackPresetAdd, STACK_PACK_FORMAT, STACK_PACK_MAX_BYTES, STACK_PACK_MAX_EFFECTS,
     STACK_PACK_MAX_JSON_DEPTH, STACK_PACK_VERSION,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,21 +110,19 @@ pub async fn export_stack_pack(
         .ok_or_else(|| ApiFailure::not_found(format!("no stack with the id or name {id}")))?;
     let devices = app.devices.read().await.clone();
 
-    let mut referenced_user: BTreeSet<String> = BTreeSet::new();
+    // Each `html:` effect the stack uses, with the first layer that uses it.
+    let mut referenced_user: BTreeMap<String, String> = BTreeMap::new();
     let layers: Vec<PackedLayer> = stack
         .layers
         .iter()
         .map(|layer| {
-            if let Some(stem) = layer.effect.strip_prefix(USER_EFFECT_PREFIX) {
-                if !is_stock_stem(stem) {
-                    referenced_user.insert(layer.effect.clone());
-                }
+            let who = if layer.name.is_empty() { &layer.id } else { &layer.name };
+            if layer.effect.starts_with(USER_EFFECT_PREFIX) {
+                referenced_user.entry(layer.effect.clone()).or_insert_with(|| who.clone());
             }
             let mask = layer.mask.as_ref().map(|m| {
-                if let Some(stem) = m.effect.strip_prefix(USER_EFFECT_PREFIX) {
-                    if !is_stock_stem(stem) {
-                        referenced_user.insert(m.effect.clone());
-                    }
+                if m.effect.starts_with(USER_EFFECT_PREFIX) {
+                    referenced_user.entry(m.effect.clone()).or_insert_with(|| who.clone());
                 }
                 PackedMask {
                     effect: m.effect.clone(),
@@ -144,16 +145,50 @@ pub async fn export_stack_pack(
             }
         })
         .collect();
+    let mut layers: Vec<PackedLayer> = layers;
 
     let mut packed_effects: Vec<PackedEffect> = Vec::new();
     let mut bundled_ids: BTreeSet<String> = BTreeSet::new();
-    for eff_id in &referenced_user {
-        if let Some((source, file_name)) = app.user_effects.source_and_file_name(eff_id) {
-            packed_effects.push(PackedEffect {
-                file_name,
-                html: source.to_string(),
-            });
-            bundled_ids.insert(eff_id.to_ascii_lowercase());
+    // Edited copies of built-in effects, old id (lowercase) to the free name's id.
+    let mut edited: BTreeMap<String, String> = BTreeMap::new();
+    let mut taken: BTreeSet<String> = referenced_user.keys().map(|id| id.to_ascii_lowercase()).collect();
+    for (eff_id, layer) in &referenced_user {
+        let stem = &eff_id[USER_EFFECT_PREFIX.len()..];
+        let stock = crate::user_effects::STOCK_EFFECTS
+            .iter()
+            .find(|(shipped, _)| shipped.eq_ignore_ascii_case(stem));
+        let Some((source, file_name)) = app.user_effects.source_and_file_name(eff_id) else {
+            return Err(ApiFailure::validation(format!(
+                "Layer {layer} uses {eff_id}, which is not installed. Pick another effect or remove the layer, then export again."
+            )));
+        };
+        let (file_name, html) = match stock {
+            // Every install has the built-in one.
+            Some((_, shipped)) if *shipped == &*source => continue,
+            Some(_) => {
+                let title = canvas_html::title(&source).unwrap_or_else(|| stem.to_string());
+                let (title, file_name) = free_copy_name(&title, &app.effects_dir, &taken)?;
+                let id = format!("{USER_EFFECT_PREFIX}{}", &file_name[..file_name.len() - ".html".len()]);
+                taken.insert(id.to_ascii_lowercase());
+                edited.insert(eff_id.to_ascii_lowercase(), id);
+                (file_name, canvas_html::with_title(&source, &title))
+            }
+            None => {
+                check_shareable_name(&file_name, &source)?;
+                (file_name, source.to_string())
+            }
+        };
+        packed_effects.push(PackedEffect { file_name, html });
+        bundled_ids.insert(eff_id.to_ascii_lowercase());
+    }
+    for layer in &mut layers {
+        if let Some(id) = edited.get(&layer.effect.to_ascii_lowercase()) {
+            layer.effect = id.clone();
+        }
+        if let Some(mask) = &mut layer.mask {
+            if let Some(id) = edited.get(&mask.effect.to_ascii_lowercase()) {
+                mask.effect = id.clone();
+            }
         }
     }
 
@@ -173,12 +208,13 @@ pub async fn export_stack_pack(
                         props: p.props.clone(),
                     })
                     .collect();
-                (k.clone(), packed)
+                let key = edited.get(&k.to_ascii_lowercase()).unwrap_or(k).clone();
+                (key, packed)
             })
             .collect()
     };
 
-    Ok(Json(StackPack {
+    let pack = StackPack {
         format: STACK_PACK_FORMAT.to_string(),
         format_version: STACK_PACK_VERSION,
         exported_at: Some(utc_now_iso()),
@@ -189,7 +225,72 @@ pub async fn export_stack_pack(
         },
         effects: packed_effects,
         presets,
-    }))
+    };
+    check_shareable(app, &pack).await?;
+    Ok(Json(pack))
+}
+
+/// Runs the import's own checks on an export, so the sender hears what would stop it.
+async fn check_shareable(app: Arc<App>, pack: &StackPack) -> ApiResult<()> {
+    let unwritable = |e: serde_json::Error| ApiFailure::internal("the stack file could not be made").logged(e);
+    // The file as the editor and the command line write it.
+    let size = serde_json::to_vec_pretty(pack).map_err(unwritable)?.len();
+    if size > STACK_PACK_MAX_BYTES {
+        return Err(ApiFailure::validation(format!(
+            "This stack and its effects make a file of {size} bytes, and the limit is {STACK_PACK_MAX_BYTES}. Use smaller effects or fewer of them."
+        )));
+    }
+    let body = serde_json::to_vec(&serde_json::json!({ "pack": pack })).map_err(unwritable)?;
+    import_stack_pack_bytes(app, &body, true, None).await.map_err(|e| {
+        ApiFailure::validation(format!("This stack cannot be shared yet: {}", e.message))
+    })?;
+    Ok(())
+}
+
+/// The import's name rules for one effect file. Import skips the second one for a file that is
+/// already installed, so export asks it here.
+fn check_shareable_name(file_name: &str, html: &str) -> ApiResult<()> {
+    if check_new_file_name(file_name).is_err() {
+        return Err(ApiFailure::validation(format!(
+            "The file {file_name} has a name that cannot be shared. Use a shorter name with only English letters, digits, spaces, dashes and underscores, then export again."
+        )));
+    }
+    let plain = canvas_proto::api::ImportEffect {
+        file_name: file_name.to_string(),
+        html: html.to_string(),
+        replace: false,
+        name: None,
+        over_shipped: None,
+    };
+    if effects::holder_of_name(file_name, html, false, &plain).is_some() {
+        return Err(ApiFailure::validation(format!(
+            "The effect in {file_name} has the name of a built-in effect. Give it another title, then export again."
+        )));
+    }
+    Ok(())
+}
+
+/// A title and file name for a copy of a built-in effect that no built-in, installed or bundled
+/// effect has.
+fn free_copy_name(
+    title: &str,
+    effects_dir: &std::path::Path,
+    taken: &BTreeSet<String>,
+) -> ApiResult<(String, String)> {
+    for n in 1..=99 {
+        let candidate = if n == 1 { format!("My {title}") } else { format!("My {title} {n}") };
+        let Ok(file_name) = file_name_for_name(&candidate) else { continue };
+        let Ok(id) = check_new_file_name(&file_name) else { continue };
+        if !taken.contains(&id.to_ascii_lowercase())
+            && existing_file(effects_dir, &file_name).is_none()
+            && crate::user_effects::our_effect_named(&candidate).is_none()
+        {
+            return Ok((candidate, file_name));
+        }
+    }
+    Err(ApiFailure::validation(format!(
+        "Your copy of {title} needs a title of its own. Change its title, then export again."
+    )))
 }
 
 /// Checks `format` and `format_version` on the raw JSON before strict deserialization so a file
@@ -236,7 +337,9 @@ fn stem_of(file_name: &str) -> Option<&str> {
 /// Finds a free stack name (`"<base> 2"`, `"<base> 3"`, ...) that does not clash with any
 /// existing stack or known effect name.
 fn suggest_free_stack_name(base: &str, stacks: &[Stack], known: &KnownEffects) -> String {
-    let trimmed = base.trim();
+    // Short enough that the number still fits.
+    let cut: String = base.trim().chars().take(canvas_proto::stack::STACK_NAME_MAX - 5).collect();
+    let trimmed = cut.trim_end();
     let taken = |cand: &str| {
         stacks.iter().any(|s| s.name().eq_ignore_ascii_case(cand))
             || known.takes(cand).is_some()
@@ -307,6 +410,63 @@ fn resolve_rename_file_name(raw: &str) -> Result<String, String> {
     }
 }
 
+/// An effect's presets after an import, and what came in: the name in the file and the name it got.
+type AddedPresets = (Vec<Preset>, Vec<(String, String)>);
+
+/// The person's presets with the file's added: none of theirs is changed or dropped. A preset the
+/// file shares with them is left alone, and one with a taken name and other values comes in under a
+/// new name.
+fn add_presets(
+    mine: &[Preset],
+    incoming: &[Preset],
+    fit: impl Fn(&Preset) -> Props,
+) -> ApiResult<AddedPresets> {
+    let mut all = mine.to_vec();
+    let mut added = Vec::new();
+    'presets: for preset in incoming {
+        let props = fit(preset);
+        for n in 1..=effects::PRESETS_PER_EFFECT_MAX + incoming.len() + 1 {
+            let name = if n == 1 {
+                preset.name.clone()
+            } else {
+                let number = format!(" {n}");
+                let cut: String = preset.name.chars().take(effects::PRESET_NAME_MAX - number.len()).collect();
+                format!("{}{number}", cut.trim_end())
+            };
+            let lower = name.to_lowercase();
+            if let Some(held) = all.iter().find(|p| p.name.to_lowercase() == lower) {
+                if held.props == props || fit(held) == props {
+                    continue 'presets;
+                }
+                continue;
+            }
+            // A numbered name must not take the name of a later preset in the file.
+            if n > 1 && incoming.iter().any(|p| p.name.to_lowercase() == lower) {
+                continue;
+            }
+            if all.len() >= effects::PRESETS_PER_EFFECT_MAX {
+                return Err(ApiFailure::validation(format!(
+                    "An effect holds at most {} presets, and the file's preset {} does not fit. Delete one of yours, then import again.",
+                    effects::PRESETS_PER_EFFECT_MAX, preset.name
+                )));
+            }
+            added.push((preset.name.clone(), name.clone()));
+            all.push(Preset { name, props: props.clone(), extra: Default::default() });
+            continue 'presets;
+        }
+    }
+    Ok((all, added))
+}
+
+/// The stored presets key of an effect, whatever its spelling.
+fn preset_key(presets: &BTreeMap<String, Vec<Preset>>, id: &str) -> String {
+    presets
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case(id))
+        .cloned()
+        .unwrap_or_else(|| id.to_string())
+}
+
 /// One planned effect write/reuse operation after all validation passes.
 struct PlannedEffect {
     orig_file_name: String,
@@ -326,7 +486,13 @@ pub async fn import_stack_pack(
     body: Result<axum::body::Bytes, axum::extract::rejection::BytesRejection>,
 ) -> ApiResult<Json<StackPackImportResponse>> {
     let bytes = crate::api::limited_body(body, canvas_proto::stack_pack::STACK_PACK_BODY_LIMIT)?;
-    import_stack_pack_bytes(app, &bytes, query.dry_run, None).await.map(Json)
+    // Its own task: a closed page or a command line that gave up leaves no half an import.
+    let dry_run = query.dry_run;
+    crate::unit::on_its_own("importing the stack", async move {
+        import_stack_pack_bytes(app, &bytes, dry_run, None).await
+    })
+    .await
+    .map(Json)
 }
 
 /// Core implementation of Stack Pack import. Public so integration tests can simulate a
@@ -380,6 +546,15 @@ pub async fn import_stack_pack_bytes(
         return Err(ApiFailure::validation(format!(
             "a stack file may carry at most {STACK_PACK_MAX_EFFECTS} effects, and this one has {}",
             pack.effects.len()
+        )));
+    }
+
+    // Before anything is made per layer, and before the page is told about any.
+    let max_layers = canvas_proto::stack::STACK_MAX_LAYERS;
+    if pack.stack.layers.len() > max_layers {
+        return Err(ApiFailure::validation(format!(
+            "a stack holds at most {max_layers} layers, and this one has {}",
+            pack.stack.layers.len()
         )));
     }
 
@@ -581,6 +756,13 @@ pub async fn import_stack_pack_bytes(
             None => (eff.file_name.clone(), eff.html.clone(), false),
         };
 
+        let existing = existing_file(&app.effects_dir, &final_file_name);
+        // A file that is there keeps its own spelling: the id must match it exactly.
+        let final_file_name = match existing.as_ref().and_then(|path| path.file_name()) {
+            Some(name) if !was_renamed => name.to_string_lossy().into_owned(),
+            _ => final_file_name,
+        };
+
         let final_stem = stem_of(&final_file_name).expect("validated above");
         let final_stem_lower = final_stem.to_ascii_lowercase();
         if !reserved_stems.insert(final_stem_lower.clone()) {
@@ -592,7 +774,6 @@ pub async fn import_stack_pack_bytes(
             .with_hint("Give each effect its own name."));
         }
         let final_id = format!("{USER_EFFECT_PREFIX}{final_stem}");
-        let existing = existing_file(&app.effects_dir, &final_file_name);
 
         // If the exact same bytes are already installed (and not being explicitly renamed over it),
         // reuse the existing file cleanly without writing or prompting.
@@ -744,6 +925,7 @@ pub async fn import_stack_pack_bytes(
         id_remap
             .get(&raw.to_ascii_lowercase())
             .cloned()
+            .or_else(|| crate::stacks::layer_effect_id(&installed_known, raw).map(str::to_string))
             .unwrap_or_else(|| raw.to_string())
     };
 
@@ -836,6 +1018,10 @@ pub async fn import_stack_pack_bytes(
         .iter()
         .find(|s| s.name().eq_ignore_ascii_case(&target_stack_name));
     let stack_clash = existing_stack.is_some();
+    // Refuse a taken name unless it was explicitly resolved, before writing anything.
+    if !dry_run && stack_clash && !request.replace_stack {
+        return Err(stack_name_taken(&target_stack_name));
+    }
     let suggested_stack_name = stack_clash
         .then(|| suggest_free_stack_name(&target_stack_name, &all_stacks, &installed_known));
 
@@ -870,26 +1056,69 @@ pub async fn import_stack_pack_bytes(
         layers,
         extra: Default::default(),
     };
-    if let Err(msg) = crate::stacks::validate_stack(&candidate_stack, &candidate_known, &others) {
-        // If the only failure is a stack name clash on dry_run, still return the preview so the
-        // editor can show the rename field immediately.
-        if !(dry_run && stack_clash) {
-            return Err(if stack_clash {
-                stack_name_taken(&target_stack_name)
-            } else {
-                ApiFailure::validation(msg)
-            });
+    // A preview of a taken name checks the stack under the name it would get, so it shows the
+    // same errors the import would.
+    let mut checked = candidate_stack.clone();
+    if !request.replace_stack {
+        if let Some(free) = &suggested_stack_name {
+            checked.id = format!("{STACK_ID_PREFIX}{free}");
         }
     }
+    crate::stacks::validate_stack(&checked, &candidate_known, &others)
+        .map_err(ApiFailure::validation)?;
 
     let imported_effects: Vec<String> = planned
         .iter()
         .filter(|p| !p.reused)
         .map(|p| p.final_file_name.clone())
         .collect();
+    let replaced_effects: Vec<String> = planned
+        .iter()
+        .filter(|p| p.replacing)
+        .map(|p| p.final_file_name.clone())
+        .collect();
+
+    // If replacing an existing stack, preserve its exact stored id casing.
+    let old_stack = existing_stack.filter(|_| request.replace_stack).cloned();
+    if let Some(old) = &old_stack {
+        candidate_stack.id = old.id.clone();
+    }
+
+    // What the presets will be, worked out before anything is written.
+    let mut added_presets: Vec<StackPackPresetAdd> = Vec::new();
+    {
+        let schemas = app.user_effects.schemas();
+        let store = app.store.read().await;
+        for item in &planned {
+            let Some(incoming) = presets_by_lower.get(&item.orig_id_lower) else { continue };
+            let key = preset_key(&store.effects.presets, &item.final_id);
+            let mine = store.effects.presets.get(&key).map(Vec::as_slice).unwrap_or_default();
+            // Only an installed, unchanged effect has its settings known yet.
+            let schema = schemas
+                .iter()
+                .find(|s| item.reused && s.id.eq_ignore_ascii_case(&item.final_id));
+            let (_, added) = add_presets(mine, incoming, |p| match schema {
+                Some(schema) => effects::fit_props_to_schema(schema, p.props.clone(), &p.name),
+                None => p.props.clone(),
+            })?;
+            added_presets.extend(added.into_iter().map(|(name, saved_as)| StackPackPresetAdd {
+                file_name: item.final_file_name.clone(),
+                name,
+                saved_as,
+            }));
+        }
+    }
 
     if dry_run {
+        if old_stack.is_some() {
+            let _scene_lock = app.scene.lock().await;
+            crate::scenes::check_stack_html_limit(&app, &candidate_stack)
+                .await
+                .map_err(ApiFailure::validation)?;
+        }
         return Ok(StackPackImportResponse {
+            replaced_effects,
+            added_presets,
             stack_id: target_stack_id,
             stack_name: target_stack_name,
             layer_count: candidate_stack.layers.len() as u32,
@@ -905,22 +1134,7 @@ pub async fn import_stack_pack_bytes(
         });
     }
 
-    // Refuse clashes unless explicitly resolved before writing anything.
-    if stack_clash && !request.replace_stack {
-        return Err(stack_name_taken(&target_stack_name));
-    }
-
-    // If replacing an existing stack, preserve its exact stored id casing and check HTML limit.
-    let expected_rev = if request.replace_stack {
-        if let Some(existing) = existing_stack {
-            candidate_stack.id = existing.id.clone();
-            Some(existing.rev)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let expected_rev = old_stack.as_ref().map(|old| old.rev);
 
     let _scene_lock = app.scene.lock().await;
     if request.replace_stack {
@@ -1052,13 +1266,9 @@ pub async fn import_stack_pack_bytes(
         }
     };
 
-    // 14. Save presets for newly imported/renamed (or explicitly replaced) effects only.
-    // Reused effects never have their presets overwritten.
-    let mut presets_to_save: Vec<(String, Vec<Preset>)> = Vec::new();
+    // 14. Add the file's presets. The person's own stay as they are.
+    let mut presets_to_save: Vec<(String, String, Vec<Preset>)> = Vec::new();
     for item in &planned {
-        if item.reused {
-            continue;
-        }
         let Some(list) = presets_by_lower.get(&item.orig_id_lower) else { continue };
         if list.is_empty() {
             continue;
@@ -1069,30 +1279,42 @@ pub async fn import_stack_pack_bytes(
             .into_iter()
             .find(|s| s.id.eq_ignore_ascii_case(&item.final_id));
         if let Some(schema) = schema {
-            let fitted: Vec<Preset> = list
-                .iter()
-                .map(|p| Preset {
-                    name: p.name.clone(),
-                    props: effects::fit_props_to_schema(&schema, p.props.clone(), &p.name),
-                    extra: Default::default(),
-                })
-                .collect();
-            presets_to_save.push((schema.id, fitted));
+            presets_to_save.push((item.final_file_name.clone(), schema.id.clone(), list.clone()));
         }
     }
 
+    added_presets.clear();
     if !presets_to_save.is_empty() {
+        let schemas = app.user_effects.schemas();
         let save_res = crate::store_io::store_save_rolled(
             &app,
             |store| {
-                let before: Vec<(String, Option<Vec<Preset>>)> = presets_to_save
-                    .iter()
-                    .map(|(k, _)| (k.clone(), store.effects.presets.get(k).cloned()))
-                    .collect();
-                for (k, v) in &presets_to_save {
-                    store.effects.presets.insert(k.clone(), v.clone());
+                let mut before: Vec<(String, Option<Vec<Preset>>)> = Vec::new();
+                let mut merged: Vec<(String, Vec<Preset>)> = Vec::new();
+                let mut adds: Vec<StackPackPresetAdd> = Vec::new();
+                for (file_name, id, incoming) in &presets_to_save {
+                    let key = preset_key(&store.effects.presets, id);
+                    let held = store.effects.presets.get(&key).cloned();
+                    let schema = schemas.iter().find(|s| s.id == *id);
+                    let (all, added) = add_presets(held.as_deref().unwrap_or_default(), incoming, |p| {
+                        match schema {
+                            Some(schema) => effects::fit_props_to_schema(schema, p.props.clone(), &p.name),
+                            None => p.props.clone(),
+                        }
+                    })?;
+                    if added.is_empty() {
+                        continue;
+                    }
+                    adds.extend(added.into_iter().map(|(name, saved_as)| StackPackPresetAdd {
+                        file_name: file_name.clone(),
+                        name,
+                        saved_as,
+                    }));
+                    before.push((key.clone(), held));
+                    merged.push((key, all));
                 }
-                Ok(((), before))
+                store.effects.presets.extend(merged);
+                Ok((adds, before))
             },
             |store| store.save_effects(),
             |before, store, e, _| {
@@ -1110,17 +1332,29 @@ pub async fn import_stack_pack_bytes(
             },
         )
         .await;
-        if let Err(e) = save_res {
-            let _ = app.stacks.delete(&saved_stack.id);
-            rollback(&created_files, &replaced_backups);
-            let u = app.user_effects.clone();
-            let d = app.effects_dir.clone();
-            let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
-            return Err(e);
+        match save_res {
+            Ok(adds) => added_presets = adds,
+            Err(e) => {
+                rollback(&created_files, &replaced_backups);
+                let u = app.user_effects.clone();
+                let d = app.effects_dir.clone();
+                let _ = tokio::task::spawn_blocking(move || u.rescan(&d)).await;
+                // The stack goes back to what it was: the replaced one, or none.
+                let undone = match old_stack {
+                    Some(old) => app.stacks.restore(old),
+                    None => app.stacks.delete(&saved_stack.id).map(|_| ()),
+                };
+                if let Err(failed) = undone {
+                    tracing::error!(stack = %saved_stack.id, "could not undo the stack of a failed import: {failed:?}");
+                }
+                return Err(e);
+            }
         }
     }
 
     Ok(StackPackImportResponse {
+        replaced_effects,
+        added_presets,
         stack_id: saved_stack.id.clone(),
         stack_name: saved_stack.name().to_string(),
         layer_count: saved_stack.layers.len() as u32,
