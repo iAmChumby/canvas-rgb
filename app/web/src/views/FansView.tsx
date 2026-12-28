@@ -33,7 +33,7 @@ import { api } from "@/lib/endpoints";
 import { allowFanTest } from "@/lib/host";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { writeFanMode } from "@/lib/fanWrites";
-import { caught, type Failure, toastText } from "@/lib/errors";
+import { caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { FAST_POLL_MS, getSnap, refreshFans, refreshStatus, retryFans as retryFansNow, useSnap } from "@/lib/store";
 import { baseFloor, CPU_IDLE_LIMIT_C, cpuLimitInIdleRange, hotRuleShortText, hotRuleText } from "@/lib/fan-rules";
@@ -207,7 +207,7 @@ export function FansView() {
   // warning instead of the generic error state.
   const [testIntroOpen, setTestIntroOpen] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
-  const [testError, setTestError] = useState<string | null>(null);
+  const [testError, setTestError] = useState<Failure | null>(null);
   const [dismissedTest, setDismissedTest] = useState<string | null>(null);
   const [seenActiveTest, setSeenActiveTest] = useState(false);
   const [silentDismissed, setSilentDismissed] = useState(false);
@@ -228,7 +228,7 @@ export function FansView() {
       await fn();
       await refreshFans();
     } catch (e) {
-      setTestError(toastText(e));
+      setTestError(caught(e));
     } finally {
       setTestBusy(false);
     }

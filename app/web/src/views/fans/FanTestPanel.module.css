@@ -25,11 +25,6 @@
   gap: var(--s2);
 }
 
-.error {
-  color: var(--error-ink);
-  font-size: var(--t14);
-  margin: 0;
-}
 
 .results {
   display: grid;

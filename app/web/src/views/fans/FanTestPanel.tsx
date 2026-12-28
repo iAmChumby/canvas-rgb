@@ -1,8 +1,10 @@
 "use client";
 
 import { Button } from "@/components/Button";
+import { ErrorState } from "@/components/ErrorState";
 import { FixLink } from "@/components/FixLink";
 import { Panel, StateDot, type DotTone } from "@/components/Panel";
+import type { Failure } from "@/lib/errors";
 import type { FanTestAnswer } from "@/proto/FanTestAnswer";
 import type { FanTestPhase } from "@/proto/FanTestPhase";
 import type { FanTestResult } from "@/proto/FanTestResult";
@@ -122,7 +124,7 @@ export function FanTestPanel({
   test: FanTestStatus | null;
   silent: boolean;
   busy: boolean;
-  error: string | null;
+  error: Failure | null;
   onStart: () => void | Promise<void>;
   onRunNext: () => void | Promise<void>;
   onAnswer: (answer: FanTestAnswer) => void | Promise<void>;
@@ -298,11 +300,7 @@ export function FanTestPanel({
           );
         })()
       )}
-      {error && (
-        <p className={s.error} role="alert">
-          {error}
-        </p>
-      )}
+      {error && <ErrorState compact error={error} />}
     </Panel>
     </div>
   );

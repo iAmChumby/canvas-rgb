@@ -112,7 +112,7 @@ describe("a handed-back header's name cell (#114)", () => {
     // Every header of such a board says so, also one left on BIOS; the reason stands once, in the panel.
     expect(container.querySelectorAll("td.name-col .fan-handoff").length).toBe(container.querySelectorAll("td.name-col").length);
     expect(container.querySelector("td.name-col .fan-reason")).toBeNull();
-    expect(container.querySelector("[data-slot=fan-status]")?.textContent).toContain("canvas-rgb only reads CPU fan: the fan layout of this motherboard");
+    expect(container.querySelector("[data-slot=fan-status]")?.textContent).toContain("canvas-rgb only reads CPU fan: canvas-rgb can't control fans on this motherboard.");
     expect(container.textContent).not.toMatch(/back to BIOS/);
   });
 
