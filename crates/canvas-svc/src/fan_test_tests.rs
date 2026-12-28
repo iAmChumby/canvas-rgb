@@ -1417,3 +1417,76 @@ fn review3_finding3_released_fan_that_was_already_stopped_does_not_fault() {
     r.steps(15);
     assert_eq!(r.phase(), TestPhase::Ready, "{:?}", r.status());
 }
+
+#[test]
+fn review3_finding5_slowed_header_leaves_saved_result_and_writable_is_false() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    assert!(r.fans.may_write(0));
+    assert!(r.fans.may_write(1));
+    assert!(r.saved().unwrap().headers.contains("cpu_fan"));
+
+    // Repeat test: cpu_fan (ch 0) stops after handback.
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.until(TestPhase::Restoring);
+    r.chip.set_fan(0, 0.0, 2000.0);
+    r.steps(40);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert!(!r.fans.may_write(0), "header_writable must be false for cpu_fan at once");
+    assert!(r.fans.may_write(1), "other headers keep their pass");
+    let saved = r.saved().unwrap();
+    assert!(!saved.headers.contains("cpu_fan"), "cpu_fan removed from chip.toml");
+    assert_eq!(saved.headers.len(), 7, "all other 7 headers kept: {:?}", saved.headers);
+}
+
+#[test]
+fn review3_finding5_held_high_header_leaves_saved_result() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    assert!(r.fans.may_write(0));
+
+    // Repeat test: cpu_fan (ch 0) stays held high after return.
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.steps(4);
+    r.chip.set_keeps_speed(0, true);
+    r.steps(60);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert!(!r.fans.may_write(0), "header_writable must be false for cpu_fan at once");
+    assert!(r.fans.may_write(1), "other headers keep their pass");
+    let saved = r.saved().unwrap();
+    assert!(!saved.headers.contains("cpu_fan"), "cpu_fan removed from chip.toml");
+    assert_eq!(saved.headers.len(), 7);
+}
+
+#[test]
+fn review3_finding5_failed_save_still_drops_from_memory_and_says_so() {
+    use canvas_proto::fans::FanTestStop;
+
+    let mut r = rig();
+    r.whole_test(Rig::right_answer);
+    assert!(r.fans.may_write(0));
+
+    // Repeat test starts while chip.toml is writable; block saving right before the stop.
+    r.ready();
+    r.spin_up();
+    assert_eq!(r.manual(), [0]);
+    r.until(TestPhase::Restoring);
+    std::fs::create_dir(r.dir.path().join("chip.toml.tmp")).unwrap();
+    r.chip.set_fan(0, 0.0, 2000.0);
+    r.steps(40);
+    assert_eq!(r.phase(), TestPhase::Stopped, "{:?}", r.status());
+    assert_eq!(r.status().stop, Some(FanTestStop::FanFault));
+    assert!(!r.fans.may_write(0), "cpu_fan must still leave memory even when chip.toml fails");
+    assert!(r.fans.may_write(1), "other headers keep their pass");
+    assert!(r.message().contains("could not be saved"), "{}", r.message());
+}
