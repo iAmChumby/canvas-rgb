@@ -370,6 +370,7 @@ describe("the Help & About page", () => {
       "peripherals show --fresh",
       "audio test start --listen",
       "diag fail-sensor",
+      "fans test",
       "--force",
     ];
     for (const start of starts) {

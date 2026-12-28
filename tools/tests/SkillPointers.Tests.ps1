@@ -212,7 +212,7 @@ Test-Case 'every shipped skill carries the safety rules of AGENTS.md' {
         Assert-True ($found.Count -gt 0) "AGENTS.md: no commands under '$start'"
         $found
     })
-    $needed += 'devices list --rescan', 'peripherals show --fresh', 'audio test start --listen', 'diag fail-sensor'
+    $needed += 'devices list --rescan', 'peripherals show --fresh', 'audio test start --listen', 'diag fail-sensor', 'fans test'
     foreach ($f in @($shipped | Where-Object { $_.Name -like '*/SKILL.md' })) {
         $rules = [regex]::Match($f.Text, '(?ms)^## Rules that always hold\n.*?(?=^## |\z)').Value
         Assert-True ($rules -ne '') "$($f.Name): no 'Rules that always hold'"
