@@ -4,6 +4,8 @@
 //! Its own test binary: a thread left behind is counted for the whole process. Every script here
 //! ends by itself after some seconds, with or without the fix.
 
+mod common;
+
 use canvas_daemon::user_effects::{html_builder, html_builder_seeded, ImportCheck, UserEffects, GIVEN_UP_FILE};
 use canvas_proto::Props;
 use std::path::PathBuf;
@@ -17,10 +19,14 @@ struct Alone(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
 impl Drop for Alone {
     fn drop(&mut self) {
-        let started = Instant::now();
-        while canvas_html::stuck_files() > 0 && started.elapsed() < Duration::from_secs(300) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        wait_until_none_is_stuck();
+    }
+}
+
+fn wait_until_none_is_stuck() {
+    let started = Instant::now();
+    while canvas_html::stuck_files() > 0 && started.elapsed() < Duration::from_secs(300) {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -133,4 +139,58 @@ fn effects_check_and_the_import_check_of_a_file_that_does_not_come_back_answer()
     let check = effects.check_import("html:check", &page(&long_work("import")));
     assert!(started.elapsed() < Duration::from_secs(45), "{:?}", started.elapsed());
     assert!(matches!(check, ImportCheck::Failed(why) if why == canvas_html::GIVEN_UP_REASON));
+}
+
+/// The check before an import answers for a file that does not come back, lets the next check in,
+/// and runs the same file again when the person picks it again, as its message says.
+#[test]
+fn the_check_before_an_import_ends_and_runs_the_same_file_again() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let _alone = alone();
+    let home = folder("inspect");
+    let token = "0123456789abcdef".repeat(4);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = canvas_daemon::state::App::new(
+        canvas_daemon::storage::Store::at(&home),
+        Arc::new(common::FakeEngine::default()),
+        Box::new(common::FakeAdapter::default()),
+        token.clone(),
+        "0.1.0-test".to_string(),
+        tx,
+    );
+    app.effects_dir = home.join("effects");
+    let app = Arc::new(app);
+    let router = canvas_daemon::api::router(app.clone());
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let inspect = |html: &str| -> serde_json::Value {
+        let request = Request::builder()
+            .method("POST")
+            .uri(canvas_proto::api::routes::EFFECTS_INSPECT)
+            .header("host", "127.0.0.1:9430")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({ "file_name": "hang.html", "html": html }).to_string()))
+            .expect("the request builds");
+        runtime.block_on(async {
+            let response = router.clone().oneshot(request).await.expect("the router answers");
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.expect("bounded");
+            serde_json::from_slice(&bytes).expect("json")
+        })
+    };
+
+    let html = page(&long_work("inspect"));
+    let answer = inspect(&html);
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(answer.to_string().contains("stopped answering"), "{answer}");
+    assert_eq!(app.inspect_slot.available_permits(), 1, "the next check may start");
+    assert_eq!(inspect(&page("var fine = 1;"))["ok"], true);
+
+    // Refused from memory, no thread would be left behind this time.
+    wait_until_none_is_stuck();
+    assert_eq!(inspect(&html)["ok"], false);
+    assert_eq!(canvas_html::stuck_files(), 1, "the file was not run again");
 }
