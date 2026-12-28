@@ -212,17 +212,19 @@ picture. An effect whose top-level script runs over is refused: it never loads a
 
 This is what stops `while (true) {}` from freezing the lights.
 
-An effect that runs over 100 ms frame after frame, for about sixty frames in a row, is stopped:
-its script is not called again, its last picture stays, and it shows as failed with the reason.
-One frame that finishes in time starts the count again.
+An effect that runs over 100 ms frame after frame is stopped: its script is not called again, its
+last picture stays, and it shows as failed with the reason. What counts is the processor time the
+effect used in those frames, six seconds of it in all, and each frame that finishes in time takes a
+little off again. A busy or sleeping PC does not count against an effect.
 
 A script is asked to stop only between its own steps, and one long built-in call can run far past
-its deadline. So each effect runs on a thread of its own, and canvas-rgb waits for the deadline
-plus three seconds. After that the effect is turned off: it shows as failed, its lights keep the
-last picture, and everything else goes on. A file that was turned off while it was loading is not
-loaded again, at the next start either, until you change the file or import it again. While two
-effects that were turned off are still running in the background, no other effect of yours starts;
-the shipped effects do. Restarting the app clears them.
+its deadline. So each effect runs on a thread of its own. An effect that does not answer is turned
+off once it has used a few seconds of processor time past the deadline, or, when it gets none,
+after about half a minute. It then shows as failed, its lights keep the last picture, and
+everything else goes on. A file of yours that was turned off while it was loading is not loaded
+again, at the next start either, until you change the file or import it again; a shipped effect is
+tried again when you restart the app. While two files that were turned off are still running in the
+background, no other effect of yours starts; the shipped effects do. Restarting the app clears them.
 
 ## Memory
 
