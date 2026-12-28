@@ -430,6 +430,7 @@ const TABLE: &[Route] = &[
     r("FAN_PROFILES", "GET", routes::FAN_PROFILES, BodyKind::None, IdKind::FanProfile),
     r("FAN_PROFILES", "PUT", routes::FAN_PROFILES, BodyKind::JsonStrict, IdKind::BodyRefused),
     r("FAN_PROFILES", "DELETE", routes::FAN_PROFILES, BodyKind::None, IdKind::FanProfile),
+    rp("FAN_PROFILE_RENAME", "PUT", routes::FAN_PROFILE_RENAME, BodyKind::JsonStrict, IdKind::FanProfile, b"{\"name\":\"Renamed\"}"),
     r("SETTINGS", "GET", routes::SETTINGS, BodyKind::None, IdKind::None),
     r("SETTINGS", "PUT", routes::SETTINGS, BodyKind::JsonValue, IdKind::None),
     r("AUDIO_SOURCES", "GET", routes::AUDIO_SOURCES, BodyKind::None, IdKind::None),

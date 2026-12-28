@@ -165,7 +165,11 @@ beforeEach(() => {
   api.stacks.mockResolvedValue({ stacks: [] });
   api.stack.mockResolvedValue({ stack: heldDoc, layers: [] });
   api.putStack.mockResolvedValue(heldDoc);
-  api.deleteStack.mockResolvedValue({ ok: true, id: STACK_ID, presets_removed: 1, favorite_removed: true });
+  // A deleted document reads as gone, as the daemon answers.
+  api.deleteStack.mockImplementation(async () => {
+    api.stack.mockRejectedValue(new ApiFailure(404, "not_found", "it is gone"));
+    return { ok: true, id: STACK_ID, presets_removed: 1, favorite_removed: true };
+  });
   api.deletePattern.mockResolvedValue({ ok: true, id: "pattern:Intake", favorite_removed: false });
   api.pattern.mockResolvedValue(PATTERN_DOC);
   api.putPattern.mockResolvedValue(PATTERN_DOC);
@@ -254,6 +258,20 @@ describe("A-009: deleting a saved stack from its detail pane", () => {
     );
   });
 
+  it("an Undo leaves a stack saved under the same name since then", async () => {
+    await openStack();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete stack" }));
+    await screen.findByText(/Delete Sunset Glow\?/);
+    fireEvent.click(screen.getByRole("button", { name: /Delete Sunset Glow|Delete stack/ }));
+    await screen.findByText("Deleted Sunset Glow");
+
+    // Another window saved a new one meanwhile.
+    api.stack.mockResolvedValue({ stack: { ...heldDoc, layers: [] }, layers: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/There is a new Sunset Glow now/)).toBeTruthy();
+    expect(api.putStack).not.toHaveBeenCalled();
+  });
+
   it("Keep it removes nothing", async () => {
     await openStack();
     fireEvent.click(await screen.findByRole("button", { name: "Delete stack" }));
@@ -291,6 +309,7 @@ describe("after the playing effect is deleted", () => {
   it("deleting the playing stack ends the panel on an effect that exists, and Undo loads the stack again", async () => {
     snapPlaying(STACK_ID, [AURORA_ROW, STACK_ROW]);
     api.deleteStack.mockImplementation(async () => {
+      api.stack.mockRejectedValue(new ApiFailure(404, "not_found", "it is gone"));
       snapPlaying(STACK_ID, [AURORA_ROW]);
       return {
         ok: true,
@@ -339,6 +358,7 @@ describe("after the playing effect is deleted", () => {
   it("a_deleted_pattern_can_be_put_back_with_one_undo", async () => {
     snapPlaying("pattern:Intake", [AURORA_ROW, PATTERN_ROW], [PATTERN_DOC]);
     api.deletePattern.mockImplementation(async () => {
+      api.pattern.mockRejectedValue(new ApiFailure(404, "not_found", "it is gone"));
       snapPlaying("pattern:Intake", [AURORA_ROW]);
       return { ok: true, id: "pattern:Intake", favorite_removed: true };
     });
@@ -356,6 +376,19 @@ describe("after the playing effect is deleted", () => {
     await waitFor(() =>
       expect(api.setFavorite).toHaveBeenCalledWith("pattern:Intake", { favorite: true }),
     );
+  });
+
+  it("an Undo leaves a pattern saved under the same name since then", async () => {
+    snapPlaying("pattern:Intake", [AURORA_ROW, PATTERN_ROW], [PATTERN_DOC]);
+    page();
+    await screen.findByRole("heading", { name: "Intake" });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete pattern" }));
+    await screen.findByText("Deleted Intake");
+
+    // The mock still answers the read: another window saved a new one meanwhile.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText(/There is a new Intake now/)).toBeTruthy();
+    expect(api.putPattern).not.toHaveBeenCalled();
   });
 
   it("deleting the playing HTML effect ends the panel on an effect that exists", async () => {
