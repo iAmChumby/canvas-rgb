@@ -17,7 +17,7 @@ import { Select } from "@/components/Select";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
 import { notify } from "@/components/Notify";
-import { ApiFailure, caught, detailsOf, messageOf, type Failure } from "@/lib/errors";
+import { ApiFailure, caught, detailsOf, toastText, type Failure } from "@/lib/errors";
 import { SLOW_POLL_MS, refreshDisplays, retryDisplays, useSnap } from "@/lib/store";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage, type SaveResult } from "@/lib/useUnsavedPage";
@@ -400,7 +400,7 @@ function DisplayCard({
         };
         notify(`Forgot ${row.info.name}'s setup`, "info", {
           label: "Undo",
-          onClick: () => void putBack().catch((e: unknown) => notify(messageOf(e), "down")),
+          onClick: () => void putBack().catch((e: unknown) => notify(toastText(e), "down")),
         }, { lifeMs: UNDO_MS });
       }
     } catch (e) {
