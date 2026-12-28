@@ -6385,6 +6385,40 @@ async fn a_display_save_from_an_older_rev_is_stale_and_carries_the_saved_config(
     assert_eq!(json(response).await["rev"], 3, "the unchecked save still bumps the rev");
 }
 
+/// #473: an import saves over the display that was there, so a page that read it before the import
+/// is refused on its next save instead of putting the old setup back over the imported one.
+#[tokio::test]
+async fn an_import_over_a_saved_display_makes_the_page_that_read_it_stale() {
+    let (router, app, _home, _log) = build_with_display(true);
+    let before = config(DisplaySource::CpuTemp, DisplayUnit::Celsius, 1, None);
+    assert_eq!(put_config(&router, &before).await.status(), StatusCode::OK);
+    let mut bundle: serde_json::Value = serde_json::from_str(&exported_bundle(&router).await).unwrap();
+    assert_eq!(bundle["displays"][0]["rev"], 1, "{}", bundle["displays"]);
+    bundle["displays"][0]["decimals"] = serde_json::json!(0);
+    let response = router
+        .clone()
+        .oneshot(request_with_body("POST", routes::CONFIG_IMPORT, &bundle.to_string()))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut page = before.clone();
+    page.unit = DisplayUnit::Fahrenheit;
+    let response = router
+        .clone()
+        .oneshot(request_with_body(
+            "PUT",
+            &format!("{}?expected_rev=1", display_path()),
+            &serde_json::to_string(&page).unwrap(),
+        ))
+        .await
+        .expect("the router answers");
+    assert_eq!(response.status(), StatusCode::CONFLICT, "the page read the setup before the import");
+    let saved = app.store.read().await.displays.displays.clone();
+    assert_eq!(saved[0].decimals, 0, "the imported setup is the one held");
+    assert_eq!(saved[0].unit, DisplayUnit::Celsius);
+}
+
 /// Two editor windows read the fans status, then both save the hot limits. The second is refused
 /// `stale` with the saved limits and sends nothing to the service; no `expected_rev` goes ahead
 /// (#473).

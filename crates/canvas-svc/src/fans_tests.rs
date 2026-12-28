@@ -4088,6 +4088,24 @@ fn issue923_a144_unrelated_save_does_not_retake_a_handed_back_fan() {
     assert!(!r.chip.manual(SYS_FAN1), "non-active profile save must not re-engage a handed-back fan");
     assert!(header(&r.fans.status(), "sys_fan1").override_reason.is_some());
 
+    // Rename the active profile, as the daemon does: one whole config, the same modes (#473).
+    let mut renamed = r.fans.config().clone();
+    let was = renamed.active_profile.clone();
+    renamed.profiles.iter_mut().find(|p| p.name == was).unwrap().name = "Gaming".into();
+    renamed.active_profile = "Gaming".into();
+    r.fans.put_config(renamed, t0 + Duration::from_secs(2)).unwrap();
+    assert_eq!(r.fans.status().active_profile, "Gaming");
+    assert!(!r.chip.manual(SYS_FAN1), "a rename must not re-engage a handed-back fan");
+    assert!(header(&r.fans.status(), "sys_fan1").override_reason.is_some());
+
+    // A real switch to another profile still applies it.
+    let mut switched = r.fans.config().clone();
+    switched.profiles.iter_mut().find(|p| p.name == "Quiet").unwrap().headers =
+        BTreeMap::from([("sys_fan1".into(), FanMode::Fixed { percent: 60 })]);
+    switched.active_profile = "Quiet".into();
+    r.fans.put_config(switched, t0 + Duration::from_secs(2)).unwrap();
+    assert!(r.chip.manual(SYS_FAN1), "a switch applies the other profile");
+
     // Explicit apply of sys_fan1 clears the handback and drives it again.
     r.fans.set_header_mode("sys_fan1", FanMode::Fixed { percent: 50 }, t0 + Duration::from_secs(3)).unwrap();
     assert!(r.chip.manual(SYS_FAN1), "explicit apply re-engages sys_fan1");

@@ -388,6 +388,9 @@ function DisplayCard({
           if (used) return;
           used = true;
           try {
+            // The list always names the display; `saved` says whether it has a setup again.
+            const now = (await api.displays()).find((d) => d.info.id === row.info.id);
+            if (now?.saved) throw new Error(`${row.info.name} has a new setup now, so the old one was not put back.`);
             await api.putDisplay(row.info.id, held);
             await refreshDisplays();
           } catch (e) {

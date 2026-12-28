@@ -199,6 +199,7 @@ describe("Stop driving (#737)", () => {
     const put = vi.fn().mockResolvedValue({ ...held, rev: 1 });
     (api as unknown as Record<string, unknown>).deleteDisplay = remove;
     (api as unknown as Record<string, unknown>).putDisplay = put;
+    (api as unknown as Record<string, unknown>).displays = vi.fn().mockResolvedValue([display(DEFAULT_CONFIG, null, false)]);
     world.state = {
       displays: [display()],
       displaysError: null,
@@ -225,6 +226,40 @@ describe("Stop driving (#737)", () => {
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0]?.[0]).toBe("disp:one");
     expect(put.mock.calls[0]?.[1]).toEqual(held);
+  });
+
+  it("an undo leaves a new setup of the same display alone (#473)", async () => {
+    const held = display().config;
+    const remove = vi.fn().mockResolvedValue({ ok: true });
+    const put = vi.fn().mockResolvedValue({ ...held, rev: 1 });
+    (api as unknown as Record<string, unknown>).deleteDisplay = remove;
+    (api as unknown as Record<string, unknown>).putDisplay = put;
+    (api as unknown as Record<string, unknown>).displays = vi.fn().mockResolvedValue([display({ decimals: 0 }, null, true)]);
+    world.state = {
+      displays: [display()],
+      displaysError: null,
+      displaysUnsupported: false,
+      fans,
+      fansError: null,
+      pending: [],
+      statusError: null,
+    };
+    render(
+      <>
+        <DisplaysView />
+        <NotifyHost />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop driving" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and forget" }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("disp:one"));
+    expect(await screen.findByText(/Forgot CHIONE Digital Display's setup/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByText(/has a new setup now/)).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("calls a 404 from Stop nothing to forget, not a failure", async () => {
