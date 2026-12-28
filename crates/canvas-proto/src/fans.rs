@@ -45,6 +45,14 @@ pub fn curve_temp_ok(temp_c: f32) -> bool {
 /// G4: the daemon shows a red banner and tray warning after the pipe is gone this long.
 pub const PIPE_LOST_WARN_MS: u64 = 10_000;
 
+/// Why a header may not be written (#1145), in the person's words.
+pub const RUN_TEST_REASON: &str = "Run the fan test to control this fan.";
+pub const DID_NOT_PASS_REASON: &str = "This fan did not pass the test, so your BIOS controls it.";
+pub const UNLISTED_REASON: &str =
+    "canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown.";
+/// Why a header on a listed board is not driven without a CPU temperature (#1145).
+pub const NO_CPU_REASON: &str = "No CPU temperature, so this fan stays with your BIOS.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "snake_case", tag = "type", content = "name")]

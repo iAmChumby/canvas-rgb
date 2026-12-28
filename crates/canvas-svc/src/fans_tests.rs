@@ -356,7 +356,7 @@ fn unconfirmed_writes_nothing_and_every_header_says_why() {
     let status = fans.status();
     for h in &status.headers {
         assert!(h.on_bios, "{} reports BIOS", h.id);
-        assert_eq!(h.override_reason.as_deref(), Some(crate::fans::UNLISTED_REASON), "{} carries the reason", h.id);
+        assert_eq!(h.override_reason.as_deref(), Some(canvas_proto::fans::UNLISTED_REASON), "{} carries the reason", h.id);
     }
     // Reads still work.
     assert!(status.headers.iter().any(|h| h.rpm.is_some()));
@@ -1493,11 +1493,11 @@ fn a_listed_board_says_why_each_header_stays_with_the_bios() {
     let status = r.fans.status();
     assert!(!status.read_only);
     assert_eq!(header(&status, "sys_fan1").override_reason, None);
-    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some(crate::fans::DID_NOT_PASS_REASON));
+    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some(canvas_proto::fans::DID_NOT_PASS_REASON));
     r.fans.set_tested_board(None);
     let status = r.fans.status();
     assert!(status.read_only);
-    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some("Run the fan test to control this fan."));
+    assert_eq!(header(&status, "cpu_fan").override_reason.as_deref(), Some(canvas_proto::fans::RUN_TEST_REASON));
 }
 
 #[test]
@@ -1512,7 +1512,7 @@ fn fixed_mode_on_a_listed_board_with_no_cpu_temperature_is_handed_back() {
     r.fans.tick(secs(t0, 4));
     assert!(!r.chip.manual(SYS_FAN1));
     let h = header_status(&mut r.fans, "sys_fan1");
-    assert_eq!(h.override_reason.as_deref(), Some("No CPU temperature, so this fan stays with your BIOS."));
+    assert_eq!(h.override_reason.as_deref(), Some(canvas_proto::fans::NO_CPU_REASON));
 }
 
 #[test]
@@ -1526,7 +1526,7 @@ fn fixed_mode_on_a_listed_board_with_no_cpu_temperature_is_refused_at_engage() {
     }
     assert!(!r.chip.manual(SYS_FAN1) && !r.chip.written_regs().contains(&0x265), "{:?}", r.chip.writes_log());
     let h = header_status(&mut r.fans, "sys_fan1");
-    assert_eq!(h.override_reason.as_deref(), Some(crate::fans::NO_CPU_REASON));
+    assert_eq!(h.override_reason.as_deref(), Some(canvas_proto::fans::NO_CPU_REASON));
     r.cpu.set(Some(40.0));
     r.fans.tick(secs(t0, 6));
     assert!(r.chip.manual(SYS_FAN1) && r.chip.duty_raw(SYS_FAN1) == 128, "taken once it can be read");

@@ -12220,7 +12220,7 @@
         },
         {
           "value": "not_controlled",
-          "meaning": "Found, but canvas-rgb cannot control it right now."
+          "meaning": "Not controlled by canvas-rgb right now."
         },
         {
           "value": "unknown",

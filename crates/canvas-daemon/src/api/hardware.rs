@@ -23,19 +23,12 @@ use canvas_proto::device::{DeviceInfo, DeviceKind, UntestedDriverInfo};
 use canvas_proto::fan_boards::{board_class, BoardClass};
 use canvas_proto::fans::{
     ChipProblem, FanHeaderStatus, FanTestPhase, FanTestResult, FansStatus, TempSource,
-    GPU_FAN_HEADER_PREFIX,
+    DID_NOT_PASS_REASON, GPU_FAN_HEADER_PREFIX, NO_CPU_REASON, RUN_TEST_REASON, UNLISTED_REASON,
 };
 use canvas_proto::hardware::{HardwareKind, HardwareReport, HardwareRow, HardwareState};
 use canvas_proto::peripheral::{BatteryKind, PeripheralAccess, PeripheralInfo, PeripheralKind};
 
 use crate::state::App;
-
-/// Exact fan override sentences emitted by `canvas-svc/src/fans.rs` (#1145).
-const RUN_TEST_SENTENCE: &str = "Run the fan test to control this fan.";
-const DID_NOT_PASS_SENTENCE: &str = "This fan did not pass the test, so your BIOS controls it.";
-const UNLISTED_SENTENCE: &str =
-    "canvas-rgb can't control fans on this motherboard. Speeds and temperatures are shown.";
-const NO_CPU_SENTENCE: &str = "No CPU temperature, so this fan stays with your BIOS.";
 
 /// Display state read from `DisplayHub::runtime` and saved configs, without serials or ids.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +48,7 @@ pub struct HardwareInput<'a> {
     pub fans: Option<&'a FansStatus>,
     pub peripherals: &'a [(PeripheralInfo, PeripheralAccess)],
     pub drivers: &'a [UntestedDriverInfo],
+    pub drivers_error: bool,
     pub displays: &'a [DisplayHardware],
     pub diag_checks: &'a [CheckResult],
 }
@@ -92,7 +86,7 @@ fn fan_count(count: usize) -> String {
 fn is_locked_header(header: &FanHeaderStatus) -> bool {
     matches!(
         header.override_reason.as_deref(),
-        Some(RUN_TEST_SENTENCE | DID_NOT_PASS_SENTENCE | UNLISTED_SENTENCE)
+        Some(RUN_TEST_REASON | DID_NOT_PASS_REASON | UNLISTED_REASON)
     )
 }
 
@@ -136,12 +130,11 @@ fn light_rows(input: &HardwareInput<'_>, scrub: &dyn Fn(&str) -> String, rows: &
         let name = clean_device_name(raw_name, scrub);
         let leds = device.led_count();
         let (state, can) = if device.connected {
-            let can = match leds {
-                0 => "Connected.".to_string(),
-                1 => "1 LED controlled.".to_string(),
-                n => format!("{n} LEDs controlled."),
-            };
-            (HardwareState::Works, can)
+            match leds {
+                0 => (HardwareState::Unknown, "Connected, no LEDs reported.".to_string()),
+                1 => (HardwareState::Works, "1 LED controlled.".to_string()),
+                n => (HardwareState::Works, format!("{n} LEDs controlled.")),
+            }
         } else {
             (HardwareState::Unknown, "Not connected right now.".to_string())
         };
@@ -204,6 +197,16 @@ fn light_rows(input: &HardwareInput<'_>, scrub: &dyn Fn(&str) -> String, rows: &
             )
         };
         rows.push(HardwareRow { kind: HardwareKind::Lights, name, state, can, cannot });
+    }
+
+    if input.drivers_error {
+        rows.push(HardwareRow {
+            kind: HardwareKind::Lights,
+            name: "Untested drivers".into(),
+            state: HardwareState::Unknown,
+            can: "Could not list untested drivers right now.".into(),
+            cannot: None,
+        });
     }
 }
 
@@ -283,25 +286,53 @@ fn fan_rows(input: &HardwareInput<'_>, board_clean: Option<&str>, rows: &mut Vec
         let class = board_class(input.board.as_deref());
         let no_cpu = mb_headers
             .iter()
-            .any(|h| h.override_reason.as_deref() == Some(NO_CPU_SENTENCE));
+            .any(|h| h.override_reason.as_deref() == Some(NO_CPU_REASON));
         let (state, can, cannot) = match class {
-            BoardClass::Owner if !fans.read_only => (
-                HardwareState::Works,
-                "Speeds shown and fans can be controlled.".to_string(),
-                None,
-            ),
+            BoardClass::Owner if fans.read_only => {
+                let reason = mb_headers
+                    .iter()
+                    .filter_map(|h| h.override_reason.as_deref())
+                    .map(str::trim)
+                    .find(|r| !r.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        Some("The background service is keeping fans read only.".to_string())
+                    });
+                (HardwareState::ReadOnly, "Speeds shown.".to_string(), reason)
+            }
+            BoardClass::Owner => {
+                if mb_headers.is_empty() {
+                    (
+                        HardwareState::Unknown,
+                        "No fan headers reported.".to_string(),
+                        None,
+                    )
+                } else {
+                    (
+                        HardwareState::Works,
+                        "Speeds shown and fans can be controlled.".to_string(),
+                        None,
+                    )
+                }
+            }
             BoardClass::Listed if fans.read_only => {
                 let test_done_none = fans.test.as_ref().is_some_and(|t| {
                     t.phase == FanTestPhase::Done
                         && !t.results.iter().any(|r| r.result == FanTestResult::Passed)
                 }) || mb_headers
                     .iter()
-                    .any(|h| h.override_reason.as_deref() == Some(DID_NOT_PASS_SENTENCE));
+                    .any(|h| h.override_reason.as_deref() == Some(DID_NOT_PASS_REASON));
                 if test_done_none {
                     (
                         HardwareState::ReadOnly,
                         "Speeds shown. No fan passed the test.".to_string(),
                         Some("Your BIOS controls them all. Run the fan test to try again.".to_string()),
+                    )
+                } else if mb_headers.is_empty() {
+                    (
+                        HardwareState::Unknown,
+                        "No fan headers reported.".to_string(),
+                        None,
                     )
                 } else {
                     (
@@ -316,15 +347,15 @@ fn fan_rows(input: &HardwareInput<'_>, board_clean: Option<&str>, rows: &mut Vec
                 let passed = mb_headers.len().saturating_sub(locked);
                 if mb_headers.is_empty() {
                     (
-                        HardwareState::Works,
-                        "Speeds shown and fans can be controlled.".to_string(),
+                        HardwareState::Unknown,
+                        "No fan headers reported.".to_string(),
                         None,
                     )
                 } else if locked == 0 {
                     (
                         HardwareState::Works,
                         format!("{} can be controlled.", fan_count(mb_headers.len())),
-                        no_cpu.then(|| NO_CPU_SENTENCE.to_string()),
+                        no_cpu.then(|| NO_CPU_REASON.to_string()),
                     )
                 } else if passed > 0 {
                     (
@@ -340,26 +371,22 @@ fn fan_rows(input: &HardwareInput<'_>, board_clean: Option<&str>, rows: &mut Vec
                     )
                 }
             }
-            BoardClass::Owner | BoardClass::Unlisted => {
-                if fans.read_only {
-                    (
-                        HardwareState::ReadOnly,
-                        "Speeds shown.".to_string(),
-                        Some("canvas-rgb can't control fans on this motherboard.".to_string()),
-                    )
-                } else if input.board.is_none() {
-                    (
-                        HardwareState::Unknown,
-                        "Speeds shown.".to_string(),
-                        Some("Motherboard name could not be read.".to_string()),
-                    )
+            BoardClass::Unlisted if fans.read_only => (
+                HardwareState::ReadOnly,
+                "Speeds shown.".to_string(),
+                Some(UNLISTED_REASON.to_string()),
+            ),
+            BoardClass::Unlisted => {
+                let cannot = if input.board.is_none() {
+                    "Motherboard name could not be read."
                 } else {
-                    (
-                        HardwareState::Works,
-                        "Speeds shown and fans can be controlled.".to_string(),
-                        None,
-                    )
-                }
+                    "This motherboard is not on the supported list."
+                };
+                (
+                    HardwareState::Unknown,
+                    "Speeds shown.".to_string(),
+                    Some(cannot.to_string()),
+                )
             }
         };
         rows.push(HardwareRow { kind: HardwareKind::Fans, name: board_name, state, can, cannot });
@@ -705,6 +732,19 @@ pub fn build_hardware_report(
     }
 }
 
+/// Whether any row in [`build_hardware_report`] will read a sentence from `diagnose::run_checks`.
+pub fn needs_diag_checks(
+    openrgb: LinkState,
+    service_up: bool,
+    fans: Option<&FansStatus>,
+) -> bool {
+    openrgb == LinkState::Down
+        || !service_up
+        || fans.is_some_and(|f| {
+            f.chip_checked && f.chip_problem == Some(ChipProblem::PawnIoUnavailable)
+        })
+}
+
 /// `GET /api/v1/hardware` (#1186).
 ///
 /// Opens no device, starts no scan, and writes nothing.
@@ -730,11 +770,11 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
         })
         .collect();
 
-    let drivers = match app.untested.list(&app).await {
-        Ok(resp) => resp.drivers,
+    let (drivers, drivers_error) = match app.untested.list(&app).await {
+        Ok(resp) => (resp.drivers, false),
         Err(error) => {
             tracing::warn!(error = %error, "hardware report could not list untested drivers");
-            Vec::new()
+            (Vec::new(), true)
         }
     };
 
@@ -768,7 +808,8 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
     }
     drop(runtime);
 
-    let daemon_facts = DaemonFacts {
+    let run_diag = needs_diag_checks(openrgb, service_up, fans.as_ref());
+    let daemon_facts = run_diag.then(|| DaemonFacts {
         openrgb: Some(openrgb),
         devices_connected: devices.iter().filter(|d| d.connected).count() as u32,
         devices_total: devices.len() as u32,
@@ -791,19 +832,23 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
                 .any(|h| h.id.starts_with(GPU_FAN_HEADER_PREFIX)),
             gpu_fans_without_board: f.gpu_fans_without_board,
         }),
-    };
+    });
 
     let scrubber_for_blocking = scrubber.clone();
     let (board, diag_checks) = tokio::task::spawn_blocking(move || {
         let board = canvas_diag::system::board_product(machine.registry()).ok().flatten();
-        let report = diagnose::run_checks(
-            ProblemKind::Other,
-            Some(daemon_facts),
-            machine,
-            &scrubber_for_blocking,
-            diagnose::CHECK_LIMIT,
-        );
-        (board, report.checks)
+        let checks = match daemon_facts {
+            Some(facts) => diagnose::run_checks(
+                ProblemKind::Other,
+                Some(facts),
+                machine,
+                &scrubber_for_blocking,
+                diagnose::CHECK_LIMIT,
+            )
+            .checks,
+            None => Vec::new(),
+        };
+        (board, checks)
     })
     .await
     .unwrap_or((None, Vec::new()));
@@ -816,6 +861,7 @@ pub async fn get_hardware(State(app): State<Arc<App>>) -> Json<HardwareReport> {
         fans: fans.as_ref(),
         peripherals: &peripherals,
         drivers: &drivers,
+        drivers_error,
         displays: &displays,
         diag_checks: &diag_checks,
     };
