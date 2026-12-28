@@ -280,11 +280,11 @@ Saves a stack from a JSON file in the API's own shape, so `stacks show <x> --jso
 
 `canvas-rgb stacks export <stack> --out <file>`
 
-Exports a stack and every user HTML effect its layers and masks use into one `.canvas-stack.json` file. Device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. An existing output file is never overwritten.
+Exports a stack and every user HTML effect its layers and masks use into one `.canvas-stack.json` file. Device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. An existing output file is never overwritten. It lists your effects that go into the file; share a downloaded effect only if its author allows it. A copy of a built-in effect that you edited goes in under a new name. An export that an import would refuse is refused, with the reason.
 
 `canvas-rgb stacks import <file> [--dry-run] [--name <name>] [--replace] [--rename-effect <from=to>]... [--replace-effects] [--remap-missing-areas] [--run <run>]`
 
-Validates and imports a `.canvas-stack.json` stack file. It never plays the stack and never touches lights, scenes, fans or settings. `--dry-run` shows what would be imported, reused, renamed or missing without writing anything. A taken stack or effect name is refused unless you pass `--name`, `--replace`, `--rename-effect` (repeatable, `old.html=New Name`) or `--replace-effects`; an effect already installed with identical bytes is reused. `--remap-missing-areas` turns device or zone areas not on this PC into whole canvas. `--run` records the imported stack and effects in the run's record.
+Validates and imports a `.canvas-stack.json` stack file. It never plays the stack and never touches lights, scenes, fans or settings. `--dry-run` shows what would be imported, reused, renamed or missing without writing anything. A taken stack or effect name is refused unless you pass `--name`, `--replace`, `--rename-effect` (repeatable, `old.html=New Name`) or `--replace-effects`; an effect already installed with identical bytes is reused. `--remap-missing-areas` turns device or zone areas not on this PC into whole canvas. Replacing something that is playing changes the lights at once. Your presets stay: a preset in the file with a name you have, and other values, comes in under a new name. `--run` records the imported stack, effects and presets in the run's record; with it, `--replace` and `--replace-effects` write over only what the run made and nobody changed since, and keep a copy in the run's folder.
 
 `canvas-rgb stacks delete <stack> [--force] --run <run> [--dry-run]`
 

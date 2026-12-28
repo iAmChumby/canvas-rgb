@@ -72,7 +72,7 @@ const VIEWS = [
         format_version: 1,
         stack: { id: "stack:Sunset glow", layers: [{ id: "l1", name: "Sky", effect: "html:sky", props: {}, area: { kind: "canvas" }, blend: "normal", opacity: 100, visible: true }] },
         effects: [{ file_name: "sky.html", html: "<title>Sky</title><script></script>" }],
-        presets: {},
+        presets: { "html:sky": [{ name: "Dusk", props: {} }] },
       }),
       on: ".rd-effects",
     }],

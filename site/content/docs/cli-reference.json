@@ -1434,7 +1434,7 @@
         },
         {
           "flag": "--replace",
-          "meaning": "Replace an existing stack with the same name.",
+          "meaning": "Replace an existing stack with the same name. If it is playing, the lights change at once.",
           "value": "—"
         },
         {
@@ -1444,7 +1444,7 @@
         },
         {
           "flag": "--replace-effects",
-          "meaning": "Replace existing user effect files whose names match bundled effects.",
+          "meaning": "Replace existing user effect files whose names match bundled effects. If one is playing, the lights change at once.",
           "value": "—"
         },
         {

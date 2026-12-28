@@ -52,7 +52,7 @@ import { endRun } from "@/lib/draftHistory";
 import type { History } from "@/lib/draftHistory";
 import { downloadTextFile } from "@/lib/download";
 import { api } from "@/lib/endpoints";
-import { stackExportFileName } from "@/lib/stackPack";
+import { stackExportedSentence, stackExportFileName } from "@/lib/stackPack";
 import { notify } from "@/components/Notify";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { useSnap } from "@/lib/store";
@@ -377,7 +377,7 @@ export function StackBuilder({
       const pack = await api.exportStack(`stack:${name}`);
       const fileName = stackExportFileName(name);
       downloadTextFile(fileName, JSON.stringify(pack, null, 2), "application/json;charset=utf-8");
-      notify(dirty ? `Exported saved ${fileName} (unsaved changes were left out).` : `Exported ${fileName}`);
+      notify(stackExportedSentence(fileName, pack, dirty ? " as last saved (unsaved changes were left out)" : ""));
     } catch (e) {
       setExportError(caught(e));
     } finally {

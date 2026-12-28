@@ -813,13 +813,13 @@
     "title": "Export a stack",
     "hint": "stacks",
     "href": "/docs/cli/stacks-export",
-    "keywords": "export a stack stacks exports a stack and every user html effect its layers and masks use into one `.canvas-stack.json` file. device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. an existing output file is never overwritten. /docs/cli/stacks-export"
+    "keywords": "export a stack stacks exports a stack and every user html effect its layers and masks use into one `.canvas-stack.json` file. device ids (which can carry a serial or location), device names, file paths, built-in effects, shipped stock effects and unrelated presets are left out. an existing output file is never overwritten. it lists your effects that go into the file; share a downloaded effect only if its author allows it. a copy of a built-in effect that you edited goes in under a new name. an export that an import would refuse is refused, with the reason. /docs/cli/stacks-export"
   },
   {
     "title": "Import a stack",
     "hint": "stacks",
     "href": "/docs/cli/stacks-import",
-    "keywords": "import a stack stacks validates and imports a `.canvas-stack.json` stack file. it never plays the stack and never touches lights, scenes, fans or settings. `--dry-run` shows what would be imported, reused, renamed or missing without writing anything. a taken stack or effect name is refused unless you pass `--name`, `--replace`, `--rename-effect` (repeatable, `old.html=new name`) or `--replace-effects`; an effect already installed with identical bytes is reused. `--remap-missing-areas` turns device or zone areas not on this pc into whole canvas. `--run` records the imported stack and effects in the run's record. /docs/cli/stacks-import"
+    "keywords": "import a stack stacks validates and imports a `.canvas-stack.json` stack file. it never plays the stack and never touches lights, scenes, fans or settings. `--dry-run` shows what would be imported, reused, renamed or missing without writing anything. a taken stack or effect name is refused unless you pass `--name`, `--replace`, `--rename-effect` (repeatable, `old.html=new name`) or `--replace-effects`; an effect already installed with identical bytes is reused. `--remap-missing-areas` turns device or zone areas not on this pc into whole canvas. replacing something that is playing changes the lights at once. your presets stay: a preset in the file with a name you have, and other values, comes in under a new name. `--run` records the imported stack, effects and presets in the run's record; with it, `--replace` and `--replace-effects` write over only what the run made and nobody changed since, and keep a copy in the run's folder. /docs/cli/stacks-import"
   },
   {
     "title": "Delete a stack",
