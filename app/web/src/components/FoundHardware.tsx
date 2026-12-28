@@ -17,6 +17,7 @@ import {
   Thermometer,
   type Icon,
 } from "@phosphor-icons/react";
+import { Button, ButtonLink } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
 import { Panel } from "@/components/Panel";
 import { InlineSkeleton } from "@/components/Skeleton";
@@ -32,7 +33,7 @@ const STATE_LABEL: Record<HardwareState, string> = {
   works: "Works",
   partly: "Partly",
   read_only: "Read only",
-  not_controlled: "Cannot be controlled",
+  not_controlled: "Not controlled",
   unknown: "Not known",
 };
 
@@ -64,7 +65,7 @@ const KIND_LABEL: Record<HardwareKind, string> = {
   display: "Display",
 };
 
-/** Full sentence shown on a row (and inside its tooltip when truncated). */
+/** Full sentence shown on a row. */
 function rowSummary(row: HardwareRow): string {
   const cannot = row.cannot?.trim();
   if (!cannot) return row.can;
@@ -199,15 +200,15 @@ export function FoundHardware({
                     >
                       <KindGlyph size={16} aria-hidden="true" />
                     </span>
-                    <span className={s.name} data-tip={row.name} data-tip-cut="">
-                      {row.name}
-                    </span>
+                    <div className={s.body}>
+                      <span className={s.name} data-tip={row.name} data-tip-cut="">
+                        {row.name}
+                      </span>
+                      <span className={s.summary}>{summary}</span>
+                    </div>
                     <span className={s.badge}>
                       <StateGlyph size={13} weight="bold" aria-hidden="true" />
                       {STATE_LABEL[row.state]}
-                    </span>
-                    <span className={s.summary} data-tip={summary} data-tip-cut="">
-                      {summary}
                     </span>
                   </li>
                 );
@@ -220,23 +221,21 @@ export function FoundHardware({
       <div className={s.foot}>
         <span>Something missing?</span>
         {onRequestDevice ? (
-          <button type="button" className={s.requestBtn} onClick={onRequestDevice}>
+          <Button size="sm" variant="ghost" onClick={onRequestDevice}>
             Send a device request.
-          </button>
+          </Button>
         ) : (
-          <a
+          <ButtonLink
             href={requestHref}
-            className={s.requestBtn}
-            onClick={(e) => {
+            size="sm"
+            variant="ghost"
+            onClick={() => {
               if (!requestHref.startsWith("#")) return;
-              const target = document.getElementById(requestHref.slice(1));
-              if (!target) return;
-              e.preventDefault();
-              target.scrollIntoView({ block: "start" });
+              document.getElementById(requestHref.slice(1))?.scrollIntoView({ block: "start" });
             }}
           >
             Send a device request.
-          </a>
+          </ButtonLink>
         )}
       </div>
     </div>

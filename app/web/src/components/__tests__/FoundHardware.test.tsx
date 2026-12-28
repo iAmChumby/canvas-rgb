@@ -4,6 +4,10 @@ import { FoundHardware } from "@/components/FoundHardware";
 import { api } from "@/lib/endpoints";
 import type { HardwareReport } from "@/proto/HardwareReport";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined }),
+}));
+
 vi.mock("@/lib/endpoints", () => ({
   api: {
     hardware: vi.fn(),
@@ -87,12 +91,17 @@ describe("FoundHardware (#1186)", () => {
     expect(screen.getByText("Works")).toBeTruthy();
     expect(screen.getByText("Read only")).toBeTruthy();
     expect(screen.getByText("Partly")).toBeTruthy();
-    expect(screen.getByText("Cannot be controlled")).toBeTruthy();
+    expect(screen.getByText("Not controlled")).toBeTruthy();
     expect(screen.getByText("Not known")).toBeTruthy();
     expect(screen.getByText("Speeds shown. Run the fan test to control them.")).toBeTruthy();
+    expect(
+      screen.getByText("Connected over Bluetooth. Settings need the 2.4G receiver or a cable."),
+    ).toBeTruthy();
     expect(screen.getByText("Something missing?")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Send a device request." }));
+    const btn = screen.getByRole("button", { name: "Send a device request." });
+    expect(btn.className).toContain("btn");
+    fireEvent.click(btn);
     expect(onRequestDevice).toHaveBeenCalledOnce();
   });
 
@@ -127,5 +136,7 @@ describe("FoundHardware (#1186)", () => {
     const nameEl = await screen.findByText(longName);
     expect(nameEl.getAttribute("data-tip")).toBe(longName);
     expect(nameEl.hasAttribute("data-tip-cut")).toBe(true);
+    const summaryEl = screen.getByText("104 LEDs controlled.");
+    expect(summaryEl.hasAttribute("data-tip-cut")).toBe(false);
   });
 });
