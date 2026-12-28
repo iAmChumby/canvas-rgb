@@ -828,11 +828,12 @@ fn a_supported_board_without_pawnio_is_a_problem_for_fans() {
     assert!(table.contains(&format!("\"{SUPPORTED_BOARD}\"")));
 }
 
+/// Under "something else" a missing PawnIO is a problem only where this PC is known to need it.
 #[test]
 fn saved_settings_that_follow_a_pawnio_temperature_are_a_problem() {
     let with = |text: String| {
         let pc = Pc { fans_file: Ok(Some(text)), ..no_pawnio() };
-        check_for(ProblemKind::FansNotWorking, None, pc)
+        check_for(ProblemKind::Other, None, pc)
     };
     for source in ["cpu", "board"] {
         says(&with(curve("gpu_fan1", source, "80.0")), Found, "read through PawnIO");
@@ -841,7 +842,7 @@ fn saved_settings_that_follow_a_pawnio_temperature_are_a_problem() {
     let limit = curve("gpu_fan1", "gpu", "80.0") + "[hot_limits]\ncpu_c = 80.0\n";
     says(&with(limit), Found, "read through PawnIO");
     let pc = Pc { fans_file: Err(Unreadable), ..no_pawnio() };
-    says(&check_for(ProblemKind::FansNotWorking, None, pc), Unknown, "whether this PC needs it");
+    says(&check_for(ProblemKind::Other, None, pc), Unknown, "whether this PC needs it");
 }
 
 #[test]
