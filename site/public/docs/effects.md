@@ -88,8 +88,8 @@ defaults says how its tile is rendered with one optional tag:
 
 A tag that does not parse (`loop="4.5s"`, a `props` key the file does not have, a value
 that is not valid for its property, `yes` for a boolean) is ignored with a warning: the
-effect loads and runs with the default tile, and `effects check` lists the warning as a
-problem. The tile never changes how the effect runs on the lights.
+effect loads and runs with the default tile, and `effects check --strict` lists the warning as a
+problem (without `--strict`, it is a note). The tile never changes how the effect runs on the lights.
 
 A property tag the file describes badly (a color with no default, a combobox with no
 values) is ignored the same way: the effect loads and runs, the editor shows one property
@@ -133,8 +133,9 @@ not lit and a vivid blue or violet is):
   black across a tile is a broken tile. The rows are counted per frame, so a band that only
   some other frame of the loop lit still fails.
 
-`effects check` prints the tile's scores and fails a tile under the bar. The thresholds
-are the tile quality constants the daemon uses.
+`effects check --strict` prints the tile's scores and fails a tile under the bar. Without
+`--strict`, `effects check` reports library-picture findings as plain notes and keeps exit 0.
+The thresholds are the tile quality constants the daemon uses.
 
 ## The globals rule
 
@@ -234,6 +235,17 @@ run, is reported as failed after the same second.
 A single string has its own cap of 1 GB: a script that builds a longer one is stopped
 with "string too long" before the memory limit is reached.
 
+What canvas-rgb keeps for an effect outside the script's own memory (its canvases, their paths
+and saved states, and gradient colors) has one total of 64 MB per effect. Past it the call throws
+a `RangeError` that says the effect holds too much. A canvas the script has dropped does not
+count: it is collected when the room is needed.
+
+Some single paints cannot be stopped once they start, so they are held to a size. A conic
+gradient paints at most 1,100,000 pixels at once, which covers the largest canvas the lights are
+drawn from (1280 × 800). A linear or radial gradient of more than 16 color stops is held to
+400 million pixels times stops. A stroke is cut into at most 20,000 dashes. Past any of these the
+call throws a `RangeError` that names the limit.
+
 This is what stops `const a = []; for (;;) a.push(new Array(1e5).fill(1));` from
 growing the daemon until Windows ends it.
 
@@ -252,12 +264,22 @@ The host adds these:
 | Name | What it is |
 | --- | --- |
 | `window` | The global object. |
+| `window.innerWidth`, `window.innerHeight` | The effect canvas' logical width and height. |
+| `engine.audio` | PC sound levels while playing: `level` (`-100` to `0` dB), `density` (`0` to `1`), and `freq` (a `Float32Array` of 200 whole numbers from `0` to `100`). See [Audio (`engine.audio`)](#audio-engineaudio). |
 | `document.getElementById(id)` | The canvas element, or an empty object for another id. |
+| `document.getElementsByTagName(tag)` | An array holding the canvas element for `"canvas"`, or an empty array for any other tag. |
+| `document.querySelector(sel)`, `document.querySelectorAll(sel)` | Finds the canvas element for `"canvas"`, `"#<id>"`, or `"canvas#<id>"` (same object as `getElementById`). Any other selector returns `null` or `[]`. |
+| `document.createElement("canvas")` | Creates an offscreen canvas (default 300x150). Total offscreen pixels are capped at 32 MB per effect, and each edge at 4096. Any other tag throws an error. |
+| `document.body`, `document.documentElement` | Minimal objects with read-only `clientWidth`, `clientHeight`, `offsetWidth` and `offsetHeight` matching the canvas size, plus an ignored `style` object. `document.body.appendChild(node)` does nothing and returns `node`. `document.body.onload` aliases `window.onload`. |
+| `addEventListener(type, fn)`, `removeEventListener(type, fn)` | Available on `window`, `document` and every canvas. `"DOMContentLoaded"` and `"load"` run once after the scripts finish (up to 64 listeners total), followed by `window.onload` (including `<body onload="...">` and `document.body.onload`), then a global `onReady()` when the page did not already call or register it. Assigning `window.onload` after load does not run it. Every other event (mouse, keyboard, resize and so on) is accepted and never fires. |
 | `canvas.getContext("2d")` | The 2D context. Any other kind of context gives `null`. |
-| `canvas.id`, `canvas.width`, `canvas.height` | The canvas' own values. |
+| `canvas.id`, `canvas.width`, `canvas.height`, `canvas.style` | The canvas' own values (`style` is an ignored object). Setting `width` or `height` clears the canvas and resets its 2D context state; edges past 4096 throw a `RangeError`. |
 | `requestAnimationFrame(fn)` | Queues the callback and returns an id. Several callbacks may be queued, up to 64; they run in order on the next frame. A function that is already waiting for the next frame is not queued a second time. |
 | `cancelAnimationFrame(id)` | Stops the callback with that id, if it has not run yet. |
-| `setTimeout(fn, delay)` | Queues the callback with a due time on the effect clock. It runs on the first frame at or after that time. A missing, negative or NaN delay counts as zero. |
+| `setTimeout(fn, delay)` | Queues a one-shot callback on the effect clock and returns a numeric id. A missing, negative or NaN delay counts as zero. Shares a 128-timer cap with `setInterval`. |
+| `clearTimeout(id)` | Cancels a pending timeout or interval with that id. |
+| `setInterval(fn, delay)` | Repeats a callback on the effect clock (minimum 16 ms, at most one catch-up firing per frame) and returns a numeric id. Shares a 128-timer cap with `setTimeout`; exceeding it throws a `RangeError`. |
+| `clearInterval(id)` | Stops an active interval or timeout with that id. |
 | `Math.random()` | A seeded generator. A run is reproducible. |
 | `performance.now()` | The effect's clock in milliseconds. |
 | `Date.now()` | The effect's clock in milliseconds. |
@@ -265,6 +287,41 @@ The host adds these:
 
 Scripts run in sloppy mode, like a browser page, so an undeclared `i` in a `for` loop
 is fine.
+
+### Audio (`engine.audio`)
+
+This effect listens to your PC's audio level and frequency bars while it plays. No sound
+is recorded or sent anywhere. If no audio device is connected, it sees silence.
+
+| Property | Range | Silence | Meaning |
+| --- | --- | --- | --- |
+| `engine.audio.level` | `-100` to `0` | `-100` | Overall level in dB. |
+| `engine.audio.density` | `0` to `1` | `0` | Spectral spread: near `0` for a pure tone, near `1` for broadband noise. |
+| `engine.audio.freq` | 200 whole numbers, `0` to `100` | 200 zeros | `Float32Array` of 200 frequency bins (fits `new Int8Array(engine.audio.freq)`). |
+
+`engine.audio.width` is not implemented (it is not part of SignalRGB's public LightScript
+audio reference). `NaN` and infinite values never reach a script.
+
+What turns audio capture on:
+
+- `<meta needs="audio" />` in the `<head>` (or comma-separated in `needs`, such as
+  `<meta needs="screen, audio" />`).
+- Executable script code referencing `engine.audio`, `engine?.audio`,
+  `window.engine.audio`, or `globalThis.engine.audio` (including inside template
+  literal `${...}` expressions).
+
+What does **not** turn audio capture on (the effect receives silence instead unless
+`<meta needs="audio" />` is added):
+
+- Mentions in HTML comments, `//` or `/* */` comments, quoted strings, template
+  literal text, or regex literals.
+- Bracket access (`engine["audio"]`, `engine['audio']`), destructuring
+  (`const { audio } = engine`), or aliases (`const e = engine; e.audio`).
+
+Audio capture starts only while at least one playing effect needs audio and stops as soon
+as the last such effect stops. Each effect gets its own `engine.audio` object and array;
+changing or replacing `engine`, `engine.audio`, or `engine.audio.freq` affects only that
+effect.
 
 ### The Canvas 2D context
 
@@ -276,6 +333,13 @@ Properties:
 | `strokeStyle` | A color string or a gradient. |
 | `globalAlpha` | A number, 0 to 1. |
 | `lineWidth` | A number. |
+| `lineCap` | `"butt"` (the default), `"round"`, `"square"`. |
+| `lineJoin` | `"miter"` (the default), `"round"`, `"bevel"`. |
+| `miterLimit` | A finite positive number (default 10). |
+| `lineDashOffset` | A finite number (default 0). |
+| `shadowBlur` | A finite non-negative number, clamped to 64 px (default 0). |
+| `shadowColor` | A CSS color string (default `"rgba(0, 0, 0, 0)"`). |
+| `shadowOffsetX`, `shadowOffsetY` | Finite numbers in logical pixels (default 0). |
 | `globalCompositeOperation` | `source-over` (the default), `lighter`, `copy`, `source`, `destination`, `destination-over`, `source-in`, `destination-in`, `source-out`, `destination-out`, `source-atop`, `destination-atop`, `xor`. |
 
 Methods:
@@ -285,7 +349,7 @@ Methods:
 | `clearRect(x, y, w, h)` | Clears the rectangle to transparent. |
 | `fillRect(x, y, w, h)` | Fills the rectangle. |
 | `strokeRect(x, y, w, h)` | Strokes the rectangle. |
-| `beginPath()` | Starts a new path. Call it before each shape: one path holds a million segments, and more are left out. |
+| `beginPath()` | Starts a new path. Call it before each shape: one path holds 200,000 segments, and more are left out. |
 | `closePath()` | Closes the path. |
 | `moveTo(x, y)` | Moves the pen. |
 | `lineTo(x, y)` | Draws a line to the point. |
@@ -296,7 +360,10 @@ Methods:
 | `rect(x, y, w, h)` | Adds a rectangle to the path. |
 | `fill()` | Fills the path. |
 | `stroke()` | Strokes the path. |
-| `save()` | Pushes the drawing state. The newest 256 are kept. |
+| `clip([fillRule])` | Clips drawing to the current path (`"nonzero"` or `"evenodd"`). Intersects with any active clip. Capped at depth 32 and 32 MB of masks per effect. |
+| `setLineDash(segments)` | Sets the dash pattern (up to 1024 entries). Negative or non-finite values leave the previous pattern in force. Odd lists are doubled. |
+| `getLineDash()` | Returns a copy of the current dash pattern. |
+| `save()` | Pushes the drawing state (including line styles and clip). The newest 256 are kept. |
 | `restore()` | Pops the drawing state. |
 | `translate(x, y)` | Moves the origin. |
 | `scale(x, y)` | Scales the transform. |
@@ -305,8 +372,10 @@ Methods:
 | `resetTransform()` | Clears the transform. |
 | `createLinearGradient(x0, y0, x1, y1)` | A linear gradient. Call `addColorStop(offset, color)` on it, then use it as a style. It holds up to 16,384 stops. |
 | `createRadialGradient(x0, y0, r0, x1, y1, r1)` | A radial gradient. |
+| `createConicGradient(startAngle, x, y)` | A conic gradient starting at `startAngle` radians (`0` points right, clockwise) around `(x, y)`. Shares the gradient stop limit. |
+| `drawImage(canvas, ...)` | Draws a canvas (3, 5 or 9 arguments), honoring transforms, alpha, compositing and clipping. Non-canvas sources throw a `TypeError`; no network fetch is made. Self-copy with overlap is safe. |
 | `createImageData(w, h)` | A blank image with a `Uint8ClampedArray` of `w * h * 4` bytes. |
-| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 67 million pixels throws a `RangeError`, as does `createImageData`. |
+| `getImageData(x, y, w, h)` | Reads the pixels back. An area over 16.7 million pixels (4096 x 4096) throws a `RangeError`, as does `createImageData`. |
 | `putImageData(image, x, y)` | Writes pixels. |
 | `fillText(text, x, y)` | Does nothing. It logs that text is not supported. |
 
@@ -327,6 +396,8 @@ A color may be:
   khaki, lavender, salmon, tan, turquoise, beige, ivory, azure.
 - `transparent`: fully see-through black.
 
+A color text of more than 256 characters is one the runtime cannot read.
+
 A color the runtime cannot read keeps the previous color, as in a browser, and so does
 an assignment to `globalAlpha` outside 0 to 1 or to `lineWidth` that is not above zero:
 the value already in force stays. Gradient stops may be added in any order; they are
@@ -341,17 +412,13 @@ nothing, and it writes a line to the log.
 
 - Text: `strokeText`, `measureText`, and the text state `font`, `textAlign`,
   `textBaseline`. `fillText` draws nothing.
-- Paths: `clip`, `isPointInPath`, `arcTo`, `roundRect`.
-- Lines: `lineCap`, `lineJoin`, `miterLimit`, `setLineDash`, `getLineDash`,
-  `lineDashOffset`.
-- Shadows: `shadowBlur`, `shadowColor`, `shadowOffsetX`, `shadowOffsetY`.
-- Images: `drawImage`, `createPattern`.
+- Paths: `isPointInPath`, `arcTo`, `roundRect`.
+- Images: `createPattern`, and `drawImage` from non-canvas sources (such as images or URLs).
 - Filters: `filter`.
 - Smoothing: `imageSmoothingEnabled`.
-- Timers: `setInterval` and `clearTimeout` are not there. `setTimeout` runs a callback on the
-  first frame at or after its due time on the effect clock.
-- The DOM: there is no `document.createElement`, no `addEventListener`, no
-  `document.body`, no `window.innerWidth`, no `localStorage`.
+- The DOM: there is no `document.createElement` for tags other than `"canvas"`, no
+  `localStorage`. Mouse, keyboard, resize and other non-load events passed to
+  `addEventListener` are accepted and never fire.
 - The network: no `fetch`, no `XMLHttpRequest`, no `WebSocket`.
 - Modules: a `<script type="module">` is run as an ordinary script, so `import` and
   `export` do not work.
@@ -371,13 +438,34 @@ times, and whether the picture moves and whether it is more than one flat color.
 reads the file at the import's 1 MiB cap, so a file it refuses is one an import would refuse
 too.
 
-It also renders the effect's library tile (see [The library tile](#the-library-tile)) and
-prints how lit it is, whether every row and column is lit, and how much the loop jumps
-where it restarts, next to the bar.
+A script error and an ignored part of the file are reported with the line and column in the
+file, the ones an editor shows. With `--json`, `diagnostics` holds each with `severity`,
+`message`, `line`, `column` and `kind`. An error the script gives no position for (a thrown
+string, a frame that ran too long) has no line.
 
-The command exits non-zero when the file does not parse, when a load warning is reported,
-when every frame is the same or the picture is one flat color (both mean the effect is
-probably broken), and when the tile is under the bar.
+In a checkout, `tools/check-signalrgb-batch.ps1 -Dir <folder> -Cli <canvas-rgb>` checks a folder
+of effects and counts which missing features come up most. It prints counts only. Keep the folder
+outside git (under `.build/`): someone else's effect never goes into the repository.
+
+It also renders the effect's library tile (see [The library tile](#the-library-tile)). When an
+effect needs audio, `effects check` feeds it the same made-up moving sound used for library
+pictures (no audio device is opened).
+
+By default, `effects check` separates findings into two kinds:
+
+- **`problem`** (exit 1, `"the effect is likely broken"`): a script error (including during
+  the library tile render), a time limit, a file that does not load, or a picture that stays
+  fully black on every frame.
+- **`note`** (exit 0): a picture that never moves, a picture of one solid color, ignored
+  `<meta>` tags, and library-picture notes written in plain words (dark, jumps on restart,
+  sudden change, dark rows). A solid color or breathing effect passes with exit 0.
+
+With `--json`, `problems` and `notes` are separate arrays alongside the existing fields, and
+`black` reports whether every rendered frame stayed fully black.
+
+Pass `--strict` to apply the full standard used for effects shipped in this repository:
+it prints the tile scores and exits non-zero when a load warning is reported, when every frame
+is the same or the picture is one flat color, or when the library tile is under the bar.
 
 ```
 canvas-rgb effects check sample-effect.html --png frame.png
@@ -477,6 +565,11 @@ one line, and the file name shown under it is worked out from the name (with a f
 variant when the plain one is already in the library). A file of
 the same name is replaced only after the editor asks. **Edit code**, beside Delete on any
 `html:` effect, opens that file in the same editor.
+
+**Export**, beside Edit code, saves the effect's file as it was last saved. Code an editor kept
+and you never saved is left out, and the message says so. Starting values and presets set in the
+library stay in canvas-rgb; only **Save** in the editor writes values into the file. `effects source <id> --out <file>`
+does the same from the command line.
 
 ## A complete example
 
@@ -580,8 +673,8 @@ Check it before you install it:
 canvas-rgb effects check comet.html
 ```
 
-The background is a lit blue on purpose: a near-black one fails the tile bar (see
-[The library tile](#the-library-tile)).
+The background is a lit blue on purpose: a near-black one fails `effects check --strict` and
+the shipped-effect tile bar (see [The library tile](#the-library-tile)).
 
 ## Patterns
 
