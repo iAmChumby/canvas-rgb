@@ -29,6 +29,7 @@ import { useLightFeed } from "@/views/scenes/useLightFeed";
 import { useGroupReorder } from "@/views/scenes/useGroupReorder";
 import { useScene } from "@/views/scenes/useScene";
 import type { Group } from "@/proto/Group";
+import type { Scene } from "@/proto/Scene";
 import { Onboarding } from "@/views/editor/Onboarding";
 import { ChainTakeover } from "@/views/chain/ChainTakeover";
 import { chainKey } from "@/views/chain/offered";

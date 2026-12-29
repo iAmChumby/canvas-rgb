@@ -200,8 +200,9 @@ function lastPlayStep(steps: PlayStep[], effectId: string, sceneId: string | nul
 function playBackWords(step: PlayStep, effects: { id: string; name: string }[] | null): string {
   return step.groups
     .map((g) => {
-      if (g.plays.type === "off") return `${g.name} back to off`;
-      const name = effects?.find((e) => e.id === g.plays.effect)?.name ?? "what it played before";
+      const plays = g.plays;
+      if (plays.type === "off") return `${g.name} back to off`;
+      const name = effects?.find((e) => e.id === plays.effect)?.name ?? "what it played before";
       return `${g.name} back to ${name}`;
     })
     .join(", ");
