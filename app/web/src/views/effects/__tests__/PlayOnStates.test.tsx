@@ -51,7 +51,7 @@ function mount(props: { playing?: string[] } = {}) {
 
 describe("Play on", () => {
   it("keeps the count out of the key's label, as its own readable line", () => {
-    mount({ playing: ["Case fans"] });
+    mount({ playing: ["g-0"] });
     // The action is the label; the state is separate text that can wrap.
     expect(screen.getByRole("button", { name: "Play on …" })).toBeTruthy();
     expect(screen.getByText("Playing on 1 of 4 groups")).toBeTruthy();
@@ -73,7 +73,7 @@ describe("Play on", () => {
     expect(within(dialog).getByRole("checkbox", { name: "Cooler and desk" }).getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
-    expect(onPlay).toHaveBeenCalledWith(["Case fans", "Graphics card", "Cooler and desk"]);
+    expect(onPlay).toHaveBeenCalledWith(["g-0", "g-2", "g-3"]);
   });
 
   it("submits only groups that still exist when Play is pressed after one was deleted elsewhere", () => {
@@ -91,7 +91,7 @@ describe("Play on", () => {
       <PlayOn effect="aurora" groups={fewer} playing={[]} groupsKnown html={false} busy={false} onPlay={onPlay} />,
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
-    expect(onPlay).toHaveBeenCalledWith(["Graphics card", "Cooler and desk"]);
+    expect(onPlay).toHaveBeenCalledWith(["g-2", "g-3"]);
   });
 
   it("submits no group that started playing the effect while the popover was open", () => {
@@ -107,7 +107,7 @@ describe("Play on", () => {
       <PlayOn
         effect="aurora"
         groups={groups}
-        playing={["Case fans"]}
+        playing={["g-0"]}
         groupsKnown
         html={false}
         busy={false}
@@ -115,7 +115,7 @@ describe("Play on", () => {
       />,
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
-    expect(onPlay).toHaveBeenCalledWith(["Graphics card", "Cooler and desk"]);
+    expect(onPlay).toHaveBeenCalledWith(["g-2", "g-3"]);
   });
 
   it("names its popover with a real heading", () => {
