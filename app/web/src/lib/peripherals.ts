@@ -127,13 +127,6 @@ export function isUnread(detail: PeripheralDetail): boolean {
 /** How the daemon's `problem` starts for a controller with no saved profile (#1089). */
 export const NO_PROFILE_PROBLEM = "This controller has no saved profile";
 
-/**
- * The daemon's words for a controller in DInput mode, where nothing is written (#1205)
- * (`DINPUT_CANNOT_SAVE`, crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs; a daemon test
- * holds the two equal). A blank pad's `problem` starts with it too.
- */
-export const DINPUT_CANNOT_SAVE = "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet.";
-
 /** What is said after a first profile was created (#1205): only a restart shows that it was kept. */
 export const PROFILE_CREATED = "Saved. Turn the controller off and on to check that it kept it.";
 

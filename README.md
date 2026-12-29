@@ -1,4 +1,4 @@
-﻿<picture>
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
   <img alt="canvas-rgb: RGB software shouldn't take a gigabyte of RAM." src="docs/assets/banner-light.png">
 </picture>
@@ -73,8 +73,9 @@ four paddles and sets stick and trigger ranges through the 2.4G receiver or a US
 pad has a saved profile). Over Bluetooth you see its buttons, sticks, triggers and battery; change
 its settings on the receiver or a cable. For those jobs the makers' apps can stay closed. Firmware
 updates, the mouse's button map, and the controller's other buttons and motor strengths still need
-the maker's app. A controller with no saved profile gets its first one from the Peripherals page. In DirectInput mode the
-controller's settings are shown and nothing is saved to it.
+the maker's app. A controller with no saved profile gets its first one from the Peripherals page, in the
+controller's own store for the mode it is in, so a DirectInput profile made over a cable also counts over
+Bluetooth. After a power cycle the app says if the controller did not keep the last change.
 
 ## For developers
 

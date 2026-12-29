@@ -798,7 +798,16 @@ or acts as if a step worked without checking that it did.
 - [#1205](https://github.com/iAmChumby/canvas-rgb/issues/1205): a write was checked against the device's
   memory and not its storage. The 8BitDo Ultimate 2 answers a profile read from RAM, so a profile committed
   to the other mode's flash store read back byte for byte, was reported as saved, and was gone after a
-  restart. Fixed in part: nothing is written while the pad is in DInput mode (`check_mode` in
-  `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`), and a created profile asks for a restart as the
-  check. Tests: `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs`. **The rule:** a read-back
-  proves what it reads from. Say "saved" only for what was read from storage, or say how to check it.
+  restart. Fixed in two parts. Part 1 stopped writes while the pad's image said DInput (`check_mode` in
+  `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`) and added the restart wording. Part 2 sends the
+  platform select (`0x14`) with the image's mode in every write session and requires its reply, checks the
+  mode again right before the commit, returns errors that say nothing was written when the select fails or
+  the mode changes, and lets writes work in both modes into their own stores. The fake pad now has both
+  stores, a memory image, a commit target that starts at XInput and changes only with `0x14`, and a power
+  cycle that reloads memory from the store; the adapter remembers a hash of the last commit and its mode and
+  says "The controller did not keep the last change." when the pad comes back with a different or empty
+  image. Tests: `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs` (each mode's save,
+  power-cycle and untouched other store; silent/wrong `0x14`; mode changed before commit; another app's
+  select; the note) and `crates/canvas-daemon/tests/peripherals.rs`. Proven on the fake pad only; whether a
+  real pad keeps it is UNKNOWN until the run written in the #1205 report. **The rule:** a read-back proves
+  what it reads from. Say "saved" only for what was read from storage, or say how to check it.

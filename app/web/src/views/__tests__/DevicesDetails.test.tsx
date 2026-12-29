@@ -256,7 +256,7 @@ describe("Blink where identify cannot light, and beside white (#715)", () => {
   // #1089: the rings of a pad with no saved profile stay dark; the row that lists them says why.
   it("says on a stick ring that the controller has no saved profile (#1089)", async () => {
     const why =
-      "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.";
+      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
     const read = vi.spyOn(api, "peripheral").mockResolvedValue({ problem: why } as never);
     const d = device({ id: "ring:8bitdo-ultimate-2", name: "8BitDo rings" });
     await show([d], [lightOf(d, { arrangement: "ring" })]);
@@ -264,16 +264,6 @@ describe("Blink where identify cannot light, and beside white (#715)", () => {
     expect(await screen.findByText(why)).toBeTruthy();
     // A plain read of what the service already knows: the pad is not asked.
     expect(read.mock.calls).toEqual([["eightbitdo-ultimate-2:2dc8"]]);
-  });
-
-  // #1205: no ring color is saved to a pad in DInput mode either.
-  it("says on a stick ring that the controller is in DirectInput mode (#1205)", async () => {
-    const why = "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet.";
-    vi.spyOn(api, "peripheral").mockResolvedValue({ problem: why } as never);
-    const d = device({ id: "ring:8bitdo-ultimate-2", name: "8BitDo rings" });
-    await show([d], [lightOf(d, { arrangement: "ring" })]);
-    fireEvent.click(screen.getAllByRole("button", { name: /^Details for 8BitDo rings/ })[0]!);
-    expect(await screen.findByText(why)).toBeTruthy();
   });
 
   it("is off on a stick ring, says why in Details, and Blink LED 1 is off too", async () => {

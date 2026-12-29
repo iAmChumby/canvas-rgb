@@ -101,9 +101,24 @@ const REAL_TEXT: &str = include_str!("../tests/fixtures/pad_profile_real.txt");
 /// What a pad with no saved profile for its mode answers (#1089, read on a cable 2026-12-26):
 /// erased flash but for mode 1 (DInput) and slot 3, where the slots are 0 to 2.
 pub fn blank_profile_image() -> Vec<u8> {
+    blank_profile_for_mode(codec::MODE_DINPUT)
+}
+
+/// Erased flash with `mode` stored at `MODE` and slot 3 at `CUR_SLOT` (no profile for that mode).
+pub fn blank_profile_for_mode(mode: u16) -> Vec<u8> {
     let mut image = vec![0xFF; codec::IMAGE_LEN];
-    image[codec::MODE..codec::MODE + 4].copy_from_slice(&[0x01, 0x00, 0x03, 0x00]);
+    image[codec::MODE..codec::MODE + 2].copy_from_slice(&mode.to_le_bytes());
+    image[codec::CUR_SLOT..codec::CUR_SLOT + 2].copy_from_slice(&3u16.to_le_bytes());
     image
+}
+
+/// How the fake answers a platform-select request (`0x14`).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SelectReply {
+    #[default]
+    Good,
+    Wrong,
+    Silent,
 }
 
 /// The real pad's profile, read the way a saved probe file is read.
@@ -118,8 +133,22 @@ pub fn ring_fixture_capture() -> ProfileCapture {
 
 #[derive(Default)]
 struct State {
-    /// The image the pad holds. A write request changes it; a read after it shows the change.
+    /// The image the pad holds in memory. A write request changes it; a read after it shows the
+    /// change. It is loaded from a store at start and on a power cycle.
     image: Vec<u8>,
+    /// The stored XInput profile image (flash `0x7A000` on the real pad).
+    xinput_store: Vec<u8>,
+    /// The stored DInput profile image (flash `0x7B000` on the real pad).
+    dinput_store: Vec<u8>,
+    /// The mode the pad loaded at start (`MODE_DINPUT` or `MODE_XINPUT`).
+    start_mode: u16,
+    /// Where a commit goes. The real pad powers on as 3 (XInput) and changes only with request
+    /// `0x14`; it starts here at 3 however the pad was started.
+    commit_target: u16,
+    /// How the fake answers request `0x14`.
+    select_reply: SelectReply,
+    /// When set, the pad restarts in this mode right after answering `0x14`.
+    restart_after_select: Option<u16>,
     /// The reply to the read request for each chunk offset. Replies of a stored capture are
     /// replayed byte for byte until a write touches their chunk; then they are rebuilt from the
     /// image.
@@ -188,14 +217,33 @@ pub struct FakePad {
 
 impl FakePad {
     /// A pad that answers read requests from the replies of `capture`.
+    ///
+    /// The image's stored mode chooses the store the pad loads at start; the other store starts
+    /// as erased flash for the other mode, like a pad that has never saved a profile there. The
+    /// commit target starts at XInput (3) as the real pad's does, whatever the loaded mode.
     pub fn from_capture(capture: &ProfileCapture, personality: Personality) -> Self {
         let mut replies = BTreeMap::new();
         for (n, reply) in capture.replies.iter().enumerate() {
             replies.insert(n * codec::CHUNK, reply.clone());
         }
+        let image = capture.image.clone();
+        let mode = if image.len() >= codec::MODE + 2 {
+            u16::from_le_bytes([image[codec::MODE], image[codec::MODE + 1]])
+        } else {
+            codec::MODE_XINPUT
+        };
+        let (start_mode, xinput_store, dinput_store) = if mode == codec::MODE_DINPUT {
+            (codec::MODE_DINPUT, blank_profile_for_mode(codec::MODE_XINPUT), image.clone())
+        } else {
+            (codec::MODE_XINPUT, image.clone(), blank_profile_for_mode(codec::MODE_DINPUT))
+        };
         Self {
             state: Arc::new(Mutex::new(State {
-                image: capture.image.clone(),
+                image,
+                xinput_store,
+                dinput_store,
+                start_mode,
+                commit_target: codec::MODE_XINPUT,
                 replies,
                 ..Default::default()
             })),
@@ -283,11 +331,91 @@ impl FakePad {
         self.lock().ignore_writes = false;
     }
 
-    /// Overwrites the pad's image directly (a test setting a state, not a report).
+    /// Overwrites the pad's memory image directly (a test setting a state, not a report). The
+    /// stores are left as they are; use [`FakePad::power_cycle`] to reload from them.
     pub fn set_image(&self, image: Vec<u8>) {
         let mut s = self.lock();
         s.image = image;
         s.rebuild_replies(0, codec::IMAGE_LEN);
+    }
+
+    /// The stored XInput profile image (flash `0x7A000` on the real pad).
+    pub fn xinput_store(&self) -> Vec<u8> {
+        self.lock().xinput_store.clone()
+    }
+
+    /// The stored DInput profile image (flash `0x7B000` on the real pad).
+    pub fn dinput_store(&self) -> Vec<u8> {
+        self.lock().dinput_store.clone()
+    }
+
+    /// Where a commit currently goes: `MODE_DINPUT` (1) or `MODE_XINPUT` (3).
+    pub fn commit_target(&self) -> u16 {
+        self.lock().commit_target
+    }
+
+    /// What a request `0x14` from another program (8BitDo's app) would have selected before
+    /// canvas-rgb came. Changes only the commit target, not the loaded image.
+    pub fn select_platform_from_other_app(&self, mode: u16) {
+        self.lock().commit_target = if mode == codec::MODE_DINPUT {
+            codec::MODE_DINPUT
+        } else {
+            codec::MODE_XINPUT
+        };
+    }
+
+    /// The pad does not answer the next platform-select request (`0x14`).
+    pub fn silence_platform_select(&self) {
+        self.lock().select_reply = SelectReply::Silent;
+    }
+
+    /// The pad answers the next platform-select request (`0x14`) with another request's reply.
+    pub fn wrong_platform_select_reply(&self) {
+        self.lock().select_reply = SelectReply::Wrong;
+    }
+
+    /// After the next `0x14` is answered, the pad restarts in `mode` (loads that mode's store and
+    /// resets the commit target to XInput, as a power cycle does).
+    pub fn restart_after_select(&self, mode: u16) {
+        self.lock().restart_after_select = Some(mode);
+    }
+
+    /// Turns the pad off and on in the mode it started in: memory is loaded from that mode's
+    /// store and the commit target goes back to XInput (3).
+    pub fn power_cycle(&self) {
+        let mode = self.lock().start_mode;
+        self.power_cycle_in(mode);
+    }
+
+    /// Turns the pad off and on in `mode`: memory becomes that mode's store, its mode field is
+    /// set to `mode` (the loader writes it) and the commit target goes back to XInput (3).
+    pub fn power_cycle_in(&self, mode: u16) {
+        let mut s = self.lock();
+        let image = if mode == codec::MODE_DINPUT {
+            s.dinput_store.clone()
+        } else {
+            s.xinput_store.clone()
+        };
+        s.restart_in_mode(mode, image);
+    }
+
+    /// How many platform-select reports (`0x14`) the pad was sent.
+    pub fn platform_select_count(&self) -> usize {
+        self.lock()
+            .sent
+            .iter()
+            .filter(|r| config_word(r) == Some(codec::REQ_PLATFORM_SELECT))
+            .count()
+    }
+
+    /// Reports the pad was sent whose request word is `word`.
+    pub fn sent_reports_of_word(&self, word: u16) -> Vec<Vec<u8>> {
+        self.lock()
+            .sent
+            .iter()
+            .filter(|r| config_word(r) == Some(word))
+            .cloned()
+            .collect()
     }
 
     /// At the next commit the pad also changes the byte at `offset` of its image.
@@ -504,6 +632,17 @@ impl VendorTransport for FakePadVendor {
                         s.rebuild_replies(at, 1);
                     }
                 }
+                // The commit writes the memory image to the store the platform byte names. The
+                // byte starts at XInput (3) and only request 0x14 changes it.
+                if s.image.len() == codec::IMAGE_LEN {
+                    let committed = s.image.clone();
+                    let target = if s.commit_target == codec::MODE_DINPUT {
+                        &mut s.dinput_store
+                    } else {
+                        &mut s.xinput_store
+                    };
+                    *target = committed;
+                }
                 if let Some(image) = s.restart_on_commit.take() {
                     s.restart(image);
                 }
@@ -522,6 +661,31 @@ impl VendorTransport for FakePadVendor {
                     s.ignore_writes = true;
                 }
             }
+            codec::REQ_PLATFORM_SELECT if data.len() >= 6 => {
+                let arg = u16::from_le_bytes([data[4], data[5]]);
+                s.commit_target = if arg == codec::MODE_DINPUT {
+                    codec::MODE_DINPUT
+                } else {
+                    codec::MODE_XINPUT
+                };
+                let reply = s.select_reply;
+                let restart = s.restart_after_select.take();
+                if let Some(mode) = restart {
+                    // Restart before queueing the answer: the pad boots in the other mode, then
+                    // its reply (still on the old request) is read.
+                    let image = if mode == codec::MODE_DINPUT {
+                        s.dinput_store.clone()
+                    } else {
+                        s.xinput_store.clone()
+                    };
+                    s.restart_in_mode(mode, image);
+                }
+                match reply {
+                    SelectReply::Good => s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT)),
+                    SelectReply::Wrong => s.queue.push_back(codec::ack_frame(codec::REQ_READ)),
+                    SelectReply::Silent => {}
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -533,7 +697,20 @@ impl State {
     fn restart(&mut self, image: Vec<u8>) {
         self.image = image;
         self.before_write = None;
+        self.commit_target = codec::MODE_XINPUT;
         self.rebuild_replies(0, codec::IMAGE_LEN);
+    }
+
+    /// A power cycle into `mode`: `image` is that mode's store, the loader writes the mode
+    /// halfword, the commit target goes back to XInput, and queued replies are gone.
+    fn restart_in_mode(&mut self, mode: u16, mut image: Vec<u8>) {
+        if image.len() >= codec::MODE + 2 {
+            let m = if mode == codec::MODE_DINPUT { codec::MODE_DINPUT } else { codec::MODE_XINPUT };
+            image[codec::MODE..codec::MODE + 2].copy_from_slice(&m.to_le_bytes());
+        }
+        self.start_mode = if mode == codec::MODE_DINPUT { codec::MODE_DINPUT } else { codec::MODE_XINPUT };
+        self.queue.clear();
+        self.restart(image);
     }
 
     /// Rebuilds the stored reply of every chunk that overlaps `len` bytes at `offset`.

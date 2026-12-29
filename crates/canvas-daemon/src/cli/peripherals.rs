@@ -335,10 +335,6 @@ pub fn peripherals_show_text(answer: &serde_json::Value) -> String {
     if let Some(connections) = info.get("connections").and_then(|v| v.as_array()) {
         let is_controller = info.get("kind").and_then(|v| v.as_str()) == Some("game_controller");
         let is_mouse = info.get("kind").and_then(|v| v.as_str()) == Some("mouse");
-        let dinput = answer
-            .get("problem")
-            .and_then(|v| v.as_str())
-            .is_some_and(|p| p.starts_with(canvas_adapters::eightbitdo_ultimate2::DINPUT_CANNOT_SAVE));
         let shown: Vec<&serde_json::Value> = connections
             .iter()
             .filter(|c| !(is_controller && c.get("kind").and_then(|v| v.as_str()) == Some("receiver")))
@@ -368,10 +364,8 @@ pub fn peripherals_show_text(answer: &serde_json::Value) -> String {
                     };
                     let battery = c.get("battery").map(battery_kind_label).unwrap_or("No");
                     let read = yes_no(c.get("read_settings").and_then(|v| v.as_bool()));
-                    // A pad in DInput mode takes no change on the connection in use (#1205).
-                    let blocked = dinput && c.get("kind") == info.get("connection");
-                    let change = yes_no(c.get("change_settings").and_then(|v| v.as_bool()).map(|v| v && !blocked));
-                    let rings = yes_no(c.get("rings").and_then(|v| v.as_bool()).map(|v| v && !blocked));
+                    let change = yes_no(c.get("change_settings").and_then(|v| v.as_bool()));
+                    let rings = yes_no(c.get("rings").and_then(|v| v.as_bool()));
                     text.push_str(&format!(
                         "  {label:<24} {buttons:<20} {battery:<13} {read:<15} {change:<17} {rings}\n"
                     ));

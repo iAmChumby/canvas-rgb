@@ -52,7 +52,7 @@ beforeAll(() => {
 afterEach(cleanup);
 
 const WHY =
-  "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.";
+  "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
 
 const info = {
   id: "eightbitdo-ultimate-2:2dc8",

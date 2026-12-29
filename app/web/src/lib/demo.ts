@@ -2631,10 +2631,10 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       return {
         created: !req.dry_run,
-        mode: "XInput",
+        mode: "DInput",
         backup: req.dry_run ? undefined : "8bitdo-ultimate-2-profile-demo.txt",
         message: req.dry_run
-          ? "Ready to save a default profile for the mode the controller is in (XInput). Nothing was written."
+          ? "Ready to save a default profile for the mode the controller is in (DInput). Nothing was written."
           : "Saved. Turn the controller off and on to check that it kept it. The old image was saved to peripheral-backups/8bitdo-ultimate-2-profile-demo.txt.",
       };
     }
@@ -2658,7 +2658,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       }
       if (isPadNoProfile) {
         detail.problem =
-          "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.";
+          "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
         return detail;
       }
       if (isPadBt) {

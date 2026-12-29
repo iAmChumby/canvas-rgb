@@ -64,8 +64,17 @@ pub const REQ_POLL_KEY: u16 = 3;
 pub const REQ_COMMIT: u16 = 6;
 /// Request word 7: `Reportstate`, the vendor's "a host has claimed the device" handshake.
 pub const REQ_REPORT_STATE: u16 = 7;
+/// Request word `0x14`: platform select. It picks which stored profile a commit writes
+/// (1 DInput, 3 XInput); it loads nothing (`pad-lost-profile.md`, firmware `0xcc10`).
+pub const REQ_PLATFORM_SELECT: u16 = 0x14;
+/// Request word `0x0105`: the mode query (`81 04 05 01`; reply byte 18 is 1 XInput, 0 DInput).
+pub const REQ_MODE_QUERY: u16 = 0x0105;
 /// The commit argument (research 5.3): `0x0123`.
 pub const COMMIT_ARG: u16 = 0x0123;
+/// The stored mode for DInput (`codec::mode_name(1)`), sent as the `0x14` argument.
+pub const MODE_DINPUT: u16 = 1;
+/// The stored mode for XInput (`codec::mode_name(3)`), sent as the `0x14` argument.
+pub const MODE_XINPUT: u16 = 3;
 
 /// CRC-16/MODBUS: init `0xFFFF`, reflected, polynomial `0xA001` (research 5.3).
 pub fn crc16(data: &[u8]) -> u16 {
@@ -144,6 +153,71 @@ pub fn identify_request() -> Vec<u8> {
     let mut p = vec![0u8; REPORT_LEN];
     p[..5].copy_from_slice(&[OUT_ID, 0x05, 0x00, 0x21, 0x01]);
     p
+}
+
+/// The platform-select request (`0x14`): the exact frame `mode_probe.py` sent to the pad and
+/// got an answer to.
+///
+/// `frame(0x14, mode, 0, 0xFFFF)` in that script: `81 04 14 00`, the mode as a u16 little endian
+/// (1 DInput, 3 XInput), the zero length with CRC word `0xFFFF` (`00 00 ff ff`), then zeros.
+pub fn platform_select_request(mode: u16) -> Vec<u8> {
+    frame(REQ_PLATFORM_SELECT, mode, 0, 0xFFFF, 0, 0, &[])
+}
+
+/// Check the pad's reply to the platform-select request: report `0x02`, class `04`, the `04 00`
+/// header copy and request word `0x14`. This is the reply `mode_probe.py` accepted from the pad.
+pub fn parse_platform_select_reply(frame: &[u8]) -> Result<(), String> {
+    if frame.len() < 6 {
+        return Err(format!("reply is {} bytes, an acknowledgement needs 6", frame.len()));
+    }
+    if frame[0] != IN_ID || frame[1] != 0x04 {
+        return Err(format!("reply starts {:02x} {:02x}, not {IN_ID:02x} 04", frame[0], frame[1]));
+    }
+    if u16::from_le_bytes([frame[2], frame[3]]) != 4 {
+        return Err("reply does not carry the 04 00 header copy".into());
+    }
+    let req = u16::from_le_bytes([frame[4], frame[5]]);
+    if req != REQ_PLATFORM_SELECT {
+        return Err(format!("reply answers request word {req}, not {REQ_PLATFORM_SELECT}"));
+    }
+    Ok(())
+}
+
+/// The mode query `81 04 05 01` followed by zeros (`mode_probe.py`'s query).
+///
+/// Bytes 2..4 are request word `0x0105`; bytes 4..6 and the rest are zero.
+pub fn mode_query_request() -> Vec<u8> {
+    frame(REQ_MODE_QUERY, 0, 0, 0, 0, 0, &[])
+}
+
+/// What the pad's answer to the mode query says: byte 18 is 1 for XInput, 0 for DInput.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueriedMode {
+    /// Byte 18 is 1.
+    XInput,
+    /// Byte 18 is 0.
+    DInput,
+}
+
+/// Check the pad's answer to the mode query and read byte 18: 1 XInput, 0 DInput.
+///
+/// Like `mode_probe.py`, the reply must be report `0x02`, class `04`, and echo request word
+/// `0x0105` (`05 01` at bytes 4..6).
+pub fn parse_mode_query_reply(frame: &[u8]) -> Result<QueriedMode, String> {
+    if frame.len() <= 18 {
+        return Err(format!("reply is {} bytes, a mode query reply needs 19", frame.len()));
+    }
+    if frame[0] != IN_ID || frame[1] != 0x04 {
+        return Err(format!("reply starts {:02x} {:02x}, not {IN_ID:02x} 04", frame[0], frame[1]));
+    }
+    if frame[4] != 0x05 || frame[5] != 0x01 {
+        return Err(format!("reply answers bytes {:02x} {:02x}, not 05 01", frame[4], frame[5]));
+    }
+    match frame[18] {
+        1 => Ok(QueriedMode::XInput),
+        0 => Ok(QueriedMode::DInput),
+        other => Err(format!("mode query byte 18 is {other}, not 1 (XInput) or 0 (DInput)")),
+    }
 }
 
 /// The `Reportstate` packet inside a config session: `81 04 07 00 <state> 00` + zeros.
@@ -1327,6 +1401,49 @@ mod tests {
         let off = report_state_request(0);
         assert_eq!(&off[..6], &hex_bytes("810407000000")[..]);
         assert!(on[6..].iter().all(|b| *b == 0) && on.len() == REPORT_LEN);
+    }
+
+    #[test]
+    fn platform_select_is_the_exact_frame_the_probe_sent_and_its_reply_is_checked() {
+        // mode_probe.py: frame(0x14, m, 0, 0xFFFF): 81 04 | 14 00 | mode lo hi | 00 00 ff ff | zeros.
+        for (mode, arg) in [(MODE_DINPUT, "0100"), (MODE_XINPUT, "0300")] {
+            let req = platform_select_request(mode);
+            let want = hex_bytes(&format!("81041400{arg}0000ffff"));
+            assert_eq!(req.len(), REPORT_LEN);
+            assert_eq!(&req[..10], &want[..], "mode {mode}");
+            assert!(req[10..].iter().all(|b| *b == 0), "mode {mode}");
+        }
+        assert_eq!(&mode_query_request()[..6], &hex_bytes("810405010000")[..]);
+        assert!(mode_query_request()[6..].iter().all(|b| *b == 0));
+        assert_eq!(mode_query_request().len(), REPORT_LEN);
+
+        // The reply mode_probe.py waited for: 02 04 04 00 14 00 ... (byte 2..4 = 04 00, word 0x14).
+        let mut reply = vec![0u8; REPORT_LEN];
+        reply[..6].copy_from_slice(&hex_bytes("020404001400"));
+        assert_eq!(parse_platform_select_reply(&reply), Ok(()));
+        for (what, bytes) in [
+            ("short", hex_bytes("02040400")),
+            ("report id", hex_bytes("030404001400")),
+            ("class", hex_bytes("020504001400")),
+            ("header copy", hex_bytes("020405001400")),
+            ("request word", hex_bytes("020404000100")),
+        ] {
+            assert!(parse_platform_select_reply(&bytes).is_err(), "{what}");
+        }
+
+        // Mode query reply byte 18: 1 XInput, 0 DInput.
+        let mut query = vec![0u8; REPORT_LEN];
+        query[..6].copy_from_slice(&hex_bytes("020404000501"));
+        query[18] = 1;
+        assert_eq!(parse_mode_query_reply(&query), Ok(QueriedMode::XInput));
+        query[18] = 0;
+        assert_eq!(parse_mode_query_reply(&query), Ok(QueriedMode::DInput));
+        query[18] = 2;
+        assert!(parse_mode_query_reply(&query).is_err());
+        query[18] = 1;
+        query[5] = 0;
+        assert!(parse_mode_query_reply(&query).is_err());
+        assert!(parse_mode_query_reply(&query[..18]).is_err());
     }
 
     #[test]

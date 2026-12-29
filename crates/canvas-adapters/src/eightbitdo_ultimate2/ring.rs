@@ -197,8 +197,6 @@ pub enum Held {
     StoreDead,
     /// The pad has no saved profile for its mode, so there is no record to write (#1089).
     NoProfile,
-    /// The pad is in DInput mode, where nothing is written (#1205).
-    DInput,
 }
 
 /// What the adapter knows about its writes. It never says what the rings show: the light cannot
@@ -481,10 +479,6 @@ impl DeviceAdapter for RingLightAdapter {
             self.hold_no_profile();
             return Ok(());
         }
-        if self.handle.dinput() {
-            self.status.held = Some(Held::DInput);
-            return Ok(());
-        }
         if self.shown == Some(hash) {
             self.status.held = None;
             return Ok(());
@@ -521,11 +515,9 @@ impl DeviceAdapter for RingLightAdapter {
                 if !handle.idle_for().is_some_and(|idle| idle >= IDLE_BEFORE_WRITE) {
                     return Err(Held::NotIdle);
                 }
-                let still = write_still(v, pace, &words);
-                match still {
-                    Ok(Some(Unwritten::NoProfile(why))) => handle.set_no_profile(Some(why)),
-                    Ok(Some(Unwritten::DInput)) => handle.set_mode(Some(super::MODE_DINPUT)),
-                    _ => {}
+                let still = write_still(&handle, v, pace, &words);
+                if let Ok(Some(why)) = still {
+                    handle.set_no_profile(Some(why));
                 }
                 Ok(still)
             })
@@ -548,18 +540,12 @@ impl DeviceAdapter for RingLightAdapter {
                 let _ = self.persist(None);
                 Ok(())
             }
-            Some(Ok(Ok(Some(why)))) => {
+            Some(Ok(Ok(Some(_)))) => {
                 // Only reads went out, so the attempt does not count.
                 self.status = status_before;
                 self.attempts_ms.pop_back();
                 let _ = self.persist(None);
-                match why {
-                    Unwritten::NoProfile(_) => self.hold_no_profile(),
-                    Unwritten::DInput => {
-                        tracing::warn!("the ring lights are not set: {}", super::DINPUT_CANNOT_SAVE);
-                        self.status.held = Some(Held::DInput);
-                    }
-                }
+                self.hold_no_profile();
                 Ok(())
             }
             Some(Ok(Ok(None))) => {
@@ -665,33 +651,25 @@ pub(super) fn prepare_from(
     Ok(Prepared { saved, active, at, record })
 }
 
-/// Why [`write_still`] sent nothing but reads.
-#[derive(Clone, Copy)]
-enum Unwritten {
-    /// The pad has no saved profile; the words say which mode it is in.
-    NoProfile(&'static str),
-    /// The pad is in DInput mode (#1205).
-    DInput,
-}
-
 /// Writes the colour set into the active profile's custom ring record, checking before and after.
-/// Blocking, with the channel to itself. `Some` is why nothing was written.
+/// Blocking, with the channel to itself. `Some` is why nothing was written: the pad has no saved
+/// profile.
 fn write_still(
+    handle: &VendorHandle,
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     words: &[[u8; 4]; CUSTOM_COLOURS],
-) -> Result<Option<Unwritten>, AdapterError> {
+) -> Result<Option<&'static str>, AdapterError> {
     let image = read_image(vendor, pace)?;
+    handle.check_after_away(&image);
     if codec::active_profile(&image).is_none() {
-        return Ok(Some(Unwritten::NoProfile(super::no_profile_words(&image))));
-    }
-    if super::in_dinput_mode(&image) {
-        return Ok(Some(Unwritten::DInput));
+        return Ok(Some(super::no_profile_words(&image)));
     }
     let prepared = prepare_from(image, words, None)?;
     // A noop: the pad already holds this set, nothing to send beyond the reads.
     if !prepared.is_noop() {
         put_and_verify(vendor, pace, &prepared)?;
+        handle.remember_commit(&prepared.expected());
     }
     Ok(None)
 }
@@ -806,7 +784,8 @@ pub enum Restored {
 /// acknowledgement does not make the bytes wrong). If the span does not do it, every byte is
 /// written back. An image that still differs after that is an error.
 ///
-/// Each write-back goes only to a pad in the copy's mode, and never to one in DInput mode (#1205).
+/// Each write-back goes only to a pad in the copy's mode, one of the two modes canvas-rgb writes
+/// (#1205).
 pub(super) fn restore_exact(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
