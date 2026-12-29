@@ -1,0 +1,1 @@
+- The peripherals page no longer lists what each connection can do. It names the connection in use, shows the kind and vendor under a device name without its hardware ID, offers no "Why isn't my peripheral here?" link over Bluetooth, and says "Stage 2" rather than "2" for the active DPI stage.

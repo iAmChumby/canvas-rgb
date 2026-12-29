@@ -12,7 +12,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PeripheralsView } from "@/views/PeripheralsView";
+import { choiceWord } from "@/lib/peripherals";
+import { dpiOptionWord, PeripheralsView } from "@/views/PeripheralsView";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
 
 const { api } = vi.hoisted(() => ({
@@ -235,6 +236,13 @@ describe("the DPI stages (#387)", () => {
     );
     const group = view.container.querySelector(".dpi-stages");
     expect(group?.querySelectorAll(".dpi-chip")).toHaveLength(1);
+  });
+
+  it("the active stage's choices name the stage, not a bare figure", () => {
+    expect(dpiOptionWord("2")).toBe("Stage 2");
+    expect(dpiOptionWord("8")).toBe("Stage 8");
+    // Other choices keep their own words.
+    expect(dpiOptionWord("left-click")).toBe(choiceWord("left-click"));
   });
 
   it("hides the picked stage's settings when the stage count drops below it (#920 A-148)", async () => {

@@ -179,7 +179,7 @@ describe("a connection with no settings", () => {
     expect(screen.queryByText(/this pad/)).toBeNull();
   });
 
-  it("shows one plain sentence on Bluetooth, kept values disabled with their read time and connection, and the connections table (#1155)", async () => {
+  it("shows one plain sentence on Bluetooth, kept values disabled with their read time and connection, and no connections table or link (#1155)", async () => {
     const readAt = Date.now() - 3 * 60_000;
     const btPad = pad(
       "eightbitdo-ultimate-2:2dc8",
@@ -216,27 +216,20 @@ describe("a connection with no settings", () => {
     expect(document.querySelector('[data-role="read-at"]')?.textContent).toContain(
       "Read 3 min ago, over 2.4G receiver or cable",
     );
-    expect(screen.getByText("What each connection can do")).toBeTruthy();
-    expect(screen.getByText("Not tried")).toBeTruthy();
-    expect(screen.getByText("Rough level")).toBeTruthy();
-    expect(screen.getByText("Exact")).toBeTruthy();
-    expect(screen.getByText("DirectInput mode")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "RGB rings" })).toBeTruthy();
-    expect(screen.queryByText("2.4G receiver (no controller)")).toBeNull();
-    expect(screen.queryByRole("cell", { name: "2.4G receiver" })).toBeNull();
+    // The connections table is gone: the connection in use is named, and no list of what each can do.
+    expect(screen.getByText("Connected over Bluetooth")).toBeTruthy();
+    expect(screen.queryByText("What each connection can do")).toBeNull();
+    expect(screen.queryByText("Not tried")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "RGB rings" })).toBeNull();
+    // The link asks "why is my peripheral not here?", and this pad is here: it is not offered.
+    expect(screen.queryByText("Why isn't my peripheral here?")).toBeNull();
     expect(toggle("Change settings on this peripheral").disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(true);
     // RGB rings panel is not shown as active over Bluetooth.
     expect(screen.queryByText("RGB rings", { selector: "h2, h3" })).toBeNull();
-    // On Bluetooth the table stands above the kept settings sections.
-    const tableHeading = screen.getByText("What each connection can do");
-    const profilesHeading = screen.getByText("Profiles");
-    expect(
-      tableHeading.compareDocumentPosition(profilesHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
-  it("keeps the connections table behind the connection in use when it can change settings (#1155)", async () => {
+  it("names the connection in use, with no connections table and no raw ID in the header (#1155)", async () => {
     const readAt = Date.now() - 2 * 60_000;
     const rxPad = pad(
       "eightbitdo-ultimate-2:2dc8",
@@ -271,15 +264,11 @@ describe("a connection with no settings", () => {
     render(<PeripheralsView />);
     expect(await screen.findByText("Profiles")).toBeTruthy();
     expect(screen.queryByText("What each connection can do")).toBeNull();
-    const key = screen.getByRole("button", { name: /^Connected over/ });
-    expect(key.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => {
-      key.click();
-    });
-    expect(key.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("What each connection can do")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "RGB rings" })).toBeTruthy();
-    expect(screen.queryByRole("cell", { name: "2.4G receiver" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Connected over/ })).toBeNull();
+    expect(screen.getByText(/^Connected over/)).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "RGB rings" })).toBeNull();
+    // The header names the kind and vendor; the hardware ID stays out of sight (in the tooltip).
+    expect(document.querySelector(".peripheral-head-sub")?.textContent).not.toContain("hid:");
   });
 
   it("shows Not connected with kept values disabled when unplugged (#1155)", async () => {
