@@ -23,6 +23,13 @@ import {
   applyPatternScenarios,
   applySceneScenarios,
   applyStatusScenarios,
+  applyStressDrivers,
+  applyStressFanStatus,
+  applyStressHardware,
+  applyStressScenarios,
+  applyStressUnknownDevices,
+  longNames,
+  many,
   PATTERN_FRONT_FANS,
   PATTERN_FITS,
   PATTERN_FLAGS,
@@ -60,6 +67,7 @@ import {
   CHIONE_DISPLAY,
   DISPLAY_DEFAULT,
   type DemoEffect,
+  type DemoHeader,
   type Props,
 } from "@/lib/fixtures";
 import { demoHtmlEffects, demoSource, isStockEffectId, loadStockEffects, parseUserEffect } from "@/lib/demoEffects";
@@ -288,6 +296,10 @@ interface DemoState {
   audioLeaseCounter: number;
   /** The per-device white balances (#50), by device id; a device not listed is neutral. */
   whiteBalances: Record<string, { red: number; green: number; blue: number }>;
+  /** Sample data for ?state=many and ?state=long-names, in real shapes. */
+  stressHeaders: DemoHeader[] | null;
+  stressDisplays: DisplayInfo[] | null;
+  stressTempLabels: string[] | null;
 }
 
 /**
@@ -459,7 +471,7 @@ function initialState(): DemoState {
     { scenes: chainScenarios.scenes, active: sceneScenarios.active },
     chainScenarios.lights,
   );
-  return {
+  const built: DemoState = {
     settings: { ...INITIAL_SETTINGS, rev: SEEDED_REV },
     onboardingComplete: onboarded,
     held: foundOnRescan() ? everyDevice : [],
@@ -531,6 +543,39 @@ function initialState(): DemoState {
     audioLeases: {},
     audioLeaseCounter: 0,
     whiteBalances: {},
+    stressHeaders: null,
+    stressDisplays: null,
+    stressTempLabels: null,
+  };
+  // The two layout stress states change only their own sample data; every other state stays as it was.
+  const {
+    active, displays, fanHeaders, tempLabels, ...stress
+  } = applyStressScenarios({
+    devices: built.devices,
+    lights: built.lights,
+    chains: built.chains,
+    scenes: built.scenes,
+    active: built.activeScene,
+    fanHeaders: FAN_HEADERS.map((h) => ({ ...h })),
+    fanModes: built.fanModes,
+    fanProfiles: built.fanProfiles,
+    activeProfile: built.activeProfile,
+    effects: built.effects,
+    userPresets: built.userPresets,
+    favorites: built.favorites,
+    stacks: built.stacks,
+    patterns: built.patterns,
+    displays: [{ ...CHIONE_DISPLAY }],
+    peripherals: built.peripherals,
+    tempLabels: ["CPU", "GPU", "Board SYSTIN"],
+  });
+  return {
+    ...built,
+    ...stress,
+    activeScene: active,
+    stressHeaders: longNames() || many() ? fanHeaders : null,
+    stressDisplays: longNames() || many() ? displays : null,
+    stressTempLabels: longNames() ? tempLabels : null,
   };
 }
 
@@ -842,7 +887,7 @@ function fansStatus(): FansStatus {
   // Issue #146: the owner's word on a header wins over the board table. With no word the
   // table decides, and the demo's table is the `unavailable:<id>` scenario.
   const table = unavailableHeaders();
-  const headers: FanHeaderStatus[] = FAN_HEADERS.map((h, i) => {
+  const headers: FanHeaderStatus[] = (s.stressHeaders ?? FAN_HEADERS).map((h, i) => {
     const mode = s.fanModes[h.id] ?? { mode: "bios" as const };
     let percent: number;
     if (mode.mode === "fixed") percent = mode.percent;
@@ -863,10 +908,11 @@ function fansStatus(): FansStatus {
       override_available: override ?? null,
     };
   }).map((h) => (TACH_ONLY.includes(h.id) ? { ...h, pwm_percent: null } : h));
+  const labels = s.stressTempLabels ?? ["CPU", "GPU", "Board SYSTIN"];
   const temperatures: TempReading[] = [
-    { source: { type: "cpu" }, label: "CPU", celsius: Math.round(r.cpu * 10) / 10 },
-    { source: { type: "gpu" }, label: "GPU", celsius: Math.round(r.gpu * 10) / 10 },
-    { source: { type: "board", name: "SYSTIN" }, label: "Board SYSTIN", celsius: Math.round(r.board * 10) / 10 },
+    { source: { type: "cpu" }, label: labels[0] ?? "CPU", celsius: Math.round(r.cpu * 10) / 10 },
+    { source: { type: "gpu" }, label: labels[1] ?? "GPU", celsius: Math.round(r.gpu * 10) / 10 },
+    { source: { type: "board", name: "SYSTIN" }, label: labels[2] ?? "Board SYSTIN", celsius: Math.round(r.board * 10) / 10 },
   ];
   // Issue #130: the demo answers with the spine's defaults (7800X3D rated 89 °C,
   // GPU on the 88 °C fallback, board at 50 °C) and whatever the user set.
@@ -885,7 +931,7 @@ function fansStatus(): FansStatus {
     ceiling_c: ceiling,
     max_settable_c: ceiling - 2,
   });
-  return {
+  return applyStressFanStatus({
     chip: "NCT6687D-R @ 0xA20",
     chip_checked: true,
     chip_problem: null,
@@ -903,7 +949,7 @@ function fansStatus(): FansStatus {
       hotRow("gpu", 73, null, 83, s.fanHotLimits.gpu_c),
       hotRow("board", 50, null, 90, s.fanHotLimits.board_c),
     ],
-  };
+  });
 }
 
 // ---- status ----
@@ -1749,15 +1795,17 @@ function displayShown(s: DemoState, config: DisplayConfig): DisplayValue {
 function displayList(): DisplayStatus[] {
   const s = st();
   const config = s.displayConfig ?? { ...DISPLAY_DEFAULT };
-  return [
-    {
-      info: displayInfo(),
-      config,
+  const infos = s.stressDisplays ?? [displayInfo()];
+  return infos.map((info, i) => {
+    const own = i === 0 ? config : { ...config, device: info.id };
+    return {
+      info,
+      config: own,
       // Nothing is written to a display before a source is saved for it.
-      shown: s.displayConfig ? displayShown(s, config) : null,
-      saved: s.displayConfig != null,
-    },
-  ];
+      shown: i === 0 && s.displayConfig ? displayShown(s, own) : null,
+      saved: i === 0 && s.displayConfig != null,
+    };
+  });
 }
 
 /** The daemon's own validation (crates/canvas-daemon/src/displays.rs). */
@@ -2049,14 +2097,14 @@ export async function demoRequest(method: string, path: string, body: unknown): 
 
   if (head === "hardware") {
     if (seg.length === 1 && method === "GET") {
-      return hardwareScenario();
+      return applyStressHardware(hardwareScenario());
     }
     return bad();
   }
 
   if (head === "drivers") {
     if (seg.length === 1 && method === "GET") {
-      return { drivers: s.drivers.map((d) => ({ ...d })) };
+      return { drivers: applyStressDrivers(s.drivers.map((d) => ({ ...d }))) };
     }
     if (seg.length === 2 && method === "PUT") {
       const id = seg[1] ?? "";
@@ -2068,14 +2116,14 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       driver.waiting = false;
       driver.changed_from_release = null;
       driver.last_error = null;
-      return { ...driver };
+      return applyStressDrivers([{ ...driver }])[0]!;
     }
     return bad();
   }
 
   if (head === "devices") {
     if (seg.length === 2 && seg[1] === "unknown" && method === "GET") {
-      return unknownDevicesScenario();
+      return applyStressUnknownDevices(unknownDevicesScenario());
     }
     if (seg.length === 1 && method === "GET") {
       // A rescan (the onboarding's "Rescan" asks with ?rescan=1) finds what was held back.
@@ -3134,7 +3182,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
       const profile = s.fanProfiles.find((p) => p.name === name);
       if (!profile) fail(404, "not_found", `no fan profile named ${name}`);
       s.activeProfile = name;
-      for (const h of FAN_HEADERS) s.fanModes[h.id] = profile.headers[h.id] ?? { mode: "bios" };
+      for (const h of s.stressHeaders ?? FAN_HEADERS) s.fanModes[h.id] = profile.headers[h.id] ?? { mode: "bios" };
       return { name };
     }
     if (seg[1] === "profiles" && method === "GET") {

@@ -195,6 +195,25 @@
   }
 }
 
+/* In the band layout the checklist sits above the page: cap its height so its keys and the page
+   below stay inside the window, and scroll the rows inside it. */
+@container page (max-width: 1099px) {
+  .panel {
+    flex: 0 1 auto;
+    max-height: 50%;
+    overflow: auto;
+  }
+
+  /* The keys stay in reach while the rows scroll under them. */
+  .keys {
+    position: sticky;
+    bottom: calc(var(--s3) * -1);
+    padding: var(--s2) 0;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+  }
+}
+
 /* A box wide enough for the page and a column: the checklist is the right column. */
 @container page (min-width: 1100px) {
   .frame[data-setup="on"] {

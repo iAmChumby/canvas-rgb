@@ -1,0 +1,1 @@
+- A refused fan save leaves only the error in the status row, so the old status is not read out as well.
