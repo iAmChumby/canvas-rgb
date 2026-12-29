@@ -124,6 +124,8 @@ pub mod codec;
 pub mod probe;
 pub mod ring;
 pub mod s3;
+#[cfg(test)]
+mod dinput_tests;
 
 use crate::link::io_failure;
 use self::codec::XState;
@@ -321,11 +323,47 @@ macro_rules! no_profile {
     };
 }
 
+macro_rules! cannot_save {
+    () => {
+        "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet."
+    };
+}
+
+/// Why nothing is written to a pad in DInput mode (#1205): the pad keeps one stored profile per
+/// mode, and a commit goes to the XInput one unless it is told otherwise, which canvas-rgb does not
+/// do yet. The editor holds the same sentence, and a test keeps the two equal.
+pub const DINPUT_CANNOT_SAVE: &str = cannot_save!();
+
+/// True when `head`, an image or its first chunk, stores mode 1 (DInput).
+fn in_dinput_mode(head: &[u8]) -> bool {
+    head.get(codec::MODE..codec::MODE + 2) == Some(&1u16.to_le_bytes()[..])
+}
+
+/// A copy goes back only to a pad in the mode it was made in, and never to one in DInput mode
+/// (#1205): a commit would put it over another mode's stored profile. `now` is what the pad holds.
+fn check_restore_mode(now: &[u8], saved: &[u8]) -> Result<(), AdapterError> {
+    if in_dinput_mode(now) {
+        return Err(refuse(DINPUT_CANNOT_SAVE));
+    }
+    if now.get(codec::MODE..codec::MODE + 2) != saved.get(codec::MODE..codec::MODE + 2) {
+        let name = |img: &[u8]| codec::stored_mode(img).unwrap_or("an unknown");
+        return Err(refuse(format!(
+            "This copy was made in {} mode and the controller is in {} mode, so nothing was written.",
+            name(saved),
+            name(now)
+        )));
+    }
+    Ok(())
+}
+
 /// [`no_profile!`] with the mode the image stores, named only when [`codec::mode_name`] knows it.
 fn no_profile_words(img: &[u8]) -> &'static str {
     match codec::stored_mode(img) {
         Some("Switch Pro") => no_profile!(" (Switch Pro)"),
-        Some("DInput") => no_profile!(" (DInput)"),
+        Some("DInput") => concat!(
+            cannot_save!(),
+            " It has no saved profile for this mode, so there are no settings to show."
+        ),
         Some("Mac") => no_profile!(" (Mac)"),
         Some("XInput") => no_profile!(" (XInput)"),
         Some("Extend") => no_profile!(" (Extend)"),
@@ -1009,6 +1047,38 @@ fn read_image(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<Vec<u8>, A
     read_image_raw(vendor, pace).map(|(img, _)| img)
 }
 
+/// One chunk of the profile read: its bytes and the raw reply that carried them.
+fn read_chunk(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    offset: usize,
+) -> Result<(Vec<u8>, Vec<u8>), AdapterError> {
+    let len = codec::CHUNK.min(codec::IMAGE_LEN - offset);
+    let request = codec::read_request(offset).map_err(refuse)?;
+    let mut last = String::from("no reply");
+    for attempt in 1..=ATTEMPTS {
+        vendor
+            .send_report(&request)
+            .map_err(|e| io_failure(format!("the read request for chunk {offset:#x} failed: {e}")))?;
+        for _ in 0..POLLS {
+            let mut buf = [0u8; codec::REPORT_LEN];
+            let n = vendor
+                .read_input(&mut buf, pace.poll_ms)
+                .map_err(|e| io_failure(format!("the reply to chunk {offset:#x} failed: {e}")))?;
+            if n == 0 {
+                continue;
+            }
+            match codec::parse_read_reply(&buf[..n], len, offset) {
+                Ok(data) => return Ok((data.to_vec(), buf[..n].to_vec())),
+                Err(why) => last = why,
+            }
+        }
+        tracing::warn!(offset = offset, attempt, "{}", last);
+    }
+    tracing::warn!(offset = format!("{offset:#x}"), reason = %last, "the pad did not answer a read request");
+    Err(refuse("The controller did not answer, so its settings were not read. Press Read again."))
+}
+
 /// The profile read, keeping the raw reply of every chunk (the ring probe prints and saves them).
 ///
 /// Returns the image and the accepted replies, one per chunk, in order.
@@ -1019,43 +1089,8 @@ fn read_image_raw(
     let mut img = Vec::with_capacity(codec::IMAGE_LEN);
     let mut replies: Vec<Vec<u8>> = Vec::new();
     while img.len() < codec::IMAGE_LEN {
-        let offset = img.len();
-        let len = codec::CHUNK.min(codec::IMAGE_LEN - offset);
-        let request = codec::read_request(offset).map_err(refuse)?;
-        let mut last = String::from("no reply");
-        let mut chunk = None;
-        for attempt in 1..=ATTEMPTS {
-            vendor
-                .send_report(&request)
-                .map_err(|e| io_failure(format!("the read request for chunk {offset:#x} failed: {e}")))?;
-            for _ in 0..POLLS {
-                let mut buf = [0u8; codec::REPORT_LEN];
-                let n = vendor
-                    .read_input(&mut buf, pace.poll_ms)
-                    .map_err(|e| io_failure(format!("the reply to chunk {offset:#x} failed: {e}")))?;
-                if n == 0 {
-                    continue;
-                }
-                match codec::parse_read_reply(&buf[..n], len, offset) {
-                    Ok(data) => {
-                        chunk = Some(data.to_vec());
-                        replies.push(buf[..n].to_vec());
-                        break;
-                    }
-                    Err(why) => last = why,
-                }
-            }
-            if chunk.is_some() {
-                break;
-            }
-            tracing::warn!(offset = offset, attempt, "{}", last);
-        }
-        let Some(data) = chunk else {
-            tracing::warn!(offset = format!("{offset:#x}"), reason = %last, "the pad did not answer a read request");
-            return Err(refuse(
-                "The controller did not answer, so its settings were not read. Press Read again.",
-            ));
-        };
+        let (data, reply) = read_chunk(vendor, pace, img.len())?;
+        replies.push(reply);
         img.extend_from_slice(&data);
         if img.len() < codec::IMAGE_LEN {
             std::thread::sleep(pace.chunk_pause);
@@ -1108,6 +1143,31 @@ fn drain_input(vendor: &mut dyn VendorTransport, pace: Pace) {
     }
 }
 
+/// Why a write session did not go through.
+#[derive(Debug)]
+enum SessionError {
+    /// The gate refused: no session, no chunk and no commit went out.
+    Refused(AdapterError),
+    /// The session had started, so the pad may hold some of it.
+    Failed(AdapterError),
+}
+
+/// The one gate of every write (#1205). The pad itself is asked which mode it is in, right before
+/// the session, and nothing but that read goes out unless it answers with a mode other than DInput.
+fn check_mode(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<(), SessionError> {
+    let (head, _) = read_chunk(vendor, pace, 0).map_err(|e| match e {
+        // A report the pad would not take: told and treated as a refused start of a session.
+        AdapterError::Io(_) => SessionError::Failed(refused_write()),
+        _ => SessionError::Refused(refuse(
+            "The controller did not answer, so nothing was written. Press Read again.",
+        )),
+    })?;
+    if in_dinput_mode(&head) {
+        return Err(SessionError::Refused(refuse(DINPUT_CANNOT_SAVE)));
+    }
+    Ok(())
+}
+
 /// One config write, bracketed the way the vendor's write wrappers bracket it
 /// (`Ultimate2_4Advance2.excerpt.cs`, the static write wrappers): `Reportstate(0)`, 30 ms, the
 /// write chunk(s), about 100 ms (research 5.3), the commit, 30 ms, `Reportstate(1)`.
@@ -1116,14 +1176,17 @@ fn drain_input(vendor: &mut dyn VendorTransport, pace: Pace) {
 /// write chunk (request word 1) and after the commit (request word 6); the commit is never sent
 /// unless every write chunk got a good reply. `Reportstate(1)` is always sent last, even after a
 /// failure. `packets` is the plan: the write chunks, then the commit.
+///
+/// Every write to the pad goes through here, and [`check_mode`] runs before the first of it.
 fn write_session(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     packets: &[Vec<u8>],
-) -> Result<(), AdapterError> {
+) -> Result<(), SessionError> {
     let Some((commit, writes)) = packets.split_last() else {
         return Ok(());
     };
+    check_mode(vendor, pace)?;
     let outcome = (|| -> Result<(), AdapterError> {
         vendor.send_report(&codec::report_state_request(0)).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the start of a write session");
@@ -1158,10 +1221,10 @@ fn write_session(
     match (outcome, closing) {
         (Err(e), Err(c)) => {
             tracing::warn!(closing = %c, "the pad also refused the end of the write session");
-            Err(e)
+            Err(SessionError::Failed(e))
         }
-        (Err(e), Ok(())) => Err(e),
-        (Ok(()), Err(c)) => Err(c),
+        (Err(e), Ok(())) => Err(SessionError::Failed(e)),
+        (Ok(()), Err(c)) => Err(SessionError::Failed(c)),
         (Ok(()), Ok(())) => Ok(()),
     }
 }
@@ -1250,6 +1313,8 @@ struct HandleInner {
     no_profile: std::sync::Mutex<Option<NoProfile>>,
     /// True while a first-profile write is in progress on this handle (#1172 Rule 6).
     creating_profile: std::sync::atomic::AtomicBool,
+    /// Set while the last image on this connection said the pad is in DInput mode (#1205).
+    dinput: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -1293,6 +1358,7 @@ impl Default for VendorHandle {
                 pending: std::sync::Mutex::new(None),
                 no_profile: std::sync::Mutex::new(None),
                 creating_profile: std::sync::atomic::AtomicBool::new(false),
+                dinput: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -1320,6 +1386,7 @@ impl VendorHandle {
     pub fn open_with(&self, transport: Box<dyn VendorTransport>) {
         self.inner.open.store(true, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
+        self.set_dinput(false);
         self.change(Pending::Open(transport));
     }
 
@@ -1328,6 +1395,7 @@ impl VendorHandle {
     pub fn close(&self) {
         self.inner.open.store(false, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
+        self.set_dinput(false);
         self.change(Pending::Close);
     }
 
@@ -1341,6 +1409,15 @@ impl VendorHandle {
         let mut blank = self.blank();
         let logged = words.is_some() && blank.is_some_and(|b| b.logged);
         *blank = words.map(|words| NoProfile { words, logged });
+    }
+
+    /// Whether the last image on this connection said the pad is in DInput mode.
+    fn set_dinput(&self, on: bool) {
+        self.inner.dinput.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn dinput(&self) -> bool {
+        self.inner.dinput.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Why nothing can be read from or written to the profile, when the pad has none saved.
@@ -1390,6 +1467,7 @@ impl VendorHandle {
         };
         // Again here: the session this change waited for may have said it of the old channel.
         self.set_no_profile(None);
+        self.set_dinput(false);
     }
 
     /// Runs `f` with the channel to itself and returns what it returns; `None` when the channel is
@@ -1541,11 +1619,18 @@ impl EightBitDoUltimate2 {
         }
     }
 
+    /// Why no setting can be changed on a connection that does read them: the pad is in DInput
+    /// mode (#1205). `None` when changes are not blocked.
+    pub fn changes_blocked(&self) -> Option<&'static str> {
+        self.vendor.dinput().then_some(DINPUT_CANNOT_SAVE)
+    }
+
     /// True when the pad is on the cable or 2.4G receiver and the last read saw a blank image
-    /// with a known mode (#1172).
+    /// with a known mode (#1172), one that can be written (#1205).
     pub fn can_create_profile(&self) -> bool {
         self.bound == Some(Personality::XInput)
             && self.unavailable.is_none()
+            && !self.vendor.dinput()
             && self.no_saved_profile().is_some_and(|w| w.contains('('))
     }
 
@@ -1645,6 +1730,11 @@ impl EightBitDoUltimate2 {
                     ));
                 }
                 let (saved, replies) = read_image_raw(v, pace)?;
+                // Before the blank check, the dry run and the backup: nothing is created here.
+                handle.set_dinput(in_dinput_mode(&saved));
+                if in_dinput_mode(&saved) {
+                    return Err(refuse(DINPUT_CANNOT_SAVE));
+                }
                 if !codec::is_blank_image(&saved) {
                     return Err(refuse(
                         "This controller already has saved profile data, so nothing was written.",
@@ -1903,11 +1993,17 @@ impl EightBitDoUltimate2 {
             });
         }
 
+        // In DInput mode the settings are read and shown, and none can be changed (#1205).
+        let read_only = if self.vendor.dinput() {
+            sections.iter().flat_map(|s| &s.properties).map(|p| p.key.clone()).collect()
+        } else {
+            read_only()
+        };
         PeripheralSchema {
             device: self.device_id(),
             kind: PeripheralKind::GameController,
             sections,
-            read_only: read_only(),
+            read_only,
             unreported: unreported(),
         }
     }
@@ -1971,6 +2067,7 @@ impl EightBitDoUltimate2 {
                 }));
             }
         };
+        self.vendor.set_dinput(in_dinput_mode(&image));
         // Nothing in a blank image is a setting: none of it is decoded or kept.
         if codec::active_profile(&image).is_none() {
             let why = no_profile_words(&image);
@@ -2045,6 +2142,9 @@ impl EightBitDoUltimate2 {
         if self.personality == Some(Personality::Idle) || self.bound == Some(Personality::Idle) {
             return Err(refuse(RECEIVER_IDLE));
         }
+        if let Some(why) = self.changes_blocked() {
+            return Err(refuse(why));
+        }
         let schema = self.schema();
         for (key, value) in props {
             let Some(def) = schema.property(key) else {
@@ -2080,8 +2180,18 @@ impl EightBitDoUltimate2 {
         // person (#572): the hub still treats it as a link failure (and drops what it kept),
         // but the API now answers with these words instead of "the device stopped answering".
         result.map_err(|e| match e {
-            AdapterError::Protocol(message) => crate::write_failure::write_failure(message),
-            other => other,
+            SessionError::Failed(AdapterError::Protocol(message)) => {
+                crate::write_failure::write_failure(message)
+            }
+            SessionError::Failed(other) => other,
+            // Nothing was sent: what the hub keeps of the pad still holds. A gate that found
+            // DInput mode says so for the schema too.
+            SessionError::Refused(e) => {
+                if matches!(&e, AdapterError::Protocol(m) if m == DINPUT_CANNOT_SAVE) {
+                    self.vendor.set_dinput(true);
+                }
+                e
+            }
         })
     }
 
@@ -2643,6 +2753,21 @@ mod tests {
         (adapter, shared)
     }
 
+    /// A blank pad in XInput mode, the one a first profile can be written to.
+    fn blank_xinput() -> Vec<u8> {
+        let mut image = crate::fake_pad::blank_profile_image();
+        image[codec::MODE..codec::MODE + 2].copy_from_slice(&3u16.to_le_bytes());
+        image
+    }
+
+    /// What a write sent since `before`, without the mode read that goes ahead of every write
+    /// session (#1205).
+    fn session(shared: &Mutex<Shared>, before: usize) -> Vec<Vec<u8>> {
+        let mut sent = shared.lock().unwrap().sent[before..].to_vec();
+        assert_eq!(sent.remove(0), codec::read_request(0).unwrap(), "the mode is read first");
+        sent
+    }
+
     fn number(pairs: &[(&str, f64)]) -> Props {
         pairs.iter().map(|(k, v)| ((*k).to_string(), PropValue::Number(*v))).collect()
     }
@@ -2832,8 +2957,8 @@ mod tests {
 
     // ------------------------------------------------------------------------- no saved profile
 
-    const BLANK_WORDS: &str = "This controller has no saved profile for the mode it is in (DInput), \
-so there are no settings to show and its ring lights cannot be set.";
+    const BLANK_WORDS: &str = "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet. It \
+        has no saved profile for this mode, so there are no settings to show.";
 
     #[tokio::test]
     async fn a_pad_with_no_saved_profile_says_so_and_takes_no_write_1089() {
@@ -2991,7 +3116,7 @@ so there are no settings to show and its ring lights cannot be set.";
         assert!(!path.exists(), "no backup written when refused");
 
         // Invalid cur_slot (3) but slot 0 flag is ENABLED: still NOT blank.
-        let mut partial = crate::fake_pad::blank_profile_image();
+        let mut partial = blank_xinput();
         partial[codec::FLAGS..codec::FLAGS + 4].copy_from_slice(&codec::ENABLED.to_le_bytes());
         let (mut a2, pad2) = fake_pad_adapter(partial, Personality::XInput);
         a2.set_writes_enabled(true);
@@ -3006,7 +3131,7 @@ so there are no settings to show and its ring lights cannot be set.";
     #[tokio::test]
     async fn create_is_refused_with_writes_off_1172() {
         let (mut a, pad) = fake_pad_adapter(
-            crate::fake_pad::blank_profile_image(),
+            blank_xinput(),
             Personality::XInput,
         );
         a.connect().await.unwrap();
@@ -3020,7 +3145,7 @@ so there are no settings to show and its ring lights cannot be set.";
     #[tokio::test]
     async fn create_is_refused_if_writes_turn_off_before_blocking_write_1172() {
         let (mut a, pad) = fake_pad_adapter(
-            crate::fake_pad::blank_profile_image(),
+            blank_xinput(),
             Personality::XInput,
         );
         a.connect().await.unwrap();
@@ -3038,7 +3163,7 @@ so there are no settings to show and its ring lights cannot be set.";
     #[tokio::test]
     async fn create_is_refused_over_bluetooth_1172() {
         let (mut a, pad) = fake_pad_adapter(
-            crate::fake_pad::blank_profile_image(),
+            blank_xinput(),
             Personality::Bluetooth,
         );
         a.set_writes_enabled(true);
@@ -3053,7 +3178,7 @@ so there are no settings to show and its ring lights cannot be set.";
     #[tokio::test]
     async fn create_is_refused_on_idle_dinput_and_unknown_mode_1172() {
         for p in [Personality::Idle, Personality::DInput] {
-            let (mut a, pad) = fake_pad_adapter(crate::fake_pad::blank_profile_image(), p);
+            let (mut a, pad) = fake_pad_adapter(blank_xinput(), p);
             a.set_writes_enabled(true);
             a.connect().await.unwrap();
             let path = temp_backup("personality");
@@ -3063,7 +3188,7 @@ so there are no settings to show and its ring lights cannot be set.";
             assert!(!path.exists());
         }
 
-        let mut bad_mode = crate::fake_pad::blank_profile_image();
+        let mut bad_mode = blank_xinput();
         bad_mode[codec::MODE..codec::MODE + 2].copy_from_slice(&9u16.to_le_bytes());
         let (mut a, pad) = fake_pad_adapter(bad_mode, Personality::XInput);
         a.set_writes_enabled(true);
@@ -3077,13 +3202,13 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn create_saves_a_copy_before_the_first_write_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
         let path = temp_backup("saved-copy");
         let mode = a.create_profile(&a.device_id(), &path, false).await.unwrap();
-        assert_eq!(mode, "DInput");
+        assert_eq!(mode, "XInput");
         let text = std::fs::read_to_string(&path).expect("backup file exists");
         let parsed = probe::ProfileCapture::from_text(&text).expect("backup parses");
         assert_eq!(parsed.image, blank, "backup holds the exact old blank image");
@@ -3118,7 +3243,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn a_failed_read_back_restores_the_copy_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3149,7 +3274,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn pad_vanishes_after_first_chunk_says_what_is_known_and_where_the_copy_is_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3167,7 +3292,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn pad_vanishes_mid_write_reports_partly_written_and_backup_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3185,7 +3310,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn pad_unplugged_between_backup_and_write_sends_zero_write_chunks_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3211,9 +3336,9 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn mode_changes_between_read_and_write_sends_zero_write_chunks_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let mut shifted = blank.clone();
-        shifted[codec::MODE..codec::MODE + 2].copy_from_slice(&3u16.to_le_bytes());
+        shifted[codec::MODE..codec::MODE + 2].copy_from_slice(&0u16.to_le_bytes());
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3241,7 +3366,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn writes_turned_off_between_backup_and_write_sends_zero_write_chunks_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3267,7 +3392,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn restore_fails_when_pad_ignores_writes_tells_person_what_happened_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3289,7 +3414,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn pad_vanishes_after_commit_says_what_is_known_and_where_the_copy_is_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3307,16 +3432,16 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn the_new_image_keeps_the_mode_and_selects_slot_0_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
         let id = a.device_id();
         let path = temp_backup("happy");
         let mode = a.create_profile(&id, &path, false).await.unwrap();
-        assert_eq!(mode, "DInput");
+        assert_eq!(mode, "XInput");
         let img = pad.image();
-        assert_eq!(codec::stored_mode(&img), Some("DInput"), "mode kept");
+        assert_eq!(codec::stored_mode(&img), Some("XInput"), "mode kept");
         assert_eq!(codec::active_profile(&img), Some(0), "slot 0 selected");
         assert_eq!(&img[codec::FLAGS..codec::FLAGS + 4], &codec::ENABLED.to_le_bytes());
         // Unknown fields stay untouched as read from the blank pad.
@@ -3340,7 +3465,7 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn a_concurrent_create_cannot_start_a_second_write_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank, Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
@@ -3362,13 +3487,13 @@ so there are no settings to show and its ring lights cannot be set.";
 
     #[tokio::test]
     async fn dry_run_checks_everything_without_writing_1172() {
-        let blank = crate::fake_pad::blank_profile_image();
+        let blank = blank_xinput();
         let (mut a, pad) = fake_pad_adapter(blank.clone(), Personality::XInput);
         a.set_writes_enabled(true);
         a.connect().await.unwrap();
         let path = temp_backup("dry-run");
         let mode = a.create_profile(&a.device_id(), &path, true).await.unwrap();
-        assert_eq!(mode, "DInput");
+        assert_eq!(mode, "XInput");
         assert_eq!(pad.report_counts(), (36, 0, 0, 0), "only the fresh read ran");
         assert_eq!(pad.image(), blank);
         assert!(!path.exists(), "dry run writes no backup file");
@@ -3378,7 +3503,7 @@ so there are no settings to show and its ring lights cannot be set.";
     fn save_and_verify_backup_rejects_corrupted_file_1172() {
         let path = temp_backup("verify-corrupt");
         let capture = crate::fake_pad::capture_of(
-            &crate::fake_pad::blank_profile_image(),
+            &blank_xinput(),
             Personality::XInput,
         );
         s3::save_and_verify_backup(&path, &capture).unwrap();
@@ -3807,7 +3932,7 @@ so there are no settings to show and its ring lights cannot be set.";
         a.write_settings(&a.device_id(), &number(&[("profile-1-stick-left-start", 20.0)]))
             .await
             .unwrap();
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         assert_eq!(sent.len(), 4, "Reportstate(0), the write, the commit, Reportstate(1)");
         assert_eq!(sent[0], codec::report_state_request(0));
         assert_eq!(sent[1].len(), 64);
@@ -4015,7 +4140,7 @@ so there are no settings to show and its ring lights cannot be set.";
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         a.write_settings(&a.device_id(), &change).await.unwrap();
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         // Two records changed (the stick one and the trigger one), so Reportstate(0), two writes,
         // the commit and Reportstate(1).
         assert_eq!(sent.len(), 5);
@@ -4040,7 +4165,7 @@ so there are no settings to show and its ring lights cannot be set.";
         let before = s.lock().unwrap().sent.len();
         a.set_writes_enabled(true);
         a.write_settings(&a.device_id(), &choice(&[("profile-3-paddle-1", "a")])).await.unwrap();
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         assert_eq!(sent.len(), 4, "Reportstate(0), the entry, the commit, Reportstate(1)");
 
         // The write request: request word 1, the entry's offset, four bytes of data.
@@ -4105,7 +4230,7 @@ so there are no settings to show and its ring lights cannot be set.";
         )
         .await
         .unwrap();
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         assert_eq!(sent.len(), 5, "Reportstate(0), two entries, the commit, Reportstate(1)");
         let first = u32::from_le_bytes(sent[1][14..18].try_into().unwrap()) as usize;
         let second = u32::from_le_bytes(sent[2][14..18].try_into().unwrap()) as usize;
@@ -4158,7 +4283,7 @@ so there are no settings to show and its ring lights cannot be set.";
         let (mut a, s) = ready().await;
         let before = s.lock().unwrap().sent.len();
         a.write_settings(&a.device_id(), &choice(&[("profile-3-paddle-1", "a")])).await.unwrap();
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         let at = codec::map_entry_offset(2, 18).unwrap() as u32;
         let data = [0x00u8, 0x20, 0x00, 0x00];
         let mut write = report("81 04 01 00 00 00");
@@ -4190,7 +4315,7 @@ so there are no settings to show and its ring lights cannot be set.";
             matches!(&err, AdapterError::Io(m) if m.to_string().contains("unexpected answer") && m.to_string().contains("Press Read again")),
             "{err:?}"
         );
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         assert_eq!(sent.len(), 3, "Reportstate(0), the write, Reportstate(1): no commit");
         assert_eq!(sent[0], codec::report_state_request(0));
         assert_eq!(sent[2], codec::report_state_request(1));
@@ -4207,7 +4332,7 @@ so there are no settings to show and its ring lights cannot be set.";
             .await
             .unwrap_err();
         assert!(matches!(&err, AdapterError::Io(m) if m.to_string().contains("did not answer the change")), "{err:?}");
-        let sent = s.lock().unwrap().sent[before..].to_vec();
+        let sent = session(&s, before);
         assert_eq!(sent.len(), 3);
         assert_eq!(sent[2], codec::report_state_request(1));
         assert!(sent.iter().all(|p| *p != codec::commit_request()));
@@ -4227,7 +4352,7 @@ so there are no settings to show and its ring lights cannot be set.";
                 matches!(&err, AdapterError::Io(m) if m.to_string().contains("partly on the controller") && m.to_string().contains("Press Read again")),
                 "{err:?}"
             );
-            let sent = s.lock().unwrap().sent[before..].to_vec();
+            let sent = session(&s, before);
             assert_eq!(sent.len(), 4, "the commit went out, then Reportstate(1)");
             assert_eq!(sent[2], codec::commit_request());
             assert_eq!(sent[3], codec::report_state_request(1));

@@ -120,6 +120,9 @@ pub(super) fn run(
 ) -> Result<S3Outcome, AdapterError> {
     (io.say)("reading the pad's profile image: 36 read requests, nothing written yet");
     let (saved, replies) = read_image_raw(vendor, pace)?;
+    if super::in_dinput_mode(&saved) {
+        return Err(refuse(super::DINPUT_CANNOT_SAVE));
+    }
     let capture = ProfileCapture {
         personality: Some("XInput".to_string()),
         requests_sent: replies.len(),
@@ -206,6 +209,7 @@ pub(super) fn restore_backup(
     if now == backup.image {
         say("the pad's image already matches the backup; nothing to write");
     } else {
+        super::check_restore_mode(&now, &backup.image)?;
         say(&format!("the pad's image differs from the backup: {}", ring::diff_summary(&backup.image, &now)));
         say("writing back the span that differs, then a commit and a read-back");
     }
@@ -592,7 +596,8 @@ mod tests {
     /// pad that holds the whole new profile and on one that lost its cable part way through.
     #[test]
     fn the_copy_of_a_blank_pad_goes_back_from_its_file_text_1172() {
-        let blank = fake_pad::blank_profile_image();
+        let mut blank = fake_pad::blank_profile_image();
+        blank[super::super::codec::MODE] = 3;
         let text = fake_pad::capture_of(&blank, Personality::XInput).to_text();
         let backup = ProfileCapture::from_text(&text).expect("the saved text parses");
         let created = codec::new_profile_image(&blank).unwrap();

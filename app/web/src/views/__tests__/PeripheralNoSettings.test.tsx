@@ -321,7 +321,7 @@ describe("a connection with no settings", () => {
 
   it("offers Create a profile when blank on receiver or cable, asks inline with exact words, and never offers it over Bluetooth or with a profile (#1172)", async () => {
     const noProfileSentence =
-      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+      "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.";
     const blankPad = pad("eightbitdo-ultimate-2:2dc8", {
       info: {
         ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,
@@ -346,7 +346,7 @@ describe("a connection with no settings", () => {
     api.peripheral.mockImplementation(async () => current);
     api.createPeripheralProfile.mockImplementation(async () => {
       current = createdPad;
-      return { created: true, mode: "DInput", backup: "copy.txt", message: "ok" };
+      return { created: true, mode: "XInput", backup: "copy.txt", message: "ok" };
     });
 
     render(<PeripheralsView />);
@@ -360,7 +360,7 @@ describe("a connection with no settings", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
       screen.getByText(
-        "This saves a default profile to the controller for the mode it is in (DInput). canvas-rgb keeps a copy of what was there first.",
+        "This saves a default profile to the controller for the mode it is in (XInput). canvas-rgb keeps a copy of what was there first.",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -388,7 +388,7 @@ describe("a connection with no settings", () => {
     const blankPad = pad(id, {
       info: { ...pad(id, {}, true).info, connection: "receiver_or_cable" },
       problem:
-        "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.",
+        "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.",
     });
     const partly = pad(
       id,
@@ -440,7 +440,7 @@ describe("a connection with no settings", () => {
 
   it("keeps Change enabled when blank on receiver or cable with writes off so the person is not deadlocked (#1172)", async () => {
     const noProfileSentence =
-      "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+      "This controller has no saved profile for the mode it is in (XInput), so there are no settings to show and its ring lights cannot be set.";
     const blankWritesOff = pad("eightbitdo-ultimate-2:2dc8", {
       info: {
         ...pad("eightbitdo-ultimate-2:2dc8", {}, true).info,

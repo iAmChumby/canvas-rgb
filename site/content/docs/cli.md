@@ -440,7 +440,7 @@ Shows the stage of a peripheral read that is running now (`idle`, `opening`, `wa
 
 `canvas-rgb peripherals create-profile <id> [--dry-run]`
 
-Creates a first saved default profile on a controller whose fresh read shows a blank image. Saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. With `--dry-run`, checks every precondition without saving a copy or writing to the controller.
+Creates a first saved default profile on a controller whose fresh read shows a blank image. Saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. With `--dry-run`, checks every precondition without saving a copy or writing to the controller. A controller in DirectInput mode is refused, `--dry-run` too: canvas-rgb does not save to it in that mode. After a profile is saved, turn the controller off and on to check that it kept it.
 
 ## audio
 

@@ -268,9 +268,20 @@ to 2). The adapter then decodes nothing, and writes nothing unless the person as
 settings, and the Devices page says it in the stick rings' details. The idle background read leaves such a
 pad alone; **Read again** and a new connection ask it again.
 
+**Two stores, and nothing is written in DInput mode (#1205).** The pad keeps one stored profile per mode,
+one for XInput (flash `0x7A000`) and one for DInput (`0x7B000`), and holds the loaded one in memory. A commit
+goes to the store named by a separate value that powers on as XInput and is changed only by request `0x14`,
+which canvas-rgb does not send. So a commit from a pad that loaded the DInput store goes over the XInput
+profile, and the read-back, which reads memory only, still matches. This comes from reading the pad's firmware
+(1.09 and 1.10); it is UNKNOWN for other versions. While the image says mode 1, canvas-rgb therefore writes
+nothing: no field, no ring color, no first profile, no copy put back. The one gate is `check_mode` in
+`write_session` (`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): it reads the pad's mode right
+before every session. Settings are still read and shown. A copy also goes back only to a pad in the mode it
+was made in.
+
 **Creating a first profile (#1172).** `Create a profile` on the page, or
 `canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1
-for the mode the pad reports. It needs Change on, and the receiver or a cable. `create_profile` in
+for the mode the pad reports. It needs Change on, the receiver or a cable, and a mode other than DInput. `create_profile` in
 `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs` reads the image, refuses anything but a blank one
 with a known mode, saves a copy to `peripheral-backups/8bitdo-ultimate-2-profile-<time>.txt` in the
 canvas-rgb data folder and reads that file back, reads the pad a second time, and only then writes the
@@ -279,9 +290,10 @@ that cannot be confirmed either, the message says so and names the copy.
 
 The app has no command that puts a copy back. From a checkout,
 `cargo run -p canvas-adapters --example ring_s3 -- --restore-from <file> --i-mean-it` does, on a cable or the
-receiver with canvas-rgb closed. Creating a profile is proven on a real pad (2026-12-28, blank, mode DInput):
-it was written, read back the same, and the app then showed its settings. Putting a copy back is proven on the
-fake pad only: whether the real pad takes `0xFF` back as erased flash is UNKNOWN.
+receiver with canvas-rgb closed. A read-back sees the pad's memory, so it cannot show that the profile was
+kept: turn the pad off and on and read it again. The one create run on a real pad (2026-12-28, blank, mode
+DInput) read back the same and was gone later (#1205). Creating a profile and putting a copy back are proven
+on the fake pad only: whether a real pad keeps one, and takes `0xFF` back as erased flash, is UNKNOWN.
 
 ## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 

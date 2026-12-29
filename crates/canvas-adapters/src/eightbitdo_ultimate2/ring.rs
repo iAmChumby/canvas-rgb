@@ -62,8 +62,8 @@ use canvas_proto::traits::{AdapterError, DeviceAdapter};
 
 use super::probe::CUSTOM_COLOURS;
 use super::{
-    codec, read_image, refuse, write_session, Pace, VendorHandle, VendorTransport, DISPLAY_NAME,
-    MANUFACTURER, VENDOR_ID,
+    codec, read_image, refuse, write_session, Pace, SessionError, VendorHandle, VendorTransport,
+    DISPLAY_NAME, MANUFACTURER, VENDOR_ID,
 };
 use crate::royuan::{
     StillStore, StoredStills, LOST_HISTORY_HOLD_OFF, STORE_HOLD_OFF, UPLOADS_PER_DAY_MAX,
@@ -197,6 +197,8 @@ pub enum Held {
     StoreDead,
     /// The pad has no saved profile for its mode, so there is no record to write (#1089).
     NoProfile,
+    /// The pad is in DInput mode, where nothing is written (#1205).
+    DInput,
 }
 
 /// What the adapter knows about its writes. It never says what the rings show: the light cannot
@@ -479,6 +481,10 @@ impl DeviceAdapter for RingLightAdapter {
             self.hold_no_profile();
             return Ok(());
         }
+        if self.handle.dinput() {
+            self.status.held = Some(Held::DInput);
+            return Ok(());
+        }
         if self.shown == Some(hash) {
             self.status.held = None;
             return Ok(());
@@ -516,8 +522,10 @@ impl DeviceAdapter for RingLightAdapter {
                     return Err(Held::NotIdle);
                 }
                 let still = write_still(v, pace, &words);
-                if let Ok(Some(why)) = still {
-                    handle.set_no_profile(Some(why));
+                match still {
+                    Ok(Some(Unwritten::NoProfile(why))) => handle.set_no_profile(Some(why)),
+                    Ok(Some(Unwritten::DInput)) => handle.set_dinput(true),
+                    _ => {}
                 }
                 Ok(still)
             })
@@ -540,12 +548,18 @@ impl DeviceAdapter for RingLightAdapter {
                 let _ = self.persist(None);
                 Ok(())
             }
-            Some(Ok(Ok(Some(_)))) => {
+            Some(Ok(Ok(Some(why)))) => {
                 // Only reads went out, so the attempt does not count.
                 self.status = status_before;
                 self.attempts_ms.pop_back();
                 let _ = self.persist(None);
-                self.hold_no_profile();
+                match why {
+                    Unwritten::NoProfile(_) => self.hold_no_profile(),
+                    Unwritten::DInput => {
+                        tracing::warn!("the ring lights are not set: {}", super::DINPUT_CANNOT_SAVE);
+                        self.status.held = Some(Held::DInput);
+                    }
+                }
                 Ok(())
             }
             Some(Ok(Ok(None))) => {
@@ -651,17 +665,28 @@ pub(super) fn prepare_from(
     Ok(Prepared { saved, active, at, record })
 }
 
+/// Why [`write_still`] sent nothing but reads.
+#[derive(Clone, Copy)]
+enum Unwritten {
+    /// The pad has no saved profile; the words say which mode it is in.
+    NoProfile(&'static str),
+    /// The pad is in DInput mode (#1205).
+    DInput,
+}
+
 /// Writes the colour set into the active profile's custom ring record, checking before and after.
-/// Blocking, with the channel to itself. `Some` is why nothing was written: the pad has no saved
-/// profile.
+/// Blocking, with the channel to itself. `Some` is why nothing was written.
 fn write_still(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     words: &[[u8; 4]; CUSTOM_COLOURS],
-) -> Result<Option<&'static str>, AdapterError> {
+) -> Result<Option<Unwritten>, AdapterError> {
     let image = read_image(vendor, pace)?;
     if codec::active_profile(&image).is_none() {
-        return Ok(Some(super::no_profile_words(&image)));
+        return Ok(Some(Unwritten::NoProfile(super::no_profile_words(&image))));
+    }
+    if super::in_dinput_mode(&image) {
+        return Ok(Some(Unwritten::DInput));
     }
     let prepared = prepare_from(image, words, None)?;
     // A noop: the pad already holds this set, nothing to send beyond the reads.
@@ -689,9 +714,14 @@ pub(super) fn put_and_verify_for(
     prepared: &Prepared,
     what: &str,
 ) -> Result<(), AdapterError> {
-    if let Err(first) = put_bytes(vendor, pace, prepared.at, &prepared.record) {
-        let restored = restore_for(vendor, pace, &prepared.saved, what);
-        return Err(refuse(format!("{first}; {restored}")));
+    match put_bytes(vendor, pace, prepared.at, &prepared.record) {
+        Ok(()) => {}
+        // Nothing was sent, so there is nothing to put back.
+        Err(SessionError::Refused(e)) => return Err(e),
+        Err(SessionError::Failed(first)) => {
+            let restored = restore_for(vendor, pace, &prepared.saved, what);
+            return Err(refuse(format!("{first}; {restored}")));
+        }
     }
     let expected = prepared.expected();
     let after = match read_image(vendor, pace) {
@@ -717,10 +747,11 @@ pub(super) fn put_bytes(
     pace: Pace,
     at: usize,
     bytes: &[u8],
-) -> Result<(), AdapterError> {
+) -> Result<(), SessionError> {
     let mut packets = Vec::new();
     for (n, chunk) in bytes.chunks(codec::CHUNK).enumerate() {
-        packets.push(codec::write_request(at + n * codec::CHUNK, chunk).map_err(refuse)?);
+        let packet = codec::write_request(at + n * codec::CHUNK, chunk);
+        packets.push(packet.map_err(|e| SessionError::Refused(refuse(e)))?);
     }
     packets.push(codec::commit_request());
     write_session(vendor, pace, &packets)
@@ -787,7 +818,12 @@ pub(super) fn restore_exact(
     }
     let first = now.iter().zip(saved).position(|(a, b)| a != b).unwrap_or(0);
     let last = now.iter().zip(saved).rposition(|(a, b)| a != b).unwrap_or(first);
-    let ranged = put_bytes(vendor, pace, first, &saved[first..=last]);
+    super::check_restore_mode(&now, saved)?;
+    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last]) {
+        Ok(()) => None,
+        Err(SessionError::Refused(e)) => return Err(e),
+        Err(SessionError::Failed(e)) => Some(e.to_string()),
+    };
     match read_image(vendor, pace) {
         Ok(img) if img == saved => return Ok(Restored::Range),
         Ok(_) => {}
@@ -797,15 +833,19 @@ pub(super) fn restore_exact(
             )))
         }
     }
-    let whole = put_bytes(vendor, pace, 0, saved);
+    let whole = match put_bytes(vendor, pace, 0, saved) {
+        Ok(()) => None,
+        Err(SessionError::Refused(e)) => return Err(e),
+        Err(SessionError::Failed(e)) => Some(e.to_string()),
+    };
     match read_image(vendor, pace) {
         Ok(img) if img == saved => Ok(Restored::Whole),
         Ok(img) => Err(refuse(format!(
             "the image still differs from the saved one after a full write-back ({}; first try: {:?}, \
              second try: {:?})",
             diff_summary(saved, &img),
-            ranged.err().map(|e| e.to_string()),
-            whole.err().map(|e| e.to_string())
+            ranged,
+            whole
         ))),
         Err(e) => Err(refuse(format!(
             "the saved image was written back but could not be read to check it ({e})"
@@ -1007,7 +1047,7 @@ mod tests {
         let id = ring_device_id();
         r.adapter.write_frame(&id, &solid(255, 0, 0)).await.unwrap();
         let (reads, writes, commits, states) = counts(&r.pad);
-        assert_eq!(reads, 72, "the image is read before and read back after: 2 x 36");
+        assert_eq!(reads, 73, "the image is read before and after, and the mode once: 2 x 36 + 1");
         assert_eq!(writes, 3, "the 100-byte record is three chunks");
         assert_eq!(commits, 1);
         assert_eq!(states, 2, "Reportstate(0) before and Reportstate(1) after");

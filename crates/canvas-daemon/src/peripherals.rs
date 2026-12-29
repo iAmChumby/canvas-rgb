@@ -268,6 +268,12 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         None
     }
 
+    /// Why settings that are read and shown cannot be changed, when that is so (#1205): the schema
+    /// marks them read-only, and this is the reason to say.
+    fn changes_blocked(&self) -> Option<&'static str> {
+        None
+    }
+
     /// True when the reason above comes from the device's last read and not its connection, so
     /// **Read again** asks the device once more (#1089).
     fn settings_recheckable(&self) -> bool {
@@ -416,6 +422,10 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
     /// saved profile.
     fn settings_unavailable(&self) -> Option<&'static str> {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
+    }
+
+    fn changes_blocked(&self) -> Option<&'static str> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::changes_blocked(self)
     }
 
     fn settings_recheckable(&self) -> bool {
@@ -1085,6 +1095,13 @@ impl PeripheralHub {
         let (index, schema) = owner_of(&mut adapters, device).await?;
         let adapter = &adapters[index];
         Ok((schema, adapter.settings_unavailable(), adapter.settings_recheckable()))
+    }
+
+    /// Why this device's settings can be read and shown, and not changed (#1205).
+    pub async fn changes_blocked(&self, device: &DeviceId) -> Option<&'static str> {
+        let mut adapters = self.adapters.lock().await;
+        let (index, _) = owner_of(&mut adapters, device).await.ok()?;
+        adapters[index].changes_blocked()
     }
 
     /// Like [`PeripheralHub::describe_reach`], also returning the full settings schema when
