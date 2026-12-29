@@ -39,8 +39,10 @@ const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : und
 const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 const mutate = args.includes("--mutate");
 const shots = flag("--shots");
-const PAGES = 12; // tabs at work at once: the whole run stays near the 315 s baseline on a shared PC
-const WAIT_MS = 15000; // with nothing new finished; a page that keeps finishing pictures gets up to LONGEST_MS
+// Tabs at work at once: 12 keep the whole run near the 315 s baseline on a shared PC. A GitHub
+// machine has 4 cores, and 12 tabs starting together there leave some with nothing done for 15 s.
+const PAGES = Math.min(12, os.availableParallelism() * 2);
+const WAIT_MS = process.env.CI ? 30000 : 15000; // with nothing new finished; a page that keeps finishing pictures gets up to LONGEST_MS
 const LONGEST_MS = 60000;
 const MOVE_PX = 6;
 
