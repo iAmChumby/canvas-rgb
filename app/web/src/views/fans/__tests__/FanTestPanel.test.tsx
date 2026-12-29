@@ -92,7 +92,10 @@ describe("FanTestPanel", () => {
         { header: "sys_fan3", result: { kind: "no_rise" } },
       ],
     };
-    const { rerender, onClose } = renderPanel({ test: passed });
+    const names: Record<string, string> = { cpu_fan: "CPU fan", sys_fan1: "System fan 1" };
+    const { rerender, onClose } = renderPanel({ test: passed, nameOf: (id) => names[id] ?? id });
+    expect(screen.getByText("CPU fan")).toBeTruthy();
+    expect(screen.queryByText("cpu_fan")).toBeNull();
     expect(screen.getByText("3 fans can now be controlled. The rest stay with your BIOS.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledTimes(1);

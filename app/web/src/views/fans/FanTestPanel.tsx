@@ -112,6 +112,7 @@ function stopMessage(
 
 export function FanTestPanel({
   test,
+  nameOf = (header) => header,
   silent,
   busy,
   error,
@@ -123,6 +124,8 @@ export function FanTestPanel({
   onClose,
 }: {
   test: FanTestStatus | null;
+  /** The name the Fans page gives a header, so a result reads as the fan and never as the chip's id. */
+  nameOf?: (header: string) => string;
   silent: boolean;
   busy: boolean;
   error: Failure | null;
@@ -265,7 +268,7 @@ export function FanTestPanel({
                     const info = resultLabel(row.result);
                     return (
                       <li className={s.resultRow} key={row.header}>
-                        <span className="fig">{row.header}</span>
+                        <span>{nameOf(row.header)}</span>
                         <StateDot tone={info.tone}>{info.text}</StateDot>
                       </li>
                     );

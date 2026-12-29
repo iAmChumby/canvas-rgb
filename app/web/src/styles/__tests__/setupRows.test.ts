@@ -35,8 +35,13 @@ describe("the setup checklist's text", () => {
     expect(css).not.toMatch(/text-overflow\s*:\s*ellipsis|line-clamp|white-space\s*:\s*nowrap/);
   });
 
-  it("gives every row one height with two lines for the value", () => {
+  it("gives a row with something to do one height, with two lines for the value", () => {
     expect(rule(".row")).toMatch(/grid-template-rows\s*:\s*28px 36px 40px/);
     expect(rule(".row")).toMatch(/\bheight\s*:\s*120px/);
+  });
+
+  it("leaves no hole where a row has nothing to do", () => {
+    expect(rule(".row > .why:empty")).toMatch(/display\s*:\s*none/);
+    expect(rule(".row:has(> .why:empty)")).toMatch(/\bheight\s*:\s*auto/);
   });
 });

@@ -1,7 +1,7 @@
 /*
  * The setup checklist (#579): flat rows with a lamp, a name, why it matters and what was read.
- * Every row has one height in every state, so a tick never resizes or reorders anything. No text
- * is cut off: the why and the value each have two lines and wrap by whole words, the strings in
+ * A row with something to do has one height; a row with nothing to do is its name and value only.
+ * No text is cut off: the why and the value each have two lines and wrap by whole words, the strings in
  * `lib/setup.ts` fit them in the narrowest row, and a longer name gives way to a shorter sentence.
  * Every colour is a token; nothing glows.
  */
@@ -114,6 +114,20 @@
 
 .row[data-state="done"] .value {
   color: var(--ink);
+}
+
+/* With nothing left to do there is no sentence between the name and the value, and no hole. */
+.row:has(> .why:empty) {
+  grid-template-rows: 28px auto;
+  height: auto;
+}
+
+.row > .why:empty {
+  display: none;
+}
+
+.row:has(> .why:empty) > .value {
+  grid-row: 2;
 }
 
 /* The lamp: off is a dark well, lit is the "ok" hue, and a row nothing could check is a dashed

@@ -327,6 +327,10 @@ export function FansView() {
     if (id) document.querySelector<HTMLElement>(`.fan-cards [data-header-id="${id}"]`)?.focus();
   }, [sheetOpen, selected?.id]);
   const headers = fans?.headers ?? [];
+  const nameOfHeader = (id: string) => {
+    const h = headers.find((x) => x.id === id);
+    return h ? plainLabel(h.label) : id;
+  };
   /**
    * The header rows are one Tab stop (#723): Tab enters the table once, ArrowUp and
    * ArrowDown move between rows, and looking around opens nothing in the editor. Each
@@ -422,6 +426,7 @@ export function FansView() {
         <div className="stack fan-test-pane">
           <FanTestPanel
             test={currentTest}
+            nameOf={nameOfHeader}
             silent
             busy={testBusy}
             error={testError}
@@ -446,6 +451,7 @@ export function FansView() {
         <div className="stack">
           <FanTestPanel
             test={currentTest}
+            nameOf={nameOfHeader}
             silent={false}
             busy={testBusy}
             error={testError}

@@ -1,0 +1,1 @@
+- Setup shows the motherboard's and every device's whole name, and a finished step no longer leaves an empty gap.

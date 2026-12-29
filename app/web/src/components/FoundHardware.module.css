@@ -56,9 +56,7 @@
   color: var(--mute);
   font-size: var(--t14);
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: pretty;
 }
 
 .scrollWrap {
@@ -174,9 +172,8 @@
   font-size: var(--t14);
   font-weight: 600;
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   min-width: 0;
 }
 
