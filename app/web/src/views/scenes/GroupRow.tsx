@@ -227,6 +227,8 @@ export function GroupRow({
         onClose={() => setPicking(false)}
         label={`What ${group.name} plays`}
         className={s.pickerPopover}
+        // The wide two-column panel hangs from the key's own left edge so it grows into the page.
+        align="start"
         // The picker is tall: without this it is clamped back over the anchor's row, covering
         // the mode cell on a short or narrow window (#469).
         keepClearOfAnchor

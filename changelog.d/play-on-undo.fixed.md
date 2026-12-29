@@ -1,0 +1,1 @@
+- Play on no longer ticks every group in advance, and after a play an Undo key puts the groups back to the effects they played before.

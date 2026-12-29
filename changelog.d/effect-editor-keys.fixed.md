@@ -1,0 +1,1 @@
+- In the smallest window the effect editor shows its Save and Close keys without scrolling, with the preview capped beside them.

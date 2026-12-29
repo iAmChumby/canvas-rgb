@@ -72,6 +72,17 @@ describe("the empty library", () => {
     // The hidden file input is the picker: the key opens it.
     expect(click).toHaveBeenCalled();
   });
+
+  it("shows no inspector still loading an effect when the library is read and empty", async () => {
+    const view = await mount("empty:effects");
+    await view.findByText("No effects yet");
+    expect(screen.queryByRole("region", { name: "Inspector" })).toBeNull();
+    expect(view.container.querySelector(".rd-eff-body")?.getAttribute("data-empty")).toBe("true");
+    // The New effect key still opens its chooser in the pane, so that path is not hidden away.
+    fireEvent.click(screen.getByRole("button", { name: "New effect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "HTML effect" }));
+    await screen.findByTestId("new-effect");
+  });
 });
 
 describe("a search that matches nothing", () => {

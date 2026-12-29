@@ -1293,24 +1293,31 @@
   font: 600 var(--t15) / 1.2 var(--fu);
 }
 
-/* The picker in a popover under a row's effect key: wider than the usual list, and one width in
-   every state (#367). The panel is as wide as its content, so anything that changes with the
-   pointer - the line under the list, which says what the lights show, and the PLAYING tag - moved
-   the whole menu. The width is set here instead: the picture (132 px), the gap, the name, the gap
-   and the fixed PLAYING column (64 px), plus the panel's own padding and border. */
+/* The picker in a popover under a row's effect key: wider than the usual list, in two columns
+   so a short window still shows most of the library, and one width in every state (#367). The
+   panel is as wide as its content, so anything that changes with the pointer - the line under
+   the list, which says what the lights show, and the PLAYING tag - moved the whole menu. The
+   width is set here instead: two rows side by side, each the picture, the gap, the name, the
+   gap and the fixed PLAYING column (64 px), plus the panel's own padding and border. */
 .pickerPopover {
-  width: min(380px, calc(100vw - 16px));
-  max-width: min(380px, calc(100vw - 16px));
+  width: min(640px, calc(100vw - 16px));
+  max-width: min(640px, calc(100vw - 16px));
 }
 
-/* Below 900 the panel opens next to the effect key, so it is kept narrow enough to stop short
-   of the mode cell at the row's far edge (#469). The panel is in a portal at the document root,
-   so this is a window rule, not the page's container query. */
-@media (max-width: 900px) {
-  .pickerPopover {
-    width: min(360px, calc(100vw - 60px));
-    max-width: min(360px, calc(100vw - 60px));
-  }
+.pickerPopover .pickerRows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--s3);
+}
+
+.pickerPopover .pickRow {
+  grid-template-columns: 76px minmax(0, 1fr) 64px;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2) var(--s1) 0;
+}
+
+.pickerPopover .pickStrip {
+  height: 32px;
 }
 
 /* ---------- the devices in a group ---------- */

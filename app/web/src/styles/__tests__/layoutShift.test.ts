@@ -96,6 +96,15 @@ describe("the Scenes effect picker keeps one width (#367)", () => {
     }
   });
 
+  it("the popover lays the effect list out in two columns so more fit in a short window", () => {
+    const rows = forSelector(scenesCss, ".pickerPopover .pickerRows");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(decl(rows[0]!, "grid-template-columns")).toContain("repeat(2");
+    const panel = forSelector(scenesCss, ".pickerPopover");
+    expect(panel.length).toBeGreaterThan(0);
+    expect(decl(panel[0]!, "width")).toContain("640px");
+  });
+
   it("a long effect name stays on one line, and the hint keeps its two", () => {
     // An HTML effect's name is its file's `<title>`: the spine caps a group at 40 characters and a
     // stack at 60, but an effect's own name has no cap, so the row has to hold any name. One line

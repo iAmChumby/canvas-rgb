@@ -3341,6 +3341,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.rd-effects .rd-eff-body[data-empty="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .rd-effects .rd-eff-body[data-editing="true"] .rd-eff-gallery {
   display: none;
 }
@@ -4093,8 +4097,27 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     overflow: auto;
   }
 
+  /* The side pane is half the inspector here: its actions (Save, Close) come first, so they
+     are on screen without scrolling, and the preview follows them. Flex start keeps the top
+     of the pane visible when its content is taller than the pane. */
+  .eff-edit-main[data-code="true"] .eff-edit-side {
+    justify-content: flex-start;
+  }
+
+  .eff-edit-main[data-code="true"] .eff-edit-title {
+    order: -1;
+  }
+
   .eff-side-panels {
     gap: var(--s2);
+  }
+}
+
+/* The smallest window with the code showing: the preview is capped beside the pinned actions
+   so it does not take the whole side pane and hide the title and Save under it. */
+@container page (max-height: 700px) and (max-width: 780px) {
+  .eff-edit-main[data-code="true"] .eff-live {
+    max-width: 132px;
   }
 }
 
@@ -4203,6 +4226,23 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .prop-item[data-kind="number"] .num {
   width: 64px;
+}
+
+/* The number entry and its out-of-range line: in a property row the wrapper steps out of the
+   grid so the error can span the whole row under the slider and the number, instead of being
+   squeezed into the number's own 64 px column. */
+.num-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s15);
+}
+
+.prop-item[data-kind="number"] .prop-control > .num-field-wrap {
+  display: contents;
+}
+
+.prop-item[data-kind="number"] .prop-control .error-line {
+  grid-column: 1 / -1;
 }
 
 .prop-control {

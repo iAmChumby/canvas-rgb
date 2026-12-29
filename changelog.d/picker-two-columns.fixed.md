@@ -1,0 +1,1 @@
+- A group's effect picker now lays its effects out in two columns in a wider panel, so more of the library fits in a short window.

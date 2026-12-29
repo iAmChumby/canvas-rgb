@@ -6,6 +6,7 @@ import { StaleNotice } from "@/components/StaleNotice";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUUpLeft,
   CaretDown,
   CaretLeft,
   DownloadSimple,
@@ -83,6 +84,7 @@ import type { Pattern } from "@/proto/Pattern";
 import type { PropValue } from "@/proto/PropValue";
 import type { PropertyDef } from "@/proto/PropertyDef";
 import type { Props } from "@/proto/props";
+import type { Plays } from "@/proto/Plays";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import styles from "./EffectsView.module.css";
 
@@ -180,6 +182,29 @@ const INSPECT_TRIES = 6;
 function loadRefusal(inspect: EffectInspectResponse): Failure {
   const finding = inspect.diagnostics.find((d) => d.severity === "error");
   return new Error(finding ? finding.message : "The effect does not load.");
+}
+
+/** One Play on … press: the groups it changed and what each played before, so it can be put back. */
+type PlayStep = { sceneId: string; effectId: string; groups: { id: string; name: string; plays: Plays }[] };
+
+/** The newest way back for this effect in this scene, if any. */
+function lastPlayStep(steps: PlayStep[], effectId: string, sceneId: string | null): PlayStep | null {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step && step.effectId === effectId && (sceneId === null || step.sceneId === sceneId)) return step;
+  }
+  return null;
+}
+
+/** What an undo will put back, in words for its accessible name. */
+function playBackWords(step: PlayStep, effects: { id: string; name: string }[] | null): string {
+  return step.groups
+    .map((g) => {
+      if (g.plays.type === "off") return `${g.name} back to off`;
+      const name = effects?.find((e) => e.id === g.plays.effect)?.name ?? "what it played before";
+      return `${g.name} back to ${name}`;
+    })
+    .join(", ");
 }
 
 export function EffectsView() {
@@ -310,6 +335,10 @@ export function EffectsView() {
   // or a delete). An effect's message shows only on that effect. A read never clears one: the
   // next attempt at the same write, or an edit of that effect, does (#156).
   const [writeError, setWriteErrorState] = useState<{ id: string | null; error: Failure } | null>(null);
+  /** One Play on … press: the changed groups and what each played before, so it can be put back. */
+  const [playSteps, setPlaySteps] = useState<PlayStep[]>([]);
+  const [undoingPlay, setUndoingPlay] = useState(false);
+  const [undoPlayError, setUndoPlayError] = useState<{ effectId: string; error: Failure } | null>(null);
   const failWrite = useCallback(
     (id: string | null, e: unknown) => setWriteErrorState({ id, error: caught(e) }),
     [],
@@ -613,11 +642,69 @@ export function EffectsView() {
   const { el: applyPulseEl, fire: pulseApply } = useSuccessPulse();
   const { el: applyPulseSheetEl, fire: pulseApplySheet } = useSuccessPulse();
 
+  /**
+   * Puts the books back after one Play on … press: only the groups whose plays this press
+   * replaced are written, on the scene's newest revision, so later changes elsewhere stay.
+   */
+  const undoPlay = async (step: PlayStep) => {
+    setUndoingPlay(true);
+    setUndoPlayError(null);
+    try {
+      const answer = await api.scenes.list();
+      const scene = answer.scenes.find((s) => s.id === step.sceneId);
+      if (!scene) {
+        // The scene is gone: nothing on it can be put back.
+        setPlaySteps((cur) => cur.filter((s) => s !== step));
+        return;
+      }
+      const back = new Map(step.groups.map((g) => [g.id, g]));
+      const next = structuredClone(scene);
+      let restored = 0;
+      for (const g of next.groups) {
+        const was = back.get(g.id);
+        if (!was) continue;
+        // A group another change has moved off this effect since is left as it is.
+        if (!(g.plays.type === "effect" && g.plays.effect === step.effectId)) continue;
+        g.plays = structuredClone(was.plays);
+        restored += 1;
+      }
+      if (restored > 0) {
+        await api.scenes.put(scene.id, { scene: next, expected_rev: scene.rev });
+        setPlaySteps((cur) => cur.filter((s) => s !== step));
+        await refreshAll();
+      } else {
+        setPlaySteps((cur) => cur.filter((s) => s !== step));
+      }
+    } catch (e) {
+      setUndoPlayError({ effectId: step.effectId, error: caught(e) });
+    } finally {
+      setUndoingPlay(false);
+    }
+  };
+
   const activate = async (onGroups: string[] | null = null, preset: string | null = null) => {
     if (!selectedId) return;
     // Running is held while the next effect loads, for the same reason as the sliders (#918 A-122).
     if (loadedIdRef.current !== null && loadedIdRef.current !== selectedId) return;
     const id = selectedId;
+    // What each group this press will change plays now: the way back after it lands.
+    const before = activeScene;
+    const targets =
+      before && onGroups && onGroups.length > 0
+        ? before.groups.filter((g) =>
+            onGroups.some((name) => name.toLowerCase() === g.name.toLowerCase() || name === g.id),
+          )
+        : [];
+    const step: PlayStep | null =
+      before && targets.length > 0
+        ? {
+            sceneId: before.id,
+            effectId: id,
+            groups: targets
+              .filter((g) => !(g.plays.type === "effect" && g.plays.effect === id))
+              .map((g) => ({ id: g.id, name: g.name, plays: structuredClone(g.plays) })),
+          }
+        : null;
     clearWrite(id);
     startActivating();
     try {
@@ -628,6 +715,10 @@ export function EffectsView() {
         ...(onGroups && onGroups.length > 0 ? { groups: onGroups } : {}),
       });
       await refreshAll();
+      if (step && step.groups.length > 0) {
+        setPlaySteps((cur) => [...cur.slice(-19), step]);
+        setUndoPlayError(null);
+      }
       // One pulse once the effect is on the lights (issue #187, rule 6): it
       // fires only here, after the daemon confirmed — never from `running`,
       // so it cannot pulse on mount or when `activeId` changes.
@@ -1884,6 +1975,8 @@ export function EffectsView() {
   const patternShape: BuiltOn = selectedPattern?.built_on ??
     effects?.find((e) => e.id === selectedId)?.built_on ?? { led_count: 1, arrangement: "strip" };
 
+  const playBack = detail ? lastPlayStep(playSteps, detail.schema.id, activeScene?.id ?? null) : null;
+
   const detailNormal = (
     <div className="stack">
       {noScene && (
@@ -1959,6 +2052,27 @@ export function EffectsView() {
                   pulseRef={applyPulseEl}
                   onPlay={(names) => void activate(names)}
                 />
+                {playBack && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<ArrowUUpLeft size={14} />}
+                    busy={undoingPlay}
+                    disabled={held}
+                    aria-label={`Undo play: put ${playBackWords(playBack, effects)}`}
+                    title={`Undo play: put ${playBackWords(playBack, effects)}`}
+                    onClick={() => void undoPlay(playBack)}
+                  >
+                    Undo
+                  </Button>
+                )}
+                {undoPlayError?.effectId === detail.schema.id && (
+                  <ErrorState
+                    compact
+                    context="Could not put the previous effect back:"
+                    error={undoPlayError.error}
+                  />
+                )}
               </div>
               <Chip
                 className="rd-eff-fav"
@@ -2420,6 +2534,9 @@ export function EffectsView() {
   );
   const detailPane =
     editorTarget || newOpen || patternStep || editBusy || editError ? editorPane : detailNormal;
+  // A library that was read and holds no effect has nothing to inspect: the inspector would
+  // show loading placeholders for an effect that can never arrive.
+  const hideInspector = effects !== null && effects.length === 0 && detailPane === detailNormal;
 
   // Build mode: the builder takes the whole page, and the strip carries its own title and keys.
   if (stackParam !== null) {
@@ -2839,7 +2956,11 @@ export function EffectsView() {
         onRetry={() => void retryEffects()}
       />
 
-        <div className="rd-eff-body" data-editing={editing ? "true" : "false"}>
+        <div
+          className="rd-eff-body"
+          data-editing={editing ? "true" : "false"}
+          data-empty={hideInspector ? "true" : undefined}
+        >
           <div
             className={`rd-eff-gallery ${styles.region}`}
             data-f6-region="gallery"
@@ -2848,15 +2969,17 @@ export function EffectsView() {
           >
             {gallery}
           </div>
-          <div
-            className={`rd-eff-inspector ${styles.region}`}
-            data-f6-region="inspector"
-            ref={scrollFocus}
-            role="region"
-            aria-label="Inspector"
-          >
-            {detailPane}
-          </div>
+          {!hideInspector && (
+            <div
+              className={`rd-eff-inspector ${styles.region}`}
+              data-f6-region="inspector"
+              ref={scrollFocus}
+              role="region"
+              aria-label="Inspector"
+            >
+              {detailPane}
+            </div>
+          )}
         </div>
     </div>
   );

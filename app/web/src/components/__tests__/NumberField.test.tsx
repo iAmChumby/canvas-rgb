@@ -41,6 +41,17 @@ describe("NumberField", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it("holds its out-of-range line in a wrapper a property row can let span its whole row", () => {
+    const onCommit = vi.fn();
+    render(<NumberField label="Speed value" min={0} max={100} value={40} onCommit={onCommit} />);
+    const input = screen.getByRole("textbox", { name: "Speed value" });
+    fireEvent.change(input, { target: { value: "letters" } });
+    const line = screen.getByText("Speed value takes a number from 0 to 100.");
+    const wrap = line.closest(".num-field-wrap");
+    expect(wrap).toBeTruthy();
+    expect(wrap?.parentElement?.getAttribute("style")).toBeNull();
+  });
+
   it("stops Escape at the field, so a listener above it never sees the key", () => {
     const above = vi.fn();
     window.addEventListener("keydown", above);
