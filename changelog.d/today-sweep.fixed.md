@@ -1,7 +1,7 @@
 - Effects: "Play on" names the group that already plays an effect instead of showing its id.
 - Effects: while the list loads or fails, the header claims no count and the inspector shows no effect.
 - "+ New pattern" on the Patterns page opens a new pattern right there, and the old instruction to make one in Effects is gone.
-- Error sentences such as "Could not read the fans: the request came back with an error." start with a capital and end with a period, and loading the patterns list says so.
+- Error messages that stand on their own start with a capital letter.
 - The fan test's speed cards call a tach-only fan "no control", the same word the fan list uses.
 - A fan test that did not return a fan says "Restart your PC" once and keeps the safety advice.
 - On a read-only fan board, the reason is said once above the table and the mode, temperature source, curve and limit controls are disabled.

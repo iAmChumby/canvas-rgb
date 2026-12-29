@@ -174,6 +174,14 @@ export function messageOf(e: unknown): string {
   return scrubDeviceIds(message);
 }
 
+/**
+ * An error that stands on its own starts like a sentence. The daemon words many of them in lower
+ * case, to follow a lead ("Not saved: ..."); a name such as "canvas-rgb" or "html:aurora" stays.
+ */
+export function startSentence(text: string): string {
+  return /^[a-z]+[ ,']/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
 /** A failure said after what the editor was doing: "Saved, but it did not start: <words>". */
 export function inContext(lead: string, e: unknown): Failure {
   const text = `${lead} ${messageOf(e)}`;
@@ -184,7 +192,7 @@ export function inContext(lead: string, e: unknown): Failure {
 
 /** The words of a failure for a toast, the one place outside the anatomy. Only `notify` takes it. */
 export function toastText(e: unknown, lead?: string): string {
-  return lead ? `${lead} ${messageOf(e)}` : messageOf(e);
+  return lead ? `${lead} ${messageOf(e)}` : startSentence(messageOf(e));
 }
 
 /** The words of a code problem for the editor's own gutter tooltip. Only `CodeEditor` takes it. */

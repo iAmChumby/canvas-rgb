@@ -50,15 +50,14 @@
   gap: var(--s3);
 }
 
-/* The keys and their edge fades; the "+" key and the "N new" slot sit beside them. The right
-   padding is the "+" key's room, so a scrolling scene key is never drawn under it. */
+/* The keys and their edge fades; the "+" key and the "N new" slot sit beside them. The keys
+   take the room they need and scroll when it runs out; the "+" key follows the last of them. */
 .stripScroll {
   position: relative;
   display: flex;
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  padding-right: calc(var(--s6) * 2);
 }
 
 /* Safe start (#577): the saved scene above is shown and not played. */
@@ -106,7 +105,8 @@
 }
 
 .fadeEnd {
-  right: 0;
+  /* left of the "+" key (40 px and its 8 px of padding) */
+  right: 48px;
   background: linear-gradient(to left, var(--g1), transparent);
 }
 
@@ -117,7 +117,7 @@
 
 .strip {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   align-items: center;
   gap: var(--s2);
@@ -162,13 +162,9 @@
   opacity: 0.8;
 }
 
-/* The "+" key sits in the room reserved beside the scrolling strip, so it stays on screen and
-   never lies over a scene key. */
+/* The "+" key stands right after the last scene, and stays on screen beside the keys once they
+   scroll: it never lies over one. */
 .plusPin {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
