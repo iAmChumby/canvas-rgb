@@ -1,0 +1,3 @@
+- The Pause/Resume error message now sits below the top strip instead of clipping off the top edge.
+- The top strip still shows when OpenRGB is down or links are connecting even when the fault list is empty or a device is away.
+- The sidebar light strip clears to neutral when the background service or render engine is down.
