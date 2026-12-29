@@ -369,7 +369,7 @@ export function FanCurveEditor({
   // Issue #255 review: the flat hot floor (50 % CPU_FAN, 35 % others) still applies inside the
   // speed-up zone, so it is drawn as a dashed level from the line to the ceiling.
   const hotFloorY = yOf(hotFloor(header, floor));
-  const hotLabel = `Don't exceed ${hotValue} °C${hot ? (hot.user_set ? " · set by you" : " · automatic") : ""}`;
+  const hotLabel = `Don't exceed ${hotValue} °C${hot ? (hot.user_set ? " · set by you" : " · default") : ""}`;
   // The chart shows the figure only; the full words are on the handle (aria-valuetext) and in
   // the controls above the chart. The label sits at the top beside its line, on whichever side
   // the curve itself leaves clear (#933 A-045): a rising curve ends near the top, so neither

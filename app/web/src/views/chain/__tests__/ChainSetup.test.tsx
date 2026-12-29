@@ -74,7 +74,7 @@ const WHITE = "#ffffff";
 const WHY = "The app cannot see what is plugged into this ARGB header.";
 const ASK = "Look across your whole case. How many orange lights can you see in total, adding up every fan and strip?";
 const HINT =
-  "One orange light means your devices are in a row: each takes its own LEDs. An orange light on every device means they share one signal and show the same lights: type how many devices.";
+  "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal, so type how many devices.";
 const SLIDE_ONE = "Slide until the orange light is on the last LED of the last device along the cable.";
 const SLIDE_MANY = "Slide until the orange light is on the last LED of each device.";
 const DEVICES_Q = "How many devices are plugged into JARGB 1?";

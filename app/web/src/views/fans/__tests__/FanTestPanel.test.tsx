@@ -53,6 +53,13 @@ describe("FanTestPanel", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("'A fan slowed or stopped' is an ordinary answer, not red (red is for delete only)", () => {
+    const test: FanTestStatus = { phase: "asking", step: 2, steps: 8, message: null, results: [] };
+    renderPanel({ test });
+    const slowed = screen.getByRole("button", { name: "A fan slowed or stopped" });
+    expect(slowed.className).not.toContain("btn-danger");
+  });
+
   it("shows the exact question and all six answer keys", () => {
     const test: FanTestStatus = { phase: "asking", step: 2, steps: 8, message: null, results: [] };
     const { onAnswer } = renderPanel({ test });

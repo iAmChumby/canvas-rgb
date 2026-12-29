@@ -1,7 +1,7 @@
 // Controls that run past their panel or the window, measured in a real browser (issues #263, #268, #285).
 //
 // jsdom has no layout, so a unit test cannot see a select that is wider than the Lighting panel
-// or a "Reset to automatic" key that sticks out of its note. This serves the static export
+// or a "Reset to default" key that sticks out of its note. This serves the static export
 // (app/web/out) on loopback, opens every row of VIEWS below (every view of the demo, and the states
 // of them that need a click or a flag) at the sizes of tools/ui-sizes.mjs in both colour schemes, and
 // reports, with the element named:
@@ -184,7 +184,7 @@ const devicesDetails = (name) => async (page) => {
   await page.waitForSelector(`[role="region"][aria-label="Details for ${name}"]`, { timeout: T });
 };
 
-/** Fans: pick the CPU fan, then set a "Don't exceed" limit so Reset to automatic is drawn. */
+/** Fans: pick the CPU fan, then set a "Don't exceed" limit so Reset to default is drawn. */
 async function fansWithLimit(page) {
   await page.waitForSelector('[aria-label="Select CPU fan"], .fan-cards button', { timeout: T });
   if (await hasCards(page)) {
@@ -195,7 +195,7 @@ async function fansWithLimit(page) {
   await f.press("Enter");
   // The key is drawn (the hidden copy that holds its room is aria-hidden), and it is no longer
   // sending the limit.
-  await page.waitForSelector('button:not([aria-hidden="true"]):has-text("Reset to automatic"):not([aria-busy="true"])', { timeout: T });
+  await page.waitForSelector('button:not([aria-hidden="true"]):has-text("Reset to default"):not([aria-busy="true"])', { timeout: T });
 }
 
 /**

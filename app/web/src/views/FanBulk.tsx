@@ -133,7 +133,7 @@ export function FanBulkBar({
         <ListChecks size={16} aria-hidden="true" />
         <span>
           Select headers to set several at once.
-          {tach.length > 0 && ` ${tach.map((h) => plainLabel(h.label)).join(", ")}: tach only, read-only.`}
+          {tach.length > 0 && ` ${tach.map((h) => plainLabel(h.label)).join(", ")}: no control.`}
           {unread.length > 0 && ` ${unread.map((h) => h.label).join(", ")}: duty not read, cannot be set.`}
         </span>
       </div>

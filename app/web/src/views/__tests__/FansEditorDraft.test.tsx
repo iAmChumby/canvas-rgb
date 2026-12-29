@@ -342,7 +342,7 @@ describe("the header editor keeps its draft (#295)", () => {
   // Curve and Add point writes send 100, never 120.
   it("a reported floor of 120 reads as 100 and sends 100", async () => {
     await page({}, "Default", 120);
-    await waitFor(() => expect(document.body.textContent).toContain("lowest speed 100%"), { timeout: 3000 });
+    await waitFor(() => expect(document.body.textContent).toContain("never below 100%"), { timeout: 3000 });
     expect(document.body.textContent).not.toContain("120%");
     const sent: FanMode[] = [];
     vi.spyOn(api, "patchFanHeader").mockImplementation(async (_h: string, mode: FanMode) => {
