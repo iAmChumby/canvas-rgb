@@ -1,0 +1,1 @@
+- The effect picker of a group shows two columns, so more effects fit in a short window.

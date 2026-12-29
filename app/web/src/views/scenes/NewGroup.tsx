@@ -21,6 +21,7 @@ import { ErrorState } from "@/components/ErrorState";
 import { NameField } from "@/components/NameField";
 import { Thumb } from "@/components/Thumb";
 import { api } from "@/lib/endpoints";
+import { caught, type Failure } from "@/lib/errors";
 import { SCENE_HTML_MAX } from "@/lib/htmlLimit";
 import { stackHtmlSlots, stackSlots } from "@/lib/stackHtml";
 import { useSnap } from "@/lib/store";
@@ -77,6 +78,8 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
   const [refusals, setRefusals] = useState(0);
   /** Create is reading the chosen effect's starting values. */
   const [busy, setBusy] = useState(false);
+  /** A light the daemon refused to flash: said in the sheet's own footer, never over its keys. */
+  const [flashFailure, setFlashFailure] = useState<Failure | null>(null);
   /** The device list's landing place, for the refusal's focus move. */
   const listRef = useRef<HTMLDivElement>(null);
   /**
@@ -334,6 +337,7 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
             onClose={cancel}
             selected={selected}
             onToggleLight={toggleLight}
+            onFlashFailure={setFlashFailure}
           />
         </div>
       </section>
@@ -449,6 +453,9 @@ export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, on
       </section>
 
       <div className={n.actions}>
+        {flashFailure && (
+          <ErrorState compact context="That light could not be flashed:" error={flashFailure} />
+        )}
         <p className={n.summary}>{summary}</p>
         <div className={n.buttons}>
           <Button variant="ghost" size="sm" onClick={cancel}>

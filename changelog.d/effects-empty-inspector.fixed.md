@@ -1,0 +1,1 @@
+- With no effects installed, the Effects page no longer looks as if it were still loading.

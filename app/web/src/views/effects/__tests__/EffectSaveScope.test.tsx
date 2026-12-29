@@ -111,7 +111,7 @@ describe("saving an effect from the code editor", () => {
     expect((await effectProps()).ink).toEqual({ type: "color", value: "#ff0000" });
   });
 
-  it("says Save plays on every group, and Save without playing leaves the lights alone", async () => {
+  it("says what Save writes and reloads, and Save without playing leaves the lights alone", async () => {
     setState("html");
     // Another effect on the lights first, so a change would be visible.
     await act(async () => {
@@ -119,7 +119,7 @@ describe("saving an effect from the code editor", () => {
       await refreshAll();
     });
     await openEditor();
-    expect(screen.getByText("Save writes the file and plays it on every group of Gaming.")).toBeTruthy();
+    expect(screen.getByText("Save writes the file and does not start it on any group.")).toBeTruthy();
     await setSpeed(77);
     fireEvent.click(screen.getByRole("button", { name: "Save without playing" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull(), { timeout: 4000 });
@@ -130,6 +130,65 @@ describe("saving an effect from the code editor", () => {
     expect(getSnap().status?.active_effects?.[0]).toBe("solid");
     // The file and its values were saved all the same.
     expect((await effectProps()).speed).toEqual({ type: "number", value: 77 });
+  });
+
+  it("Save writes a new effect without starting it, and names the groups it reloads when it plays", async () => {
+    setState("html");
+    await act(async () => {
+      await refreshAll();
+    });
+    // The sample plays on Case fans only; the other groups keep their own effects.
+    await act(async () => {
+      await api.activateEffect("html:fixture-sample", { props: {}, preset: null, groups: ["Case fans"] });
+      await refreshAll();
+    });
+    const before = structuredClone(
+      getSnap().scenes?.scenes.find((s) => s.id === getSnap().scenes?.active)?.groups ?? [],
+    );
+    await openEditor();
+    expect(screen.getByText("Save writes the file and reloads it on Case fans.")).toBeTruthy();
+    await setSpeed(88);
+    const spy = vi.spyOn(api, "activateEffect");
+    await saveAndWait();
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith("html:fixture-sample", {
+        props: {},
+        preset: null,
+        groups: [before.find((g) => g.name === "Case fans")?.id],
+      }),
+    );
+    // No press played the effect on another group.
+    expect(spy.mock.calls.some(([, body]) => !body.groups || body.groups.length !== 1)).toBe(false);
+    await act(async () => {
+      await refreshAll();
+    });
+    const after = getSnap().scenes?.scenes.find((s) => s.id === getSnap().scenes?.active)?.groups ?? [];
+    for (const name of ["Memory", "Graphics card", "Cooler and desk"]) {
+      expect(after.find((g) => g.name === name)?.plays).toEqual(before.find((g) => g.name === name)?.plays);
+    }
+    // The playing group reloaded with the code the save wrote, and its values.
+    expect(after.find((g) => g.name === "Case fans")?.plays).toEqual(
+      expect.objectContaining({ type: "effect", effect: "html:fixture-sample" }),
+    );
+    expect((await effectProps()).speed).toEqual({ type: "number", value: 88 });
+  });
+
+  it("Save with nothing playing the effect writes the file and starts it on no group", async () => {
+    setState("html");
+    await act(async () => {
+      await api.activateEffect("solid", { props: {}, preset: null });
+      await refreshAll();
+    });
+    await openEditor();
+    await setSpeed(66);
+    const spy = vi.spyOn(api, "activateEffect");
+    await saveAndWait();
+    expect(spy).not.toHaveBeenCalled();
+    await act(async () => {
+      await refreshAll();
+    });
+    expect(getSnap().status?.active_effects?.[0]).toBe("solid");
+    expect((await effectProps()).speed).toEqual({ type: "number", value: 66 });
   });
 
   it("Replace on the file-exists prompt keeps a Save without playing from playing", async () => {
@@ -203,6 +262,10 @@ describe("saving an effect from the code editor", () => {
 describe("closing the app's window during Save", () => {
   it("lets the window go only once the effect was started", async () => {
     setState("html");
+    await act(async () => {
+      await api.activateEffect("html:fixture-sample", { props: {}, preset: null, groups: ["Case fans"] });
+      await refreshAll();
+    });
     await openEditor();
     await setSpeed(33);
     let start: () => void = () => {};

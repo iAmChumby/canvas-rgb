@@ -88,8 +88,31 @@ async function openBuilder(query = "?stack=Sunset%20glow&state=complete,stack") 
 const layerRows = () => document.querySelectorAll(".layer-row").length;
 
 describe("the stack builder after the audit (B14)", () => {
-  it("says a Save put the stack on the lights, in the toast and in the stage foot", async () => {
+  it("a Save of a stack no group plays starts it nowhere, and gives the lights back from a try", async () => {
     await openBuilder();
+    const before = layerRows();
+    fireEvent.click(await screen.findByRole("button", { name: "Add Solid" }));
+    await waitFor(() => expect(layerRows()).toBe(before + 1));
+    fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
+    await screen.findByRole("button", { name: "Stop" });
+    const start = vi.spyOn(api, "activateEffect");
+    const stop = vi.spyOn(api, "deleteDraft");
+    const save = screen.getByRole("button", { name: /^Save the stack/ });
+    expect(save.getAttribute("data-tip")).toBe("Save the stack");
+    fireEvent.click(save);
+    expect(await screen.findByText("Sunset glow is saved. No group plays it yet.")).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Preview only — nothing is on the lights.")).toBeTruthy();
+  });
+
+  it("says a Save put the stack on its groups, in the toast and in the stage foot", async () => {
+    // It plays on one group of four: a Save reloads it there and on no other (#1211's fault in stacks).
+    await act(async () => {
+      await api.activateEffect("stack:Sunset glow", { props: {}, preset: null, groups: ["g-case"] });
+    });
+    await openBuilder();
+    const start = vi.spyOn(api, "activateEffect");
     const before = layerRows();
     fireEvent.click(await screen.findByRole("button", { name: "Add Solid" }));
     await waitFor(() => expect(layerRows()).toBe(before + 1));
@@ -97,13 +120,15 @@ describe("the stack builder after the audit (B14)", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Save the stack/ }));
     await waitFor(() => expect(saveCalls()).toHaveLength(1));
     // The toast names the outcome the person cares about, not only the write.
-    expect(await screen.findByText("Sunset glow is saved and running on your lights")).toBeTruthy();
+    expect(await screen.findByText("Sunset glow is saved and running on Case fans")).toBeTruthy();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith("stack:Sunset glow", { props: {}, preset: null, groups: ["g-case"] });
     // And the foot no longer says the opposite.
     await waitFor(() => expect(screen.getByText("On the lights: Sunset glow.")).toBeTruthy());
     expect(screen.queryByText("Preview only — nothing is on the lights.")).toBeNull();
     // The Save key says what it will do to the lights.
     expect(screen.getByRole("button", { name: /^Save the stack/ }).getAttribute("data-tip")).toBe(
-      "Save the stack and show it on the lights",
+      "Save the stack and reload it on Case fans",
     );
   });
 

@@ -1,0 +1,1 @@
+- When a fan profile cannot be switched to, the reason shows under the profile keys.

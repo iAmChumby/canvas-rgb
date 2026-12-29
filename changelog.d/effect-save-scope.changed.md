@@ -1,0 +1,1 @@
+- Saving an effect or a stack restarts it only on the groups that already play it. Use Play on … to start it on other groups.

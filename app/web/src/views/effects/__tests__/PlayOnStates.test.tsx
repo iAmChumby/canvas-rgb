@@ -61,7 +61,9 @@ describe("Play on", () => {
     const { onPlay } = mount();
     fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
     const dialog = screen.getByRole("dialog", { name: "Play on" });
-    // All are ticked through the "Every group" shortcut.
+    // Nothing starts ticked; the "Every group" shortcut ticks them all.
+    expect(within(dialog).getByRole("checkbox", { name: "Memory" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
     expect(within(dialog).getByRole("checkbox", { name: "Memory" }).getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
@@ -83,7 +85,8 @@ describe("Play on", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
     const dialog = screen.getByRole("dialog", { name: "Play on" });
-    // Untick one group so the choice is no longer the "every" shortcut.
+    // Tick every group, then untick one so the choice is no longer the "every" shortcut.
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
     // While the popover stays open, another window deletes a ticked group.
     const fewer = groups.filter((g) => g.name !== "Case fans");
@@ -101,6 +104,7 @@ describe("Play on", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
     const dialog = screen.getByRole("dialog", { name: "Play on" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
     // Another window starts the effect on a ticked group; it is no longer addable here.
     view.rerender(

@@ -85,6 +85,20 @@ describe("the app's tooltip for a marked element (#882)", () => {
     expect(shown()).toBe("A very long effect name");
   });
 
+  it("does not open a cut tooltip when the pointer is elsewhere in a tabindex -1 region", () => {
+    const { shown, getByText, getByTestId } = page(
+      <main tabIndex={-1}>
+        <span data-tip="ASUS TUF Gaming · Graphics card" data-tip-cut="" style={{ overflow: "hidden" }}>
+          ASUS TUF Gaming · Graphics ca…
+        </span>
+        <div data-testid="scrim">sheet</div>
+      </main>,
+    );
+    widths(getByText("ASUS TUF Gaming · Graphics ca…"), 221, 218);
+    hover(getByTestId("scrim"));
+    expect(shown()).toBeNull();
+  });
+
   it("follows the words while open and goes with its element", async () => {
     const view = page(<button data-tip="one">key</button>);
     const key = view.getByText("key");

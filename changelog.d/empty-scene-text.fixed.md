@@ -1,0 +1,1 @@
+- An empty scene says to press New group.

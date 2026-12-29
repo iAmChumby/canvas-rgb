@@ -147,7 +147,7 @@ describe("Play on …", () => {
     expect(screen.queryByRole("dialog", { name: "Play on" })).toBeNull();
   });
 
-  it("with three groups Play offers them and sends the chosen groups", async () => {
+  it("with three groups Play offers them with none ticked, and sends only the groups ticked", async () => {
     window.history.replaceState({}, "", URL);
     await mount("aurora");
     const groups = [group("g-case", "Case fans"), group("g-ram", "Memory"), group("g-gpu", "Graphics card")];
@@ -156,17 +156,21 @@ describe("Play on …", () => {
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
     fireEvent.click(play);
     const dialog = await screen.findByRole("dialog", { name: "Play on" });
-    // Every group is ticked to begin with; clearing one tick leaves the other two, because
-    // "every group" is a shortcut for all of them, not a mode (#746).
+    // Nothing is ticked to begin with: pressing Play is a choice the person made.
+    expect(within(dialog).getByRole("checkbox", { name: "Every group" }).getAttribute("aria-checked")).toBe("false");
+    for (const name of ["Case fans", "Memory", "Graphics card"]) {
+      expect(within(dialog).getByRole("checkbox", { name }).getAttribute("aria-checked")).toBe("false");
+    }
+    expect((within(dialog).getByRole("button", { name: "Play" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
-    expect(within(dialog).getByRole("checkbox", { name: "Memory" }).getAttribute("aria-checked")).toBe("false");
-    expect(within(dialog).getByRole("checkbox", { name: "Case fans" }).getAttribute("aria-checked")).toBe("true");
-    expect(within(dialog).getByRole("checkbox", { name: "Graphics card" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("checkbox", { name: "Memory" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(dialog).getByRole("checkbox", { name: "Case fans" }).getAttribute("aria-checked")).toBe("false");
+    expect(within(dialog).getByRole("checkbox", { name: "Graphics card" }).getAttribute("aria-checked")).toBe("false");
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
     await waitFor(() =>
-      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-case", "g-gpu"] }),
+      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-ram"] }),
     );
   });
 
@@ -195,8 +199,7 @@ describe("Play on …", () => {
     expect(caseFans.getAttribute("aria-checked")).toBe("true");
     expect(within(dialog).getByText("Playing")).toBeTruthy();
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
-    // Every group starts ticked; the shortcut clears, then one group is picked.
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
+    // No group besides the playing one starts ticked; one group is ticked and played.
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory" }));
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
@@ -214,14 +217,14 @@ describe("Play on …", () => {
     const fans = within(dialog).getAllByRole("checkbox", { name: "Fans" });
     expect(fans.map((box) => box.getAttribute("aria-disabled"))).toEqual(["true", null]);
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Desk" }));
+    fireEvent.click(fans[1]!);
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
     await waitFor(() => expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-2"] }));
   });
 
-  it("opens on every group and sends every group when nothing is changed", async () => {
+  it("offers Every group, which ticks every group and sends every name when played", async () => {
     window.history.replaceState({}, "", URL);
     await mount("aurora");
     patchSnap({
@@ -231,7 +234,12 @@ describe("Play on …", () => {
     const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
     fireEvent.click(play);
     const dialog = await screen.findByRole("dialog", { name: "Play on" });
+    expect(within(dialog).getByRole("checkbox", { name: "Every group" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Every group" }));
     expect(within(dialog).getByRole("checkbox", { name: "Every group" }).getAttribute("aria-checked")).toBe("true");
+    for (const name of ["Case fans", "Memory", "Graphics card"]) {
+      expect(within(dialog).getByRole("checkbox", { name }).getAttribute("aria-checked")).toBe("true");
+    }
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
@@ -242,6 +250,47 @@ describe("Play on …", () => {
         groups: ["g-case", "g-ram", "g-gpu"],
       }),
     );
+  });
+
+  it("offers Undo after a play and puts the previous effects back on the groups it changed", async () => {
+    window.history.replaceState({}, "", URL);
+    await mount("aurora");
+    const before = [group("g-case", "Case fans", "white"), group("g-ram", "Memory", "rainbow_wave")];
+    patchSnap({ scenes: scenesWith(before) });
+    const activate = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
+    const after = [group("g-case", "Case fans", "aurora"), group("g-ram", "Memory", "rainbow_wave")];
+    vi.spyOn(api.scenes, "list").mockResolvedValue(scenesWith(after));
+    const put = vi.spyOn(api.scenes, "put").mockResolvedValue({ id: "s", name: "Scene", rev: 2, groups: before });
+    const play = await screen.findByRole("button", { name: "Play on …" });
+    fireEvent.click(play);
+    const dialog = await screen.findByRole("dialog", { name: "Play on" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Case fans" }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
+    });
+    await waitFor(() =>
+      expect(activate).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-case"] }),
+    );
+    const undo = await screen.findByRole("button", { name: "Undo play: put Case fans back to White" });
+    await act(async () => {
+      fireEvent.click(undo);
+    });
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    const [id, body] = put.mock.calls[0] as [string, { scene: Scene; expected_rev: number }];
+    expect(id).toBe("s");
+    expect(body.expected_rev).toBe(1);
+    expect(body.scene.groups.find((g) => g.id === "g-case")?.plays).toEqual({
+      type: "effect",
+      effect: "white",
+      props: {},
+    });
+    // The group this play did not change is left as it was.
+    expect(body.scene.groups.find((g) => g.id === "g-ram")?.plays).toEqual({
+      type: "effect",
+      effect: "rainbow_wave",
+      props: {},
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Undo play:/ })).toBeNull());
   });
 
   it("shows the daemon's message when it refuses a second HTML group", async () => {
@@ -258,6 +307,7 @@ describe("Play on …", () => {
     const play = await screen.findByRole("button", { name: "Play on …" });
     fireEvent.click(play);
     const dialog = await screen.findByRole("dialog", { name: "Play on" });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Case fans" }));
     await act(async () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });

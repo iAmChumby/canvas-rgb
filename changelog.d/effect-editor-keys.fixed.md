@@ -1,0 +1,1 @@
+- In the smallest window, the effect editor shows Save and Close without scrolling.

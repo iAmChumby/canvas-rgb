@@ -183,14 +183,16 @@ describe("the devices you can add", () => {
     expect(api.lights.flash).toHaveBeenCalledWith({ lights: [id], stop: true });
   });
 
-  it("a refused flash says so once per light until a flash works again", async () => {
+  it("a refused flash says so once per light until a flash works again, and never as a success toast", async () => {
     const use = fake();
+    const reported = vi.fn();
     render(
       <AddDevices
         groupId="g-one"
         lights={clone(DEMO_LIGHTS)}
         use={use}
         onClose={() => {}}
+        onFlashFailure={reported}
       />,
     );
     const id = FIRST?.light.id ?? "";
@@ -199,13 +201,14 @@ describe("the devices you can add", () => {
 
     api.lights.flash.mockRejectedValue(new Error("the daemon refused the flash"));
     fireEvent.pointerEnter(pick);
-    await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    expect(notify.mock.calls[0]?.[0]).toContain("could not be flashed");
+    await waitFor(() => expect(reported).toHaveBeenCalledTimes(1));
+    expect(reported.mock.calls[0]?.[0]).toBeTruthy();
+    expect(notify).not.toHaveBeenCalled();
     // Hovering away and back flashes again, and fails again: still said only once.
     fireEvent.pointerLeave(pick);
     fireEvent.pointerEnter(pick);
     await tick();
-    expect(notify).toHaveBeenCalledTimes(1);
+    expect(reported).toHaveBeenCalledTimes(1);
 
     // A flash that works again earns the next failure a second telling.
     api.lights.flash.mockResolvedValue({ ok: true });
@@ -215,7 +218,31 @@ describe("the devices you can add", () => {
     fireEvent.pointerLeave(pick);
     api.lights.flash.mockRejectedValue(new Error("the daemon refused the flash"));
     fireEvent.pointerEnter(pick);
-    await waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(reported).toHaveBeenCalledTimes(2));
+  });
+
+  it("a failed flash stands in the list itself, never over the sheet's keys", async () => {
+    const use = fake();
+    render(
+      <AddDevices
+        groupId="g-one"
+        lights={clone(DEMO_LIGHTS)}
+        use={use}
+        onClose={() => {}}
+      />,
+    );
+    api.lights.flash.mockRejectedValue(new Error("the daemon refused the flash"));
+    fireEvent.pointerEnter(row(SECOND?.light.id ?? ""));
+    const line = await screen.findByText("That light could not be flashed: the daemon refused the flash");
+    expect(line.closest("[role=alert]")).toBeTruthy();
+    expect(notify).not.toHaveBeenCalled();
+    // Clear the once-per-light mark for the tests that follow.
+    api.lights.flash.mockResolvedValue({ ok: true });
+    fireEvent.pointerLeave(row(SECOND?.light.id ?? ""));
+    fireEvent.pointerEnter(row(SECOND?.light.id ?? ""));
+    await waitFor(() =>
+      expect(screen.queryByText("That light could not be flashed: the daemon refused the flash")).toBeNull(),
+    );
   });
 
   it("every light that is flashing stops on its own, and all of them on close", () => {

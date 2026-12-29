@@ -104,6 +104,22 @@ describe("a fan profile that fails to save (#721)", () => {
     await waitFor(() => expect(screen.queryByText(REFUSAL)).toBeNull());
   });
 
+  it("a refused profile switch says so beside the profile keys with the menu shut, and the old profile stays on", async () => {
+    await page();
+    const spy = vi
+      .spyOn(api, "switchFanProfile")
+      .mockRejectedValueOnce(new ApiFailure(500, "http", "the fan service is busy"));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Quiet" }));
+
+    expect(await screen.findByText("Could not switch to Quiet: the fan service is busy")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "The fan profiles" })).toBeNull();
+    expect(spy).toHaveBeenCalledWith("Quiet");
+    // The refusal leaves the profile that was on in place.
+    expect(screen.getByRole("radio", { name: "Default" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Quiet" }).getAttribute("aria-checked")).toBe("false");
+  });
+
   it("drops the line when another profile is chosen, so it never describes a page it is not about", async () => {
     await page();
     vi.spyOn(api, "putFanProfile").mockRejectedValueOnce(new ApiFailure(409, "conflict", "the fan service is busy"));

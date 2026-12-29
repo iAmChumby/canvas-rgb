@@ -1,0 +1,1 @@
+- Long effect names, such as Rainbow Wave, show in full on a scene's groups in a wide window.

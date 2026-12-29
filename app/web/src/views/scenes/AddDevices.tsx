@@ -51,6 +51,11 @@ export interface AddDevicesProps {
   onToggleLight?: (lightId: string) => void;
   /** A group was left with no devices: the page says so and offers the Undo. */
   onEmptied?: (names: string[]) => void;
+  /**
+   * A flash the daemon refused, or null once a flash works again. When given, the caller shows
+   * the message where it belongs (the New group sheet's own footer); otherwise this list shows it.
+   */
+  onFlashFailure?: (failure: Failure | null) => void;
 }
 
 /** The group a light is in, by name. */
@@ -66,25 +71,42 @@ export function groupOf(scene: Scene | null, lightId: string): { id: string; nam
  *  told once per light until a flash of that light works again. */
 const toldAboutFailedFlash = new Set<string>();
 
-/** Flashes one light on the hardware, and stops it again. */
-export function flash(lightId: string, stop: boolean): void {
-  void api.lights
-    .flash({ lights: [lightId], stop })
-    .then(() => {
-      if (!stop) toldAboutFailedFlash.delete(lightId);
-    })
-    .catch(() => {
-      // A refused flash is said, once per light (above): until then the hover gave no sign at
-      // all that the light would not flash. Stopping a flash that never started stays quiet.
-      if (stop || toldAboutFailedFlash.has(lightId)) return;
-      toldAboutFailedFlash.add(lightId);
-      notify("That light could not be flashed.");
-    });
-}
-
-export function AddDevices({ groupId, lights, use, onClose, selected: picked, onToggleLight, onEmptied }: AddDevicesProps) {
+export function AddDevices({
+  groupId,
+  lights,
+  use,
+  onClose,
+  selected: picked,
+  onToggleLight,
+  onEmptied,
+  onFlashFailure,
+}: AddDevicesProps) {
   const { edit } = use;
   const scene = use.scene;
+  /** A refused flash stands in the list (or in the caller's sheet), never over the sheet's keys. */
+  const [flashFailure, setFlashFailure] = useState<Failure | null>(null);
+  const reportFlash = useRef(onFlashFailure);
+  reportFlash.current = onFlashFailure;
+  /** Flashes one light on the hardware, and stops it again. */
+  const flash = useCallback((lightId: string, stop: boolean) => {
+    void api.lights
+      .flash({ lights: [lightId], stop })
+      .then(() => {
+        if (stop) return;
+        toldAboutFailedFlash.delete(lightId);
+        setFlashFailure(null);
+        reportFlash.current?.(null);
+      })
+      .catch((e: unknown) => {
+        // A refused flash is said, once per light (above): until then the hover gave no sign at
+        // all that the light would not flash. Stopping a flash that never started stays quiet.
+        if (stop || toldAboutFailedFlash.has(lightId)) return;
+        toldAboutFailedFlash.add(lightId);
+        const failure = caught(e);
+        setFlashFailure(failure);
+        reportFlash.current?.(failure);
+      });
+  }, []);
   // An empty list is an answer only once the lights were read (#920 A-218).
   const notRead = useSnap((st) => (st.lights !== null ? null : st.lightsError !== null ? "failed" : "loading"));
   /** The lights that are flashing now: each one stops on its own, and all of them on close. */
@@ -96,19 +118,25 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
       for (const id of flashing.current) flash(id, true);
       flashing.current.clear();
     },
-    [],
+    [flash],
   );
 
-  const onEnter = useCallback((id: string) => {
-    flashing.current.add(id);
-    flash(id, false);
-  }, []);
+  const onEnter = useCallback(
+    (id: string) => {
+      flashing.current.add(id);
+      flash(id, false);
+    },
+    [flash],
+  );
 
-  const onLeave = useCallback((id: string) => {
-    if (!flashing.current.has(id)) return;
-    flashing.current.delete(id);
-    flash(id, true);
-  }, []);
+  const onLeave = useCallback(
+    (id: string) => {
+      if (!flashing.current.has(id)) return;
+      flashing.current.delete(id);
+      flash(id, true);
+    },
+    [flash],
+  );
 
   /** The light whose removal is waiting for an inline confirm. */
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -352,6 +380,9 @@ export function AddDevices({ groupId, lights, use, onClose, selected: picked, on
   return (
     <div className={s.addList} data-testid="add-devices" aria-busy={unread === "loading" || undefined}>
       {sections}
+      {flashFailure && !onFlashFailure && (
+        <ErrorState compact context="That light could not be flashed:" error={flashFailure} />
+      )}
       {/* Inside an existing group this list confirms its own picks. On the New group page the
           caller owns the picks and its Create key confirms them, so no second confirm row. */}
       {!onToggleLight && (

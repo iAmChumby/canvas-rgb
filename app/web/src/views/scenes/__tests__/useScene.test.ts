@@ -2939,8 +2939,126 @@ describe("the move of a group and the order of the scenes", () => {
       result.current.reorderScenes(["focus", "gaming", "evening"]);
     });
     await waitFor(() => expect(words(result.current.error)).toBe(NOTHING_MOVED));
+    expect(result.current.errorLead).toBe("The scene order was not saved:");
     // The daemon's order is the one that counts: the page goes back to it.
     expect(result.current.scenes.map((s) => s.id)).toEqual(["gaming", "focus", "evening"]);
+  });
+
+  it("a refused reorder names the scene order, never the active scene", async () => {
+    api.scenes.list.mockImplementation(async () => clone(answer()));
+    api.scenes.write.mockRejectedValue(new ApiFailure(500, "http", "the daemon said no"));
+
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scenes.length).toBe(3));
+
+    act(() => {
+      result.current.reorderScenes(["focus", "gaming", "evening"]);
+    });
+    await waitFor(() => expect(words(result.current.error)).toBe("the daemon said no"));
+    expect(result.current.errorLead).toBe("The scene order was not saved:");
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused scene switch names the scene it could not switch to, not the active one", async () => {
+    fakeDaemon();
+    api.scenes.setActive.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    act(() => {
+      result.current.setActive("focus");
+    });
+    await waitFor(() => expect(words(result.current.error)).toBe("the daemon said no"));
+    expect(result.current.errorLead).toBe("Could not switch to Focus:");
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused new scene says the new scene was not created, not that Gaming was not saved", async () => {
+    fakeDaemon();
+    api.scenes.create.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    await act(async () => {
+      await result.current.create("New scene");
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorLead).toBe("New scene was not created:");
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused duplicate says the copy was not created", async () => {
+    fakeDaemon();
+    api.scenes.create.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    await act(async () => {
+      await result.current.create("Gaming copy", "gaming");
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorLead).toBe("Gaming copy was not created:");
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused scene delete names the scene it did not delete, even when that scene is not active", async () => {
+    fakeDaemon();
+    api.scenes.remove.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    await act(async () => {
+      await result.current.remove("focus");
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorLead).toBe("Focus was not deleted:");
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused move names the group and the scene it could not go to", async () => {
+    fakeDaemon();
+    api.scenes.moveGroup.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+    const groupName = result.current.scene?.groups[0]?.name ?? "";
+    await act(async () => {
+      await result.current.moveGroup(groupId, "focus", false);
+    });
+    expect(words(result.current.error)).toBe("the daemon said no");
+    expect(result.current.errorLead).toBe(`Could not move ${groupName} to Focus:`);
+    expect(result.current.errorScene).toBeNull();
+  });
+
+  it("a refused active scene rename says the new name was not saved once, with no conflict about another window", async () => {
+    fakeDaemon();
+    api.scenes.put.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    await act(async () => {
+      result.current.renameScene("gaming", "New name");
+    });
+    await waitFor(() => expect(words(result.current.error)).toBe("the daemon said no"));
+    expect(result.current.errorScene).toBe("New name");
+    // The queue's own failure is the one message: the rename must not publish a conflict on top.
+    expect(result.current.errorSeq).toBe(1);
+    expect(words(result.current.error)).not.toContain("Changed in another window");
+  });
+
+  it("a refused rename of another scene names the new name and adds no second failure", async () => {
+    fakeDaemon();
+    api.scenes.put.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene?.name).toBe("Gaming"));
+
+    await act(async () => {
+      result.current.renameScene("focus", "Quiet");
+    });
+    await waitFor(() => expect(words(result.current.error)).toBe("the daemon said no"));
+    expect(result.current.errorLead).toBe("Quiet was not saved:");
+    expect(result.current.errorSeq).toBe(1);
   });
 
   it("two orders that come one after the other are written one after the other", async () => {

@@ -1,0 +1,1 @@
+- Choosing an effect for a group before its details have loaded keeps the effect's starting values, and Undo names the effect.

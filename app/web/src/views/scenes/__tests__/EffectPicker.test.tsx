@@ -585,6 +585,29 @@ describe("the effect picker", () => {
     await waitFor(() => expect(lastPlays("g-fans")).toEqual({ type: "effect", effect: "pattern:Intake" }));
   });
 
+  it("choosing an effect before its detail loaded names it from the list and keeps its starting values", async () => {
+    let release: (detail: EffectDetail) => void = () => undefined;
+    const pending = new Promise<EffectDetail>((resolve) => {
+      release = resolve;
+    });
+    api.effect.mockImplementationOnce(() => pending);
+    render(<Harness />);
+    // Clicked straight away, with no hover to fetch the detail first.
+    fireEvent.click(await screen.findByRole("button", { name: /^Fire/ }));
+    await waitFor(() => expect(api.effect).toHaveBeenCalled());
+    await act(async () => {
+      release(clone(DETAIL));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(latest?.undoLabel).toBe("Play Fire"));
+    const body = api.scenes.put.mock.calls.at(-1)?.[1] as { scene: Scene } | undefined;
+    expect(body?.scene.groups[0]?.plays).toEqual({
+      type: "effect",
+      effect: "fire",
+      props: { heat: { type: "number", value: 5 } },
+    });
+  });
+
   it("picking the effect already playing keeps its tuned settings and adds no undo step (#931 A-220)", async () => {
     const tuned = { speed: { type: "number" as const, value: 9 } };
     const saved = answer();

@@ -962,6 +962,8 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
   // The profile whose delete is waiting for an inline confirm.
   const [confirming, setConfirming] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  /** A refused profile switch stays beside the profile keys, with the profiles menu shut. */
+  const [switchErr, setSwitchErr] = useState<{ target: string; error: Failure } | null>(null);
   const moreRef = useRef<HTMLSpanElement>(null);
   /**
    * The `rev` each profile this window saved is at (#473). The fans status also carries each
@@ -1012,6 +1014,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
     const name = fans.active_profile;
     setErr(null);
     setSaveErr(null);
+    setSwitchErr(null);
     try {
       const saved = await api.putFanProfile(name, { name, headers: current() }, revFor(name));
       remember(saved);
@@ -1036,6 +1039,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setErr(null);
+    setSwitchErr(null);
     // Any other profile action changes what the page shows, so the Save key's refusal no longer
     // describes it: the line goes with the state it was about.
     setSaveErr(null);
@@ -1057,6 +1061,22 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
     return name;
   };
 
+  /**
+   * Switches the active fan profile. A refusal is said beside the profile keys themselves, where
+   * the person pressed, and never hidden inside the shut profiles menu.
+   */
+  const switchProfile = async (p: string) => {
+    setSwitchErr(null);
+    setErr(null);
+    setSaveErr(null);
+    try {
+      await api.switchFanProfile(p);
+      await refreshFans();
+    } catch (e) {
+      setSwitchErr({ target: p, error: caught(e) });
+    }
+  };
+
   return (
     <>
     <PageActions>
@@ -1065,7 +1085,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
           label="The fan profile"
           value={fans.active_profile}
           options={fans.profiles.map((p) => ({ value: p, label: p }))}
-          onChange={(p) => void run(() => api.switchFanProfile(p))}
+          onChange={(p) => void switchProfile(p)}
         />
       </span>
       {/* The switch becomes a dropdown when the strip is short; the active value stays visible. */}
@@ -1075,7 +1095,7 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
           nameIncludesValue
           value={fans.active_profile}
           options={fans.profiles.map((p) => ({ value: p, label: p }))}
-          onChange={(p) => void run(() => api.switchFanProfile(p))}
+          onChange={(p) => void switchProfile(p)}
         />
       </span>
       <Button
@@ -1230,6 +1250,14 @@ function FanProfileActions({ fans }: { fans: FansStatus }) {
         </div>
       </Popover>
     </PageActions>
+    {switchErr && (
+      <ErrorState
+        compact
+        className="fan-save-error"
+        context={`Could not switch to ${switchErr.target}:`}
+        error={switchErr.error}
+      />
+    )}
     {/* The Save key's refusal stands where the key is, under the strip, and stays until the next
         save clears it. The card carries the caught error (`err`), so the reason is visible here
         and not only in the popover's copy (#927, A-147). */}

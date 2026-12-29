@@ -77,6 +77,9 @@ export const MOVE_STEP_LABEL = "Move the group to another scene";
 /** What the undo step of a copy is called. */
 export const COPY_STEP_LABEL = "Copy the group to another scene";
 
+/** A refusal the write queue already announced under its own name: the caller adds no second message. */
+class AlreadyReported extends Error {}
+
 /**
  * What the daemon says about a move that has not been made yet (#368).
  *
@@ -340,6 +343,8 @@ interface View {
   errorSeq: number;
   /** The name of the scene the current failure happened on, from when it happened. */
   errorScene: string | null;
+  /** The words before the failure's own sentence, when the command names itself ("The scene order was not saved:"). */
+  errorLead: string | null;
   canUndo: boolean;
   canRedo: boolean;
   /**
@@ -359,6 +364,7 @@ const BLANK_VIEW: View = {
   error: null,
   errorSeq: 0,
   errorScene: null,
+  errorLead: null,
   canUndo: false,
   canRedo: false,
   undoLabel: null,
@@ -447,6 +453,11 @@ export interface UseScene {
   errorSeq?: number;
   /** The scene the current failure happened on, named when it happened (A-225). */
   errorScene?: string | null;
+  /**
+   * The words before the failure's own sentence when the command names itself rather than a
+   * scene ("The scene order was not saved:"). Optional only so hand-built fakes need not carry it.
+   */
+  errorLead?: string | null;
 }
 
 /** The scene with each group's unconfirmed live values laid over it. */
@@ -573,6 +584,10 @@ export function useScene(): UseScene {
   /** Failures published so far, and the scene the current one happened on (A-225). */
   const errorSeq = useRef(0);
   const errorScene = useRef<string | null>(null);
+  /** The command's own lead, when it names itself instead of a scene. */
+  const errorLead = useRef<string | null>(null);
+  /** How many whole-scene writes failed per scene: an active rename checks it did not fail in the queue. */
+  const flushFailures = useRef(new Map<string, number>());
   const live = useRef(new Map<string, GroupLive>());
   /** The live writes that are on their way. */
   const liveBusy = useRef(0);
@@ -626,6 +641,7 @@ export function useScene(): UseScene {
       error: error.current,
       errorSeq: errorSeq.current,
       errorScene: errorScene.current,
+      errorLead: errorLead.current,
       canUndo: h.past.length > 0,
       canRedo: h.future.length > 0,
       undoLabel: h.past.length > 0 ? (h.past[h.past.length - 1]?.label ?? null) : null,
@@ -655,21 +671,29 @@ export function useScene(): UseScene {
    * after a switch — or after that scene was deleted — still names the right scene.
    */
   const noteError = useCallback(
-    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null, lead?: string | null) => {
       error.current = failure;
       if (failure === null) {
         errorScene.current = null;
+        errorLead.current = null;
         return;
       }
       errorSeq.current += 1;
+      if (lead !== undefined && lead !== null) {
+        // The command names itself: it is not about a scene, so never blame the active one.
+        errorLead.current = lead;
+        errorScene.current = sceneName ?? null;
+        return;
+      }
+      errorLead.current = null;
       errorScene.current = sceneName ?? sceneNameOf(sceneId ?? known.current.activeId);
     },
     [sceneNameOf],
   );
 
   const fail = useCallback(
-    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null) => {
-      noteError(failure, sceneId, sceneName);
+    (failure: Failure | null, sceneId?: string | null, sceneName?: string | null, lead?: string | null) => {
+      noteError(failure, sceneId, sceneName, lead);
       publish();
     },
     [publish, noteError],
@@ -1009,12 +1033,14 @@ export function useScene(): UseScene {
             // the edits made while the answer was read pushed are dropped: they start from the old
             // scene, and undoing one would take back the other window's change.
             history.current = { ...history.current, past: undoStepsFor(serverScene, later), future: [] };
+            flushFailures.current.set(sceneId, (flushFailures.current.get(sceneId) ?? 0) + 1);
             noteError(conflictOf(later), sceneId);
             publish();
             continue;
           }
           outgoing.current.delete(sceneId);
           settleQuiet(sceneId);
+          flushFailures.current.set(sceneId, (flushFailures.current.get(sceneId) ?? 0) + 1);
           noteError(conflictOf(sentChanges), sceneId);
           publish();
           return;
@@ -1029,6 +1055,7 @@ export function useScene(): UseScene {
           past: history.current.past.filter((e) => e.changeId === undefined || !dropped.includes(e.changeId)),
         };
         await refreshScenes();
+        flushFailures.current.set(sceneId, (flushFailures.current.get(sceneId) ?? 0) + 1);
         // The failure names the scene this write was for, even if another scene is active now.
         fail(caught(failure), sceneId, sent.name);
         return;
@@ -1633,13 +1660,13 @@ export function useScene(): UseScene {
 
   /** Runs one scene call, says what went wrong, and reads the scenes again either way. */
   const run = useCallback(
-    (call: () => Promise<unknown>) => {
+    (call: () => Promise<unknown>, lead?: string) => {
       void (async () => {
         try {
           await call();
           fail(null);
         } catch (e) {
-          fail(caught(e));
+          fail(caught(e), null, null, lead);
         }
         await refreshScenes();
       })();
@@ -1647,16 +1674,21 @@ export function useScene(): UseScene {
     [fail],
   );
 
-  /** The same, for a call whose answer is waited for: a command's undo and redo. True when it landed (#916 A-235). */
+  /**
+   * The same, for a call whose answer is waited for: a command's undo and redo. True when it
+   * landed (#916 A-235). A call that answers false already said why: it is not a success, and
+   * nothing here clears its failure.
+   */
   const runAsync = useCallback(
-    async (call: () => Promise<unknown>): Promise<boolean> => {
+    async (call: () => Promise<boolean | void | unknown>, lead?: string): Promise<boolean> => {
       let ok = true;
       try {
-        await call();
-        fail(null);
+        const done = await call();
+        if (done === false) ok = false;
+        else fail(null);
       } catch (e) {
         ok = false;
-        fail(caught(e));
+        if (!(e instanceof AlreadyReported)) fail(caught(e), null, null, lead);
       }
       await refreshScenes();
       return ok;
@@ -1664,7 +1696,16 @@ export function useScene(): UseScene {
     [fail],
   );
 
-  const setActive = useCallback((id: string) => run(() => api.scenes.setActive(id)), [run]);
+  const setActive = useCallback(
+    (id: string) => {
+      const target = sceneNameOf(id);
+      run(
+        () => api.scenes.setActive(id),
+        target ? `Could not switch to ${target}:` : "Could not switch scenes:",
+      );
+    },
+    [run, sceneNameOf],
+  );
 
   /**
    * Puts a name on a scene. The scene's revision is read again, so the write is never stale.
@@ -1680,7 +1721,9 @@ export function useScene(): UseScene {
         // (#917): a rename sent beside a save already on its way races that save for the
         // same revision, and one of the two is refused as another window's change. The
         // queue is drained first, the scene is read again, and the rename rides on it.
+        const beforeQueue = flushFailures.current.get(realId) ?? 0;
         await awaitFlush();
+        if ((flushFailures.current.get(realId) ?? 0) !== beforeQueue) throw new AlreadyReported();
         const answer = await api.scenes.list();
         const scene = answer.scenes.find((s) => s.id === realId);
         if (!scene) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
@@ -1699,6 +1742,7 @@ export function useScene(): UseScene {
         // The scene as it stands now is the base the rename rides on: a save of another
         // window's since our last answer is in it, with its revision.
         saved.current = scene;
+        const beforeRename = flushFailures.current.get(realId) ?? 0;
         edit(
           (draft) => {
             draft.name = name;
@@ -1707,6 +1751,9 @@ export function useScene(): UseScene {
           { transient: true },
         );
         await awaitFlush();
+        // The queue already said why a failed rename did not save, under the name it was given:
+        // do not add a second message about a change in another window.
+        if ((flushFailures.current.get(realId) ?? 0) !== beforeRename) throw new AlreadyReported();
         const landed = (await api.scenes.list()).scenes.find((s) => s.id === realId);
         if (!landed) throw new ApiFailure(404, "not_found", `there is no scene with the id ${realId}`);
         if (landed.name !== name) {
@@ -1737,9 +1784,12 @@ export function useScene(): UseScene {
     (name: string, copyOf?: string) => {
       let madeId: string | null = null;
       let command: Command | null = null;
+      let madeNow = false;
       const make = async () => {
+        madeNow = false;
         const made = await api.scenes.create(copyOf ? { name, copy_of: copyOf } : { name });
         madeId = made.id;
+        madeNow = true;
         // A redo makes the scene again under a new id: the command follows it (#916 round 2).
         if (command) command.sceneId = made.id;
         if (saved.current?.id === made.id) saved.current = null;
@@ -1752,7 +1802,14 @@ export function useScene(): UseScene {
         try {
           await make();
         } catch (e) {
-          fail(caught(e));
+          fail(
+            caught(e),
+            null,
+            null,
+            madeNow
+              ? `${name} was made, but could not be switched to:`
+              : `${name} was not created:`,
+          );
           await refreshScenes();
           return null;
         }
@@ -1773,8 +1830,8 @@ export function useScene(): UseScene {
                   if (saved.current?.id === realId) saved.current = null;
                 }
               }
-            }),
-          redo: () => runAsync(make),
+            }, `${name} was not deleted:`),
+          redo: () => runAsync(make, `Could not make ${name} again:`),
         };
         pushCommand(command, true);
         await refreshScenes();
@@ -1844,7 +1901,7 @@ export function useScene(): UseScene {
       try {
         await api.scenes.remove(id);
       } catch (e) {
-        fail(caught(e));
+        fail(caught(e), null, null, `${scene.name} was not deleted:`);
         await refreshScenes();
         return false;
       }
@@ -1855,7 +1912,7 @@ export function useScene(): UseScene {
         {
           label: "Delete the scene",
           sceneId: id,
-          undo: () => runAsync(restore),
+          undo: () => runAsync(restore, `Could not put ${scene.name} back:`),
           redo: () =>
             runAsync(async () => {
               const realId = resolveId(currentId);
@@ -1866,7 +1923,7 @@ export function useScene(): UseScene {
               } finally {
                 if (saved.current?.id === realId) saved.current = null;
               }
-            }),
+            }, `${scene.name} was not deleted:`),
         },
         true,
       );
@@ -1891,7 +1948,7 @@ export function useScene(): UseScene {
         try {
           await putName(id, clean);
         } catch (e) {
-          fail(caught(e));
+          if (!(e instanceof AlreadyReported)) fail(caught(e), null, null, `${clean} was not saved:`);
           await refreshScenes();
           return;
         }
@@ -1900,8 +1957,8 @@ export function useScene(): UseScene {
           {
             label: "Rename the scene",
             sceneId: id,
-            undo: () => runAsync(() => putName(id, scene.name, clean)),
-            redo: () => runAsync(() => putName(id, clean, scene.name)),
+            undo: () => runAsync(() => putName(id, scene.name, clean), `${scene.name} was not saved:`),
+            redo: () => runAsync(() => putName(id, clean, scene.name), `${clean} was not saved:`),
           },
           false,
         );
@@ -1921,11 +1978,12 @@ export function useScene(): UseScene {
    */
   const restoreScenes = useCallback(
     async (write: Scene[], expect: Scene[], ids: string[]): Promise<boolean> => {
+      const lead = "Could not put the scenes back:";
       let answer: ScenesResponse;
       try {
         answer = await api.scenes.list();
       } catch (e) {
-        fail(caught(e));
+        fail(caught(e), null, null, lead);
         return false;
       }
       const writes: SceneWrite[] = [];
@@ -1937,7 +1995,7 @@ export function useScene(): UseScene {
         // name counts as part of the scene: an undo that wrote the old name back would take a
         // rename another window made away.
         if (!now || !wanted || !back || !sameGroups(now.groups, wanted.groups) || now.name !== wanted.name) {
-          fail(NOTHING_UNDONE);
+          fail(NOTHING_UNDONE, null, null, lead);
           return false;
         }
         writes.push({ scene: back, expected_rev: now.rev });
@@ -1950,8 +2008,8 @@ export function useScene(): UseScene {
       } catch (e) {
         // A 409 means another window changed the scene; anything else is the daemon's own
         // refusal. Both drop the undo and say what the daemon said.
-        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_UNDONE);
-        else fail(caught(e));
+        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_UNDONE, null, null, lead);
+        else fail(caught(e), null, null, lead);
         return false;
       } finally {
         await refreshScenes();
@@ -2026,6 +2084,7 @@ export function useScene(): UseScene {
       const groupName =
         held.find((s) => s.id === fromId)?.groups.find((g) => g.id === groupId)?.name ?? "the group";
       const sceneName = held.find((s) => s.id === toSceneId)?.name ?? "the scene";
+      const lead = `${copy ? "Could not copy" : "Could not move"} ${groupName} to ${sceneName}:`;
       // The live edits of this scene's groups go first: the move carries the revision they
       // leave, and an edit sent after the move would go to a scene that no longer holds the
       // group.
@@ -2037,7 +2096,7 @@ export function useScene(): UseScene {
       const fromRev = expected?.from ?? knownRev(fromId);
       const toRev = expected?.to ?? knownRev(toSceneId);
       if (fromRev === null || toRev === null) {
-        fail("The scenes could not be read.");
+        fail("The scenes could not be read.", null, null, lead);
         return null;
       }
       let answer: GroupMoved;
@@ -2050,8 +2109,8 @@ export function useScene(): UseScene {
         });
       } catch (e) {
         // Another window saved first: nothing moved, and the page says so.
-        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_MOVED);
-        else fail(caught(e));
+        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_MOVED, null, null, lead);
+        else fail(caught(e), null, null, lead);
         await refreshScenes();
         return null;
       }
@@ -2174,7 +2233,7 @@ export function useScene(): UseScene {
    * not go through.
    */
   const writeOrder = useCallback(
-    async (order: string[], expected: string[]): Promise<string[] | null> => {
+    async (order: string[], expected: string[], lead = "The scene order was not saved:"): Promise<string[] | null> => {
       try {
         const answer = await api.scenes.write({ order, expected_order: expected });
         adoptScenes(answer.scenes);
@@ -2185,8 +2244,8 @@ export function useScene(): UseScene {
         await refreshScenes();
         return landed;
       } catch (e) {
-        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_MOVED);
-        else fail(caught(e));
+        if (e instanceof ApiFailure && e.status === 409) fail(NOTHING_MOVED, null, null, lead);
+        else fail(caught(e), null, null, lead);
         await refreshScenes();
         return null;
       }
@@ -2370,5 +2429,6 @@ export function useScene(): UseScene {
     error: view.error,
     errorSeq: view.errorSeq,
     errorScene: view.errorScene,
+    errorLead: view.errorLead,
   };
 }

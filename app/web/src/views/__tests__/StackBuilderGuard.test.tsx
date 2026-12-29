@@ -189,6 +189,11 @@ describe("the builder's unsaved guard", () => {
     await mount();
     await builderReady();
     await dirty();
+    // The stack plays already, so a Save starts it again on the groups that play it.
+    await act(async () => {
+      await api.activateEffect("stack:Sunset glow", { props: {}, preset: null });
+      await refreshAll();
+    });
     const start = vi.spyOn(api, "activateEffect").mockRejectedValueOnce(
       new ApiFailure(503, "service_unavailable", "the engine is busy"),
     );

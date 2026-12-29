@@ -1,0 +1,1 @@
+- Renaming a scene to a name that is taken adds the next free number.

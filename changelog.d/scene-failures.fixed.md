@@ -1,0 +1,2 @@
+- When a scene cannot be switched, made, renamed, moved or deleted, the message says which one and what failed.
+- A failed rename shows one message, without a false "Changed in another window".

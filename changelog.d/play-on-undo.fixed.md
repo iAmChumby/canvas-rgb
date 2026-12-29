@@ -1,0 +1,1 @@
+- Play on … starts with no group ticked, and Undo puts back what the groups played before.

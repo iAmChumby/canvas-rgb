@@ -1,0 +1,1 @@
+- Opening a panel with a click no longer opens a tooltip by itself.

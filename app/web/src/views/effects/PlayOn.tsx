@@ -81,14 +81,15 @@ export function PlayOn({
     onPlay(ids);
   };
 
-  // Each opening starts from every group it can still be added to, except an HTML effect,
-  // which starts on the first of them.
+  // Each opening starts with no group ticked for a canvas effect: a person picks the groups
+  // they mean instead of playing on every one by pressing Play, and "Every group" is one press.
+  // An HTML effect, which plays one group at a time, starts on the first it can play on.
   const toggleOpen = () => {
     if (open) {
       setOpen(false);
       return;
     }
-    setEvery(!html);
+    setEvery(false);
     setChosen(html && addable[0] ? [addable[0].id] : []);
     setOpen(true);
   };

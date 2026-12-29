@@ -86,6 +86,12 @@ describe("the rows of the Scenes page", () => {
     expect(narrow).toBeTruthy();
   });
 
+  it("the effect column gives a long name like Rainbow Wave its whole text", () => {
+    const columns = splitTop(value(bodyOf(".row"), "grid-template-columns"));
+    // 168 px left 96 px for the name where "Rainbow Wave" measures 97 px; 192 px leaves 120 px.
+    expect(parseInt(columns[3] ?? "0", 10)).toBeGreaterThanOrEqual(192);
+  });
+
   it("the Unassigned row's dark mark stands in the effect's column, the fourth of the grid", () => {
     const columns = splitTop(value(bodyOf(".row"), "grid-template-columns"));
     // The group row's cells: the handle, the name, the run, then the effect, the mode and the

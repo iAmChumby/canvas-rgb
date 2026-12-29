@@ -29,6 +29,7 @@ import { useLightFeed } from "@/views/scenes/useLightFeed";
 import { useGroupReorder } from "@/views/scenes/useGroupReorder";
 import { useScene } from "@/views/scenes/useScene";
 import type { Group } from "@/proto/Group";
+import type { Scene } from "@/proto/Scene";
 import { Onboarding } from "@/views/editor/Onboarding";
 import { ChainTakeover } from "@/views/chain/ChainTakeover";
 import { chainKey } from "@/views/chain/offered";
@@ -43,6 +44,28 @@ import { nameTaken, nextFreeName } from "@/lib/presetMatch";
 
 /** The room the list holds while the scenes are read: the strip's rows, drawn as placeholders. */
 const SKEL_NAMES = ["52%", "38%", "46%"] as const;
+
+/** The most characters a scene's name may hold: the daemon's own cap (`SCENE_NAME_MAX`). */
+const SCENE_NAME_MAX = 40;
+
+/**
+ * A name no other scene has: the one asked for, or the next free numbered form ("Focus 2"), as
+ * New scene names a copy. A name already at the cap is shortened to make room for the number.
+ * Scenes that already share a name elsewhere stay valid: only a new clash is numbered.
+ */
+export function freeSceneName(name: string, taken: Pick<Scene, "name">[][], except?: string): string {
+  const asked = name.trim();
+  if (!nameTaken(asked, taken, except)) return asked;
+  const stem = asked.replace(/\s+\d+$/, "");
+  for (let i = 2; i < 1000; i += 1) {
+    const suffix = ` ${i}`;
+    const room = Math.max(1, SCENE_NAME_MAX - suffix.length);
+    const capped = [...stem].slice(0, room).join("").trimEnd();
+    const candidate = `${capped}${suffix}`;
+    if (!nameTaken(candidate, taken, except)) return candidate;
+  }
+  return nextFreeName(asked, taken);
+}
 
 function ScenesShape({ rows }: { rows: number }) {
   return (
@@ -127,7 +150,7 @@ export function ScenesView() {
   const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
-  const { scene, unassigned, error, errorSeq, errorScene, undo, redo } = use;
+  const { scene, unassigned, error, errorSeq, errorScene, errorLead, undo, redo } = use;
   /** The groups of the scene that plays, in the order they are in. */
   const groups = scene?.groups ?? [];
   /** The list the group rows are in: the drag's marker stands in the gaps of it. */
@@ -195,8 +218,11 @@ export function ScenesView() {
     // scene is active now. Only a source that carries no scene at all (`undefined`, a fake)
     // falls back to the active scene's name.
     const who = errorScene ?? (errorScene === undefined ? (scene?.name ?? "The scene") : "The scene");
-    notify(toastText(error, `${who} was not saved:`), "down");
-  }, [error, errorSeq, errorScene, scene?.name]);
+    // A scene-level command (New scene, Duplicate, switch, order) names itself in `errorLead`
+    // instead of blaming whichever scene is playing.
+    const lead = errorLead ?? `${who} was not saved:`;
+    notify(toastText(error, lead), "down");
+  }, [error, errorSeq, errorScene, errorLead, scene?.name]);
 
   // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. The shared guard
   // keeps AltGr, text fields, selects and open surfaces from being undone by the page.
@@ -277,7 +303,9 @@ export function ScenesView() {
     const target = use.scenes.find((s) => s.id === targetId) ?? (scene?.id === targetId ? scene : undefined);
     setRenameId(null);
     if (!target || !clean || clean === target.name) return;
-    use.renameScene(target.id, clean);
+    // Two scenes with the same name would show two identical tabs: number the name, as New
+    // scene does for a copy. A scene that already shares a name from an older file is left alone.
+    use.renameScene(target.id, freeSceneName(clean, [use.scenes], target.name));
   };
 
   /**
@@ -757,7 +785,7 @@ export function ScenesView() {
           <div className={s.list} ref={listRef} data-f6-region="groups" role="region" aria-label="Groups">
             {groups.length === 0 && (
               <EmptyState icon={<SquaresFour size={22} />} title="This scene has no groups yet">
-                Make a group from the devices below and they light up.
+                Press New group to light them.
               </EmptyState>
             )}
             {groups.map((g) => {

@@ -1,12 +1,13 @@
 "use client";
 
 // The builder's save and its unsaved-changes guard (#257 phase 4): Save writes the stack and
-// activates it, a taken name asks to replace, Revert restores the loaded stack, and leaving with
+// reloads it on the groups that already play it, a taken name asks to replace, Revert restores the loaded stack, and leaving with
 // changes goes through the prompt and the history guard. Moved out of StackBuilder.tsx unchanged.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { notify } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
+import { groupsPlayingNow } from "@/lib/groupsPlaying";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { ApiFailure, caught, toastText, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
@@ -20,6 +21,7 @@ import { STACK_ENTRY_SPENT, STACK_GUARD } from "@/lib/stackRoute";
 import { refreshAll } from "@/lib/store";
 import { layersForServer, stackNameProblem } from "@/views/effects/stackDraft";
 import { nameOf } from "@/views/effects/layerText";
+import type { DraftState } from "@/views/effects/useDraftOnLights";
 import type { Stack } from "@/proto/Stack";
 
 const FOCUSABLE =
@@ -48,6 +50,8 @@ export function useSaveAndLeave({
   onName,
   onWriteCode,
   endDraft,
+  draftState,
+  stopDraft,
   loadPresets,
   backRef,
   libraryRef,
@@ -73,6 +77,9 @@ export function useSaveAndLeave({
   onName: (name: string) => void;
   onWriteCode?: () => void;
   endDraft: () => void;
+  draftState: DraftState;
+  /** Puts back what played before the draft; false when the draft is still on the lights. */
+  stopDraft: () => Promise<boolean>;
   loadPresets: (id: string) => void;
   backRef: RefObject<HTMLSpanElement | null>;
   libraryRef: RefObject<HTMLDivElement | null>;
@@ -351,8 +358,6 @@ export function useSaveAndLeave({
       setSaveError(caught(e));
       return;
     }
-    // The activation ends the draft on the lights without putting the old effect back.
-    endDraft();
     setBase(saved);
     if (!edited()) {
       resetDraft({ id: saved.id, layers: saved.layers });
@@ -378,18 +383,32 @@ export function useSaveAndLeave({
     );
     void refreshAll();
     loadPresets(saved.id);
-    // The stack is saved and started on the lights. Nothing on screen says so on a phone (the
+    // The stack is saved, and started on the groups that play it. Nothing on screen says so on a phone (the
     // Unsaved mark is a desktop key), so the note is the confirmation there, and it names the
-    // outcome the person cares about: the lights are running this stack now (ST-45).
+    // outcome the person cares about: whether the lights are running this stack now (ST-45).
     const savedName = nameOf(saved.id);
     // Save and leave, with edits made while it ran: the builder stays, and the one note says
     // both things, never a second note on top of the first.
     const stays = () => (then && edited() ? { detail: STAYED_OPEN.replace("Saved. ", "") } : undefined);
-    try {
-      await api.activateEffect(saved.id, { props: {}, preset: null });
+    const groups = groupsPlayingNow(saved.id);
+    if (groups.length === 0) {
+      // No group plays this stack: Save never puts it on one. A draft on the lights ends here and
+      // gives them back; one that will not end keeps the builder open, which says so.
+      if (draftState !== "off" && !(await stopDraft())) {
+        pendingLeave.current = false;
+        pendingCode.current = false;
+        cancelNavigation();
+        notify(`${savedName} is saved`);
+        return;
+      }
+      notify(`${savedName} is saved. No group plays it yet.`, "ok", undefined, stays());
+    } else try {
+      // The activation ends the draft on the lights without putting the old effect back.
+      endDraft();
+      await api.activateEffect(saved.id, { props: {}, preset: null, groups: groups.map((g) => g.id) });
       await refreshAll();
       setOnLights(savedName);
-      notify(`${savedName} is saved and running on your lights`, "ok", undefined, stays());
+      notify(`${savedName} is saved and running on ${groups.map((g) => g.name).join(", ")}`, "ok", undefined, stays());
     } catch (e) {
       setStartFailure({ id: saved.id, error: caught(e) });
       setOnLights(null);
@@ -416,9 +435,15 @@ export function useSaveAndLeave({
     const failed = startFailure;
     // An unsaved edit: the saved stack is no longer what is on screen, so there is nothing to start.
     if (!failed || starting || dirty || failed.id !== base?.id) return;
+    const groups = groupsPlayingNow(failed.id).map((g) => g.id);
+    // The groups were moved to another effect since: there is nothing left to start.
+    if (groups.length === 0) {
+      setStartFailure(null);
+      return;
+    }
     setStarting(true);
     try {
-      await api.activateEffect(failed.id, { props: {}, preset: null });
+      await api.activateEffect(failed.id, { props: {}, preset: null, groups });
       await refreshAll();
       setStartFailure(null);
       notify(`${nameOf(failed.id)} is running`);
