@@ -61,8 +61,10 @@ node tools/ui-check.mjs --shots .build/shots
 ```
 
 It opens every page at every size in both themes, using the Edge or Chrome that is installed,
-measures the spacing rules and uses the controls that could make a page jump. It takes about a
-minute. `--views fans` narrows it, and `--mutate` proves that it still catches each fault. CI runs it.
+measures the spacing rules and uses the controls that could make a page jump. It also reports text
+or a control that is covered, cut off, past the window's edge, under 14px or too faint, and it opens
+each page with very many things and with very long names. All of it takes 5 to 7 minutes; `--views fans`
+narrows it, and `--mutate` proves that it still catches each fault. CI runs it.
 
 `--shots` saves a picture of each page. **A review of a UI change opens the pictures of the pages it
 touches**, at 1440x900 and 900x600 at least. A check finds a gap; only looking finds ugly.

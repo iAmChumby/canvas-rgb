@@ -1640,6 +1640,12 @@
   background: var(--live-soft);
 }
 
+/* On the live-tinted face, as on the active rail row (#935), the muted ink falls below 4.5:1 at
+   bright hues; the dim ink clears 7:1 at every hue. */
+.fan-bulk-live .unit {
+  color: var(--dim);
+}
+
 .fan-bulk[data-active="false"] .fan-bulk-live,
 .fan-bulk[data-active="true"] .fan-bulk-idle {
   display: none;

@@ -37,6 +37,15 @@ import type { Status } from "@/proto/Status";
 import type { UnknownDevicesResponse } from "@/proto/UnknownDevicesResponse";
 import type { HardwareReport } from "@/proto/HardwareReport";
 import type { UntestedDriverInfo } from "@/proto/UntestedDriverInfo";
+import type { DisplayInfo } from "@/proto/DisplayInfo";
+import type { FanProfile } from "@/proto/FanProfile";
+import type { FanMode } from "@/proto/FanMode";
+import type { Preset } from "@/proto/Preset";
+import type { Stack } from "@/proto/Stack";
+import type { Pattern } from "@/proto/Pattern";
+import type { ZoneInfo } from "@/proto/ZoneInfo";
+import { EFFECTS, type DemoEffect, type DemoHeader } from "@/lib/fixtures";
+import type { DemoPeripheral } from "@/lib/peripheralFixtures";
 import { SEEN_LIGHTS_KEY } from "@/lib/seenLights";
 
 /** Why a header was handed back: the chip's own safety, not a request. */
@@ -1095,4 +1104,432 @@ export function hardwareScenario(): HardwareReport {
       },
     ],
   };
+}
+
+// ---- sample data that breaks layouts (?state=many, ?state=long-names) ----
+
+/** `?state=many`: full lists on every page, so crowding shows before the owner finds it. */
+export const MANY = "many";
+
+/** True when `?state=many` is on. */
+export function many(): boolean {
+  return has(MANY);
+}
+
+/** True when `?state=long-names` is on (60-letter names, some one unbroken word). */
+export function longNames(): boolean {
+  return has(LONG_NAMES);
+}
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * Exactly 60 letters: five 12-letter words, or one unbroken 60-letter word. The seed rotates the
+ * letters so each name in a list differs from its neighbours.
+ */
+export function stressName(seed: number, unbroken = false): string {
+  const word = (j: number): string => {
+    const start = (seed * 7 + j * 5) % 26;
+    let out = "";
+    for (let k = 0; k < 12; k++) out += ALPHABET[(start + k) % 26];
+    return out[0]!.toUpperCase() + out.slice(1);
+  };
+  const words = [0, 1, 2, 3, 4].map(word);
+  return unbroken ? words.join("") : words.join(" ");
+}
+
+/** The pieces of the demo state the two stress scenarios change. */
+export interface StressState {
+  devices: DeviceInfo[];
+  lights: LightView[];
+  chains: ChainView[];
+  scenes: Scene[];
+  active: string;
+  fanHeaders: DemoHeader[];
+  fanModes: Record<string, FanMode>;
+  fanProfiles: FanProfile[];
+  activeProfile: string;
+  effects: Record<string, DemoEffect>;
+  userPresets: Record<string, Preset[]>;
+  favorites: Set<string>;
+  stacks: Record<string, Stack>;
+  patterns: Record<string, Pattern>;
+  displays: DisplayInfo[];
+  peripherals: DemoPeripheral[];
+  tempLabels: string[];
+}
+
+/** Adds the many-items or 60-letter-name sample data. No other state is touched. */
+export function applyStressScenarios(base: StressState): StressState {
+  if (!many() && !longNames()) return base;
+  const devices = structuredClone(base.devices);
+  const lights = structuredClone(base.lights);
+  const chains = structuredClone(base.chains);
+  const scenes = structuredClone(base.scenes);
+  const fanHeaders = structuredClone(base.fanHeaders);
+  const fanModes = { ...base.fanModes };
+  const fanProfiles = structuredClone(base.fanProfiles);
+  const effects: Record<string, DemoEffect> = Object.fromEntries(
+    Object.entries(base.effects).map(([id, e]) => [id, {
+      schema: structuredClone(e.schema),
+      defaults: { ...e.defaults },
+      summary: { ...e.summary },
+    }]),
+  );
+  const userPresets: Record<string, Preset[]> = structuredClone(base.userPresets);
+  const favorites = new Set(base.favorites);
+  const stacks: Record<string, Stack> = structuredClone(base.stacks);
+  const patterns: Record<string, Pattern> = structuredClone(base.patterns);
+  const displays = structuredClone(base.displays);
+  const peripherals = structuredClone(base.peripherals);
+  const tempLabels = [...base.tempLabels];
+  let active = base.active;
+  let activeProfile = base.activeProfile;
+
+  if (many()) {
+    // OpenRGB reports identical memory sticks and fan hubs with no name of their own. Give each
+    // one a realistic suffix from the physical address or zone already in its fixture, so two of
+    // a kind can be told apart, and keep the chains and light labels in step with the device.
+    const seen = new Map<string, number>();
+    for (const d of devices) {
+      const nth = (seen.get(d.name) ?? 0) + 1;
+      seen.set(d.name, nth);
+      if (nth === 1) continue;
+      const address = /address (0x[0-9a-f]+)/i.exec(d.location)?.[1];
+      const detail = address ?? d.zones[0]?.name;
+      if (detail) d.name = `${d.name} (${detail})`;
+    }
+    const byId = new Map(devices.map((d) => [d.id, d]));
+    for (const c of chains) {
+      const d = byId.get(c.device_id);
+      if (d) c.device_name = d.name;
+    }
+    for (const l of lights) {
+      const d = byId.get(l.light.device_id);
+      if (!d) continue;
+      const z = d.zones.find((zone) => zone.index === l.light.zone_index);
+      l.label = z ? `${d.name} · ${z.name}` : d.name;
+    }
+
+    // 30 devices, each extra device with two zones and their lights and chains.
+    const kinds: DeviceInfo["kind"][] = [
+      "led_strip", "keyboard", "dram", "motherboard", "gpu", "mouse", "other", "headset", "microphone",
+    ];
+    for (let i = 1; devices.length < 30; i++) {
+      const id = `demo:stress-device-${i}`;
+      const zones: ZoneInfo[] = [0, 1].map((z) => ({
+        index: z,
+        name: z === 0 ? "Main channel" : "Secondary channel",
+        kind: z === 0 ? { type: "linear" } : { type: "single" },
+        led_count: z === 0 ? 24 + (i % 5) * 8 : 1,
+        min_leds: 0,
+        max_leds: z === 0 ? 300 : 1,
+        resizable: z === 0,
+      }));
+      const device: DeviceInfo = {
+        id,
+        name: `Stress device ${i}`,
+        vendor: `Maker ${i}`,
+        kind: kinds[i % kinds.length] ?? "other",
+        adapter: "openrgb",
+        adapter_index: 20 + i,
+        serial: `stress-${i}`,
+        location: `demo:stress/${i}`,
+        connected: i % 4 !== 0,
+        zones,
+      };
+      devices.push(device);
+      for (const zone of zones) {
+        const light: LightView = {
+          light: {
+            id: `${id}#z${zone.index}`,
+            device_id: id,
+            zone_index: zone.index,
+            arrangement: zone.kind.type === "single" ? "single" : "strip",
+            reversed: false,
+          },
+          led_count: zone.led_count,
+          connected: device.connected,
+          label: `${device.name} · ${zone.name}`,
+        };
+        lights.push(light);
+        if (zone.resizable) {
+          chains.push({
+            device_id: id,
+            device_name: device.name,
+            zone_index: zone.index,
+            zone_name: zone.name,
+            state: "not_set_up",
+            leds: zone.led_count,
+            min_leds: zone.min_leds,
+            max_leds: zone.max_leds,
+            parts: [light],
+          });
+        }
+      }
+    }
+
+    // 20 fan headers, with missing and stopped readings applied by applyStressFanStatus.
+    for (let i = fanHeaders.length; fanHeaders.length < 20; i++) {
+      const id = `stress_fan${i}`;
+      fanHeaders.push({ id, label: `Stress fan ${i + 1}` });
+      fanModes[id] = { mode: "bios" };
+    }
+
+    // 25 scenes; the active one has 20 groups on distinct lights.
+    const pool = lights.map((l) => l.light.id);
+    const plays = ["aurora", "rainbow_wave", "breathing", "spiral", "fire", "white", "solid"];
+    let cursor = 0;
+    const take = (n: number): string[] => {
+      const out = pool.slice(cursor, cursor + n);
+      cursor = (cursor + n) % Math.max(1, pool.length);
+      return out;
+    };
+    const stage: Scene = {
+      id: "stress-stage",
+      name: "Stress stage",
+      rev: 1,
+      groups: Array.from({ length: 20 }, (_, i) => ({
+        id: `g-stress-${i + 1}`,
+        name: `Stage group ${i + 1}`,
+        members: pool[i] ? [pool[i]!] : [],
+        plays: { type: "effect", effect: plays[i % plays.length] ?? "aurora", props: {} },
+        mode: i % 3 === 0 ? "each_its_own" : "flow_across",
+        brightness: 100 - ((i * 7) % 60),
+      })),
+    };
+    // Spread the remaining lights over the groups; no light is in two groups.
+    for (let i = 20; i < pool.length; i++) stage.groups[i % 20]!.members.push(pool[i]!);
+    scenes.push(stage);
+    active = stage.id;
+    for (let i = scenes.length; scenes.length < 25; i++) {
+      scenes.push({
+        id: `stress-scene-${i}`,
+        name: `Stress scene ${i + 1}`,
+        rev: 1,
+        groups: [{
+          id: `g-stress-scene-${i}`,
+          name: "Everything",
+          members: take(3),
+          plays: { type: "effect", effect: "aurora", props: {} },
+          mode: "flow_across",
+          brightness: 100,
+        }],
+      });
+    }
+
+    // 10 fan profiles.
+    for (let i = fanProfiles.length; fanProfiles.length < 10; i++) {
+      fanProfiles.push({
+        name: `Stress profile ${i + 1}`,
+        rev: 1,
+        headers: { cpu_fan: { mode: "fixed", percent: 35 + i * 6 } },
+      });
+    }
+
+    // 40 custom effects, in the same shape as the built-in ones.
+    for (let i = 1; i <= 40; i++) {
+      const template = EFFECTS[i % EFFECTS.length]!;
+      const id = `custom:stress-${i}`;
+      const name = `Custom effect ${i}`;
+      effects[id] = {
+        schema: { ...structuredClone(template.schema), id, name, presets: [] },
+        defaults: { ...template.defaults },
+        summary: { ...template.summary, id, name, favorite: false, description: `Sample custom effect ${i}.` },
+      };
+    }
+
+    // 20 user presets on Aurora.
+    const aurora = effects["aurora"]!;
+    userPresets["aurora"] = Array.from({ length: 20 }, (_, i) => ({
+      name: `Stress preset ${i + 1}`,
+      props: { ...aurora.defaults, speed: { type: "number", value: 5 + i * 4 } },
+    }));
+
+    // 12 displays.
+    for (let i = displays.length; displays.length < 12; i++) {
+      displays.push({
+        id: `demo:display-${i}`,
+        name: `Stress display ${i + 1}`,
+        digits: 4,
+        max_decimals: 1,
+        modes: ["temperature", "fan_rpm"],
+        connected: i % 4 !== 0,
+        blocked_by: null,
+      });
+    }
+
+    // 15 stacks and 15 patterns.
+    for (let i = Object.keys(stacks).length; i < 15; i++) {
+      const name = `Stress stack ${i + 1}`;
+      stacks[`stack:${name}`] = {
+        id: `stack:${name}`,
+        rev: 1,
+        layers: [1, 2].map((n) => ({
+          id: `l${n}`,
+          name: `Layer ${n}`,
+          effect: n === 1 ? "aurora" : "solid",
+          props: {},
+          area: { kind: "canvas" },
+          blend: "normal",
+          opacity: 100,
+          visible: true,
+        })),
+      };
+    }
+    for (let i = Object.keys(patterns).length; i < 15; i++) {
+      const name = `Stress pattern ${i + 1}`;
+      patterns[`pattern:${name}`] = {
+        id: `pattern:${name}`,
+        rev: 1,
+        built_on: { led_count: 12, arrangement: "ring" },
+        frames: [{ colors: Array.from({ length: 12 }, () => "#000000"), hold: 0 }],
+        motion: { type: "none" },
+      };
+    }
+  }
+
+  if (longNames()) {
+    const name = (i: number, offset: number) => stressName(i + offset, i % 3 === 0);
+    // Devices, zones, lights and chains.
+    devices.forEach((d, i) => {
+      d.name = name(i, 0);
+      d.vendor = name(i, 3);
+      d.zones.forEach((z, j) => { z.name = name(i + j, 7); });
+    });
+    const zoneName = new Map<string, string>();
+    for (const d of devices) {
+      for (const z of d.zones) zoneName.set(`${d.id}#z${z.index}`, `${d.name} · ${z.name}`);
+    }
+    for (const l of lights) l.label = zoneName.get(l.light.id) ?? l.label;
+    for (const c of chains) {
+      c.device_name = devices.find((d) => d.id === c.device_id)?.name ?? c.device_name;
+      c.zone_name = zoneName.get(`${c.device_id}#z${c.zone_index}`)?.split(" · ")[1] ?? c.zone_name;
+    }
+
+    // Fan headers, temperatures and profiles.
+    fanHeaders.forEach((h, i) => { h.label = name(i, 13); });
+    tempLabels.forEach((_, i) => { tempLabels[i] = name(i, 17); });
+    const profileRemap = new Map<string, string>();
+    for (let i = 0; i < fanProfiles.length; i++) {
+      const next = name(i, 19);
+      profileRemap.set(fanProfiles[i]!.name, next);
+      fanProfiles[i]!.name = next;
+    }
+    activeProfile = profileRemap.get(activeProfile) ?? activeProfile;
+
+    // Scenes and groups.
+    scenes.forEach((s, i) => {
+      s.name = name(i, 23);
+      s.groups.forEach((g, j) => { g.name = name(i + j, 29); });
+    });
+
+    // Effects, their built-in presets, and the owner's presets.
+    Object.values(effects).forEach((e, i) => {
+      const next = name(i, 31);
+      e.schema.name = next;
+      e.summary.name = next;
+      e.schema.presets.forEach((p, j) => { p.name = name(i + j, 37); });
+    });
+    Object.values(userPresets).forEach((list, i) => {
+      list.forEach((p, j) => { p.name = name(i + j, 41); });
+    });
+
+    // Displays, stacks, layers and patterns: ids carry their names, so remap every reference.
+    displays.forEach((d, i) => { d.name = name(i, 43); });
+    const remap = new Map<string, string>();
+    const longStacks: Record<string, Stack> = {};
+    Object.values(stacks).forEach((s, i) => {
+      const next = `stack:${name(i, 47)}`;
+      remap.set(s.id, next);
+      s.id = next;
+      s.layers.forEach((l, j) => { l.name = name(i + j, 53); });
+      longStacks[next] = s;
+    });
+    const longPatterns: Record<string, Pattern> = {};
+    Object.values(patterns).forEach((p, i) => {
+      const next = `pattern:${name(i, 59)}`;
+      remap.set(p.id, next);
+      p.id = next;
+      longPatterns[next] = p;
+    });
+    for (const s of scenes) {
+      for (const g of s.groups) {
+        if (g.plays.type === "effect" && remap.has(g.plays.effect)) {
+          g.plays = { ...g.plays, effect: remap.get(g.plays.effect)! };
+        }
+      }
+    }
+    const longPresets: Record<string, Preset[]> = {};
+    for (const [id, list] of Object.entries(userPresets)) longPresets[remap.get(id) ?? id] = list;
+    const longFavorites = new Set([...favorites].map((id) => remap.get(id) ?? id));
+    const longEffects = { ...effects };
+    for (const [id, e] of Object.entries(effects)) {
+      if (!remap.has(id)) continue;
+      longEffects[remap.get(id)!] = e;
+      delete longEffects[id];
+    }
+
+    // Peripherals: product names, makers, section titles and property labels.
+    peripherals.forEach((p, i) => {
+      p.info.name = name(i, 61);
+      p.info.vendor = name(i, 67);
+      p.schema.sections.forEach((s, j) => {
+        s.title = name(i + j, 71);
+        s.properties.forEach((prop, k) => { prop.label = name(i + j + k, 73); });
+      });
+    });
+
+    return {
+      devices, lights, chains, scenes, active, fanHeaders, fanModes, fanProfiles, activeProfile,
+      effects: longEffects, userPresets: longPresets, favorites: longFavorites,
+      stacks: longStacks, patterns: longPatterns, displays, peripherals, tempLabels,
+    };
+  }
+
+  return {
+    devices, lights, chains, scenes, active, fanHeaders, fanModes, fanProfiles, activeProfile,
+    effects, userPresets, favorites, stacks, patterns, displays, peripherals, tempLabels,
+  };
+}
+
+/** `?state=many`: a mix of missing readings, stopped fans and channels not on the board. */
+export function applyStressFanStatus(status: FansStatus): FansStatus {
+  if (!many()) return status;
+  return {
+    ...status,
+    headers: status.headers.map((h, i) => {
+      if (i % 5 === 1) return { ...h, rpm: null, pwm_percent: null };
+      if (i % 5 === 3) return { ...h, rpm: 0, pwm_percent: 0 };
+      if (i % 5 === 4) return { ...h, available: false, on_bios: true, rpm: 0, pwm_percent: 0 };
+      return h;
+    }),
+  };
+}
+
+/** `?state=long-names`: 60-letter names on the answers built outside initialState(). */
+export function applyStressHardware(report: HardwareReport): HardwareReport {
+  if (!longNames()) return report;
+  return {
+    ...report,
+    board: stressName(77, true),
+    rows: report.rows.map((r, i) => ({ ...r, name: stressName(i + 79, i % 3 === 0) })),
+  };
+}
+
+export function applyStressUnknownDevices(report: UnknownDevicesResponse): UnknownDevicesResponse {
+  if (!longNames()) return report;
+  return {
+    devices: report.devices.map((d, i) => ({ ...d, product: stressName(i + 83, i % 3 === 0) })),
+    other: report.other.map((d, i) => ({ ...d, product: stressName(i + 89, i % 3 === 0) })),
+  };
+}
+
+export function applyStressDrivers(drivers: UntestedDriverInfo[]): UntestedDriverInfo[] {
+  if (!longNames()) return drivers;
+  return drivers.map((d, i) => ({
+    ...d,
+    name: stressName(i + 97, i % 3 === 0),
+    vendor: stressName(i + 101, true),
+  }));
 }

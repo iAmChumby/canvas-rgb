@@ -1,0 +1,1 @@
+- Muted text in the light theme is a little darker so it reads clearly on pale wells.
