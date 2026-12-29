@@ -285,11 +285,6 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         None
     }
 
-    /// A note about the last change when a power cycle showed the device did not keep it (#1205).
-    fn change_note(&self) -> Option<&'static str> {
-        None
-    }
-
     /// True when the reason above comes from the device's last read and not its connection, so
     /// **Read again** asks the device once more (#1089).
     fn settings_recheckable(&self) -> bool {
@@ -446,10 +441,6 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
 
     fn changes_blocked(&self, kept_mode: Option<&str>) -> Option<&'static str> {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::changes_blocked(self, kept_mode)
-    }
-
-    fn change_note(&self) -> Option<&'static str> {
-        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::change_note(self)
     }
 
     fn settings_recheckable(&self) -> bool {
@@ -1139,13 +1130,6 @@ impl PeripheralHub {
             return None;
         }
         adapter.changes_blocked(kept.flatten().as_deref())
-    }
-
-    /// A note about the last change when a power cycle showed the device did not keep it (#1205).
-    pub async fn change_note(&self, device: &DeviceId) -> Option<&'static str> {
-        let mut adapters = self.adapters.lock().await;
-        let (index, _) = owner_of(&mut adapters, device).await.ok()?;
-        adapters[index].change_note()
     }
 
     /// Like [`PeripheralHub::describe_reach`], also returning the full settings schema when

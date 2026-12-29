@@ -661,16 +661,13 @@ fn write_still(
     words: &[[u8; 4]; CUSTOM_COLOURS],
 ) -> Result<Option<&'static str>, AdapterError> {
     let image = read_image(vendor, pace)?;
-    handle.check_after_away(&image);
     if codec::active_profile(&image).is_none() {
         return Ok(Some(super::no_profile_words(&image)));
     }
     let prepared = prepare_from(image, words, None)?;
     // A noop: the pad already holds this set, nothing to send beyond the reads.
     if !prepared.is_noop() {
-        put_and_verify(vendor, pace, &prepared)?;
-        let after = prepared.expected();
-        handle.remember_commit(&prepared.saved, &after);
+        put_and_verify_for_handle(vendor, pace, &prepared, "the rings", Some(handle))?;
     }
     Ok(None)
 }
@@ -693,13 +690,25 @@ pub(super) fn put_and_verify_for(
     prepared: &Prepared,
     what: &str,
 ) -> Result<(), AdapterError> {
+    put_and_verify_for_handle(vendor, pace, prepared, what, None)
+}
+
+/// [`put_and_verify_for`] on the shared handle, so a connection that carries no `0x14` skips
+/// selects in later sessions.
+pub(super) fn put_and_verify_for_handle(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    prepared: &Prepared,
+    what: &str,
+    handle: Option<&VendorHandle>,
+) -> Result<(), AdapterError> {
     let mode = Some(mode_of(&prepared.expected()));
-    match put_bytes(vendor, pace, prepared.at, &prepared.record, mode) {
+    match put_bytes_with_handle(vendor, pace, prepared.at, &prepared.record, mode, handle) {
         Ok(()) => {}
         // Nothing was sent, so there is nothing to put back.
         Err(SessionError::Refused(e)) => return Err(e),
         Err(SessionError::Failed(first)) => {
-            let restored = restore_for(vendor, pace, prepared, what);
+            let restored = restore_for_handle(vendor, pace, prepared, what, handle);
             return Err(refuse(format!("{first}; {restored}")));
         }
     }
@@ -707,13 +716,13 @@ pub(super) fn put_and_verify_for(
     let after = match read_image(vendor, pace) {
         Ok(img) => img,
         Err(e) => {
-            let restored = restore_for(vendor, pace, prepared, what);
+            let restored = restore_for_handle(vendor, pace, prepared, what, handle);
             return Err(refuse(format!("the commit was sent, but the image could not be read back ({e}); {restored}")));
         }
     };
     if after != expected {
         let diff = diff_summary(&expected, &after);
-        let restored = restore_for(vendor, pace, prepared, what);
+        let restored = restore_for_handle(vendor, pace, prepared, what, handle);
         return Err(refuse(format!(
             "the pad's image did not read back as written ({diff}); {restored}"
         )));
@@ -723,6 +732,7 @@ pub(super) fn put_and_verify_for(
 
 /// One session that writes `bytes` at image offset `at` in chunks ([`codec::write_requests`]) and
 /// commits. `mode` is the mode the pad has to be in, when the bytes are of a known one.
+#[cfg(test)]
 pub(super) fn put_bytes(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
@@ -730,10 +740,21 @@ pub(super) fn put_bytes(
     bytes: &[u8],
     mode: Option<u16>,
 ) -> Result<(), SessionError> {
+    put_bytes_with_handle(vendor, pace, at, bytes, mode, None)
+}
+
+fn put_bytes_with_handle(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    at: usize,
+    bytes: &[u8],
+    mode: Option<u16>,
+    handle: Option<&VendorHandle>,
+) -> Result<(), SessionError> {
     let mut packets =
         codec::write_requests(at, bytes).map_err(|e| SessionError::Refused(refuse(e)))?;
     packets.push(codec::commit_request());
-    write_session(vendor, pace, &packets, mode)
+    write_session(vendor, pace, &packets, mode, handle)
 }
 
 /// Where two images differ: the first few differing ranges and the count of differing bytes.
@@ -792,6 +813,15 @@ pub(super) fn restore_exact(
     pace: Pace,
     saved: &[u8],
 ) -> Result<Restored, AdapterError> {
+    restore_exact_with_handle(vendor, pace, saved, None)
+}
+
+fn restore_exact_with_handle(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    saved: &[u8],
+    handle: Option<&VendorHandle>,
+) -> Result<Restored, AdapterError> {
     if saved.len() != codec::IMAGE_LEN {
         return Err(refuse(format!("the saved image is {} bytes, not {}", saved.len(), codec::IMAGE_LEN)));
     }
@@ -802,7 +832,7 @@ pub(super) fn restore_exact(
     let mode = Some(mode_of(saved));
     let first = now.iter().zip(saved).position(|(a, b)| a != b).unwrap_or(0);
     let last = now.iter().zip(saved).rposition(|(a, b)| a != b).unwrap_or(first);
-    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last], mode) {
+    let ranged = match put_bytes_with_handle(vendor, pace, first, &saved[first..=last], mode, handle) {
         Ok(()) => None,
         // Nothing was sent.
         Err(SessionError::Refused(e)) => return Err(e),
@@ -817,7 +847,7 @@ pub(super) fn restore_exact(
             )))
         }
     }
-    let whole = match put_bytes(vendor, pace, 0, saved, mode) {
+    let whole = match put_bytes_with_handle(vendor, pace, 0, saved, mode, handle) {
         Ok(()) => None,
         Err(SessionError::Refused(e)) => Some(format!("not sent: {e}")),
         Err(SessionError::Failed(e)) => Some(e.to_string()),
@@ -838,13 +868,14 @@ pub(super) fn restore_exact(
 }
 
 /// [`restore_exact`] after the write of `prepared`, as a sentence for an error message.
-fn restore_for(
+fn restore_for_handle(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     prepared: &Prepared,
     what: &str,
+    handle: Option<&VendorHandle>,
 ) -> String {
-    match restore_exact(vendor, pace, &prepared.saved) {
+    match restore_exact_with_handle(vendor, pace, &prepared.saved, handle) {
         Ok(Restored::AlreadyMatched) => {
             "the image already read back as saved; nothing needed writing back".to_string()
         }

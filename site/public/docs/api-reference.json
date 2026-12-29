@@ -4977,12 +4977,6 @@
               "meaning": "Why the values are missing, when they are: reads are off, the device did not answer or the vendor app holds it. It is null after a good read."
             },
             {
-              "name": "change_note",
-              "type": "string",
-              "meaning": "A note about the last change the controller did not keep. It stands beside any `problem` and lasts until the app restarts",
-              "optional": true
-            },
-            {
               "name": "read_at_ms",
               "type": "integer",
               "meaning": "When the values were last read from the device, in Unix milliseconds. The daemon answers from kept values, so the editor shows how old they are.",
@@ -8702,12 +8696,6 @@
           "type": "string or null",
           "optional": false,
           "meaning": "Why the values are missing, when they are: reads are off, the device did not answer or the vendor app holds it. It is null after a good read."
-        },
-        {
-          "name": "change_note",
-          "type": "string",
-          "optional": true,
-          "meaning": "A note about the last change the controller did not keep. It stands beside any `problem` and lasts until the app restarts"
         },
         {
           "name": "read_at_ms",

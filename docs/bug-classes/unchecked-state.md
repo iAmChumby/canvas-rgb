@@ -804,16 +804,16 @@ or acts as if a step worked without checking that it did.
   mode again, sends `0x14` with that confirmed mode and requires its reply, then commits at once, so a
   restart in the same mode also cannot write the other store. In XInput mode a missing reply after three
   tries is allowed because the target starts at XInput and whether the 2.4G receiver forwards `0x14` is
-  UNKNOWN; a wrong or negative reply refuses, and DInput refuses a missing reply. Writes work in both modes
-  into their own stores. The fake pad has both stores, a memory image, a commit target that starts at XInput
-  and changes only with `0x14`, a profile button and a power cycle that reloads memory from the store. The
-  adapter remembers the mode and the images before and after the last commit (active-slot bytes left out),
-  and says "The controller did not keep the last change." only when a new connection in the same mode shows
-  the image from before the commit and not the committed one; the note lasts until the app restarts, stands
-  beside a blank pad's no-profile reason, and a ring write does not clear it. Tests:
+  UNKNOWN; the connection is remembered as carrying no `0x14` until opened again and later sessions skip
+  the selects, each still reading the mode before and after the chunks. After a silent second select the
+  mode is read again before the commit. A wrong or negative reply refuses, and DInput refuses a missing
+  reply. Acknowledgements are accepted only for the request they answer, so late or doubled `0x14` replies
+  are dropped. Writes work in both modes into their own stores. The fake pad has both stores, a memory
+  image, a commit target that starts at XInput and changes only with `0x14`, a power cycle that reloads
+  memory from the store, and late or doubled select replies. Tests:
   `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs` (each mode's save, power-cycle and
-  untouched other store; same-mode and other-mode restarts; silent/wrong/negative `0x14`; unknown mode;
-  profile button before and after a save; switch flipped and back; another app's edit; a second pad; a real
-  loss; a ring write after a loss) and `crates/canvas-daemon/tests/peripherals.rs`. Proven on the fake pad
-  only; whether a real pad keeps it is UNKNOWN. **The rule:** a read-back proves what it reads from. Say
-  "saved" only for what was read from storage, or say how to check it.
+  untouched other store; same-mode and other-mode restarts; silent/wrong/negative `0x14`; silent second
+  select; no `0x14` on the second write; late and doubled replies through a 36-chunk write; unknown mode)
+  and `crates/canvas-daemon/tests/peripherals.rs`. Proven on the fake pad only; whether a real pad keeps it
+  is UNKNOWN. **The rule:** a read-back proves what it reads from. Say "saved" only for what was read from
+  storage, or say how to check it.

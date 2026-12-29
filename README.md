@@ -76,8 +76,7 @@ updates, the mouse's button map, and the controller's other buttons and motor st
 the maker's app. A controller with no saved profile gets its first one from the Peripherals page, saved to
 the store of the mode it is in (XInput or DirectInput). Keeping a DirectInput save through a power cycle
 and using it over Bluetooth come from reading the controller's firmware and are not yet tried on a
-controller. After a power cycle the app says if the controller did not keep the last change; that note
-lasts until the app restarts.
+controller.
 
 ## For developers
 
