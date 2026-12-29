@@ -315,7 +315,7 @@ describe("undoing a shape change", () => {
     // The editor keeps the ring it shows, because the light was not written; the step is still
     // there to undo, and the row says why.
     expect(screen.getByText("ring of 8")).toBeTruthy();
-    expect(screen.getByText("the light file could not be saved")).toBeTruthy();
+    expect(screen.getByText("The light file could not be saved")).toBeTruthy();
     expect((screen.getByRole("button", { name: /^Undo/ }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole("button", { name: /^Redo/ }) as HTMLButtonElement).disabled).toBe(true);
   });

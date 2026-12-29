@@ -14,13 +14,13 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
     expect([...card.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
       "The list may be old.",
       "Try again in a moment.",
-      "the daemon said no",
+      "The daemon said no",
     ]);
   });
 
   it("never says the title twice", () => {
     render(<ErrorState message="the daemon said no" error={new Error("the daemon said no")} />);
-    expect(screen.getAllByText("the daemon said no")).toHaveLength(1);
+    expect(screen.getAllByText(/^the daemon said no$/i)).toHaveLength(1);
   });
 
   it("says the context in front of the words in the compact form", () => {
@@ -42,20 +42,20 @@ describe("the error anatomy takes the caught value (#576, F8/F9)", () => {
 
   it("repeats a cut line in the tooltip", () => {
     render(<ErrorState compact tooltip error={refusal} />);
-    expect(screen.getByRole("alert").getAttribute("data-tip")).toBe("the daemon said no");
+    expect(screen.getByRole("alert").getAttribute("data-tip")).toBe("The daemon said no");
   });
 
   it("says the next step after the words of a compact line that has no key row (K2)", () => {
     render(<ErrorState compact tooltip error="unknown header" next="Press the key again to retry." />);
     const line = screen.getByRole("alert");
-    expect(line.textContent).toBe("unknown header. Press the key again to retry.");
-    expect(line.getAttribute("data-tip")).toBe("unknown header. Press the key again to retry.");
-    expect(screen.getByText("unknown header")).toBeTruthy();
+    expect(line.textContent).toBe("Unknown header. Press the key again to retry.");
+    expect(line.getAttribute("data-tip")).toBe("Unknown header. Press the key again to retry.");
+    expect(screen.getByText("Unknown header")).toBeTruthy();
   });
 
   it("says the error's own hint over the view's next step", () => {
     render(<ErrorState compact error={refusal} next="Set it again." />);
-    expect(screen.getByRole("alert").textContent).toBe("the daemon said no. Try again in a moment.");
+    expect(screen.getByRole("alert").textContent).toBe("The daemon said no. Try again in a moment.");
   });
 
   it("says no next step on an empty reserved line", () => {

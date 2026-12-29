@@ -107,7 +107,10 @@ export function ErrorState({
   // A repeated sentence is dropped: the detail never says the title again (U5).
   const words = detail ?? (message != null ? said : null);
   const lead = hint ?? (error !== undefined ? hintOf(error) : null);
-  const under = words && words !== title && words !== lead ? words : null;
+  // The first letter's case does not make it another sentence.
+  const same = (other: unknown) =>
+    words === other || (typeof words === "string" && typeof other === "string" && startSentence(words) === startSentence(other));
+  const under = words && !same(title) && !same(lead) ? words : null;
   const raw = detailsOf(error);
   const clipboard = useClipboardCopy();
   const [open, setOpen] = useState(false);

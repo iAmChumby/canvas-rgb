@@ -138,6 +138,6 @@ describe("the owner's word on a header", () => {
       new ApiFailure(422, "validation", "unknown header cpu_fan"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Not on my board" }));
-    await waitFor(() => expect(screen.getByText("unknown header cpu_fan")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Unknown header cpu_fan")).toBeTruthy());
   });
 });

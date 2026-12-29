@@ -81,13 +81,11 @@ function resultLabel(result: FanTestResult): { text: string; tone: DotTone } {
 
 /**
  * The safety hint after a stop, with "Restart your PC" said once. When the service's own reason
- * already asks for a restart (a fan did not return), the safety condition is folded into that one
- * request instead of repeating it in the next sentence.
+ * already asks for a restart (a fan did not return), its words stand as they are: that restart has
+ * no condition, so the conditional hint is left out.
  */
 function faultReason(reason: string): string {
-  if (/restart your pc/i.test(reason)) {
-    return reason.replace(/Restart your PC/i, "Restart your PC if a fan is silent or has stopped");
-  }
+  if (/restart your pc/i.test(reason)) return reason;
   return reason ? `${reason} ${FAN_TEST_RESTART_HINT}` : FAN_TEST_RESTART_HINT;
 }
 

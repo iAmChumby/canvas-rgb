@@ -116,7 +116,7 @@ describe("the safe-start banner (#577)", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start normally" }));
     });
-    expect(screen.getByRole("alert").textContent).toContain("the service is not answering");
+    expect(screen.getByRole("alert").textContent).toContain("The service is not answering");
     expect(screen.queryByText("Restarting in normal mode…")).toBeNull();
   });
 

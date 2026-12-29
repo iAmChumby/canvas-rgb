@@ -15,7 +15,7 @@ import { api } from "@/lib/endpoints";
 import { canUpdate, updateInstall, updateLater, updateSkip } from "@/lib/host";
 import { sendUpdate } from "@/lib/updateActions";
 import { installFailedSentence, isInstalling, isSkipped } from "@/lib/updateWords";
-import { messageOf } from "@/lib/errors";
+import { messageOf, startSentence } from "@/lib/errors";
 import { signalRgbNames, signalRgbStep } from "@/lib/setup";
 import { fmtSeconds } from "@/lib/format";
 import { requestNavigation } from "@/lib/navigationGuard";
@@ -61,7 +61,7 @@ export function StandingNotices() {
       await api.dismissZonePanel();
       if (status) patchSnap({ status: { ...status, show_zone_panel: false } });
     } catch (e) {
-      setErr(messageOf(e));
+      setErr(startSentence(messageOf(e)));
     }
   };
 
@@ -321,7 +321,7 @@ function ServiceBannerKeys() {
   const reportKey = () => {
     setShowReport(true);
     if (!report) {
-      void api.aboutReport().then(setReport).catch((e: unknown) => setRefused(messageOf(e)));
+      void api.aboutReport().then(setReport).catch((e: unknown) => setRefused(startSentence(messageOf(e))));
     }
   };
 
@@ -401,7 +401,7 @@ export function SafeStartBanner({ onHelp = false }: { onHelp?: boolean }) {
       // Nothing is claimed here: the banner goes when the status says normal.
     } catch (e) {
       setAsked(false);
-      setRefused(messageOf(e));
+      setRefused(startSentence(messageOf(e)));
     }
   };
   const reason = reasonLine(safe);

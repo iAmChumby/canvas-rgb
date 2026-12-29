@@ -187,7 +187,7 @@ describe("one frame in every state", () => {
       ["load-shape"],
       expect.arrayContaining(["load-note"]),
     ]);
-    expect(container.querySelector(".load-note")?.textContent).toContain("the daemon said no");
+    expect(container.querySelector(".load-note")?.textContent).toContain("The daemon said no");
     rerender(frame("empty"));
     expect(Array.from(root(container).children).map((c) => c.className.split(" "))).toEqual([
       ["load-shape"],
@@ -262,7 +262,7 @@ describe("the error panel", () => {
     );
     const card = container.querySelector(".load-note [data-anatomy='error-state']") as HTMLElement;
     expect(card.textContent).toContain("Could not read");
-    expect(card.textContent).toContain("the service said: 500");
+    expect(card.textContent).toContain("The service said: 500");
     expect(container.querySelector("details")).toBeNull();
   });
 });

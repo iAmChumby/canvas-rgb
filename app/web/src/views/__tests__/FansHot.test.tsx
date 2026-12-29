@@ -149,7 +149,7 @@ describe("the hot line on the fan curve chart", () => {
     fireEvent.change(input, { target: { value: "70" } });
     fireEvent.blur(input);
     await waitFor(() =>
-      expect(screen.getByText("the cpu hot limit of 70 °C is outside 40 to 82 °C")).toBeTruthy(),
+      expect(screen.getByText("The cpu hot limit of 70 °C is outside 40 to 82 °C")).toBeTruthy(),
     );
   });
 

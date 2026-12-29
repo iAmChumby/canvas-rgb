@@ -309,7 +309,7 @@ describe("the Help & About page", () => {
     api.aboutReport.mockRejectedValueOnce(new Error("the request was refused"));
     render(<HelpView />);
     await screen.findByText("Identity and the system report could not be read.");
-    expect(screen.getAllByText("the request was refused").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("The request was refused").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Try again, or copy the error for a report.").length).toBeGreaterThan(0);
     expect(screen.queryByText("Check that canvas-rgb is running, then try again.")).toBeNull();
   });

@@ -132,14 +132,14 @@ describe("a read that lands after a failed write", () => {
     fireEvent.change(speed, { target: { value: "55" } });
     fireEvent.blur(speed);
     await waitFor(() => expect(api.patchEffectDefaults).toHaveBeenCalledTimes(1));
-    await screen.findByText("the effect did not take the change");
+    await screen.findByText("The effect did not take the change");
 
     // Another effect is opened: its detail read succeeds. Aurora's failure is not said on
     // Other: it is not Other's change that failed.
     fireEvent.click(screen.getByRole("button", { name: "Other" }));
     await screen.findByRole("heading", { name: "Other" });
     await screen.findByLabelText("Speed value");
-    expect(screen.queryByText("the effect did not take the change")).toBeNull();
+    expect(screen.queryByText("The effect did not take the change")).toBeNull();
 
     // And back to the first: its detail read succeeds too.
     fireEvent.click(screen.getByRole("button", { name: "Aurora" }));
@@ -147,7 +147,7 @@ describe("a read that lands after a failed write", () => {
     await screen.findByLabelText("Speed value");
 
     // The write still did not go through: its message is still on screen.
-    expect(screen.queryByText("the effect did not take the change")).toBeTruthy();
+    expect(screen.queryByText("The effect did not take the change")).toBeTruthy();
   });
 });
 
@@ -159,12 +159,12 @@ describe("a failed favourite", () => {
     await screen.findByLabelText("Speed value");
 
     fireEvent.click(screen.getByRole("button", { name: "Favorite Other" }));
-    await screen.findByText("the favourite was not saved");
+    await screen.findByText("The favourite was not saved");
 
     // The user tries again, and it goes through: the old failure is gone.
     fireEvent.click(screen.getByRole("button", { name: "Favorite Other" }));
     await waitFor(() => expect(api.setFavorite).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText("the favourite was not saved")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The favourite was not saved")).toBeNull());
   });
 });
 
@@ -178,12 +178,12 @@ describe("an edit after a failed write", () => {
     fireEvent.focus(speed);
     fireEvent.change(speed, { target: { value: "55" } });
     fireEvent.blur(speed);
-    await screen.findByText("the effect did not take the change");
+    await screen.findByText("The effect did not take the change");
 
     fireEvent.focus(speed);
     fireEvent.change(speed, { target: { value: "60" } });
     fireEvent.blur(speed);
-    await waitFor(() => expect(screen.queryByText("the effect did not take the change")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The effect did not take the change")).toBeNull());
   });
 });
 
@@ -196,11 +196,11 @@ describe("other ways a failure is left behind", () => {
     fireEvent.focus(speed);
     fireEvent.change(speed, { target: { value: "55" } });
     fireEvent.blur(speed);
-    await screen.findByText("the effect did not take the change");
+    await screen.findByText("The effect did not take the change");
 
     fireEvent.click(screen.getByRole("button", { name: /^Apply preset Fast/ }));
     await waitFor(() => expect(api.activateEffect).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText("the effect did not take the change")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The effect did not take the change")).toBeNull());
   });
 
   it("a failed favourite goes when the user opens another effect", async () => {
@@ -208,11 +208,11 @@ describe("other ways a failure is left behind", () => {
     page();
     await screen.findByLabelText("Speed value");
     fireEvent.click(screen.getByRole("button", { name: "Favorite Other" }));
-    await screen.findByText("the favourite was not saved");
+    await screen.findByText("The favourite was not saved");
 
     fireEvent.click(screen.getByRole("button", { name: "Other" }));
     await screen.findByRole("heading", { name: "Other" });
-    expect(screen.queryByText("the favourite was not saved")).toBeNull();
+    expect(screen.queryByText("The favourite was not saved")).toBeNull();
   });
 });
 

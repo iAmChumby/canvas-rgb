@@ -40,7 +40,7 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],
   ["views/scenes/GroupSheet.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/MemberList.tsx", "groupGoneMessage", 1, "the group is gone"],
-  ["shell/Shell.tsx", "messageOf", 3, "a command palette or keyboard action; the palette has closed"],
+  ["shell/Shell.tsx", "toastText", 3, "a command palette or keyboard action; the palette has closed"],
 ];
 
 function sources(dir: string): string[] {

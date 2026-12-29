@@ -10,7 +10,7 @@ import { canUpdate, onNavigate } from "@/lib/host";
 import { installBrowserGuard } from "@/lib/browserGuard";
 import { hasNavigationGuard, requestNavigation } from "@/lib/navigationGuard";
 import { api } from "@/lib/endpoints";
-import { messageOf } from "@/lib/errors";
+import { toastText } from "@/lib/errors";
 import { Rail, NAV } from "@/shell/Rail";
 import { RegionNav } from "@/shell/RegionNav";
 import { StatusStrip } from "@/shell/StatusStrip";
@@ -234,7 +234,7 @@ function Frame({ children }: { children: ReactNode }) {
       // The pause is saved in the settings too: this window must hold their new `rev` (#473).
       await refreshAfterOutput();
     } catch (e) {
-      notify(messageOf(e), "down");
+      notify(toastText(e), "down");
     }
   }, []);
 
@@ -244,7 +244,7 @@ function Frame({ children }: { children: ReactNode }) {
         await api.activateEffect(id, { props: {}, preset: null });
         await refreshAll();
       } catch (e) {
-        notify(messageOf(e), "down");
+        notify(toastText(e), "down");
       }
     },
     [],
@@ -255,7 +255,7 @@ function Frame({ children }: { children: ReactNode }) {
       await api.scenes.setActive(id);
       await refreshAll();
     } catch (e) {
-      notify(messageOf(e), "down");
+      notify(toastText(e), "down");
     }
   }, []);
 

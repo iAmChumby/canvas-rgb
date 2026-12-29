@@ -737,7 +737,7 @@ describe("the header setup screens", () => {
 
     await press("Save");
     expect(screen.getByText("Couldn't save these devices.")).toBeTruthy();
-    expect(screen.getByText("the header could not be resized: no reply from OpenRGB")).toBeTruthy();
+    expect(screen.getByText("The header could not be resized: no reply from OpenRGB")).toBeTruthy();
     expect(screen.getByText(CHECK_Q)).toBeTruthy();
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
     // One way to retry the save: the footer key, not a second Retry in the banner (LA46).
@@ -746,7 +746,7 @@ describe("the header setup screens", () => {
     api.chains.commit.mockResolvedValueOnce({ lights: [], final_leds: 36 });
     await press("Save");
     expect(api.chains.commit).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("the header could not be resized: no reply from OpenRGB")).toBeNull();
+    expect(screen.queryByText("The header could not be resized: no reply from OpenRGB")).toBeNull();
   });
 
   it("a stale session on commit ends the flow, and Retry opens a new one", async () => {
@@ -760,7 +760,7 @@ describe("the header setup screens", () => {
 
     // The daemon let the session go: the save cannot be retried on it, so the flow ends.
     expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
-    expect(screen.getByText("the header setup ended before the save")).toBeTruthy();
+    expect(screen.getByText("The header setup ended before the save")).toBeTruthy();
     expect(screen.queryByText(CHECK_Q)).toBeNull();
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
     expect(api.chains.start).toHaveBeenCalledTimes(1);
@@ -876,7 +876,7 @@ describe("the header setup screens", () => {
 
     // The owner was never shown a light, so the checklist's advice would be about nothing.
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
-    expect(screen.getByText("the daemon could not write")).toBeTruthy();
+    expect(screen.getByText("The daemon could not write")).toBeTruthy();
     expect(screen.queryByText("No light came on.")).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
 
@@ -897,7 +897,7 @@ describe("the header setup screens", () => {
     await press("Nothing is plugged in here");
     await press("Mark it empty");
     expect(screen.getByText("Tell the app about your lights.")).toBeTruthy();
-    expect(screen.getByText("the daemon could not write")).toBeTruthy();
+    expect(screen.getByText("The daemon could not write")).toBeTruthy();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
     expect(api.chains.empty).toHaveBeenCalledTimes(1);
 
@@ -913,7 +913,7 @@ describe("the header setup screens", () => {
     // Not the daemon's words under the introduction again: the flow ends, as a stale commit does.
     expect(screen.getByText("JARGB 1 did not answer.")).toBeTruthy();
     expect(
-      screen.getByText("this chain setup session is not open any more; start it again."),
+      screen.getByText("This chain setup session is not open any more; start it again."),
     ).toBeTruthy();
     expect(screen.queryByText("Tell the app about your lights.")).toBeNull();
     expect(api.chains.start).toHaveBeenCalledTimes(1);
@@ -940,7 +940,7 @@ describe("the header setup screens", () => {
 
     await press("Save");
     expect(api.chains.commit).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("the daemon could not write")).toBeTruthy();
+    expect(screen.getByText("The daemon could not write")).toBeTruthy();
 
     // The retry's own answer is still out when the second press arrives.
     let answer: (v: { lights: unknown[]; final_leds: number }) => void = () => {};
@@ -978,7 +978,7 @@ describe("the header setup screens", () => {
     await press("Mark it empty");
 
     expect(screen.getByText("No light came on.")).toBeTruthy();
-    expect(screen.getByText("the daemon could not write")).toBeTruthy();
+    expect(screen.getByText("The daemon could not write")).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     expect(api.chains.cancel).not.toHaveBeenCalled();
 
@@ -1007,7 +1007,7 @@ describe("the header setup screens", () => {
     const { getByRole, getByText } = await show();
 
     expect(getByText("JARGB 1 did not answer.")).toBeTruthy();
-    expect(getByText("the header is busy: another setup holds it")).toBeTruthy();
+    expect(getByText("The header is busy: another setup holds it")).toBeTruthy();
     api.chains.start.mockResolvedValue({ session: SESSION, restore_to: 120, raised_to: 300 });
     await act(async () => {
       fireEvent.click(getByRole("button", { name: "Retry" }));

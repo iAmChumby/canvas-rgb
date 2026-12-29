@@ -280,7 +280,7 @@ describe("pre-import check panel (#1182)", () => {
     await waitFor(() => expect(api.importEffect).toHaveBeenCalledTimes(2));
 
     expect(note()).toContain("a.html");
-    expect(note()).toContain("the effects folder already holds 500 files");
+    expect(note()).toContain("The effects folder already holds 500 files");
   });
 
   it("keeps a refusal until it is closed or its file is picked again", async () => {
@@ -424,6 +424,6 @@ describe("pre-import check panel (#1182)", () => {
     expect(screen.getByTestId("import-check-panel").textContent).toContain("b.html");
     expect(screen.queryByTestId("stack-pack-preview")).toBeNull();
     expect(note()).toContain("glow.canvas-stack.json");
-    expect(note()).toContain("the stack does not fit");
+    expect(note()).toContain("The stack does not fit");
   });
 });

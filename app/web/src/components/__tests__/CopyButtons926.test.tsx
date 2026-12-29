@@ -91,7 +91,7 @@ describe("Copy details on the fan warning", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.queryByText("the daemon is down")).toBeNull();
+    expect(screen.queryByText(/the daemon is down/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
     expect(writeText).toHaveBeenCalledTimes(1);
     const text = String(writeText.mock.calls[0]?.[0]);
@@ -126,10 +126,10 @@ describe("Copy details on the fan warning", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.queryByText("the banner fetch failed")).toBeNull();
+    expect(screen.queryByText(/the banner fetch failed/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Report issue" }));
     await waitFor(() => expect(about).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("the report key failed")).toBeTruthy();
+    expect(await screen.findByText("The report key failed")).toBeTruthy();
   });
 
   it("returns to Copy details when a later copy is refused (A-270, A-059)", async () => {

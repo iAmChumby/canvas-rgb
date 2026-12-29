@@ -110,7 +110,7 @@ describe("the onboarding's Rescan", () => {
     // The rescan's own answer is older than the one that landed: it is dropped, and the line
     // below the ladder does not repeat an error that another request left.
     expect(screen.queryByText(/Rescan failed/)).toBeNull();
-    expect(screen.queryByText(/the newer read failed/)).toBeNull();
+    expect(screen.queryByText(/the newer read failed/i)).toBeNull();
   });
 
   it("reports its own failure when a plain read answered 200 first (A-075)", async () => {

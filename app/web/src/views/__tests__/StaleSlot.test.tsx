@@ -112,7 +112,7 @@ describe("the stale note's reserved row", () => {
     // The full anatomy is one tap away, inside the row, and opening it adds no block (K2).
     expect(fresh!.querySelector("[data-anatomy='error-state']")).toBeNull();
     fireEvent.click(within(fresh!).getByRole("button", { name: "Details" }));
-    expect(fresh!.querySelector("[data-anatomy='error-state']")?.textContent).toContain("could not read it");
+    expect(fresh!.querySelector("[data-anatomy='error-state']")?.textContent).toContain("Could not read it");
     expect(within(fresh!).getByRole("button", { name: "Try again" })).toBeTruthy();
     expect(blocks()).toEqual(before);
 

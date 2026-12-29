@@ -294,7 +294,7 @@ describe("the header editor keeps its draft (#295)", () => {
     await page({ cpu_fan: CURVE });
     vi.spyOn(api, "patchFanHeader").mockRejectedValue(new ApiFailure(422, "validation", "refused for the test"));
     fireEvent.click(radio("BIOS"));
-    await screen.findByText("refused for the test");
+    await screen.findByText("Refused for the test");
     await waitFor(() => expect(checked("Curve")).toBe(true));
   });
 

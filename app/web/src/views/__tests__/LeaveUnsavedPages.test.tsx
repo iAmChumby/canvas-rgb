@@ -227,7 +227,7 @@ describe.each(pages)("$name with an edit that is not saved", ({ view, saved, edi
     await open(edited);
     const go = leave();
     fireEvent.click(key("Save"));
-    await screen.findAllByText(/the device did not take it/);
+    await screen.findAllByText(/the device did not take it/i);
     expect(go).not.toHaveBeenCalled();
     expect(await checked(edited)).toBe("true");
     // The guard is still up for the next try.
@@ -421,7 +421,7 @@ describe("Peripherals: the refused device is not the one on screen", () => {
     await screen.findByRole("heading", { level: 2, name: mouse.name });
     await settle();
     expect(await checked("1000")).toBe("true");
-    expect(screen.getAllByText(/the device did not take it/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/the device did not take it/i).length).toBeGreaterThan(0);
     ask();
     expect(prompt()).toBeTruthy();
   };

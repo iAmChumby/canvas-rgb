@@ -329,7 +329,7 @@ describe("the pattern editor", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     // The sentence is the editor's own, in the row its other notes use, and the mark still says
     // the document is unsaved.
-    expect(screen.getByText("the daemon could not write it")).toBeTruthy();
+    expect(screen.getByText("The daemon could not write it")).toBeTruthy();
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
     // The stroke is still the editor's: the next beat carries it.
     await act(async () => {
@@ -373,7 +373,7 @@ describe("the pattern editor", () => {
     fireEvent.pointerDown(canvas, at(dots[1]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
-    expect(screen.queryByText(/another window has the lights/)).toBeNull();
+    expect(screen.queryByText(/another window has the lights/i)).toBeNull();
   });
 
   it("a stroke overtaken by a newer stroke of this page is not another window", async () => {
@@ -384,7 +384,7 @@ describe("the pattern editor", () => {
     fireEvent.pointerDown(canvas, at(dots[0]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
-    expect(screen.queryByText(/another window has the lights/)).toBeNull();
+    expect(screen.queryByText(/another window has the lights/i)).toBeNull();
   });
 
   it("a draft the answer cannot place is another window's after two in a row", async () => {
@@ -396,7 +396,7 @@ describe("the pattern editor", () => {
     fireEvent.pointerDown(canvas, at(dots[0]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
-    expect(screen.queryByText(/another window has the lights/)).toBeNull();
+    expect(screen.queryByText(/another window has the lights/i)).toBeNull();
 
     fireEvent.pointerDown(canvas, at(dots[1]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });

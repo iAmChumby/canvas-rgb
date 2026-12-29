@@ -173,7 +173,7 @@ describe("renaming a fan profile onto a name in use (#910)", () => {
     field.focus();
     fireEvent.change(field, { target: { value: "Gaming" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByText(/the fan service did not answer/)).toBeTruthy();
+    expect(await screen.findByText(/The fan service did not answer/)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
     expect(switchProfile).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();

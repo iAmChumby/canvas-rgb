@@ -176,7 +176,7 @@ describe("FanTestPanel", () => {
           stop: "fan_fault",
         },
         expected:
-          "The test stopped and saved nothing. A fan did not return to its old speed. Restart your PC if a fan is silent or has stopped, and please report this.",
+          "The test stopped and saved nothing. A fan did not return to its old speed. Restart your PC, and please report this.",
         canRetry: false,
         tone: "down",
       },

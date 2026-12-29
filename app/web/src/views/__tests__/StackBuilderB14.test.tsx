@@ -242,7 +242,7 @@ describe("the stack builder after the audit (B14)", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Take the preview back" }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText(/another window has it/)).toBeNull();
+    expect(screen.queryByText(/another window has it/i)).toBeNull();
   });
 
   it("defines a stack at first use, on the empty stage", async () => {
