@@ -3581,23 +3581,27 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .eff-code-body {
   position: relative;
-  flex: 1 1 auto;
+  /* From zero, not from the code's own height: the errors list below takes the room it needs first,
+     and shrinks only when this body is at its floor (#1206). */
+  flex: 1 1 0;
   /* Five lines is the floor, never 180px (#1206): at 900x600 with a banner showing, the stacked
      pane gets 181px in all, so a 180px floor inside this overflow:hidden box pushed the last line
      and the scrollbar's foot past the pane's edge (and crushed the head instead, in the demo).
      The body takes the room the pane gives it; the scroller inside it shows whole lines only.
      While errors show under the code the floor is three lines (below): the errors list keeps a
-     floor of its own, and the floors together must still fit the pane the window gives it. */
-  min-height: calc(var(--code-line) * 5);
+     floor of its own, and the floors together must still fit the pane the window gives it.
+     The spare pixel keeps the last whole line: a floor of exactly N lines can lay out a hair
+     under N, and .cm-host then rounds down to N - 1. */
+  min-height: calc(var(--code-line) * 5 + 1px);
   overflow: hidden;
 }
 
 /* Errors showing (#1206 review): the body gives up two of its five lines so the first error can
-   stand whole under the code. 37px head + 62px body + 61px list still fits the 181px pane at
+   stand whole under the code. 38px head + 63px body + 61px list still fits the 181px pane at
    900x600 with a banner, and the body's top edge never moves, so no line jumps under the pointer
    when the list appears. */
 .eff-code:has(> .eff-errors) > .eff-code-body {
-  min-height: calc(var(--code-line) * 3);
+  min-height: calc(var(--code-line) * 3 + 1px);
 }
 
 /* The scroller ends at the pane's edge, so a line can be taller than the room left for it. A
