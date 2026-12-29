@@ -323,15 +323,22 @@ scroll, so the content was clipped and unreachable.
   of its scrollbar were clipped by the pane's edge (measured in the demo export: the body ended
   12.6px below the pane and the head was squeezed from 38px to 14px, its row invisible).
   **Class fix:** done (#1206). The body's floor is five code lines
-  (`min-height: calc(var(--code-line) * 5)`), the head is `flex: none`, the errors list under the
-  code shrinks and scrolls inside its own cap instead of taking the code's height, the host's
-  whole-line rounding keeps one line instead of rounding to nothing, and the loading skeleton
-  takes the pane's height instead of its own 180px. Measured at 900x600 with and without the
-  banner and with the leave prompt open, in both themes: the last line reachable, the scrollbar
-  whole, no half line, the document not scrolling. Guarded by `tools/overflow-check.mjs` §6 (the
-  `effects-editor-banner` row: the cursor is taken to the last line and the body, host, scroller,
-  head and that line are measured against the pane's own bottom edge; with the old 180px floor it
-  reports the clip). Searched for siblings: the stack builder's picked-layer panel keeps its 180px
+  (`min-height: calc(var(--code-line) * 5)`), the head is `flex: none`, the host's whole-line
+  rounding keeps one line instead of rounding to nothing, and the loading skeleton takes the
+  pane's height instead of its own 180px. The errors list under the code shares the pane by
+  floors that fit it together (#1206 review): while errors show, the body's floor drops to three
+  lines and the list keeps 61px — one whole error row wrapped onto two lines — and past that
+  floor the list shrinks and scrolls inside its own cap, so the first error stands whole, at
+  least three whole lines of code stand beside it, and later errors are reached by scrolling the
+  list. (At first the list simply shrank to whatever the body's five lines left, 13-26px at
+  900x600, and cut the first error in half.) Measured at 900x600 with and without the banner and
+  with the leave prompt open, in both themes, and with errors showing: the last line reachable,
+  the scrollbar whole, no half line, the document not scrolling. Guarded by
+  `tools/overflow-check.mjs` §6 (the `effects-editor-banner` row: the cursor is taken to the last
+  line and the body, host, scroller, head and that line are measured against the pane's own
+  bottom edge, with the old 180px floor it reports the clip; the `effects-editor-errors` row adds
+  the errors state — with the pre-review floors it reports the first error ending 38px below the
+  inside of its list at 900x600). Searched for siblings: the stack builder's picked-layer panel keeps its 180px
   floor inside the side column's `overflow: hidden` (`app/web/src/styles/app.css`), measured never
   binding (247px of room at 900x600, the presets panel whole below it); the onboarding panel's
   520px floor sits under the 552px the frame allows at the smallest window (#933); the unknown
