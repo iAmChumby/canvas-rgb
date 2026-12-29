@@ -115,4 +115,18 @@ describe("the SignalRGB card", () => {
 
     expect(await screen.findByText("SignalRGB is still running.")).toBeTruthy();
   });
+
+  it("shows an error instead of saying SignalRGB is still running when the check fails", async () => {
+    const still = conflict(true, false);
+    vi.spyOn(api, "status").mockRejectedValue(new Error("service unreachable"));
+    patchSnap({ status: still, devices: [] });
+    draw();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    });
+
+    expect(screen.queryByText("SignalRGB is still running.")).toBeNull();
+    expect(await screen.findByText(/Could not check whether SignalRGB is still running/)).toBeTruthy();
+  });
 });

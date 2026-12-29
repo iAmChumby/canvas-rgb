@@ -873,7 +873,7 @@
   }
 }
 
-/* ---------- narrower than the wide layout: the panel is a bottom sheet ---------- */
+/* ---------- narrower than the wide layout: center the card on desktop, bottom sheet on phone ---------- */
 
 @media (max-width: 960px) {
   .main {
@@ -887,6 +887,9 @@
      desktop window, and the old 420 px cap left the panel flush in the lower-left corner (LA7). */
   .main[data-solo="true"] .panel {
     width: auto;
+    margin: auto;
+    max-height: calc(100vh - 2 * var(--s4));
+    max-height: calc(100dvh - 2 * var(--s4));
   }
 
   .panel {
@@ -895,8 +898,8 @@
     z-index: 5;
     margin: auto 0 0;
     min-height: 0;
-    max-height: 66vh;
-    max-height: 66dvh;
+    max-height: calc(100vh - 2 * var(--s4));
+    max-height: calc(100dvh - 2 * var(--s4));
     overflow-y: auto;
     border-width: 1px;
     border-radius: var(--r-md);
@@ -965,6 +968,15 @@
     margin-inline: calc(var(--s4) * -1);
     padding: var(--s3) var(--s4) var(--s2);
     background: var(--panel);
+  }
+}
+
+@media (max-width: 720px) {
+  .main[data-solo="true"] .panel,
+  .panel {
+    margin: auto 0 0;
+    max-height: 66vh;
+    max-height: 66dvh;
   }
 }
 

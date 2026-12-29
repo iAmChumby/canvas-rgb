@@ -39,17 +39,24 @@ const ASSET = "/notices/credits.json";
 export function CreditsView() {
   const [data, setData] = useState<CreditsData | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [missing, setMissing] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     fetch(ASSET)
       .then((res) => {
-        if (!res.ok) throw new Error(`the credits file answered ${res.status}`);
+        if (res.status === 404) {
+          if (live) setMissing(true);
+          return null;
+        }
+        if (!res.ok) {
+          throw new Error("The credits file could not be read.");
+        }
         return res.json() as Promise<CreditsData>;
       })
       .then((json) => {
-        if (live) setData(json);
+        if (live && json) setData(json);
       })
       .catch((e: unknown) => {
         if (live) setFailure(caught(e));
@@ -61,18 +68,27 @@ export function CreditsView() {
 
   const retry = () => {
     setFailure(null);
+    setMissing(false);
     setAttempt((n) => n + 1);
   };
 
   return (
-    <div className="rd-page rd-credits" data-state={data ? "ready" : failure ? "error" : "loading"}>
+    <div className="rd-page rd-credits" data-state={data ? "ready" : failure || missing ? "error" : "loading"}>
       <PageTitle title="Credits" context="People, projects and licenses behind canvas-rgb" />
       <BarContextMirror>People, projects and licenses behind canvas-rgb</BarContextMirror>
       {/* The pane the credits scroll in: the desktop shell clips the page, as on Settings (R1). */}
       <div className="rd-credits-scroll">
         <div className={s.page}>
           {!data ? (
-            failure ? (
+            missing ? (
+              <Panel title="Credits">
+                <ErrorState
+                  message="The credits file is missing from this build."
+                  hint="This build does not include the generated credits and license notices. Open Credits in the installed app, or read docs/thanks.md and NOTICE in the repository."
+                  onRetry={retry}
+                />
+              </Panel>
+            ) : failure ? (
               <Panel title="Credits">
                 <ErrorState
                   message="The credits and licenses could not be loaded."

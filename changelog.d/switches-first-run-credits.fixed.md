@@ -1,0 +1,3 @@
+- First-run cards center cleanly at 900x600 without clipping the troubleshooting rows.
+- Pressing Check again on the SignalRGB screen shows an error when the status check fails instead of claiming SignalRGB is still running.
+- Credits explains in plain words when the generated credits file is missing from a build instead of showing an HTTP status code.
