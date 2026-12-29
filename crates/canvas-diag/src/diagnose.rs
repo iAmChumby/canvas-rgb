@@ -662,8 +662,8 @@ fn pawnio(asked: About, daemon: Option<&DaemonFacts>, machine: &dyn Machine) -> 
 }
 
 /// PawnIO, or a part of it, is missing. For fans that is a problem where it is needed: a board
-/// canvas-rgb can drive, or saved settings that follow a temperature read through it. For lights,
-/// nobody can say whether this PC's need it.
+/// canvas-rgb can drive, or saved settings that follow a temperature read through it. Anywhere else,
+/// and for lights, nobody can say whether this PC needs it.
 fn without_pawnio(what: String, installed: bool, asked: About, machine: &dyn Machine) -> Answer {
     const LOSS: &str = "Without it canvas-rgb cannot read or set motherboard fans or the CPU temperature.";
     let with_step = |answer: Answer| {
@@ -692,13 +692,14 @@ fn without_pawnio(what: String, installed: bool, asked: About, machine: &dyn Mac
     if asked == About::Fans {
         // Which fan chip this board has cannot be read without PawnIO, so nothing more is promised.
         return with_step(Answer::found(format!(
-            "{what} {LOSS} Whether this motherboard is supported can be read once PawnIO is there."
+            "{what} {LOSS} Whether this motherboard is supported can be read once PawnIO works."
         )));
     }
     if board.is_err() || follows.is_err() {
-        return Answer::unknown(format!("{what} Could not tell whether this PC needs it. {LOSS}")).fix(FixAction::Retry);
+        return with_step(Answer::unknown(format!("{what} Could not tell whether this PC needs it. {LOSS}"))).fix(FixAction::Retry);
     }
-    Answer::ok(format!("{what} {LOSS}"))
+    // Nobody can say whether this PC needs it, so it is neither a problem nor fine.
+    with_step(Answer::unknown(format!("{what} {LOSS} Whether this motherboard is supported can be read once PawnIO works.")))
 }
 
 /// A board canvas-rgb can drive: its fan layout was confirmed, or it is one the service knows.

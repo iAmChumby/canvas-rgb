@@ -1,0 +1,1 @@
+- Help: "Something else" no longer lists the fans as fine when the PawnIO driver is missing or not complete. It says so and what to do. (#559)
