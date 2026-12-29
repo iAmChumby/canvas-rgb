@@ -5455,13 +5455,6 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
       min-height: 36px;
     }
 
-/* Under the wide layout the line would push the curve down: the key's tooltip says it there. */
-@media (max-width: 1279px) {
-  .fan-back-note {
-    display: none;
-  }
-}
-
     .rd-fans .rule.fan-floor-note {
       padding: var(--s1) var(--s2);
     }
@@ -10365,5 +10358,12 @@ p.effect-export-note {
   .help-grid > .help-main,
   .help-grid > .help-fix {
     grid-column: 1;
+  }
+}
+
+/* Under the wide layout the line would push the curve down: the key's tooltip says it there. */
+@media (max-width: 1279px) {
+  .fan-back-note {
+    display: none;
   }
 }
