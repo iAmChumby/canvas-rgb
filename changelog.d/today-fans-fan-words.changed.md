@@ -1,0 +1,2 @@
+- The fan page says "Not on my board" gives the fan back to the board, says "never below" for the board's lowest speed, calls a hot limit "default" rather than "automatic", and says "no control" for a fan that can only be read.
+- The fan test answer "A fan slowed or stopped" is no longer red.

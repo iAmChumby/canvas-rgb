@@ -92,7 +92,7 @@ describe("a hot limit saved over another window's save (#473)", () => {
     await waitFor(() =>
       expect(
         screen.getByRole("slider", { name: "Don't exceed temperature line" }).getAttribute("aria-valuetext"),
-      ).toBe("Don't exceed 74 °C · automatic"),
+      ).toBe("Don't exceed 74 °C · default"),
     );
   });
 });

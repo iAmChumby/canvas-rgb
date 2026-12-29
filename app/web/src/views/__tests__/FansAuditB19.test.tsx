@@ -318,7 +318,7 @@ describe("the fans page words and states (B19)", () => {
     await page({ cpu_fan: CURVE });
     expect(screen.getByText(/Select headers to set several at once\./)).toBeTruthy();
     expect(screen.queryByText(/Tick headers/)).toBeNull();
-    expect(screen.getByTestId("strip").textContent).toContain("lowest speed");
+    expect(screen.getByTestId("strip").textContent).toContain("never below");
     expect(document.querySelector(".fan-floor-note")?.textContent).toContain("Lowest speed 30%.");
 
     const fans = getSnap().fans!;

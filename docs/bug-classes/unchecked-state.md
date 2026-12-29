@@ -154,7 +154,7 @@ or acts as if a step worked without checking that it did.
   page draws each missing reading as `UnreadValue`; the history keeps one slot per poll, so the
   sparkline breaks its line at a `null` slot instead of bridging it, and every reader of the
   history (`peakOf`) skips `null`. Only a header whose label the daemon marks "(tach only)" is
-  called tach only; any other header with no duty is "duty not read". A header with no duty
+  called no control; any other header with no duty is "duty not read". A header with no duty
   reading is offered no Fixed or Curve, in the bulk bar and in the header editor alike: the daemon
   accepts the request (it checks only the register map, `crates/canvas-svc/src/fans.rs`), but
   every write is read back (`fans.rs`), and with no reading the write fails and the

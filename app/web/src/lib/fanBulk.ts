@@ -13,7 +13,7 @@ import type { FansStatus } from "@/proto/FansStatus";
 import type { WriteResult } from "@/lib/fanWrites";
 
 /** Why a tach-only header cannot be ticked. */
-export const TACH_ONLY_WHY = "Tach only: canvas-rgb reads its speed and cannot set it.";
+export const TACH_ONLY_WHY = "No control: canvas-rgb reads its speed and cannot set it.";
 
 /** Why a header with no duty reading cannot be ticked. */
 export const UNREAD_DUTY_WHY = "canvas-rgb has not read this header's duty, so it will not set it.";

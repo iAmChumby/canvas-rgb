@@ -146,7 +146,7 @@ describe("ticking several headers", () => {
 
   it("will not tick a tach-only header, and says why", async () => {
     await page();
-    const box = await screen.findByRole("checkbox", { name: /Pump fan 2.*tach only/ });
+    const box = await screen.findByRole("checkbox", { name: /Pump fan 2.*no control/ });
     expect(box.getAttribute("aria-disabled")).toBe("true");
     expect(box.getAttribute("data-tip")).toMatch(/cannot set it/);
     fireEvent.click(box);

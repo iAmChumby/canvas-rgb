@@ -103,9 +103,9 @@ describe("a header with no reading", () => {
     const bar = (document.querySelector(".fan-bulk-idle")?.textContent ?? "").replace(/\s+/g, " ");
     // The daemon labels only Pump fan 2 "(tach only)". The CPU fan has a duty register; it just
     // gave no reading. The old bar listed it as "CPU fan, Pump fan 2: tach only, read-only."
-    expect(bar).toContain("Pump fan 2: tach only, read-only.");
+    expect(bar).toContain("Pump fan 2: no control.");
     expect(bar).toContain("CPU fan: duty not read, cannot be set.");
-    expect(bar).not.toMatch(/CPU fan[^.]*tach only/);
+    expect(bar).not.toMatch(/CPU fan[^.]*no control/);
   });
 
   it("the header editor offers no Fixed or Curve for it and says why, but BIOS stays open", async () => {
