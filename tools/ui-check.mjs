@@ -10,7 +10,13 @@
 //   - indent: a line of a card that starts a few px in from the card's own left edge, with nothing
 //     drawn that explains it;
 //   - moved: a control that moved while it was being used (the STEPS of a row press or type
-//     something and name what must stay put).
+//     something and name what must stay put);
+//   - covered: visible text or a control under something else (elementFromPoint at several points,
+//     outside a scroller that can bring it out);
+//   - cut: text clipped with no ellipsis, title or other way to read it;
+//   - off-page: something reaching past the window or its column;
+//   - small-text: visible text under 14px;
+//   - faint: contrast under 4.5:1, or 3:1 from 24px up.
 // A row that cannot be opened, or that measures no card, fails: nothing measured is not a pass.
 //
 //   node tools/ui-check.mjs                         every row, size and scheme (after a web build)
@@ -183,6 +189,30 @@ const VIEWS = [
   { name: "help-unknown-bt-preview", url: "/help/?state=unknown-bt#checklist", steps: [{ click: "Send a request" }] },
 ];
 
+// The two sample-data states that break layouts: every page, at the two sizes that matter.
+const STRESS_PAGES = [
+  { name: "scenes", url: "/" },
+  { name: "effects", url: "/effects/" },
+  { name: "fans", url: "/fans/" },
+  { name: "devices", url: "/devices/" },
+  { name: "displays", url: "/displays/" },
+  { name: "peripherals", url: "/peripherals/" },
+  { name: "settings", url: "/settings/" },
+  { name: "help", url: "/help/" },
+  { name: "updates", url: "/updates/" },
+  { name: "patterns", url: "/patterns/" },
+  { name: "credits", url: "/credits/" },
+];
+for (const state of ["many", "long-names"]) {
+  for (const page of STRESS_PAGES) {
+    VIEWS.push({
+      name: `${page.name}-${state}`,
+      url: `${page.url}?state=${state}`,
+      sizes: ["1440x900", "900x600"],
+    });
+  }
+}
+
 // Room that is held on purpose, each with its reason. A line that no longer matches anything fails,
 // so the list only shrinks.
 const ALLOWED = [
@@ -337,6 +367,186 @@ function inPage() {
     return hits;
   }
 
+  // ---- checks for text and controls that break under stress ----
+
+  const IGNORE = "script, style, noscript, template, svg, canvas";
+  const CONTROL = "button, a, input, select, textarea, [role=button], [role=checkbox], [role=radio], [role=slider], [role=tab], [role=switch], [role=combobox]";
+  const directText = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+  const leafTexts = () => [...document.querySelectorAll("*")].filter((e) => {
+    if (e.childElementCount !== 0 || !directText(e) || !drawn(e) || e.closest(IGNORE)) return false;
+    if (e.getAttribute("aria-hidden") === "true") return false;
+    const r = e.getBoundingClientRect();
+    return r.width >= 2 && r.height >= 2;
+  });
+  const controls = () => [...document.querySelectorAll(CONTROL)].filter((e) => drawn(e) && !e.closest(IGNORE));
+
+  /** The keyboard's skip-to-workspace link, parked off-page until it has focus. */
+  const skipLink = (e) => !!e.closest('a[class*="skip"]');
+
+  /** A scroll area with room to move: what it holds can be brought into view. */
+  const scrollable = (e) => {
+    for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) {
+      const c = css(x);
+      if (/^(auto|scroll)$/.test(c.overflowY) && x.scrollHeight > x.clientHeight + 2) return true;
+      if (/^(auto|scroll)$/.test(c.overflowX) && x.scrollWidth > x.clientWidth + 2) return true;
+    }
+    return false;
+  };
+
+  const dedupe = (hits) => hits.filter((h, i) =>
+    !hits.some((o, j) => i !== j && o.node !== h.node && o.node.contains(h.node)),
+  ).map(({ node, ...h }) => h);
+
+  /** Visible text or a control with another painted element over it. */
+  function covered(leaves, ctrls) {
+    const hits = [];
+    for (const e of [...leaves, ...ctrls]) {
+      if (scrollable(e)) continue;
+      // Inline text can wrap into several line boxes: measure each fragment, not their union.
+      const rects = [...e.getClientRects()].filter((r) =>
+        r.width >= 4 && r.height >= 4 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      );
+      if (rects.length === 0) continue;
+      // Overlay labels often inherit pointer-events:none; allow hit-testing the subject itself.
+      const pointerEvents = e.style.pointerEvents;
+      e.style.pointerEvents = "auto";
+      const tally = new Map();
+      for (const r of rects) {
+        const xs = [r.left + Math.min(6, r.width * 0.2), r.left + r.width / 2, r.right - Math.min(6, r.width * 0.2)];
+        const ys = [r.top + Math.min(6, r.height * 0.2), r.top + r.height / 2, r.bottom - Math.min(6, r.height * 0.2)];
+        for (const x of xs) for (const y of ys) {
+          const hit = document.elementFromPoint(x, y);
+          if (!hit || hit === e || e.contains(hit) || hit.contains(e) || !drawn(hit)) continue;
+          // A modal's dim backdrop or an open popover covers the page on purpose.
+          // CSS-module names carry a hashed prefix, so match the name anywhere in the class.
+          if (hit.closest('[class*="scrim"], [class*="popover"], [role=dialog], [role=alertdialog]')) continue;
+          if (!painted(hit) && !directText(hit) && hit.childElementCount > 0) continue;
+          tally.set(hit, (tally.get(hit) ?? 0) + 1);
+        }
+      }
+      e.style.pointerEvents = pointerEvents;
+      const top = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (top && top[1] >= 2) {
+        const words = directText(e) || e.getAttribute("aria-label") || "";
+        hits.push({ node: e, kind: "covered", el: name(e), px: 0, text: `"${words.slice(0, 50)}" under ${name(top[0])}` });
+      }
+    }
+    return dedupe(hits);
+  }
+
+  /** Text clipped by its own box or a clipping ancestor, with no ellipsis, title or scroller. */
+  function cut(leaves) {
+    const hits = [];
+    for (const e of leaves) {
+      if (scrollable(e) || skipLink(e)) continue;
+      const c = css(e);
+      const r = e.getBoundingClientRect();
+      // Anything outside the window is reported by off-page, not a local text cut.
+      if (r.right > innerWidth + 2 || r.left < -2 || r.bottom > innerHeight + 2 || r.top < -2) continue;
+      const ownX = /^(hidden|clip)$/.test(c.overflowX) ? e.scrollWidth - e.clientWidth : 0;
+      const ownY = /^(hidden|clip)$/.test(c.overflowY) ? e.scrollHeight - e.clientHeight : 0;
+      let over = Math.max(ownX, ownY);
+      if (over <= 4) {
+        // A clipping ancestor cuts the text with no ellipsis and no way to scroll to it.
+        for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) {
+          const q = css(x);
+          if (!/^(hidden|clip)$/.test(q.overflowX) && !/^(hidden|clip)$/.test(q.overflowY)) continue;
+          const b = x.getBoundingClientRect();
+          // Page-level clips are off-page faults, already reported on the whole panel.
+          if (b.right > innerWidth + 2 || b.bottom > innerHeight + 2 || b.left < -2 || b.top < -2) continue;
+          over = Math.max(over, r.right - b.right, b.left - r.left, r.bottom - b.bottom, b.top - r.top);
+        }
+      }
+      if (over <= 4) continue;
+      if (c.textOverflow === "ellipsis" || (c.webkitLineClamp ?? "none") !== "none") continue;
+      if (e.closest("[title]")) continue;
+      hits.push({ node: e, kind: "cut", el: name(e), px: Math.round(over), text: directText(e).slice(0, 50) });
+    }
+    return dedupe(hits);
+  }
+
+  /** Something reaching past the window or past the panel that holds it. */
+  function offPage(leaves, ctrls) {
+    const hits = [];
+    for (const e of [...leaves, ...ctrls, ...document.querySelectorAll(".panel")]) {
+      if (!drawn(e) || scrollable(e) || skipLink(e)) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      const out = Math.max(r.right - innerWidth, -r.left, r.bottom - innerHeight, -r.top);
+      if (out > 2) {
+        hits.push({ node: e, kind: "off-page", el: name(e), px: Math.round(out), text: directText(e).slice(0, 50) });
+        continue;
+      }
+      // A dialog is a fixed layer above columns; its window bounds were checked above.
+      if (e.closest('[role=dialog], [role=alertdialog]')) continue;
+      const panel = e.parentElement?.closest(".panel");
+      if (!panel || panel === e || !drawn(panel)) continue;
+      const b = panel.getBoundingClientRect();
+      const over = Math.max(r.right - b.right, b.left - r.left);
+      if (over > 2) {
+        hits.push({ node: e, kind: "off-page", el: name(e), px: Math.round(over), text: `past ${name(panel)}: ${directText(e).slice(0, 50)}` });
+      }
+    }
+    return dedupe(hits);
+  }
+
+  function smallText(leaves) {
+    return dedupe(leaves.flatMap((e) => {
+      const px = parseFloat(css(e).fontSize);
+      // 0px text is a DOM label drawn by a pseudo-element instead; nothing visible is under 14px.
+      return px > 0 && px < 14 ? [{ node: e, kind: "small-text", el: name(e), px, text: directText(e).slice(0, 50) }] : [];
+    }));
+  }
+
+  const rgb = (s) => {
+    const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)$/.exec(s);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : null;
+  };
+  const blend = (fg, bg) => [0, 1, 2].map((i) => fg[3] * fg[i] + (1 - fg[3]) * bg[i]).concat([1]);
+  const lum = (c) => {
+    const v = c.slice(0, 3).map((x) => {
+      const s = x / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  };
+  const contrast = (a, b) => {
+    const x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+
+  function faint(leaves) {
+    const hits = [];
+    for (const e of leaves) {
+      // Disabled controls have no contrast requirement (WCAG 1.4.3), and 0px labels are not drawn.
+      if (e.closest(":disabled, [aria-disabled=true]") || parseFloat(css(e).fontSize) <= 0) continue;
+      const fg = rgb(css(e).color);
+      if (!fg) continue;
+      const layers = [];
+      let opacity = 1;
+      let gradient = false;
+      for (let x = e; x && x !== document.documentElement.parentElement; x = x.parentElement) {
+        const c = css(x);
+        opacity *= parseFloat(c.opacity);
+        if (c.backgroundImage !== "none" && x !== e) { gradient = true; break; }
+        const col = rgb(c.backgroundColor);
+        if (col && col[3] > 0) layers.unshift(col);
+        if (col && col[3] >= 1) break;
+      }
+      if (gradient) continue;
+      let bg = [255, 255, 255, 1];
+      for (const layer of layers) bg = blend(layer, bg);
+      let color = blend(fg, bg);
+      if (opacity < 1) color = blend([color[0], color[1], color[2], opacity], bg);
+      const need = parseFloat(css(e).fontSize) >= 24 ? 3 : 4.5;
+      const ratio = contrast(color, bg);
+      if (ratio < need - 0.05) {
+        hits.push({ node: e, kind: "faint", el: name(e), px: Math.round(ratio * 100) / 100, text: directText(e).slice(0, 50) });
+      }
+    }
+    return dedupe(hits);
+  }
+
   window.__lost = [];
   window.addEventListener("error", (e) => e.target instanceof HTMLScriptElement && window.__lost.push(e.target.getAttribute("src")), true);
 
@@ -359,7 +569,8 @@ function inPage() {
     for (const src of window.__lost) why.push(`script ${src}`);
     if (document.fonts.status !== "loaded") why.push(`fonts ${document.fonts.status}`);
     for (const e of document.querySelectorAll('[data-state="loading"], [aria-busy="true"]')) if (!(busy && e.matches("button"))) why.push(`loading ${name(e)}`);
-    if (cards().length === 0) why.push("no card");
+    // Patterns draws its own page block instead of a .panel card.
+    if (cards().length === 0 && !document.querySelector('[class*="_editor"], .empty-state')) why.push("no card");
     for (const a of document.getAnimations()) {
       if (a.playState === "finished" || a.effect?.getTiming().iterations === Infinity) continue;
       why.push(`${a.playState} animation ${a.animationName ?? a.transitionProperty ?? ""} on ${a.effect?.target ? name(a.effect.target) : "nothing"}`);
@@ -385,8 +596,15 @@ function inPage() {
   };
   window.__ui = {
     waiting,
-    count: () => cards().length,
-    measure: () => [...deadSpace(), ...indents()],
+    count: () => cards().length + (document.querySelector('[class*="_editor"], .empty-state') ? 1 : 0),
+    measure: () => {
+      // Measure the new checks before deadSpace() folds styles: restored transitions can move boxes.
+      const leaves = leafTexts();
+      const ctrls = controls();
+      const found = [...covered(leaves, ctrls), ...cut(leaves),
+        ...offPage(leaves, ctrls), ...smallText(leaves), ...faint(leaves)];
+      return [...found, ...deadSpace(), ...indents()];
+    },
     /** Brings the step's control into view, focuses it, and notes where the thing that must stay is. */
     aim: async (step) => {
       const e = pick(step);
@@ -417,7 +635,23 @@ function inPage() {
       const card = document.createElement("section");
       card.className = "panel";
       card.innerHTML = '<p style="margin:0">planted</p><div class="planted-room" style="visibility:hidden;height:40px">never said</div><p class="planted-indent" style="margin:0;padding-left:15px">indented</p>';
-      cards()[0].parentElement.append(card);
+      (cards()[0]?.parentElement ?? document.body).append(card);
+      // The new faults sit on the body, fixed to the window, so every size can measure them.
+      const fixed = document.createElement("section");
+      fixed.style.cssText = "position:fixed;left:20px;top:20px;z-index:2147483647;width:260px;background:#202020;color:#dddddd;padding:8px";
+      fixed.innerHTML =
+        '<div style="position:relative;height:24px">' +
+        '<span class="planted-covered" style="display:inline-block;width:120px;height:20px">covered label</span>' +
+        '<div class="planted-cover" style="position:absolute;left:0;top:0;width:120px;height:20px;background:#000"></div></div>' +
+        '<div class="planted-cut" style="width:60px;height:20px;overflow:hidden;white-space:nowrap">ThisIsAnUnbrokenWordMuchWiderThanSixtyPixels</div>' +
+        '<div class="planted-small" style="font-size:10px">tiny planted text</div>' +
+        '<div class="planted-faint" style="background:#ffffff;color:#eeeeee">faint planted text</div>';
+      document.body.append(fixed);
+      const off = document.createElement("div");
+      off.className = "planted-off";
+      off.textContent = "planted off";
+      off.style.cssText = "position:absolute;left:0;top:-100px;width:3000px;height:20px;background:#888";
+      document.body.append(off);
     },
   };
   window.__MOVE = 6;
@@ -432,7 +666,9 @@ async function run() {
   const sizes = (flag("--sizes") ?? SIZES_FLAG).split(",").map((s) => s.split("x").map(Number));
   const views = VIEWS.filter((v) => !only || only.some((o) => v.name === o || v.name.startsWith(`${o}-`)));
   if (views.length === 0) throw new Error(`--views names no row: ${VIEWS.map((v) => v.name).join(", ")}`);
-  const jobs = sizes.flatMap(([w, h]) => ["dark", "light"].flatMap((scheme) => views.filter((view) => !view.minWidth || w >= view.minWidth).map((view) => ({ view, w, h, scheme })))).filter((_, i) => i % parts === part - 1);
+  const jobs = sizes.flatMap(([w, h]) => ["dark", "light"].flatMap((scheme) => views.filter((view) =>
+    (!view.minWidth || w >= view.minWidth) && (!view.sizes || view.sizes.includes(`${w}x${h}`)),
+  ).map((view) => ({ view, w, h, scheme })))).filter((_, i) => i % parts === part - 1);
   const total = jobs.length;
   if (shots) fs.mkdirSync(shots, { recursive: true });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -516,8 +752,18 @@ async function run() {
       const hits = await js("window.__ui.measure()");
       if (mutate) {
         bad.length = 0;
-        if (!hits.some((x) => x.kind === "dead-space" && x.el.includes("planted-room"))) bad.push({ kind: "MISSED", el: "planted-room", px: 40, text: "" });
-        if (!hits.some((x) => x.kind === "indent" && x.el.includes("planted-indent"))) bad.push({ kind: "MISSED", el: "planted-indent", px: 15, text: "" });
+        const planted = {
+          "dead-space": "planted-room",
+          "indent": "planted-indent",
+          "covered": "planted-covered",
+          "cut": "planted-cut",
+          "off-page": "planted-off",
+          "small-text": "planted-small",
+          "faint": "planted-faint",
+        };
+        for (const [kind, cls] of Object.entries(planted)) {
+          if (!hits.some((x) => x.kind === kind && x.el.includes(cls))) bad.push({ kind: "MISSED", el: cls, px: 0, text: "" });
+        }
       } else {
         for (const x of hits) {
           const ok = ALLOWED.find((a) => a.kind === x.kind && x.el.includes(a.el));
