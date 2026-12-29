@@ -13960,6 +13960,8 @@ The app has 12 built-in effects and 3 painting effects. The painting effects are
 
 The **Starting values** panel sets how an effect looks when a group starts playing it. A group that already plays it keeps its own settings.
 
+A preset key changes only the groups that already play that effect; the other groups keep their effects and settings. When no group plays it, the page says so and changes nothing: press **Play**, or **Play on …**, to start it on a group first. **Reset** does the same.
+
 To change one group, open **Scenes** and click the group. Change the settings there. Press **Save as preset** to keep a set of settings you like.
 
 ## Make your own
