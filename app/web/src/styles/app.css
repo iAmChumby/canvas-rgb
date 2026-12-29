@@ -3542,6 +3542,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .eff-code-head {
   display: flex;
+  /* The head keeps its height: it is the code body's floor, not the thing that gives (#1206). */
+  flex: none;
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--s2);
@@ -3580,7 +3582,11 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .eff-code-body {
   position: relative;
   flex: 1 1 auto;
-  min-height: 180px;
+  /* Five lines is the floor, never 180px (#1206): at 900x600 with a banner showing, the stacked
+     pane gets 181px in all, so a 180px floor inside this overflow:hidden box pushed the last line
+     and the scrollbar's foot past the pane's edge (and crushed the head instead, in the demo).
+     The body takes the room the pane gives it; the scroller inside it shows whole lines only. */
+  min-height: calc(var(--code-line) * 5);
   overflow: hidden;
 }
 
@@ -3600,8 +3606,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 .cm-host {
   height: 100%;
   /* Whole lines only: the leftover at the bottom stays empty instead of showing half a line.
-     The first height is the fallback for a browser without round(). */
+     The first height is the fallback for a browser without round(). The floor keeps one whole
+     line when the body is shorter than a line, instead of rounding down to nothing (#1206). */
   height: calc(round(down, 100%, var(--code-line, 20.8px)));
+  height: max(calc(round(down, 100%, var(--code-line, 20.8px))), min(100%, var(--code-line, 20.8px)));
 }
 
 .cm-host .cm-editor {
@@ -3611,8 +3619,10 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 /* The code box while its chunk loads: a skeleton of the pane, invisible until the load delay has
    passed. */
 .cm-loading {
+  /* The pane's height, whatever the window gives it: the same floor rule as .eff-code-body
+     (#1206), so the skeleton is never clipped by the box that holds it. */
   height: 100%;
-  min-height: 180px;
+  min-height: 0;
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
 }
@@ -3622,7 +3632,7 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .cm-loading .cm-loading-box {
-  min-height: 180px;
+  min-height: 0;
   animation: none;
 }
 
@@ -3635,8 +3645,11 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex-direction: column;
   gap: var(--s05);
   border-top: 1px solid var(--line);
-  /* Its rows are never squeezed: a half-said error is worse than a shorter code pane. */
-  flex: 0 0 auto;
+  /* Its rows are never squeezed, but the list shrinks and scrolls inside its max-height so the
+     code keeps its five lines when the pane is short (#1206): a half-said error is worse than a
+     shorter code pane only while there is a code pane left. */
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 132px;
   overflow: auto;
 }
