@@ -37,7 +37,6 @@
 .summary {
   color: var(--dim);
   font-size: var(--t14);
-  cursor: pointer;
 }
 
 .summary:focus-visible {
