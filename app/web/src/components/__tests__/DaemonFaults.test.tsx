@@ -31,8 +31,15 @@ describe("the daemon's two failures", () => {
     // The daemon is up: the page does not say it is not answering.
     expect(page).toMatch(/canvas-rgb is up/);
     expect(page).not.toMatch(/canvas-rgb is not answering/);
-    // The daemon's own words are on the page, as they are.
-    expect(page).toContain("the render engine is not answering");
+    // The daemon's own words wait behind a closed "Technical details" disclosure.
+    const details = container.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toBe("Technical details");
+    expect(details?.textContent).toContain("the render engine is not answering");
+    expect(container.querySelector(".state-page-lead")?.textContent).not.toContain("Its own words");
+    expect(container.querySelector(".state-page-lead")?.textContent).toContain(
+      "The render engine stopped answering; canvas-rgb's background service is still running. Press Try again.",
+    );
   });
 
   it("replaces the page after Try again when the daemon answers again", () => {

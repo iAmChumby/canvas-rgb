@@ -157,7 +157,7 @@ describe("the stage", () => {
     render(stage({ pattern: true }));
     await settle();
     expect(FakeSocket.opened).toHaveLength(0);
-    expect(screen.getByText("A pattern is drawn on the lights only. The LEDs show it.")).toBeTruthy();
+    expect(screen.getByText("A pattern is drawn on the lights only.")).toBeTruthy();
   });
 
   it("says a group set to Off draws nothing, and takes the black frames the daemon sends", async () => {

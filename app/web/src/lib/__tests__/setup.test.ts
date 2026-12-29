@@ -111,7 +111,7 @@ describe("the setup rows", () => {
     });
     // With nothing playing there is no Aurora to explain.
     expect(row(read({ status: status({ active_effects: [] }) }), "effect").why).toBe(
-      "Pick one for a group on Scenes. It is your PC.",
+      "Pick one for a group on Scenes.",
     );
     // The hello's own wave is the app's, not a choice.
     expect(row(read({ status: status({ active_effects: ["onboard-hello"] }) }), "effect").state).toBe("todo");
@@ -165,7 +165,10 @@ describe("the setup rows", () => {
       ]),
     ];
     for (const over of cases) {
-      for (const r of read(over)) expect(fitsTwoLines(r.value), r.value).toBe(true);
+      for (const r of read(over)) {
+        expect(fitsTwoLines(r.value), r.value).toBe(true);
+        expect(fitsTwoLines(r.why), r.why).toBe(true);
+      }
     }
   });
 
@@ -178,6 +181,44 @@ describe("the setup rows", () => {
       effects: [{ id: "mine", name: "An effect name that runs on far past two lines of the row" }] as SetupFacts["effects"],
     });
     expect(row(chosen, "effect").value).toBe("Your pick is playing");
+  });
+
+  it("gives a done row only its name and value, and a not-done row a next step", () => {
+    const done = read({ status: status({ active_effects: ["fire"] }) });
+    expect(done.every((r) => r.state === "done")).toBe(true);
+    for (const r of done) expect(r.why, r.id).toBe("");
+
+    const notDone = read({ status: status({ devices_connected: 0 }) });
+    const lights = row(notDone, "lights");
+    expect(lights.state).toBe("todo");
+    expect(lights.why).toBe("Plug in a light, or try another USB port.");
+    for (const r of notDone.filter((x) => x.state === "todo")) expect(r.why, r.id).toBeTruthy();
+    for (const r of notDone) expect(r.why, r.id).not.toMatch(/what the app is for|other half of the app|It is your PC|makes the whole PC react/);
+  });
+
+  it("says what to do on every row that cannot be ticked yet", () => {
+    expect(row(read({ status: null, fans: null }), "lights").why).toBe("Wait for canvas-rgb to answer.");
+    expect(row(read({ status: status({ openrgb: "connecting" }) }), "lights").why).toBe("Wait a moment.");
+    expect(row(read({ status: status({ openrgb: "down" as Status["openrgb"] }) }), "lights").why).toBe(
+      "Wait for the engine to answer.",
+    );
+    expect(
+      row(read({ status: status({ conflicts: [{ kind: "signal_rgb", process: true, service: false }] }) }), "lights").why,
+    ).toBe("Press Check again after you quit it.");
+    expect(
+      row(read({ status: status({ safe_start: { active: true, reason: "user_chose", unclean_streak: 0 } }) }), "scene").why,
+    ).toBe("Restart canvas-rgb normally to use your scene.");
+    expect(row(read({ status: status({ active_scene: null }) }), "scene").why).toBe("Open Scenes and turn on a scene.");
+    expect(row(read({ status: status({ active_effects: [] }) }), "scene").why).toBe("Pick an effect for it on Scenes.");
+    expect(row(read(), "effect").why).toBe("Pick any other effect on Scenes to tick this.");
+    expect(row(read({ status: status({ active_effects: [] }) }), "effect").why).toBe("Pick one for a group on Scenes.");
+    expect(row(read({ status: status({ service: "down" }) }), "fans").why).toBe("Wait for the fan service to answer.");
+    expect(row(read({ fans: null, fansError: "503" }), "fans").why).toBe("Try again in a moment.");
+    expect(row(read({ fans: fans({ chip_checked: false }) }), "fans").why).toBe("Restart canvas-rgb to check it.");
+    expect(row(read({ fans: fans({ chip: null }) }), "fans").why).toBe("Open Fans to check what it found.");
+    expect(row(read({ fans: fans({ headers: [] }) }), "fans").why).toBe(
+      "Plug your fans into the headers, then check Fans.",
+    );
   });
 
   it("is finished when every row that can be done is done", () => {

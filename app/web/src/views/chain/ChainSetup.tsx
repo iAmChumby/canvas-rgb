@@ -529,7 +529,7 @@ export function ChainSetup({
             body: setup.saving
               ? `The save for ${zone} was sent and may still finish after you leave.`
               : // On the error screen the session is gone, so the lights are back already.
-                `Your answers for ${zone} are not saved, and a half-finished setup cannot be saved. Leaving loses them${
+                `Your answers for ${zone} are not saved${
                   setup.step === "error" ? "." : ", and the lights go back to how they were."
                 }`,
             discard: { label: "Leave setup", letter: "l" },

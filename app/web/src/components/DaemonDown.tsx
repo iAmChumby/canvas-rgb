@@ -24,7 +24,7 @@ export function DaemonDown({
     <StatePage
       icon={<CloudSlash size={26} />}
       title="canvas-rgb is not answering"
-      lead="canvas-rgb's background service is not answering. It may still be starting, or it may have stopped. If it keeps stopping, save diagnostics and report the problem."
+      lead="Its background service may still be starting, or it may have stopped. If it keeps stopping, save diagnostics and report the problem."
       keeps={[]}
       onRetry={onRetry}
       lastTryAt={lastTryAt}

@@ -24,7 +24,7 @@ export function EngineDown({
     <StatePage
       icon={<Pulse size={26} />}
       title="canvas-rgb is up, but rendering is stopped"
-      lead="canvas-rgb answered the status request. Its own words:"
+      lead="The render engine stopped answering; canvas-rgb's background service is still running. Press Try again. If it keeps stopping, save diagnostics and report the problem."
       keeps={[]}
       message={message}
       onRetry={onRetry}

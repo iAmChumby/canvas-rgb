@@ -49,7 +49,8 @@ describe("the words on the page", () => {
     expect(page).toMatch(/canvas-rgb/);
     expect(page).not.toMatch(/daemon/i);
     // #730: the lead names what stopped in plain words, with no loopback address.
-    expect(page).toContain("background service is not answering");
+    expect(page).toContain("Its background service may still be starting, or it may have stopped.");
+    expect(page).not.toMatch(/canvas-rgb's background service is not answering/);
     expect(page).not.toContain("127.0.0.1");
   });
 
