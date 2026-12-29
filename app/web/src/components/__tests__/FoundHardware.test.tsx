@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FoundHardware } from "@/components/FoundHardware";
@@ -118,7 +120,7 @@ describe("FoundHardware (#1186)", () => {
     await waitFor(() => expect(screen.getByText("ARGB Case Strip")).toBeTruthy());
   });
 
-  it("keeps a very long device name in its tooltip without crashing layout", async () => {
+  it("shows a very long device name whole, with no tooltip needed to read it", async () => {
     const longName = "Super Ultra Modular Wireless Mechanical Gaming Keyboard With Side Diffusers And Programmable OLED Screen Edition 2026".repeat(2);
     vi.mocked(api.hardware).mockResolvedValueOnce({
       board: null,
@@ -134,8 +136,12 @@ describe("FoundHardware (#1186)", () => {
 
     render(<FoundHardware />);
     const nameEl = await screen.findByText(longName);
-    expect(nameEl.getAttribute("data-tip")).toBe(longName);
-    expect(nameEl.hasAttribute("data-tip-cut")).toBe(true);
+    expect(nameEl.hasAttribute("data-tip")).toBe(false);
+    const css = readFileSync(join(process.cwd(), "src/components/FoundHardware.module.css"), "utf8");
+    for (const part of [".name", ".board"]) {
+      const body = css.slice(css.indexOf(`${part} {`), css.indexOf("}", css.indexOf(`${part} {`)));
+      expect(body).not.toMatch(/ellipsis|nowrap/);
+    }
     const summaryEl = screen.getByText("104 LEDs controlled.");
     expect(summaryEl.hasAttribute("data-tip-cut")).toBe(false);
   });

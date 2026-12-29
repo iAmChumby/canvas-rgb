@@ -148,7 +148,7 @@ export function FoundHardware({
       {report?.note && <p className={s.note}>{report.note}</p>}
 
       {report?.board && (
-        <p className={s.board} data-tip={report.board} data-tip-cut="">
+        <p className={s.board}>
           Motherboard: <span className="fig">{report.board}</span>
         </p>
       )}
@@ -205,7 +205,7 @@ export function FoundHardware({
                         <KindGlyph size={16} aria-hidden="true" />
                       </span>
                       <div className={s.body}>
-                        <span className={s.name} data-tip={row.name} data-tip-cut="">
+                        <span className={s.name}>
                           {row.name}
                         </span>
                         <span className={s.summary}>{summary}</span>

@@ -1,0 +1,1 @@
+- Setup and trouble screens say only what helps: done rows show their name and value, not-done rows say what to do, and the engine's raw message sits behind Technical details.

@@ -298,16 +298,28 @@
   font-size: var(--t15);
 }
 
-/* The daemon's own words (#241): the message it sent, in a note of its own. The wash is
-   the warning one, so the line reads as something canvas-rgb said and not as a heading. */
+/* The daemon's own words (#241): behind the same closed "Technical details" disclosure as the
+   crash page, so the raw message does not crowd the plain lead. */
+.state-page-details {
+  margin: var(--s2) 0 0;
+}
+
+.state-page-summary {
+  color: var(--dim);
+  font-size: var(--t14);
+}
+
+.state-page-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
 .state-page-message {
-  color: var(--ink);
-  font-size: var(--t15);
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r-sm);
-  border-left: 2px solid var(--warn);
-  /* Neutral fill (U2): amber mixed into a panel reads beige in light and olive in dark. */
-  background: var(--raised);
+  margin: var(--s15) 0 0;
+  color: var(--mute);
+  font-size: var(--t14);
+  overflow-wrap: anywhere;
 }
 
 .state-page-keeps {

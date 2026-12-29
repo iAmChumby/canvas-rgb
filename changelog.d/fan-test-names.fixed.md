@@ -1,0 +1,1 @@
+- The fan test lists its results by fan name instead of the chip's own short name.

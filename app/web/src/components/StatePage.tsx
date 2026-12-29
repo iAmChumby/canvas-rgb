@@ -8,7 +8,8 @@ import { Button } from "@/components/Button";
  * The state the whole editor shows when it cannot show live data.
  *
  * It says what is wrong in one line, what keeps working in two, and offers a retry that
- * says it is retrying. The daemon's own words, when it gave any, are shown as they are.
+ * says it is retrying. The daemon's own words, when it gave any, wait behind a closed
+ * "Technical details" disclosure, like the crash page.
  *
  * The line next to the button says when the daemon was last tried and when it will be
  * tried again, so it never repeats the heading.
@@ -32,7 +33,7 @@ export function StatePage({
   lead: string;
   /** What keeps working while the page is up. */
   keeps: string[];
-  /** The daemon's own words, when it gave any. */
+  /** The daemon's own words, when it gave any: behind Technical details. */
   message?: string | null;
   onRetry: () => Promise<void>;
   /** When the daemon was last tried, 0 when it has not been tried yet. */
@@ -75,9 +76,12 @@ export function StatePage({
         <h1 className="state-page-title">{title}</h1>
         <p className="state-page-lead">{lead}</p>
         {message ? (
-          <p className="state-page-message" data-from="daemon">
-            {message}
-          </p>
+          <details className="state-page-details">
+            <summary className="state-page-summary">Technical details</summary>
+            <p className="state-page-message" data-from="daemon">
+              {message}
+            </p>
+          </details>
         ) : null}
         <ul className="state-page-keeps">
           {keeps.map((line) => (

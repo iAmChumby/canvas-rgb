@@ -34,9 +34,10 @@ export interface SetupFacts {
   effects: EffectSummary[] | null;
 }
 
-type Read = Pick<SetupRow, "state" | "value">;
+type Read = Pick<SetupRow, "state" | "value" | "why">;
 
-const NOT_READ: Read = { state: "unknown", value: "—" };
+// A row that is done shows only its name and value; a row that is not done says what to do.
+const NOT_READ: Read = { state: "unknown", value: "—", why: "Wait for canvas-rgb to answer." };
 
 /** The characters one line of a row's monospace value holds in the narrowest row. */
 export const VALUE_LINE_CHARS = 28;
@@ -105,19 +106,27 @@ function lights(status: Status | null): Read {
         : conflict?.service
           ? "SignalRGB has your lights. Stop its background service."
           : "SignalRGB has your lights. Quit it from its tray icon.";
-    return { state: "todo", value };
+    const why =
+      conflict?.service && conflict?.process
+        ? "Press Check again after you quit both."
+        : conflict?.service
+          ? "Press Check again after you stop it."
+          : "Press Check again after you quit it.";
+    return { state: "todo", value, why };
   }
   // An engine that is not answering has no fresh device count: a number it still holds from
   // before the fake server went quiet must not tick the row (#579).
-  if (status.openrgb === "connecting") return { state: "unknown", value: "Waking up your lights" };
-  if (status.openrgb !== "connected") return { state: "unknown", value: "The light engine is not answering" };
+  if (status.openrgb === "connecting") return { state: "unknown", value: "Waking up your lights", why: "Wait a moment." };
+  if (status.openrgb !== "connected") {
+    return { state: "unknown", value: "The light engine is not answering", why: "Wait for the engine to answer." };
+  }
   const found = status.devices_connected;
   if (typeof found !== "number") return NOT_READ;
   if (found >= 1) {
     const total = status.devices_total;
-    return { state: "done", value: total >= found ? `${found} of ${total}` : `${found} found` };
+    return { state: "done", value: total >= found ? `${found} of ${total}` : `${found} found`, why: "" };
   }
-  return { state: "todo", value: "No devices found" };
+  return { state: "todo", value: "No devices found", why: "Plug in a light, or try another USB port." };
 }
 
 /** The same sentences as the safe start banner (#577). */
@@ -130,14 +139,24 @@ function safeReason(safe: SafeStart): string {
 
 function scene(status: Status | null): Read {
   if (!status) return NOT_READ;
-  if (status.safe_start?.active) return { state: "todo", value: safeReason(status.safe_start) };
+  if (status.safe_start?.active) {
+    return {
+      state: "todo",
+      value: safeReason(status.safe_start),
+      why: "Restart canvas-rgb normally to use your scene.",
+    };
+  }
   const active = status.active_scene;
   if (active === undefined || !status.active_effects) return NOT_READ;
-  if (active === null) return { state: "todo", value: "No scene is on" };
+  if (active === null) return { state: "todo", value: "No scene is on", why: "Open Scenes and turn on a scene." };
   if (status.active_effects.length === 0) {
-    return { state: "todo", value: named(`${active.name}: nothing playing`, "Your scene: nothing playing") };
+    return {
+      state: "todo",
+      value: named(`${active.name}: nothing playing`, "Your scene: nothing playing"),
+      why: "Pick an effect for it on Scenes.",
+    };
   }
-  return { state: "done", value: named(active.name, "Your scene is playing") };
+  return { state: "done", value: named(active.name, "Your scene is playing"), why: "" };
 }
 
 function effect(status: Status | null, effects: EffectSummary[] | null): Read {
@@ -146,64 +165,54 @@ function effect(status: Status | null, effects: EffectSummary[] | null): Read {
   const chosen = status.active_effects.find((id) => id !== FIRST_RUN_EFFECT && !id.startsWith("onboard-"));
   if (chosen) {
     const name = effects?.find((e) => e.id === chosen)?.name ?? chosen;
-    return { state: "done", value: named(name, "Your pick is playing") };
+    return { state: "done", value: named(name, "Your pick is playing"), why: "" };
   }
   if (status.active_effects.includes(FIRST_RUN_EFFECT)) {
-    return { state: "todo", value: "Aurora, the first-run effect" };
+    return {
+      state: "todo",
+      value: "Aurora, the first-run effect",
+      why: "Pick any other effect on Scenes to tick this.",
+    };
   }
-  return { state: "todo", value: "Nothing playing" };
+  return { state: "todo", value: "Nothing playing", why: "Pick one for a group on Scenes." };
 }
 
 function fanRead(status: Status | null, fans: FansStatus | null, fansError: string | null): Read {
   if (!status) return NOT_READ;
-  if (status.service !== "connected") return { state: "unknown", value: "The fan service is not answering" };
-  if (fansError || !fans) return { state: "unknown", value: "The fans are not read" };
+  if (status.service !== "connected") {
+    return { state: "unknown", value: "The fan service is not answering", why: "Wait for the fan service to answer." };
+  }
+  if (fansError || !fans) return { state: "unknown", value: "The fans are not read", why: "Try again in a moment." };
   // An older service sends no field: a missing answer never reads as healthy.
-  if (!fans.chip_checked) return { state: "unknown", value: "The fan chip is not checked" };
+  if (!fans.chip_checked) {
+    return { state: "unknown", value: "The fan chip is not checked", why: "Restart canvas-rgb to check it." };
+  }
   if (fans.chip_problem) {
     const why = fans.chip_problem === "pawn_io_unavailable" ? "PawnIO is unavailable" : "no supported fan chip";
     // Issue #925: graphics fans can work without the motherboard chip.
-    if (!fans.headers.some((h) => h.id.startsWith("gpu_fan"))) return { state: "absent", value: `Not on this PC: ${why}` };
-    if (fans.gpu_fans_without_board) return { state: "done", value: "Graphics fans only (advanced setting)" };
-    return { state: "absent", value: `Graphics fans stay automatic: ${why}. See Fans, Advanced` };
+    if (!fans.headers.some((h) => h.id.startsWith("gpu_fan"))) {
+      return { state: "absent", value: `Not on this PC: ${why}`, why: "" };
+    }
+    if (fans.gpu_fans_without_board) {
+      return { state: "done", value: "Graphics fans only (advanced setting)", why: "" };
+    }
+    return { state: "absent", value: `Graphics fans stay automatic: ${why}. See Fans, Advanced`, why: "" };
   }
-  if (!fans.chip) return { state: "todo", value: "No fan chip yet" };
+  if (!fans.chip) return { state: "todo", value: "No fan chip yet", why: "Open Fans to check what it found." };
   const answering = fans.headers.filter((h) => h.available && h.rpm !== null).length;
-  if (answering === 0) return { state: "todo", value: "No header reports a speed" };
-  return { state: "done", value: `${answering} ${answering === 1 ? "header" : "headers"} answering` };
+  if (answering === 0) {
+    return { state: "todo", value: "No header reports a speed", why: "Plug your fans into the headers, then check Fans." };
+  }
+  return { state: "done", value: `${answering} ${answering === 1 ? "header" : "headers"} answering`, why: "" };
 }
 
 /** The four rows, always in this order. */
 export function setupRows({ status, fans, fansError, effects }: SetupFacts): SetupRow[] {
-  const sceneRead = scene(status);
-  const effectRead = effect(status, effects);
-  // Aurora alone is "not yet": the row says what would tick it, so a kept Aurora explains itself.
-  const onAurora = effectRead.state === "todo" && status?.active_effects?.includes(FIRST_RUN_EFFECT) === true;
   return [
-    { id: "lights", name: "Devices found", why: "The lights are what the app is for.", ...lights(status) },
-    {
-      id: "scene",
-      name: "Your first scene",
-      why:
-        sceneRead.state === "done"
-          ? "canvas-rgb made a scene of every light and it is playing."
-          : "A scene is what makes the whole PC react.",
-      ...sceneRead,
-    },
-    {
-      id: "effect",
-      name: "An effect you chose",
-      why: onAurora
-        ? "Pick any other effect on Scenes to tick this."
-        : "Pick one for a group on Scenes. It is your PC.",
-      ...effectRead,
-    },
-    {
-      id: "fans",
-      name: "Fans answering",
-      why: "Fans are the other half of the app.",
-      ...fanRead(status, fans, fansError),
-    },
+    { id: "lights", name: "Devices found", ...lights(status) },
+    { id: "scene", name: "Your first scene", ...scene(status) },
+    { id: "effect", name: "An effect you chose", ...effect(status, effects) },
+    { id: "fans", name: "Fans answering", ...fanRead(status, fans, fansError) },
   ];
 }
 

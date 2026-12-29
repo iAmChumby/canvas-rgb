@@ -37,7 +37,7 @@ export const STAGE_WORDS = {
   connecting: "Connecting to the preview.",
   paused: "The lights are paused.",
   stopped: "The preview stopped.",
-  pattern: "A pattern is drawn on the lights only. The LEDs show it.",
+  pattern: "A pattern is drawn on the lights only.",
   off: "Off. Nothing is drawn.",
   safe: "Not playing",
 } as const;
