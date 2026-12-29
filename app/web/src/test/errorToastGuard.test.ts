@@ -36,7 +36,7 @@ const ALLOWED: [string, string, number, string][] = [
   ["views/effects/useStackEdits.ts", "words", 1, "a refused layer while the inspector or list is off screen"],
   ["views/effects/useStackEdits.ts", "was not put back", 1, "undo of a delete: the row is gone and the stack is full"],
   ["lib/useInlinePlace.ts", "toastText(e, lead)", 1, "the surface closed while the request ran"],
-  ["views/scenes/ScenesView.tsx", "was not saved:", 1, "live writes from any control, a finished drag included"],
+  ["views/scenes/ScenesView.tsx", "toastText(error, lead)", 1, "live writes from any control, a finished drag included"],
   ["views/scenes/ScenesView.tsx", 'text,\n        "warn"', 1, "an offer to undo a delete; the row is gone"],
   ["views/scenes/GroupSheet.tsx", "groupGoneMessage", 1, "the group is gone"],
   ["views/scenes/MemberList.tsx", "groupGoneMessage", 1, "the group is gone"],
