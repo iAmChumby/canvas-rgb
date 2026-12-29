@@ -174,6 +174,60 @@ describe("kept values whose mode is not known", () => {
   });
 });
 
+describe("a change the controller did not keep", () => {
+  const NOTE = "The controller did not keep the last change.";
+
+  it("stands beside the no-profile sentence on a blank pad, keeping Create a profile and Read again", async () => {
+    api.peripheral.mockResolvedValue(detail({ problem: BLANK_DINPUT, change_note: NOTE }));
+    render(<PeripheralsView />);
+    expect(await screen.findByText(BLANK_DINPUT)).toBeTruthy();
+    expect(screen.getByText(NOTE, { selector: '[data-role="change-note"]' })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create a profile" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/over this connection/)).toBeNull();
+  });
+
+  it("stands under the head on a profile page with settings still shown", async () => {
+    const schema = {
+      ...empty,
+      sections: [
+        {
+          id: "profile-1",
+          title: "Profile 1",
+          properties: [
+            {
+              key: "profile-1-stick-left-start",
+              label: "Left stick range start (%)",
+              kind: "number",
+              min: 0,
+              max: 100,
+              step: 1,
+              default: 0,
+            },
+          ],
+        },
+      ],
+      read_only: [],
+    };
+    api.peripheral.mockResolvedValue(
+      detail({
+        schema,
+        values: {
+          "active-profile": { type: "choice", value: "1" },
+          "profile-1-stick-left-start": { type: "number", value: 0 },
+        },
+        read_at_ms: Date.now(),
+        change_note: NOTE,
+      }),
+    );
+    render(<PeripheralsView />);
+    expect(await screen.findByText(NOTE, { selector: '[data-role="change-note"]' })).toBeTruthy();
+    expect(screen.getByText("Profile 1")).toBeTruthy();
+    expect(changeSwitch().disabled).toBe(false);
+    expect(changeSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+});
+
 describe("after Create a profile", () => {
   it("says to restart the controller to check that it kept it", async () => {
     api.peripheral.mockResolvedValue(detail({ problem: BLANK_DINPUT }));

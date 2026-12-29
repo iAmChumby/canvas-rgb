@@ -2795,8 +2795,8 @@ async fn a_dinput_profile_is_shown_and_takes_a_change_in_its_own_store_1205() {
     assert_eq!(xinput_before, fake_pad::blank_profile_for_mode(3));
 }
 
-/// #1205 part 2: after a power cycle whose read shows a different image from the last commit, the
-/// answer says the controller did not keep it, on the same line the other notes use.
+/// #1205 part 2: after a new connection whose read shows the pad went back to the image from
+/// before the last commit, the answer carries the note beside the values.
 #[tokio::test]
 async fn a_change_the_controller_did_not_keep_says_so_1205() {
     use canvas_adapters::eightbitdo_ultimate2::Personality;
@@ -2809,16 +2809,56 @@ async fn a_change_the_controller_did_not_keep_says_so_1205() {
     assert_eq!(res.status(), StatusCode::OK);
     let before = json(call(&router, "GET", &path).await).await;
     assert_eq!(before["problem"], serde_json::Value::Null);
+    assert!(before.get("change_note").is_none(), "{before}");
 
-    // The pad comes back with the older image, as when the change did not reach its store.
+    // The pad comes back on a new connection with the older image, as when the change did not
+    // reach its store.
     pad.set_image(ring_fixture_image());
+    call_with_body(&router, "PUT", &access_path_of(&id), r#"{"reads":false,"writes":false}"#).await;
+    call_with_body(&router, "PUT", &access_path_of(&id), r#"{"reads":true,"writes":true}"#).await;
     let body = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    assert_eq!(body["problem"], serde_json::Value::Null, "{body}");
     assert_eq!(
-        body["problem"],
+        body["change_note"],
         canvas_adapters::eightbitdo_ultimate2::LAST_CHANGE_NOT_KEPT,
         "{body}"
     );
     assert_eq!(body["values"]["active-profile"]["value"], "3", "the settings are still shown");
+}
+
+/// #1205 part 2: a lost first profile leaves the no-profile sentence as the reason and carries
+/// the note separately; the note lasts until the app restarts.
+#[tokio::test]
+async fn a_lost_first_profile_keeps_the_no_profile_reason_and_the_note_1205() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad::blank_profile_image;
+
+    let blank = blank_profile_image();
+    let pad = FakePad::with_image(blank.clone(), Personality::XInput);
+    let (router, home, id) = build_pad(pad.clone());
+    let path = open_and_read_pad(&router, &id).await;
+    let created = call_with_body(&router, "POST", &format!("{path}/profile"), r#"{"dry_run":false}"#).await;
+    assert_eq!(created.status(), StatusCode::OK);
+    // A profile was saved from this blank; now the pad loses it and reconnects.
+    pad.set_image(blank.clone());
+    call_with_body(&router, "PUT", &access_path_of(&id), r#"{"reads":false,"writes":false}"#).await;
+    call_with_body(&router, "PUT", &access_path_of(&id), r#"{"reads":true,"writes":true}"#).await;
+    let words = "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
+    for request_path in [format!("{path}?fresh=true"), path.clone()] {
+        let body = json(call(&router, "GET", &request_path).await).await;
+        assert_eq!(body["problem"], words, "{request_path}: {body}");
+        assert_eq!(
+            body["change_note"],
+            canvas_adapters::eightbitdo_ultimate2::LAST_CHANGE_NOT_KEPT,
+            "{request_path}: {body}"
+        );
+    }
+    // A new app (a new router on the same home) starts without the note; the reason stays.
+    drop(router);
+    let router = build_pad_in(FakePad::with_image(blank, Personality::XInput), &home);
+    let body = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    assert_eq!(body["problem"], words, "{body}");
+    assert!(body.get("change_note").is_none(), "{body}");
 }
 
 const MODE_NOT_KNOWN: &str = canvas_adapters::eightbitdo_ultimate2::MODE_NOT_KNOWN;

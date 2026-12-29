@@ -800,14 +800,20 @@ or acts as if a step worked without checking that it did.
   to the other mode's flash store read back byte for byte, was reported as saved, and was gone after a
   restart. Fixed in two parts. Part 1 stopped writes while the pad's image said DInput (`check_mode` in
   `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`) and added the restart wording. Part 2 sends the
-  platform select (`0x14`) with the image's mode in every write session and requires its reply, checks the
-  mode again right before the commit, returns errors that say nothing was written when the select fails or
-  the mode changes, and lets writes work in both modes into their own stores. The fake pad now has both
-  stores, a memory image, a commit target that starts at XInput and changes only with `0x14`, and a power
-  cycle that reloads memory from the store; the adapter remembers a hash of the last commit and its mode and
-  says "The controller did not keep the last change." when the pad comes back with a different or empty
-  image. Tests: `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs` (each mode's save,
-  power-cycle and untouched other store; silent/wrong `0x14`; mode changed before commit; another app's
-  select; the note) and `crates/canvas-daemon/tests/peripherals.rs`. Proven on the fake pad only; whether a
-  real pad keeps it is UNKNOWN until the run written in the #1205 report. **The rule:** a read-back proves
-  what it reads from. Say "saved" only for what was read from storage, or say how to check it.
+  platform select (`0x14`) with the image's mode, requires a positive reply, writes the chunks, reads the
+  mode again, sends `0x14` with that confirmed mode and requires its reply, then commits at once, so a
+  restart in the same mode also cannot write the other store. In XInput mode a missing reply after three
+  tries is allowed because the target starts at XInput and whether the 2.4G receiver forwards `0x14` is
+  UNKNOWN; a wrong or negative reply refuses, and DInput refuses a missing reply. Writes work in both modes
+  into their own stores. The fake pad has both stores, a memory image, a commit target that starts at XInput
+  and changes only with `0x14`, a profile button and a power cycle that reloads memory from the store. The
+  adapter remembers the mode and the images before and after the last commit (active-slot bytes left out),
+  and says "The controller did not keep the last change." only when a new connection in the same mode shows
+  the image from before the commit and not the committed one; the note lasts until the app restarts, stands
+  beside a blank pad's no-profile reason, and a ring write does not clear it. Tests:
+  `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs` (each mode's save, power-cycle and
+  untouched other store; same-mode and other-mode restarts; silent/wrong/negative `0x14`; unknown mode;
+  profile button before and after a save; switch flipped and back; another app's edit; a second pad; a real
+  loss; a ring write after a loss) and `crates/canvas-daemon/tests/peripherals.rs`. Proven on the fake pad
+  only; whether a real pad keeps it is UNKNOWN. **The rule:** a read-back proves what it reads from. Say
+  "saved" only for what was read from storage, or say how to check it.

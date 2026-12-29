@@ -669,7 +669,8 @@ fn write_still(
     // A noop: the pad already holds this set, nothing to send beyond the reads.
     if !prepared.is_noop() {
         put_and_verify(vendor, pace, &prepared)?;
-        handle.remember_commit(&prepared.expected());
+        let after = prepared.expected();
+        handle.remember_commit(&prepared.saved, &after);
     }
     Ok(None)
 }

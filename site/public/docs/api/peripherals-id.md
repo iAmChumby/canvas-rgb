@@ -63,6 +63,7 @@ No field list is published for this body.
 | `values` | `an object keyed by text, with PropValue values` | The values read from the device, by property key. A key the device did not report this time is absent; all of them are absent while reads are off. |
 | `access` | `PeripheralAccess` | What the daemon may do with this device. |
 | `problem` | `string or null` | Why the values are missing, when they are: reads are off, the device did not answer or the vendor app holds it. It is null after a good read. |
+| `change_note` | `string` | A note about the last change the controller did not keep. It stands beside any `problem` and lasts until the app restarts Optional. |
 | `read_at_ms` | `integer` | When the values were last read from the device, in Unix milliseconds. The daemon answers from kept values, so the editor shows how old they are. Optional. |
 | `read_from` | `ConnectionKind` | Which connection the values were last read over. Optional. |
 

@@ -150,11 +150,13 @@ pub async fn get_peripheral(
         }
         None => (schema, problem),
     };
-    // A note about a change the controller did not keep is shown where the other notes stand
-    // (#1205). A problem of the read itself comes first.
-    let problem = match problem {
-        None if access.reads => app.peripherals.change_note(&device).await.map(str::to_string),
-        other => other,
+    // A note about a change the controller did not keep (#1205) stands beside any problem: on a
+    // blank pad the no-profile sentence stays the reason and the note is shown separately. It
+    // lasts until the app restarts.
+    let change_note = if access.reads {
+        app.peripherals.change_note(&device).await.map(str::to_string)
+    } else {
+        None
     };
     Ok(Json(PeripheralDetail {
         info,
@@ -162,6 +164,7 @@ pub async fn get_peripheral(
         values,
         access,
         problem,
+        change_note,
         read_at_ms,
         read_from,
     }))
