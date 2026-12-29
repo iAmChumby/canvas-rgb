@@ -331,14 +331,19 @@ scroll, so the content was clipped and unreachable.
   floor the list shrinks and scrolls inside its own cap, so the first error stands whole, at
   least three whole lines of code stand beside it, and later errors are reached by scrolling the
   list. (At first the list simply shrank to whatever the body's five lines left, 13-26px at
-  900x600, and cut the first error in half.) Measured at 900x600 with and without the banner and
+  900x600, and cut the first error in half.) The body grows from zero (`flex: 1 1 0`), so the list
+  takes its room first: growing from the code's own height, the body kept room it did not need and
+  the second error was hidden at 1440x900. Each floor carries one spare pixel, because a floor of
+  exactly three lines can lay out a hair under three and the whole-line rounding then shows two.
+  Measured at 900x600 with and without the banner and
   with the leave prompt open, in both themes, and with errors showing: the last line reachable,
   the scrollbar whole, no half line, the document not scrolling. Guarded by
   `tools/overflow-check.mjs` §6 (the `effects-editor-banner` row: the cursor is taken to the last
   line and the body, host, scroller, head and that line are measured against the pane's own
   bottom edge, with the old 180px floor it reports the clip; the `effects-editor-errors` row adds
   the errors state — with the pre-review floors it reports the first error ending 38px below the
-  inside of its list at 900x600). Searched for siblings: the stack builder's picked-layer panel keeps its 180px
+  inside of its list at 900x600, and it reports errors hidden while the code has room to give).
+  Searched for siblings: the stack builder's picked-layer panel keeps its 180px
   floor inside the side column's `overflow: hidden` (`app/web/src/styles/app.css`), measured never
   binding (247px of room at 900x600, the presets panel whole below it); the onboarding panel's
   520px floor sits under the 552px the frame allows at the smallest window (#933); the unknown

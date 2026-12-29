@@ -25,7 +25,8 @@
 //     ending below the pane's bottom, its head squeezed, or the last line of code unreachable at
 //     the scroller's bottom (the effects-editor-banner row drives the cursor to the last line);
 //     with errors under the code, the first error cut by the list's own edge, fewer than three
-//     whole lines of code standing beside it, or the last error unreachable at the list's bottom
+//     whole lines of code standing beside it, errors hidden while the code has room to give, or the
+//     last error unreachable at the list's bottom
 //     (the effects-editor-errors row);
 //   - on a desktop window (721 px and over, where a view fits the window and the document never
 //     scrolls: R1), a view's own scroll pane (FIT_PANES) that scrolls vertically, and each panel
@@ -948,6 +949,14 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, TALL_PANES, CUE_
             hits.push({ kind: "code-lines", el: name(host), box: name(code), text: "", over: round(lineH * 3 - hostH) });
           }
         }
+        // The list scrolls only when the code is at its three-line floor, or at its own cap: with
+        // room to spare (half a line over the floor) every error up to the cap shows.
+        const body = code.querySelector(".eff-code-body");
+        const hidden = errs.scrollHeight - errs.clientHeight;
+        const atCap = errs.getBoundingClientRect().height >= parseFloat(getComputedStyle(errs).maxHeight) - slack;
+        if (body && hidden > slack && !atCap && body.getBoundingClientRect().height > lineH * 3.5) {
+          hits.push({ kind: "errors-squeezed", el: name(errs), box: name(code), text: "", over: round(hidden) });
+        }
         const prevTop = errs.scrollTop;
         errs.scrollTop = errs.scrollHeight;
         const lastRow = rows[rows.length - 1];
@@ -1027,6 +1036,8 @@ const describe = (x) => {
       return `${x.el} "${x.text}" (the first error) ends ${x.over}px below the inside of ${x.box}, so the first error is cut where it stands (#1206)`;
     case "errors-last-cut":
       return `${x.el} "${x.text}" (the last error) ends ${x.over}px below the inside of ${x.box} with the list scrolled to its bottom, so it cannot be reached (#1206)`;
+    case "errors-squeezed":
+      return `${x.el} hides ${x.over}px of its errors while the code above it has room to give (#1206)`;
     case "code-lines":
       return `${x.el} stands ${x.over}px short of three whole lines of code while errors show under the code (#1206)`;
     default:
