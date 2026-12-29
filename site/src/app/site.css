@@ -861,6 +861,36 @@
   color: var(--dim);
 }
 
+.site-date {
+  white-space: nowrap;
+}
+
+.site-lead-note {
+  margin-top: var(--s3);
+}
+
+.site-prose-after {
+  margin-top: var(--s6);
+}
+
+.site-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  max-width: 72ch;
+  padding: var(--s5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+
+.site-empty-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--t16);
+  font-weight: 600;
+}
+
 @media (max-width: 640px) {
   .site-table-stack thead {
     display: none;

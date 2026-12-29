@@ -1,0 +1,28 @@
+[
+  {
+    "game": "Fortnite",
+    "anticheat": "Easy Anti-Cheat",
+    "checked": "2026-12-23",
+    "canvas": "0.24.0",
+    "pawnio": "2.2.0",
+    "openrgb": "1.1",
+    "running": [
+      "lighting",
+      "fans"
+    ],
+    "result": "No warning, kick or ban as of 2026-12-27"
+  },
+  {
+    "game": "Team Fortress 2",
+    "anticheat": "Valve Anti-Cheat (VAC)",
+    "checked": "2026-12-13",
+    "canvas": "0.21.3",
+    "pawnio": "2.2.0",
+    "openrgb": "1.1",
+    "running": [
+      "lighting",
+      "fans"
+    ],
+    "result": "No warning, kick or ban as of 2026-12-27"
+  }
+]

@@ -1,9 +1,12 @@
 import { ButtonLink } from "@editor/components/Button";
+import anticheatData from "../../content/anticheat.json";
+import { hasAnticheatEntries } from "../lib/anticheat.mjs";
 import { CopyButton } from "./CopyButton";
 
 const PAWNIO = "https://github.com/namazso/PawnIO";
 const REPO = "https://github.com/iAmChumby/canvas-rgb";
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+const SHOW_ANTICHEAT = hasAnticheatEntries(anticheatData);
 const SETUP = "canvas-rgb-setup-0.27.2.exe";
 const VERSION = SETUP.slice("canvas-rgb-setup-".length, -".exe".length);
 // Tie the Download button to the same release whose file name and SHA-256 sit beside it.
@@ -71,6 +74,15 @@ export function Install() {
               Code signing policy
             </a>
             .
+            {SHOW_ANTICHEAT && (
+              <>
+                {" "}
+                <a className="site-readout-link" href={`${BASE}/anticheat`}>
+                  Anticheat checks
+                </a>
+                .
+              </>
+            )}
           </p>
         </div>
       </div>

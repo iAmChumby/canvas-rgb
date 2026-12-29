@@ -313,3 +313,22 @@ non-elevated user to start the tray as, and the tray (which refuses to run eleva
 so either silent mode is safe for a by-hand update; a plain `/VERYSILENT` run with no `/UPDATE` still starts
 nothing (#552). The check in `crates/canvas-svc/tests/process_launch.rs` fails on an elevating verb in the
 repo's code.
+
+## Anticheat check list
+
+`site/content/anticheat.json` feeds the site's `/anticheat/` page (`site/src/app/anticheat/page.tsx`).
+Links from the home page and footer appear automatically only once the list has at least one entry.
+
+How to add a game:
+
+1. Play a normal online session with canvas-rgb and fan control active.
+2. Write down the versions installed on that day: canvas-rgb from `canvas-rgb about` or the setup log,
+   PawnIO from its installer, OpenRGB from its log.
+3. The player confirms that no warning, kick or ban was seen. The `result` says up to which day, as in
+   `No warning, kick or ban as of 2026-12-27`. Do not add reports from other PCs.
+4. Append an object with all eight required fields: `game`, `anticheat`, `checked` (`YYYY-MM-DD`,
+   never in the future), `canvas`, `pawnio`, `openrgb`, `running` (non-empty array of strings such
+   as `["lighting", "fans", "screen effect", "audio effect"]`), and `result`. Game names must be
+   unique.
+5. Run `npm --prefix site test` and rebuild the site. `site/tests/anticheat.test.mjs` and the page
+   build validate every field, date and duplicate.
