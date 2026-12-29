@@ -24,6 +24,9 @@
 //   - the effect editor's code pane clipped by its own edge (#1206): its body, host or scroller
 //     ending below the pane's bottom, its head squeezed, or the last line of code unreachable at
 //     the scroller's bottom (the effects-editor-banner row drives the cursor to the last line);
+//     with errors under the code, the first error cut by the list's own edge, fewer than three
+//     whole lines of code standing beside it, or the last error unreachable at the list's bottom
+//     (the effects-editor-errors row);
 //   - on a desktop window (721 px and over, where a view fits the window and the document never
 //     scrolls: R1), a view's own scroll pane (FIT_PANES) that scrolls vertically, and each panel
 //     it cuts off at the bottom (#294). A pane is where R1 sends what is taller than the window; a
@@ -253,6 +256,43 @@ async function effectEditorBanner(page) {
   );
 }
 
+/**
+ * Effects (#1206 review): the banner editor with errors under the code. `source-error` makes the
+ * opened source throw, so the demo's preview answers with a real errors list; one more throw is
+ * typed inside `draw` for a second row. The demo's own messages are one fixed short sentence and
+ * never wrap at this width, so the first row's text is lengthened in place (the same row markup
+ * EffectEditor renders, longer words) to stand for a wrapped error. The cursor is then taken to
+ * the last line of code. §6 fails if the first error is cut by the list's own edge, fewer than
+ * three whole lines of code stand while errors show, or the last error cannot be scrolled to.
+ */
+async function effectEditorErrors(page) {
+  await effectEditor(page);
+  await page.waitForSelector(".cm-editor", { timeout: T });
+  await page.waitForSelector(".eff-errors .eff-error-row", { timeout: T });
+  // A point inside the first line: the content box is taller than the window at 900x600, so its
+  // centre is off-screen and a plain click never lands.
+  await page.locator(".cm-content").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Control+Home");
+  for (let i = 0; i < 22; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type('throw new Error("again");');
+  await page.waitForFunction(() => document.querySelectorAll(".eff-errors .eff-error-row").length >= 2, undefined, { timeout: T });
+  await page.evaluate(() => {
+    const t = document.querySelector(".eff-errors .eff-error-row .eff-error-text");
+    if (t) t.textContent = "Error: the frame callback ran past its deadline while the picture was still being drawn and the runtime stopped it";
+  });
+  await page.keyboard.press("Control+End");
+  await page.waitForFunction(
+    () => {
+      const s = document.querySelector(".cm-scroller");
+      return s !== null && s.scrollTop + s.clientHeight >= s.scrollHeight - 1;
+    },
+    undefined,
+    { timeout: T },
+  );
+}
+
 /** Effects: the HTML effect's Play on popover, or the sheet's on a phone. */
 async function playOn(page) {
   await page.getByRole("button", { name: "Sample HTML", exact: true }).click();
@@ -337,6 +377,8 @@ const VIEWS = [
   { name: "effects-editor", url: "/effects/?state=html", before: ".effect-card", prep: effectEditor },
   // #1206: the same editor under the standing banner (`first-run` shows it), at the last line.
   { name: "effects-editor-banner", url: "/effects/?state=html,first-run", before: ".effect-card", prep: effectEditorBanner },
+  // #1206 review: the banner editor with errors under the code, first error wrapped, at the last line.
+  { name: "effects-editor-errors", url: "/effects/?state=html,source-error,first-run", before: ".effect-card", prep: effectEditorErrors },
   {
     name: "effects-playon",
     url: "/effects/?state=complete,html",
@@ -859,7 +901,8 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, TALL_PANES, CUE_
   // the scroller's bottom, the scrollbar's foot cut, or the head squeezed to nothing. The last-line
   // part is measured only when the scroller is at its bottom (the banner row's prep drives it
   // there): with the scroller elsewhere the document's last line sits below the fold on purpose,
-  // inside the scroller's own clipping, and says nothing.
+  // inside the scroller's own clipping, and says nothing. The errors part below shares the
+  // premise: it runs only on a row whose prep put errors under the code.
   {
     const code = document.querySelector(".eff-code");
     if (code && drawnBox(code)) {
@@ -883,6 +926,36 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, TALL_PANES, CUE_
       if (last && drawnBox(last)) {
         const over = last.getBoundingClientRect().bottom - innerBottom;
         if (over > slack) hits.push({ kind: "code-last-line", el: name(last), box: name(code), text: text(last), over: round(over) });
+      }
+      // Errors under the code (#1206 review): the first error must stand whole inside the list's
+      // own box (a wrapped row included), at least three whole lines of code must stand beside
+      // it, and the last error must be reachable by scrolling the list to its bottom.
+      const errs = code.querySelector(".eff-errors");
+      if (errs && drawnBox(errs)) {
+        const rows = [...errs.querySelectorAll(".eff-error-row")].filter(drawnBox);
+        const errsInnerBottom = errs.getBoundingClientRect().bottom - parseFloat(getComputedStyle(errs).paddingBottom);
+        const first = rows[0];
+        if (first) {
+          const over = first.getBoundingClientRect().bottom - errsInnerBottom;
+          if (over > slack) hits.push({ kind: "errors-cut", el: name(first), box: name(errs), text: text(first), over: round(over) });
+        }
+        const host = code.querySelector(".cm-host");
+        const lineH = parseFloat(getComputedStyle(code).getPropertyValue("--code-line")) || 20.8;
+        if (host && drawnBox(host)) {
+          const hostH = host.getBoundingClientRect().height;
+          // Within the usual 1px slack of three whole lines (62.4 / 20.8 floors to 2 in floats).
+          if (hostH < lineH * 3 - slack) {
+            hits.push({ kind: "code-lines", el: name(host), box: name(code), text: "", over: round(lineH * 3 - hostH) });
+          }
+        }
+        const prevTop = errs.scrollTop;
+        errs.scrollTop = errs.scrollHeight;
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+          const over = lastRow.getBoundingClientRect().bottom - errsInnerBottom;
+          if (over > slack) hits.push({ kind: "errors-last-cut", el: name(lastRow), box: name(errs), text: text(lastRow), over: round(over) });
+        }
+        errs.scrollTop = prevTop;
       }
     }
   }
@@ -950,6 +1023,12 @@ const describe = (x) => {
       return `${x.el} ends ${x.over}px below the bottom of ${x.box}, so the code pane clips it (#1206)`;
     case "code-head":
       return `${x.el} "${x.text}" is squeezed by ${x.over}px inside ${x.box}, so its own row does not fit (#1206)`;
+    case "errors-cut":
+      return `${x.el} "${x.text}" (the first error) ends ${x.over}px below the inside of ${x.box}, so the first error is cut where it stands (#1206)`;
+    case "errors-last-cut":
+      return `${x.el} "${x.text}" (the last error) ends ${x.over}px below the inside of ${x.box} with the list scrolled to its bottom, so it cannot be reached (#1206)`;
+    case "code-lines":
+      return `${x.el} stands ${x.over}px short of three whole lines of code while errors show under the code (#1206)`;
     default:
       return JSON.stringify(x);
   }

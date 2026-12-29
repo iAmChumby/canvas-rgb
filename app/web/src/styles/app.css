@@ -3585,9 +3585,19 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   /* Five lines is the floor, never 180px (#1206): at 900x600 with a banner showing, the stacked
      pane gets 181px in all, so a 180px floor inside this overflow:hidden box pushed the last line
      and the scrollbar's foot past the pane's edge (and crushed the head instead, in the demo).
-     The body takes the room the pane gives it; the scroller inside it shows whole lines only. */
+     The body takes the room the pane gives it; the scroller inside it shows whole lines only.
+     While errors show under the code the floor is three lines (below): the errors list keeps a
+     floor of its own, and the floors together must still fit the pane the window gives it. */
   min-height: calc(var(--code-line) * 5);
   overflow: hidden;
+}
+
+/* Errors showing (#1206 review): the body gives up two of its five lines so the first error can
+   stand whole under the code. 37px head + 62px body + 61px list still fits the 181px pane at
+   900x600 with a banner, and the body's top edge never moves, so no line jumps under the pointer
+   when the list appears. */
+.eff-code:has(> .eff-errors) > .eff-code-body {
+  min-height: calc(var(--code-line) * 3);
 }
 
 /* The scroller ends at the pane's edge, so a line can be taller than the room left for it. A
@@ -3645,11 +3655,15 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex-direction: column;
   gap: var(--s05);
   border-top: 1px solid var(--line);
-  /* Its rows are never squeezed, but the list shrinks and scrolls inside its max-height so the
-     code keeps its five lines when the pane is short (#1206): a half-said error is worse than a
-     shorter code pane only while there is a code pane left. */
+  /* Its rows are never squeezed, and the list keeps a floor of one whole wrapped row (#1206
+     review): border + list padding + row padding + two lines of error text (2 × 20.3px measured
+     in Chromium, carried as 44px so a taller platform line-height still fits). Below that floor
+     the first error was cut in half at 900x600 (the list was squeezed to 13-26px while a row
+     alone is 28px, 49px wrapped). Past the floor the list shrinks and scrolls inside its
+     max-height, and the code body drops to three lines (above), so a later error is reached by
+     scrolling the list, not by losing the first one. */
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: calc(1px + var(--s1) * 4 + 44px);
   max-height: 132px;
   overflow: auto;
 }
