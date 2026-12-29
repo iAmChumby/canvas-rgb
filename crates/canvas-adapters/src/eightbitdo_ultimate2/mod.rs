@@ -348,71 +348,29 @@ fn mode_of(head: &[u8]) -> u16 {
 /// The stored mode that is never written (#1205).
 const MODE_DINPUT: u16 = 1;
 
-/// The stored mode of a pad on XInput.
-const MODE_XINPUT: u16 = 3;
-
 /// True when `head`, an image or its first chunk, stores mode 1 (DInput).
 fn in_dinput_mode(head: &[u8]) -> bool {
     mode_of(head) == MODE_DINPUT
 }
 
-/// A copy goes back only to a pad in the mode it was made in, and never to one in DInput mode
-/// (#1205): a commit would put it over another mode's stored profile. `now` is what the pad holds.
-fn check_restore_mode(now: &[u8], saved: &[u8]) -> Result<(), AdapterError> {
-    if in_dinput_mode(now) {
+/// Nothing is written to a pad in DInput mode (#1205): a commit would put it over another mode's
+/// stored profile. Nor is an image or a copy made in another mode than the pad's: `want` is its
+/// mode, and `live` the pad's.
+fn check_live(live: u16, want: Option<u16>) -> Result<(), AdapterError> {
+    if live == MODE_DINPUT {
         return Err(refuse(DINPUT_CANNOT_SAVE));
     }
-    if now.get(codec::MODE..codec::MODE + 2) != saved.get(codec::MODE..codec::MODE + 2) {
-        let name = |img: &[u8]| codec::stored_mode(img).unwrap_or("an unknown");
-        return Err(refuse(format!(
-            "This copy was made in {} mode and the controller is in {} mode, so nothing was written.",
-            name(saved),
-            name(now)
-        )));
-    }
-    Ok(())
-}
-
-/// Whether the copy `saved` may be put back over `now`, what the pad holds (#1205).
-///
-/// `attempted` is the image a write of this session was making, when this is the restore after it.
-/// `saved` was read before that write, so it says which mode the session proved, and the mode
-/// bytes of `now` may be damage. A start of the pad loads one of its two stores and sets mode 1 or
-/// 3 from which one (firmware 1.09 and 1.10), so any other mode is damage and the copy goes back.
-/// Mode 1 or 3 in place of the saved one means a restart, unless the pad still holds some of the
-/// write: that never reached the other mode's store. With no `attempted`, the copy comes from a
-/// file and [`check_restore_mode`] decides.
-fn restore_allowed(
-    now: &[u8],
-    saved: &[u8],
-    attempted: Option<&[u8]>,
-) -> Result<(), AdapterError> {
-    let Some(attempted) = attempted else {
-        return check_restore_mode(now, saved);
-    };
-    let live = mode_of(now);
-    let started = live == MODE_DINPUT || live == MODE_XINPUT;
-    if live == mode_of(saved) || !started || holds_some_of(now, saved, attempted) {
-        Ok(())
-    } else {
-        check_restore_mode(now, saved)
-    }
-}
-
-/// True when `now` is `saved` with some of `attempted` written over it, the mode bytes aside.
-fn holds_some_of(now: &[u8], saved: &[u8], attempted: &[u8]) -> bool {
-    let mut some = false;
-    for (i, ((n, s), a)) in now.iter().zip(saved).zip(attempted).enumerate() {
-        if (codec::MODE..codec::MODE + 2).contains(&i) {
-            continue;
+    match want {
+        Some(want) if want != live => {
+            let name = |mode| codec::mode_name(mode).unwrap_or("an unknown");
+            Err(refuse(format!(
+                "This copy was made in {} mode and the controller is in {} mode, so nothing was written.",
+                name(want),
+                name(live)
+            )))
         }
-        if n == a && a != s {
-            some = true;
-        } else if n != s {
-            return false;
-        }
+        _ => Ok(()),
     }
-    some
 }
 
 /// [`no_profile!`] with the mode the image stores, named only when [`codec::mode_name`] knows it.
@@ -1217,16 +1175,6 @@ enum SessionError {
     Failed(AdapterError),
 }
 
-/// What the pad's mode has to read as around one write session.
-#[derive(Clone, Copy, Debug)]
-enum Expect {
-    /// A new write: any mode but DInput, and the same one again before the commit.
-    NotDInput,
-    /// Putting a copy back, which [`restore_allowed`] has judged: `live` is the mode the pad read
-    /// as when it was judged, and `saved` the mode the copy brings back.
-    Restore { live: u16, saved: u16 },
-}
-
 /// The mode the pad says it is in now, asked with the input queue empty so that a reply left over
 /// from an earlier read cannot answer (#1205).
 fn mode_now(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<u16, AdapterError> {
@@ -1239,12 +1187,12 @@ fn mode_now(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<u16, Adapter
 }
 
 /// The one gate of every write (#1205). The pad itself is asked which mode it is in, right before
-/// the session, and nothing but that read goes out unless the answer is what `expect` allows.
-/// Returns the mode the pad has to read as before the commit.
+/// the session, and nothing but that read goes out unless [`check_live`] allows the answer.
+/// Returns that mode, which the pad has to read as again before the commit.
 fn check_mode(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
-    expect: Expect,
+    want: Option<u16>,
 ) -> Result<u16, SessionError> {
     let live = mode_now(vendor, pace).map_err(|e| match e {
         // A report the pad would not take: told and treated as a refused start of a session.
@@ -1253,15 +1201,8 @@ fn check_mode(
             "The controller did not answer, so nothing was written. Press Read again.",
         )),
     })?;
-    let refused = |why: &str| Err(SessionError::Refused(refuse(why)));
-    match expect {
-        Expect::NotDInput if live == MODE_DINPUT => refused(DINPUT_CANNOT_SAVE),
-        Expect::NotDInput => Ok(live),
-        Expect::Restore { live: judged, saved } if live == judged => Ok(saved),
-        Expect::Restore { .. } => {
-            refused("The controller's mode changed, so nothing was written. Press Read again.")
-        }
-    }
+    check_live(live, want).map_err(SessionError::Refused)?;
+    Ok(live)
 }
 
 /// One config write, bracketed the way the vendor's write wrappers bracket it
@@ -1280,12 +1221,12 @@ fn write_session(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     packets: &[Vec<u8>],
-    expect: Expect,
+    want: Option<u16>,
 ) -> Result<(), SessionError> {
     let Some((commit, writes)) = packets.split_last() else {
         return Ok(());
     };
-    let at_commit = check_mode(vendor, pace, expect)?;
+    let at_commit = check_mode(vendor, pace, want)?;
     let outcome = (|| -> Result<(), AdapterError> {
         vendor.send_report(&codec::report_state_request(0)).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the start of a write session");
@@ -2290,7 +2231,7 @@ impl EightBitDoUltimate2 {
         let pace = self.pace;
         let handle = self.vendor.clone();
         let result = tokio::task::spawn_blocking(move || {
-            handle.with(|v| write_session(v, pace, &packets, Expect::NotDInput))
+            handle.with(|v| write_session(v, pace, &packets, None))
         })
         .await
         .map_err(join_error)?;
@@ -2381,7 +2322,7 @@ impl EightBitDoUltimate2 {
         }
         let mut packets = Vec::new();
         for (at, record) in &records {
-            packets.push(codec::write_request(*at, record).map_err(not_in_profile)?);
+            packets.extend(codec::write_requests(*at, record).map_err(not_in_profile)?);
         }
         packets.push(codec::commit_request());
         Ok(packets)

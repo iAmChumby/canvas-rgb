@@ -587,9 +587,9 @@ struct Kept {
     read_at_ms: u64,
     /// Which connection these values were read over (#1155).
     read_from: Option<ConnectionKind>,
-    /// The number the producing read took when it started (0 for values loaded from the file).
     /// [`KeptValues::mode`].
     mode: Option<String>,
+    /// The number the producing read took when it started (0 for values loaded from the file).
     started_seq: u64,
 }
 

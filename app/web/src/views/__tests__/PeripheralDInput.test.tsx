@@ -130,7 +130,7 @@ describe("a controller in DInput mode", () => {
 });
 
 describe("kept values whose mode is not known", () => {
-  it("are shown, take no change, and say why", async () => {
+  it("are shown, leave the Change switch as it is, and say why", async () => {
     const why =
       "canvas-rgb does not know which mode this controller was in when these settings were read, so they cannot be changed. Press Read again.";
     const schema = {
@@ -149,8 +149,9 @@ describe("kept values whose mode is not known", () => {
     );
     render(<PeripheralsView />);
     expect(await screen.findByText(why, { selector: '[data-role="problem"]' })).toBeTruthy();
-    expect(changeSwitch().disabled).toBe(true);
-    expect(changeSwitch().getAttribute("aria-checked")).toBe("false");
+    // Writes are on, ring writes included, so the switch says so and can turn them off.
+    expect(changeSwitch().disabled).toBe(false);
+    expect(changeSwitch().getAttribute("aria-checked")).toBe("true");
     expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

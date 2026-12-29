@@ -175,8 +175,6 @@ struct State {
     restart_after_write_chunks: Option<(usize, Vec<u8>)>,
     /// The pad restarts into this image right after the next commit.
     restart_on_commit: Option<Vec<u8>>,
-    /// On the next commit the pad also sets this byte of its image to this value.
-    set_byte_on_commit: Option<(usize, u8)>,
     /// Ignore all writes starting right after the next commit completes (#1172).
     ignore_writes_after_commit: bool,
 }
@@ -318,11 +316,6 @@ impl FakePad {
         self.lock().restart_on_commit = Some(image);
     }
 
-    /// At the next commit the pad also sets the byte at `offset` of its image to `value`.
-    pub fn set_byte_on_next_commit(&self, offset: usize, value: u8) {
-        self.lock().set_byte_on_commit = Some((offset, value));
-    }
-
     /// The image the pad holds now.
     pub fn image(&self) -> Vec<u8> {
         self.lock().image.clone()
@@ -454,14 +447,14 @@ impl VendorTransport for FakePadVendor {
                     return Ok(());
                 }
                 s.answered += 1;
-                match s.restart_after_reads.take() {
-                    Some((0, image)) => s.restart(image),
-                    Some((n, image)) => s.restart_after_reads = Some((n - 1, image)),
-                    None => {}
-                }
                 let offset = u32::from_le_bytes([data[14], data[15], data[16], data[17]]) as usize;
                 if let Some(reply) = s.replies.get(&offset).cloned() {
                     s.queue.push_back(reply);
+                }
+                match s.restart_after_reads.take() {
+                    Some((1, image)) => s.restart(image),
+                    Some((n, image)) => s.restart_after_reads = Some((n - 1, image)),
+                    None => {}
                 }
             }
             codec::REQ_WRITE if data.len() >= codec::DATA_AT => {
@@ -510,10 +503,6 @@ impl VendorTransport for FakePadVendor {
                         s.image[at] ^= 0xFF;
                         s.rebuild_replies(at, 1);
                     }
-                }
-                if let Some((at, value)) = s.set_byte_on_commit.take() {
-                    s.image[at] = value;
-                    s.rebuild_replies(at, 1);
                 }
                 if let Some(image) = s.restart_on_commit.take() {
                     s.restart(image);
