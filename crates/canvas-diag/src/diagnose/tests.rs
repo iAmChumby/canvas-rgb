@@ -650,7 +650,7 @@ fn devices_points_at_openrgb_when_openrgb_is_down() {
 
 /// 8: PawnIO is a problem only where it is needed.
 #[test]
-fn pawnio_missing_where_nothing_needs_it_is_ok() {
+fn pawnio_missing_where_nothing_needs_it_is_no_problem() {
     let missing = || {
         let mut pc = Pc::default().file(HOME, PAWNIO_LIB, Ok(false));
         pc.registry.pawnio = Some(Ok(false));
@@ -658,10 +658,13 @@ fn pawnio_missing_where_nothing_needs_it_is_ok() {
     };
     let pc = Pc { chip_file: Ok(None), ..missing() };
     let got = check(CheckId::Pawnio, Some(facts()), pc);
-    says(&got, Fine, "Without it canvas-rgb cannot read or set motherboard fans");
-    assert_eq!(got.next, None);
+    // Missing is never "fine": the released 0.27.1 listed "Fans and PawnIO" under Fine here (#559).
+    says(&got, Unknown, "Without it canvas-rgb cannot read or set motherboard fans");
+    says(&got, Unknown, "Install PawnIO, then restart the PC.");
     let pc = Pc { chip_file: Err(Unreadable), ..missing() };
-    says(&check(CheckId::Pawnio, Some(facts()), pc), Unknown, "whether this PC needs it");
+    let got = check(CheckId::Pawnio, Some(facts()), pc);
+    says(&got, Unknown, "whether this PC needs it");
+    assert_eq!(got.fixes, [FixAction::OpenPawnIoPage, FixAction::Retry]);
     let unsupported = DaemonFacts {
         fans: Some(FanFacts { chip_checked: true, chip_problem: Some(ChipProblem::ChipNotFound), ..FanFacts::default() }),
         ..facts()
@@ -828,7 +831,8 @@ fn a_supported_board_without_pawnio_is_a_problem_for_fans() {
     says(&got, Found, NEEDS);
     says(&got, Found, "Install PawnIO, then restart the PC.");
     let got = check_for(ProblemKind::Other, None, no_pawnio());
-    says(&got, Fine, "Without it canvas-rgb cannot read or set motherboard fans");
+    says(&got, Unknown, "Without it canvas-rgb cannot read or set motherboard fans");
+    assert_eq!(got.fixes, [FixAction::OpenPawnIoPage]);
     let table = include_str!("../../../canvas-svc/src/board.rs");
     assert!(table.contains(&format!("\"{SUPPORTED_BOARD}\"")));
 }
@@ -843,7 +847,7 @@ fn saved_settings_that_follow_a_pawnio_temperature_are_a_problem() {
     for source in ["cpu", "board"] {
         says(&with(curve("gpu_fan1", source, "80.0")), Found, "read through PawnIO");
     }
-    assert_eq!(with(curve("gpu_fan1", "gpu", "80.0")).verdict, Fine);
+    assert_eq!(with(curve("gpu_fan1", "gpu", "80.0")).verdict, Unknown);
     let limit = curve("gpu_fan1", "gpu", "80.0") + "[hot_limits]\ncpu_c = 80.0\n";
     says(&with(limit), Found, "read through PawnIO");
     let pc = Pc { fans_file: Err(Unreadable), ..no_pawnio() };
