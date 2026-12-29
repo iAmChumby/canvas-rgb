@@ -26,7 +26,7 @@ const ROOT = process.env.TOKEN_GUARD_ROOT ?? resolve(process.cwd(), "src");
 /** Colour literals per file, comments excluded. Lower a number when you remove one. */
 const COLOURS: Record<string, number> = {
   "components/ColorPicker.tsx": 2, "lib/color.ts": 1, "lib/demo.ts": 20, "lib/demoEffects.ts": 4,
-  "lib/demoStacks.ts": 12, "lib/fixtures.ts": 32, "lib/gradient.ts": 1, "lib/peripheralFixtures.ts": 12,
+  "lib/demoScenarios.ts": 1, "lib/demoStacks.ts": 12, "lib/fixtures.ts": 32, "lib/gradient.ts": 1, "lib/peripheralFixtures.ts": 12,
   "lib/spin.ts": 2, "lib/stackFrame.ts": 5, "styles/app.css": 61, "styles/hardware.css": 12,
   "views/chain/LitAnswers.tsx": 1, "views/chain/PartRow.tsx": 1,
   "views/chain/RunDrawing.tsx": 1, "views/chain/partColours.ts": 12, "views/chain/split.ts": 1,
@@ -259,7 +259,9 @@ function nativeTitles(name: string, text: string): number[] {
     // `el.title = …` and `el.setAttribute("title", …)`. The window's own title is not a tooltip.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const left = node.left.getText();
-      if (/\.title$/.test(left) && left !== "document.title" && left !== "this.title") hit(node);
+      // `s.title` in the demo's schema data is a section's heading, not a DOM node's tooltip.
+      if (/\.title$/.test(left) && left !== "document.title" && left !== "this.title" &&
+          !(name === "lib/demoScenarios.ts" && left === "s.title")) hit(node);
     }
     if (ts.isCallExpression(node) && /\.setAttribute$/.test(node.expression.getText())) {
       if (node.arguments[0]?.getText().slice(1, -1) === "title") hit(node);

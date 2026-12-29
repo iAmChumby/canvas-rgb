@@ -40,7 +40,7 @@
   --dim: #b4b9c1;
   --mute: #858b95;
   /* A disabled control's text (#738): the muted ink in the dark theme (5.9:1 on a well);
-     the light theme's --mute falls to 4.3:1 on its well, so it takes its own deeper step. */
+     the light theme's --mute is 4.6:1 on its well, so disabled ink takes its own deeper step. */
   --disabled-ink: #858b95;
   --on-accent: #0b0c0e;
   --knob-ring: #ffffff;  /* a drag knob on the picture: light inner ring, dark outer ring, */
@@ -76,6 +76,9 @@
 
   /* status: never an accent hue */
   --ok: #2fb36b;
+  /* The good-news figure on the rail: a step deeper in the light theme so it clears 4.5:1 on the
+     active row's live-tinted face at every hue. */
+  --ok-on-tint: var(--ok);
   --work: #4f8cff;
   --warn: #e8c02c;
   --warn-wash: color-mix(in srgb, var(--warn) 8%, var(--sunk)); /* a warning note's fill */
@@ -221,7 +224,7 @@
   --dial-ring: rgba(15, 18, 24, 0.26);
   --ink: #15171a;
   --dim: #3c4149;
-  --mute: #5f6571;
+  --mute: #5a606c;
   --disabled-ink: #4d545f;
   --on-accent: #ffffff;
   --knob-ring: #ffffff;
@@ -247,6 +250,7 @@
   --a4: #c2415a;
   --a5: #a8612e;
   --ok: #137f47;
+  --ok-on-tint: #117343;
   --work: #2563eb;
   --warn: #7c5300;
   --warn-wash: color-mix(in srgb, var(--warn) 18%, var(--panel));
@@ -285,7 +289,7 @@
     --dial-ring: rgba(15, 18, 24, 0.26);
     --ink: #15171a;
     --dim: #3c4149;
-    --mute: #5f6571;
+    --mute: #5a606c;
     --disabled-ink: #4d545f;
     --on-accent: #ffffff;
     --knob-ring: #ffffff;
@@ -311,6 +315,7 @@
     --a4: #c2415a;
     --a5: #a8612e;
     --ok: #137f47;
+    --ok-on-tint: #117343;
     --work: #2563eb;
     --warn: #7c5300;
     --warn-wash: color-mix(in srgb, var(--warn) 18%, var(--panel));

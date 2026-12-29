@@ -1,0 +1,1 @@
+- Long lists on Displays, Fans and first-time setup scroll inside the window instead of running past its edge.

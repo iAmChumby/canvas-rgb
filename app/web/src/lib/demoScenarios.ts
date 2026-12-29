@@ -1187,6 +1187,30 @@ export function applyStressScenarios(base: StressState): StressState {
   let activeProfile = base.activeProfile;
 
   if (many()) {
+    // OpenRGB reports identical memory sticks and fan hubs with no name of their own. Give each
+    // one a realistic suffix from the physical address or zone already in its fixture, so two of
+    // a kind can be told apart, and keep the chains and light labels in step with the device.
+    const seen = new Map<string, number>();
+    for (const d of devices) {
+      const nth = (seen.get(d.name) ?? 0) + 1;
+      seen.set(d.name, nth);
+      if (nth === 1) continue;
+      const address = /address (0x[0-9a-f]+)/i.exec(d.location)?.[1];
+      const detail = address ?? d.zones[0]?.name;
+      if (detail) d.name = `${d.name} (${detail})`;
+    }
+    const byId = new Map(devices.map((d) => [d.id, d]));
+    for (const c of chains) {
+      const d = byId.get(c.device_id);
+      if (d) c.device_name = d.name;
+    }
+    for (const l of lights) {
+      const d = byId.get(l.light.device_id);
+      if (!d) continue;
+      const z = d.zones.find((zone) => zone.index === l.light.zone_index);
+      l.label = z ? `${d.name} · ${z.name}` : d.name;
+    }
+
     // 30 devices, each extra device with two zones and their lights and chains.
     const kinds: DeviceInfo["kind"][] = [
       "led_strip", "keyboard", "dram", "motherboard", "gpu", "mouse", "other", "headset", "microphone",

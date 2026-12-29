@@ -5133,6 +5133,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   align-content: start;
   flex: 1 1 auto;
   min-height: 0;
+  /* Every display has its own card: the grid scrolls when there are more than fit the window,
+     instead of running past the page's clip. */
+  overflow-y: auto;
+  /* The focus ring and the panels' edges stay whole at the pane's sides. */
+  margin: 0 calc(var(--s1) * -1);
+  padding: 0 var(--s1);
 }
 
 /* The empty title band goes: the notice slot is not reserved here, and the head row is the
@@ -5527,6 +5533,17 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 
 .rd-fans .rd-fans-right > .panel {
   overflow-y: auto;
+}
+
+/* The fan test and the live speeds below it are one column: in a short window the pane scrolls,
+   so the test panel and every fan card stay inside the window. */
+.rd-fans .fan-test-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* The focus ring and the panels' edges stay whole at the pane's sides. */
+  margin: 0 calc(var(--s1) * -1);
+  padding: 0 var(--s1);
 }
 
 /* Phone: the panels are tighter: every row counts when the page scrolls. */
@@ -7441,7 +7458,7 @@ p.effect-export-note {
 
 /* The connected devices are the one figure that is good news, so it is the one in colour. */
 .rail-value-ok {
-  color: var(--ok);
+  color: var(--ok-on-tint);
 }
 
 /* The effect's name is a name, not a figure: it is set in the UI face. */

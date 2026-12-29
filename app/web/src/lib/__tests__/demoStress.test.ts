@@ -59,6 +59,19 @@ describe("the ?state=many sample data", () => {
     expect(stacks.stacks).toHaveLength(15);
     expect(patterns.patterns).toHaveLength(15);
   });
+
+  it("tells identical devices apart by their physical address or zone", async () => {
+    const demo = await demoAt("?state=many");
+    const devices = (await get(demo, "/devices")) as DevicesResponse;
+    const names = devices.devices.map((d) => d.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((n) => n.startsWith("ENE DRAM"))).toEqual([
+      "ENE DRAM", "ENE DRAM (0x73)", "ENE DRAM (0x75)",
+    ]);
+    expect(names.filter((n) => n.startsWith("Lian Li UNI FAN"))).toEqual([
+      "Lian Li UNI FAN", "Lian Li UNI FAN (Floor fan)", "Lian Li UNI FAN (Rear fan)",
+    ]);
+  });
 });
 
 describe("the ?state=long-names sample data", () => {

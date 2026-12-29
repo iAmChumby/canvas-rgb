@@ -419,7 +419,7 @@ export function FansView() {
       />
 
       {testSilent ? (
-        <div className="stack">
+        <div className="stack fan-test-pane">
           <FanTestPanel
             test={currentTest}
             silent
@@ -436,7 +436,7 @@ export function FansView() {
         </div>
       ) : (
       <LoadFrame
-        className="stack"
+        className="stack fan-test-pane"
         state={retrying ? "loading" : fansError && fans === null ? "error" : fans ? "ready" : "loading"}
         shape={<FansShape />}
         label="Reading the fans"
@@ -1811,7 +1811,13 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
     }[chosen];
   const status = (
     <div className="fan-status" data-slot="fan-status">
-      <StatusReason text={reasonText} warn={handedBack} quiet={quiet} />
+      {/* The refusal covers the whole reserved status row, so the reason and quiet words are
+          absent while it stands; the empty box keeps the row's height and its focus target. */}
+      {err ? (
+        <div className="fan-status-reason" data-slot="fan-status-reason" aria-hidden="true" />
+      ) : (
+        <StatusReason text={reasonText} warn={handedBack} quiet={quiet} />
+      )}
       <div className="fan-status-line" data-slot="fan-status-line">
         {/* Compact in the reserved row (K2, #109). No Details or Try again: the control that was
             refused stands above, and changing it again is the retry. */}

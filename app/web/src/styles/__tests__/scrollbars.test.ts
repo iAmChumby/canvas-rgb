@@ -132,6 +132,8 @@ const SCROLL_PANES = [
   ".dialog", // the unsupported-device request dialog (#1162)
   ".scroll", // the unsupported-device list pane (#1162)
   ".import-check-scroll", // the import check's findings (#1182)
+  '.rd-displays .rd-displays-grid[data-state="ready"]', // the grid of display cards scrolls when there are many
+  ".rd-fans .fan-test-pane", // the fan test panel and live speeds scroll together
 ];
 
 /**
