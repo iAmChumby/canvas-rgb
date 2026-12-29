@@ -32,7 +32,7 @@ export function revealActiveKey(strip: HTMLElement): void {
  * pinned "+" key keeps its reach.
  */
 export function revealKey(strip: HTMLElement, key: HTMLElement): void {
-  const pin = strip.querySelector<HTMLElement>("[data-pin]");
+  const pin = (strip.parentElement ?? strip).querySelector<HTMLElement>("[data-pin]");
   // The pin's own position is the reach: it sits where its content ends, or pinned to the right edge
   // once the keys overflow. Moving the strip can move it from the one to the other, so measure again
   // after each move (a couple of passes settle it).
@@ -233,18 +233,6 @@ export function SceneStrip({
               <span className="one-line">{scene.name}</span>
             </Chip>
           ))}
-          {/* The "+" key stays at the right edge while the scene keys scroll behind it. */}
-          <span className={s.plusPin} data-pin="">
-            <Button
-              className={s.plusKey}
-              aria-label="New scene"
-              title={canNew ? "New scene" : "The scenes are not read yet"}
-              disabled={!canNew || active === null}
-              onClick={onNew}
-            >
-              <Plus size={16} weight="bold" />
-            </Button>
-          </span>
         </div>
         {/* The gap the lifted key would land in. */}
         {reorder.marker !== null && (
@@ -255,6 +243,18 @@ export function SceneStrip({
             aria-hidden="true"
           />
         )}
+        {/* The "+" key sits beside the scrolled keys, never over them. */}
+        <span className={s.plusPin} data-pin="">
+          <Button
+            className={s.plusKey}
+            aria-label="New scene"
+            title={canNew ? "New scene" : "The scenes are not read yet"}
+            disabled={!canNew || active === null}
+            onClick={onNew}
+          >
+            <Plus size={16} weight="bold" />
+          </Button>
+        </span>
         <span className={s.fadeStart} aria-hidden="true" />
         <span className={s.fadeEnd} aria-hidden="true" />
       </div>

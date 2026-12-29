@@ -35,6 +35,7 @@ export function FanCurveEditor({
   onCommit,
   onHotCommit,
   aspect = DEFAULT_ASPECT,
+  disabled = false,
 }: {
   header: string;
   points: CurvePoint[];
@@ -50,6 +51,8 @@ export function FanCurveEditor({
   onHotCommit?: (value: number) => Promise<boolean>;
   /** Height as a share of width; a short window passes a flatter ratio. Defaults to 0.62. */
   aspect?: number;
+  /** A read-only board: the chart shows the saved curve and takes no edits. */
+  disabled?: boolean;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(360);
@@ -150,6 +153,7 @@ export function FanCurveEditor({
   };
 
   const onDown = (i: number, e: PointerEvent<SVGCircleElement>) => {
+    if (disabled) return;
     // A press never starts a native drag or a text selection (#105); a second finger never
     // takes a point that is already held.
     cancelPress(e);
@@ -244,6 +248,7 @@ export function FanCurveEditor({
   };
 
   const onKey = (i: number, e: KeyboardEvent<SVGCircleElement>) => {
+    if (disabled) return;
     const p = points[i];
     if (!p) return;
     const big = e.shiftKey ? 5 : 1;
@@ -277,6 +282,7 @@ export function FanCurveEditor({
   };
 
   const onHotDown = (e: PointerEvent<SVGRectElement>) => {
+    if (disabled) return;
     if (hotDisabled) return;
     cancelPress(e);
     if (hotDragRef.current) return;
@@ -355,6 +361,7 @@ export function FanCurveEditor({
   };
 
   const onHotKey = (e: KeyboardEvent<SVGRectElement>) => {
+    if (disabled) return;
     if (hotDisabled) return;
     const big = e.shiftKey ? 5 : 1;
     let next: number | null = null;
@@ -447,7 +454,7 @@ export function FanCurveEditor({
     });
 
   return (
-    <div ref={wrapRef} className="curve" style={{ height }}>
+    <div ref={wrapRef} className="curve" style={{ height }} data-disabled={disabled ? "true" : undefined} inert={disabled || undefined}>
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Fan curve">
         <defs>
           <pattern id="ceiling-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">

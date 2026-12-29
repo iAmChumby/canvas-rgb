@@ -65,7 +65,12 @@ describe("the scene strip", () => {
   it("marks the pin and the active key the reveal looks for, and mounts without a layout engine", () => {
     const scenes = ["a", "b", "c", "d"].map(scene);
     const view = render(<SceneStrip scenes={scenes} active="d" onSet={() => {}} onNew={() => {}} />);
-    expect(view.container.querySelector("[data-pin]")).not.toBeNull();
+    const pin = view.container.querySelector("[data-pin]");
+    expect(pin).not.toBeNull();
+    // The "+" key sits beside the scrolling keys, never inside their strip.
+    const strip = view.container.querySelector('[role="toolbar"]');
+    expect(pin?.closest('[role="toolbar"]')).toBeNull();
+    expect(pin?.parentElement).toBe(strip?.parentElement);
     expect(view.container.querySelector('[aria-pressed="true"]')?.textContent).toBe("d");
     // The reveal runs on mount and on a switch: with no layout (every rect is 0) it must not throw.
     expect(() => view.rerender(<SceneStrip scenes={scenes} active="a" onSet={() => {}} onNew={() => {}} />)).not.toThrow();

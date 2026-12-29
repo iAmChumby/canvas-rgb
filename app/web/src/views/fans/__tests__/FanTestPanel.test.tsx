@@ -176,7 +176,7 @@ describe("FanTestPanel", () => {
           stop: "fan_fault",
         },
         expected:
-          "The test stopped and saved nothing. A fan did not return to its old speed. Restart your PC, and please report this. If a fan is silent or has stopped, restart your PC.",
+          "The test stopped and saved nothing. A fan did not return to its old speed. Restart your PC if a fan is silent or has stopped, and please report this.",
         canRetry: false,
         tone: "down",
       },
@@ -217,6 +217,7 @@ describe("FanTestPanel", () => {
     for (const c of cases) {
       const { container, unmount } = renderPanel({ test: c.test, silent: c.silent ?? false });
       expect(screen.getByText(c.expected)).toBeTruthy();
+      expect(c.expected.match(/restart your pc/gi)?.length ?? 0).toBeLessThanOrEqual(1);
       if (c.canRetry !== undefined) {
         const retry = screen.queryByRole("button", { name: "Try again" });
         expect(Boolean(retry)).toBe(c.canRetry);

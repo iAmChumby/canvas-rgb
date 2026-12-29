@@ -87,8 +87,10 @@ export interface GroupRowProps {
   missing?: boolean;
   /** Whether the lights are read: `lights` is only meaningful when it is "ready". */
   lightsState?: LightsState;
-  /** Why the group is dark, from the daemon; null while it runs. */
+  /** Why the group is dark, from the daemon; null while it runs. Kept whole in the tooltip. */
   failed: string | null;
+  /** The same reason in words a person reads; a missing effect's raw id is never shown. */
+  failedWords?: string | null;
   open?: boolean;
   /** The scene's data: the row's own changes go through it. */
   use: UseScene;
@@ -117,6 +119,7 @@ export function GroupRow({
   missing = false,
   lightsState = "ready",
   failed,
+  failedWords = null,
   open,
   use,
   onOpen,
@@ -139,6 +142,7 @@ export function GroupRow({
       data-testid="group-row"
       data-group={group.id}
       data-failed={failed ? "true" : undefined}
+      data-pattern={pattern ? "true" : undefined}
       data-off={off ? "true" : undefined}
       data-open={open ? "true" : undefined}
       style={{ "--tone": `var(${groupAccent(group.id)})` } as CSSProperties}
@@ -257,7 +261,7 @@ export function GroupRow({
             aria-description={missing ? failed : undefined}
             tabIndex={missing ? 0 : undefined}
           >
-            {missing ? FAILURE_GONE : failed}
+            {missing ? FAILURE_GONE : (failedWords ?? failed)}
           </span>
         </p>
       )}

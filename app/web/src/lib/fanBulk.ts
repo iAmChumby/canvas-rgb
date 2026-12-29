@@ -49,6 +49,16 @@ export function isTachOnly(h: FanHeaderStatus): boolean {
   return plainLabel(h.label) !== h.label;
 }
 
+/** The mode word for one header, wherever it is listed: the headers table, its cards and the
+ *  fan test's live speed cards all say the same thing for a tach-only header. */
+export function headerModeLabel(h: FanHeaderStatus): string {
+  if (isTachOnly(h)) return "no control";
+  const m = h.mode;
+  if (m.mode === "bios") return "BIOS";
+  if (m.mode === "fixed") return `Fixed ${m.percent}%`;
+  return "Curve";
+}
+
 /** Why a header with no duty reading cannot be set, in the words that are true of it. */
 export function noDutyWhy(h: FanHeaderStatus): string {
   return isTachOnly(h) ? TACH_ONLY_WHY : UNREAD_DUTY_WHY;

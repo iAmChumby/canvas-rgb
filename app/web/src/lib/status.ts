@@ -253,6 +253,19 @@ export function effectMissing(effects: EffectSummary[] | null, id: string): bool
 }
 
 /**
+ * How the editor shows the daemon's "the effect <id> is not installed" sentence: the effect's
+ * name when the library knows it, else plain words, never a raw id. Every other daemon sentence
+ * passes through unchanged; the raw sentence stays in the tooltip for diagnosis.
+ */
+export function missingEffectWords(failed: string | null, effects: EffectSummary[] | null): string | null {
+  if (failed === null) return null;
+  const match = /^the effect (\S+) is not installed\.?$/i.exec(failed.trim());
+  if (!match) return failed;
+  const name = effects?.find((e) => e.id === match[1])?.name;
+  return name ? `${name} is no longer installed.` : "This effect is no longer installed.";
+}
+
+/**
  * What is playing, in words. Scenes are the only render path (#310), so it is the active
  * scene's name and how many devices are lit. This is the same words the strip shows.
  */

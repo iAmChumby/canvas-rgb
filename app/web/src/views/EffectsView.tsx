@@ -291,7 +291,10 @@ export function EffectsView() {
     effects === null
       ? activeId
       : (playingDefault ?? activeEffects.find((id) => inLibrary(id)) ?? effects[0]?.id ?? null);
-  const selectedId = picked ?? defaultId;
+  // No effect is shown until the list is there: a list that failed or is still loading holds no
+  // known selection, so the inspector shows its loading shape (or nothing after a failure) instead
+  // of a made-up effect from the status.
+  const selectedId = effects === null ? null : (picked ?? defaultId);
   const setSelectedId = setPicked;
   const [loaded, setLoaded] = useState<{ id: string; detail: EffectDetail } | null>(null);
   const [values, setValues] = useState<Values>({});
@@ -2553,9 +2556,11 @@ export function EffectsView() {
   );
   const detailPane =
     editorTarget || newOpen || patternStep || editBusy || editError ? editorPane : detailNormal;
-  // A library that was read and holds no effect has nothing to inspect: the inspector would
-  // show loading placeholders for an effect that can never arrive.
-  const hideInspector = effects !== null && effects.length === 0 && detailPane === detailNormal;
+  // A library that was not read (or was read and holds no effect) has nothing to inspect: no
+  // effect is shown until the list is there, and a failed read shows nothing in its place.
+  const hideInspector =
+    (effects === null && effectsError !== null && !retrying) ||
+    (effects !== null && effects.length === 0 && detailPane === detailNormal);
 
   // Build mode: the builder takes the whole page, and the strip carries its own title and keys.
   if (stackParam !== null) {
@@ -2596,10 +2601,11 @@ export function EffectsView() {
       <PageTitle
         title="Effects"
         context={
-          <span className="fig" data-testid="effect-count">
-            {effects === null || listStale ? "–" : <AnimatedNumber value={countShown} />}{" "}
-            {effectWord(countShown)}
-          </span>
+          effects === null || listStale ? undefined : (
+            <span className="fig" data-testid="effect-count">
+              <AnimatedNumber value={countShown} /> {effectWord(countShown)}
+            </span>
+          )
         }
       />
       <BarContextMirror className="fig">

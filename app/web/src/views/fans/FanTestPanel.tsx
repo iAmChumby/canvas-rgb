@@ -79,6 +79,18 @@ function resultLabel(result: FanTestResult): { text: string; tone: DotTone } {
   }
 }
 
+/**
+ * The safety hint after a stop, with "Restart your PC" said once. When the service's own reason
+ * already asks for a restart (a fan did not return), the safety condition is folded into that one
+ * request instead of repeating it in the next sentence.
+ */
+function faultReason(reason: string): string {
+  if (/restart your pc/i.test(reason)) {
+    return reason.replace(/Restart your PC/i, "Restart your PC if a fan is silent or has stopped");
+  }
+  return reason ? `${reason} ${FAN_TEST_RESTART_HINT}` : FAN_TEST_RESTART_HINT;
+}
+
 function stopMessage(
   message: string | null | undefined,
   stop: FanTestStop | null | undefined,
@@ -102,9 +114,7 @@ function stopMessage(
   }
   // fan_fault, or an older service that sends no stop field: careful wording, no Try again.
   return {
-    text: reason
-      ? `The test stopped and saved nothing. ${reason} ${FAN_TEST_RESTART_HINT}`
-      : `The test stopped and saved nothing. ${FAN_TEST_RESTART_HINT}`,
+    text: `The test stopped and saved nothing. ${faultReason(reason)}`,
     tone: "down",
     canRetry: false,
   };

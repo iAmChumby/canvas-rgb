@@ -2061,7 +2061,7 @@ export async function demoRequest(method: string, path: string, body: unknown): 
     const wait = area === "thumbnail" ? Math.max(holdMs("thumbnail"), holdMs("effects")) : holdMs(area);
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     // The daemon's own words: the route that failed and why, the way the service says it.
-    if (failsArea(area) || (area === "thumbnail" && failsArea("effects"))) fail(500, "internal", `could not read the ${area}: the request came back with an error`);
+    if (failsArea(area) || (area === "thumbnail" && failsArea("effects"))) fail(500, "internal", `Could not read the ${area}: the request came back with an error.`);
     if (emptyArea(area)) {
       if (area === "peripherals") return { peripherals: [] };
       if (area === "devices") return { devices: [] };

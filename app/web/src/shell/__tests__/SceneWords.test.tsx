@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { effectMissing, effectNameOf, playing, readableEffectId } from "@/lib/status";
+import { effectMissing, effectNameOf, missingEffectWords, playing, readableEffectId } from "@/lib/status";
 import { patchSnap } from "@/lib/store";
 import { Rail } from "@/shell/Rail";
 import { StatusStrip } from "@/shell/StatusStrip";
@@ -89,6 +89,14 @@ describe("an effect's name for a reader", () => {
     expect(readableEffectId("html:glow-remo")).toBe("Glow Remo");
     expect(readableEffectId("rainbow_wave")).toBe("Rainbow Wave");
     expect(readableEffectId("html:")).toBe("Missing effect");
+  });
+
+  it("shows a missing effect's name when known, else plain words, never the raw id", () => {
+    const known = [{ id: "html:ink-drop", name: "Ink Drop" }] as unknown as EffectSummary[];
+    expect(missingEffectWords("the effect html:ink-drop is not installed", known)).toBe("Ink Drop is no longer installed.");
+    expect(missingEffectWords("the effect html:ink-drop is not installed", [])).toBe("This effect is no longer installed.");
+    expect(missingEffectWords("the effect could not start", known)).toBe("the effect could not start");
+    expect(missingEffectWords(null, known)).toBeNull();
   });
 });
 

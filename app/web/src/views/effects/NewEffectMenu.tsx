@@ -56,7 +56,7 @@ export function NewEffectMenu({
   );
 
   return (
-    <Popover className={s.menuPopover} anchor={anchor} open={open} onClose={onClose} label="New effect">
+    <Popover className={s.menuPopover} anchor={anchor} open={open} onClose={onClose} label="New effect" align="start">
       <div className={s.menu}>
         {key("Stack", "Effects layered and blended", StackSimple, onStack)}
         {key("Pattern", "A color for every LED of one device", CirclesFour, onPattern)}

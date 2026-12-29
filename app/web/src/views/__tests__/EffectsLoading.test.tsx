@@ -46,24 +46,27 @@ const mount = () =>
       </StripSlotsProvider>
     </>,
   );
-const count = () => screen.getByTestId("effect-count").textContent ?? "";
+const count = () => screen.queryByTestId("effect-count")?.textContent ?? "";
 
 describe("the effect count", () => {
-  it("is not a number while the list is still loading", () => {
+  it("says nothing about a count while the list is still loading, and shows no effect", () => {
     setState("hold:effects");
     mount();
-    expect(count()).not.toMatch(/\d/);
-    expect(count()).toBe("– effects");
+    expect(count()).toBe("");
+    expect(screen.queryByText("Aurora")).toBeNull();
+    expect(screen.getByRole("region", { name: "Inspector" }).textContent).not.toContain("Aurora");
   });
 
-  it("is not a number when the list could not be read", async () => {
+  it("says nothing about a count when the list could not be read, and shows no effect", async () => {
     setState("fail:effects");
     await act(async () => {
       await refreshEffects();
     });
     mount();
     await screen.findByText("The effects could not be read");
-    expect(count()).not.toMatch(/\d/);
+    expect(count()).toBe("");
+    expect(screen.queryByRole("region", { name: "Inspector" })).toBeNull();
+    expect(screen.queryByText("Aurora")).toBeNull();
   });
 });
 

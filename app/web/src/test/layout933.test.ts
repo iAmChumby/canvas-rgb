@@ -68,6 +68,10 @@ describe("layout contracts (#933)", () => {
     const css = read("styles/app.css");
     expect(block(css, '.app[data-takeover="on"] .content')).not.toContain("padding: 0");
     expect(css).toContain(".content:has(.onboarding-page)");
+    const chain = read("views/chain/chain.module.css");
+    expect(block(chain, ".root")).toContain("padding: var(--s8)");
+    expect(block(chain, ".chainStage")).toContain("overflow-y: auto");
+    expect(block(chain, ".footPrimary > :global(.btn):focus-visible")).toContain("outline-offset: 0");
   });
 
   it("help: a web address wraps at separators, never mid-word (A-049)", () => {

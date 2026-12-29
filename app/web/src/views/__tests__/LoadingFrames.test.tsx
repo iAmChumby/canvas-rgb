@@ -101,7 +101,7 @@ describe("the error frame", () => {
     });
     render(<DisplaysView />);
     await screen.findByText("The displays could not be read");
-    expectGoodErrorFrame("The displays could not be read", "could not read the displays: the request came back with an error");
+    expectGoodErrorFrame("The displays could not be read", "Could not read the displays: the request came back with an error.");
   });
 
   it("says it in the one anatomy (effects)", async () => {
@@ -119,7 +119,7 @@ describe("the error frame", () => {
       </>,
     );
     await screen.findByText("The effects could not be read");
-    expectGoodErrorFrame("The effects could not be read", "could not read the effects: the request came back with an error");
+    expectGoodErrorFrame("The effects could not be read", "Could not read the effects: the request came back with an error.");
   });
 
   it("says it in the one anatomy (peripherals)", async () => {
@@ -128,7 +128,7 @@ describe("the error frame", () => {
     await screen.findByText("The peripherals could not be listed");
     expectGoodErrorFrame(
       "The peripherals could not be listed",
-      "could not read the peripherals: the request came back with an error",
+      "Could not read the peripherals: the request came back with an error.",
     );
   });
 
@@ -139,7 +139,7 @@ describe("the error frame", () => {
     });
     render(<DevicesView />);
     await screen.findByText("The devices could not be read");
-    expectGoodErrorFrame("The devices could not be read", "could not read the devices: the request came back with an error");
+    expectGoodErrorFrame("The devices could not be read", "Could not read the devices: the request came back with an error.");
   });
 });
 
@@ -192,8 +192,8 @@ describe("the retry", () => {
     });
     expect(screen.queryByText("The effects could not be read")).toBeNull();
     expect(screen.getByText("The effect list may be out of date.")).toBeTruthy();
-    // The count is a dash while the list may be old.
-    expect(screen.getByTestId("effect-count").textContent).toBe("– effects");
+    // No count is claimed while the list may be old.
+    expect(screen.queryByTestId("effect-count")).toBeNull();
   });
 });
 

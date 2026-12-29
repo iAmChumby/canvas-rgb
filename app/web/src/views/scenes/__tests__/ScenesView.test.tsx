@@ -418,6 +418,10 @@ describe("the Scenes page", () => {
     // The id never shows as text: only a tooltip holds it.
     expect(row.innerHTML).toContain("html:glow-removed");
     expect(document.body.textContent).not.toContain("html:glow-removed");
+    // Opening the group's editor shows the same words in the main warning, not the raw id.
+    fireEvent.click(within(row).getByRole("button", { name: /edit group/ }));
+    expect(screen.getAllByText("This effect is no longer installed.").length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("html:glow-removed");
   });
 
   const withFresh = () => {
@@ -561,7 +565,8 @@ describe("the Scenes page", () => {
     expect(screen.getByText("Press New group to light them.")).toBeTruthy();
     expect(screen.getByTestId("unassigned-row")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/ 0 LEDs/);
-    expect(document.body.textContent).toContain("no groups yet");
+    // The empty state says it once; the strip's scene line does not repeat it.
+    expect(document.body.textContent.match(/no groups yet/gi)).toHaveLength(1);
   });
 
   it("the brightness control calls setBrightness", () => {

@@ -19,7 +19,9 @@
   /* A definite height (the takeover is the window): the frame's cap below reads it, so a short
      window caps the card instead of the card pushing past the window's top and foot (#933). */
   height: 100%;
-  padding: var(--s6);
+  /* The room around a dialog: the same breathing space the scrim gives every other dialog, so a
+     short window never puts the card against its top and bottom edges. The stage scrolls inside. */
+  padding: var(--s8);
 }
 
 .frame {
@@ -640,6 +642,12 @@
 .footLater > :global(.btn),
 .footPrimary > :global(.btn) {
   width: 100%;
+}
+
+/* The primary key is already blue: a focus ring offset three pixels outside it read as two
+   concentric rings. Hugging the edge keeps one clear ring. */
+.footPrimary > :global(.btn):focus-visible {
+  outline-offset: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

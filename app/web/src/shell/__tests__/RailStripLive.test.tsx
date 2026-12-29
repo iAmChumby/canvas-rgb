@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
@@ -420,6 +422,22 @@ describe("a refused key on the deck (#798)", () => {
     const line = await screen.findByText("Brightness was not changed: the daemon is busy");
     expect(line.closest(".rail-deck")).toBeTruthy();
     expect(document.querySelector(".notify-body")).toBeNull();
+  });
+});
+
+describe("a long scene name in the deck", () => {
+  it("clamps to two lines and carries the whole name in its tooltip", () => {
+    const long = "FghijklmnopqKl mnopqrstuvwxzAuvwxyzabcdefghijk";
+    show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+    act(() => patchSnap({ status: { ...status(), active_scene: { id: "s", name: long } } as Status }));
+    render(<RailDeck />);
+    const name = document.querySelector(".rail-deck-name") as HTMLElement;
+    expect(name.textContent).toContain(long);
+    expect(name.getAttribute("data-tip")).toBe(long);
+    const css = readFileSync(resolve(__dirname, "../../styles/app.css"), "utf8");
+    const rule = /\.rail-deck-name\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("-webkit-line-clamp: 2");
+    expect(rule).toContain("overflow: hidden");
   });
 });
 

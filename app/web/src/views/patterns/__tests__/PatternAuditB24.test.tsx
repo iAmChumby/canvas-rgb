@@ -225,10 +225,10 @@ describe("the frame strip (#731, #732)", () => {
 });
 
 describe("the page (#734, #735, #747)", () => {
-  it("shows a wait mark beside the opening sentence", async () => {
+  it("shows a wait mark beside the loading sentence", async () => {
     api.pattern.mockReturnValue(new Promise<Pattern>(() => {}));
     const view = render(<PatternEditorPage />);
-    expect(screen.getAllByText(/Opening the pattern/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Loading the patterns/).length).toBeGreaterThan(0);
     expect(view.container.querySelector(".wait-mark")).not.toBeNull();
   });
 
@@ -272,8 +272,9 @@ describe("the page (#734, #735, #747)", () => {
     expect(await screen.findByText("No patterns yet")).toBeTruthy();
     expect(screen.queryByText(/there are no patterns yet/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New pattern" }));
-    // The pattern creator lives in the effects view: the key goes there.
-    expect(push).toHaveBeenCalledWith("/effects/");
+    // The new pattern opens right here: choose a device, then name and paint the pattern.
+    expect(push).not.toHaveBeenCalled();
+    expect(await screen.findByRole("region", { name: "Build a pattern on" })).toBeTruthy();
   });
 });
 

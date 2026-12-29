@@ -50,6 +50,14 @@ function mount(props: { playing?: string[] } = {}) {
 }
 
 describe("Play on", () => {
+  it("names the group that already plays the effect, never its id", () => {
+    mount({ playing: ["g-0"] });
+    fireEvent.click(screen.getByRole("button", { name: "Play on …" }));
+    const dialog = screen.getByRole("dialog", { name: "Play on" });
+    expect(within(dialog).getByText("Case fans already plays it and keeps its own values.")).toBeTruthy();
+    expect(dialog.textContent).not.toContain("g-0");
+  });
+
   it("keeps the count out of the key's label, as its own readable line", () => {
     mount({ playing: ["g-0"] });
     // The action is the label; the state is separate text that can wrap.
