@@ -6,6 +6,14 @@ Every change people using canvas-rgb can notice is listed here. The format follo
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-28
+
+### Fixed
+
+- canvas-rgb no longer saves anything to an 8BitDo Ultimate 2 that is in DirectInput mode, which could replace its saved profile. (#1205)
+- The effect editor's last line of code is reachable again in the smallest window, with a banner showing. (#1206)
+- Help: "Something else" no longer lists the fans as fine when the PawnIO driver is missing or not complete. It says so and what to do. (#559)
+
 ## [0.27.1] - 2026-12-28
 
 ### Changed
@@ -1300,7 +1308,8 @@ The first release.
 - Settings for the Attack Shark X6 mouse and the 8BitDo Ultimate 2 controller.
 - The editor, the tray app, the `canvas-rgb` CLI and the Windows installer.
 
-[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.2...HEAD
+[0.27.2]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.1...v0.27.2
 [0.27.1]: https://github.com/iAmChumby/canvas-rgb/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/iAmChumby/canvas-rgb/compare/v0.25.3...v0.26.0
