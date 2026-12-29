@@ -328,10 +328,6 @@ macro_rules! no_profile {
 pub const MODE_NOT_KNOWN: &str = "canvas-rgb does not know which mode this controller was in when these \
 settings were read, so they cannot be changed. Press Read again.";
 
-/// What is said when the pad came back after a power cycle with a different or empty image than
-/// the one canvas-rgb last committed (#1205).
-pub const LAST_CHANGE_NOT_KEPT: &str = "The controller did not keep the last change.";
-
 /// The stored mode of an image or its first chunk. A chunk too short to say reads as an unknown
 /// mode, so that nothing is written.
 fn mode_of(head: &[u8]) -> u16 {
@@ -1109,10 +1105,24 @@ fn read_image_raw(
 
 // ------------------------------------------------------------------------------ the write session
 
+/// True when `frame` is a well-formed reply to a request other than `want` (for example a late
+/// or doubled `0x14` reply): that reply is dropped and polling continues. A reply to a read
+/// request carries the offset it answers; its request word is not the write or commit word, so
+/// the word is enough to tell it apart here.
+fn reply_answers_other(frame: &[u8], want: u16) -> bool {
+    if frame.len() < 6 || frame[0] != codec::IN_ID || frame[1] != 0x04 {
+        return false;
+    }
+    if u16::from_le_bytes([frame[2], frame[3]]) != 4 {
+        return false;
+    }
+    u16::from_le_bytes([frame[4], frame[5]]) != want
+}
+
 /// Waits for the pad's acknowledgement of request word `want` and checks it.
 ///
-/// Blocking. A reply that answers another request word, or no reply at all, is an error: the
-/// caller stops there.
+/// Blocking. A reply that answers another request word is dropped and the loop keeps polling; a
+/// malformed reply to `want` or no reply at all is an error.
 fn await_ack(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
@@ -1126,6 +1136,10 @@ fn await_ack(
             refuse("The controller stopped answering during the change. Check that it is connected, then press Read again.")
         })?;
         if n == 0 {
+            continue;
+        }
+        if reply_answers_other(&buf[..n], want) {
+            tracing::debug!(what, reply = %codec::hex(&buf[..n]), "a reply to another request is dropped while waiting for the acknowledgement");
             continue;
         }
         return codec::parse_ack_reply(&buf[..n], want).map_err(|why| {
@@ -1169,6 +1183,15 @@ enum SessionError {
 /// How many times the platform-select request (`0x14`) is sent while no reply comes.
 const PLATFORM_SELECT_TRIES: u32 = 3;
 
+/// What one platform-select attempt ended as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectResult {
+    /// The pad answered with a positive reply.
+    Replied,
+    /// No reply after the tries in XInput mode: the connection may carry no `0x14`.
+    NoReplyXInput,
+}
+
 /// Sends the platform-select request (`0x14`) with `mode` and requires a positive reply.
 ///
 /// A wrong or negative reply refuses at once. With no reply at all after three sends, XInput
@@ -1181,7 +1204,7 @@ fn send_platform_select(
     pace: Pace,
     mode: u16,
     after_chunks: bool,
-) -> Result<(), SessionError> {
+) -> Result<SelectResult, SessionError> {
     let problem = |what: &str| {
         if after_chunks {
             SessionError::Failed(refuse(format!(
@@ -1210,7 +1233,7 @@ fn send_platform_select(
                 continue;
             }
             match codec::parse_platform_select_reply(&buf[..n]) {
-                Ok(()) => return Ok(()),
+                Ok(()) => return Ok(SelectResult::Replied),
                 Err(why) => {
                     tracing::warn!(reason = %why, reply = %codec::hex(&buf[..n]), "the pad's platform-select reply was wrong");
                     return Err(problem("The controller sent an unexpected answer to the mode switch"));
@@ -1223,7 +1246,7 @@ fn send_platform_select(
         tracing::warn!(
             "the pad sent no reply to the platform select in XInput mode; going on, as the target starts at XInput"
         );
-        Ok(())
+        Ok(SelectResult::NoReplyXInput)
     } else {
         Err(problem("The controller did not answer the mode switch"))
     }
@@ -1299,11 +1322,20 @@ fn write_session(
     pace: Pace,
     packets: &[Vec<u8>],
     want: Option<u16>,
+    handle: Option<&VendorHandle>,
 ) -> Result<(), SessionError> {
     let Some((commit, writes)) = packets.split_last() else {
         return Ok(());
     };
     let at_commit = check_mode(vendor, pace, want)?;
+    // This connection was found to carry no 0x14: only XInput can be written, and no select is
+    // sent. DInput still refuses: without 0x14 nothing can select its store.
+    let skip_select = handle.is_some_and(VendorHandle::no_platform_select);
+    if skip_select && at_commit == MODE_DINPUT {
+        return Err(SessionError::Refused(refuse(
+            "The controller did not answer the mode switch, so nothing was written. Press Read again.",
+        )));
+    }
     let outcome = (|| -> Result<(), SessionError> {
         vendor.send_report(&codec::report_state_request(0)).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the start of a write session");
@@ -1311,8 +1343,18 @@ fn write_session(
         })?;
         std::thread::sleep(pace.session_pause);
         drain_input(vendor, pace);
-        // The platform select picks which store the commit writes.
-        send_platform_select(vendor, pace, at_commit, false)?;
+        // The platform select picks which store the commit writes. On a connection that carries
+        // no 0x14 it is skipped in later sessions.
+        if !skip_select
+            && matches!(
+                send_platform_select(vendor, pace, at_commit, false)?,
+                SelectResult::NoReplyXInput
+            )
+        {
+            if let Some(handle) = handle {
+                handle.set_no_platform_select();
+            }
+        }
         for (i, packet) in writes.iter().enumerate() {
             tracing::info!(raw = %codec::hex(packet), "the pad write goes out");
             vendor.send_report(packet).map_err(|e| {
@@ -1336,7 +1378,25 @@ fn write_session(
                 )));
             }
         };
-        send_platform_select(vendor, pace, mode, true)?;
+        if !skip_select
+            && matches!(
+                send_platform_select(vendor, pace, mode, true)?,
+                SelectResult::NoReplyXInput
+            )
+        {
+            // The silent tries took up to 1.2 s: read the mode again, and commit only when
+            // it is still 3. Nothing but the commit may follow that read.
+            let again = mode_now(vendor, pace);
+            match again {
+                Ok(m) if m == MODE_XINPUT && m == mode => {}
+                other => {
+                    tracing::warn!(?other, expected = mode, "the pad's mode is not confirmed after a silent select; no commit");
+                    return Err(SessionError::Failed(refuse(
+                        "The controller changed or stopped answering during the change, so it was not saved. Press Read again to see what it holds.",
+                    )));
+                }
+            }
+        }
         tracing::info!(raw = %codec::hex(commit), "the pad commit goes out");
         vendor.send_report(commit).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the write commit");
@@ -1437,31 +1497,6 @@ fn row_suffix(row: usize) -> &'static str {
 /// Where the daemon says how long the person has been away from the keyboard and mouse.
 pub type IdleSource = Arc<dyn Fn() -> Duration + Send + Sync>;
 
-/// What was last committed through this handle (#1205): the mode and hashes of the image before
-/// and after the commit, with the active-slot bytes left out (a profile button changes them).
-#[derive(Clone, Copy)]
-struct Committed {
-    mode: u16,
-    before_hash: u64,
-    after_hash: u64,
-}
-
-/// FNV-1a over the image bytes, leaving out the active-slot bytes (`cur_slot` at [`codec::CUR_SLOT`]):
-/// the pad's profile button changes those and persists them without changing the profile.
-/// Small, deterministic, no dependency.
-fn hash_image(image: &[u8]) -> u64 {
-    let slot = codec::CUR_SLOT..codec::CUR_SLOT + 2;
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for (i, &b) in image.iter().enumerate() {
-        if slot.contains(&i) {
-            continue;
-        }
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    hash
-}
-
 struct HandleInner {
     /// The open vendor channel, or `None` while the pad's reads are off or the pad is away.
     slot: std::sync::Mutex<Option<Box<dyn VendorTransport>>>,
@@ -1482,12 +1517,8 @@ struct HandleInner {
     creating_profile: std::sync::atomic::AtomicBool,
     /// The mode the last image on this connection stored (#1205).
     mode: std::sync::Mutex<Option<u16>>,
-    /// The last image committed through this handle and its mode (#1205).
-    committed: std::sync::Mutex<Option<Committed>>,
-    /// True once the pad has been away (channel closed or replaced) since that commit.
-    away_since_commit: std::sync::atomic::AtomicBool,
-    /// True when the first read after that away found a different or empty image.
-    last_change_not_kept: std::sync::atomic::AtomicBool,
+    /// True once this connection's first `0x14` select got no reply: it carries no `0x14`.
+    no_platform_select: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -1532,9 +1563,7 @@ impl Default for VendorHandle {
                 no_profile: std::sync::Mutex::new(None),
                 creating_profile: std::sync::atomic::AtomicBool::new(false),
                 mode: std::sync::Mutex::new(None),
-                committed: std::sync::Mutex::new(None),
-                away_since_commit: std::sync::atomic::AtomicBool::new(false),
-                last_change_not_kept: std::sync::atomic::AtomicBool::new(false),
+                no_platform_select: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -1560,9 +1589,6 @@ impl VendorHandle {
     /// **Never blocks**: when a session holds the channel, the transport waits in a pending
     /// slot and the session in flight takes it as it ends.
     pub fn open_with(&self, transport: Box<dyn VendorTransport>) {
-        if self.inner.open.load(std::sync::atomic::Ordering::SeqCst) {
-            self.mark_away();
-        }
         self.inner.open.store(true, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
         self.set_mode(None);
@@ -1572,7 +1598,6 @@ impl VendorHandle {
     /// Closes the channel. **Never blocks**, as `open_with`: a session in flight finishes on the
     /// channel it has and then lets go of it.
     pub fn close(&self) {
-        self.mark_away();
         self.inner.open.store(false, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
         self.set_mode(None);
@@ -1600,61 +1625,14 @@ impl VendorHandle {
         *self.inner.mode.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The pad went away (its channel closed or was replaced) after the last commit.
-    fn mark_away(&self) {
-        let committed = self.inner.committed.lock().unwrap_or_else(|e| e.into_inner());
-        if committed.is_some() {
-            self.inner.away_since_commit.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
+    /// True once this connection's first `0x14` got no reply.
+    fn no_platform_select(&self) -> bool {
+        self.inner.no_platform_select.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Remembers a successful commit: the mode and the images before and after it, with the
-    /// active-slot bytes left out. The note about a lost change is not cleared: it lasts until
-    /// the app restarts, or a new handle.
-    fn remember_commit(&self, before: &[u8], after: &[u8]) {
-        let mode = mode_of(after);
-        *self.inner.committed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Committed {
-            mode,
-            before_hash: hash_image(before),
-            after_hash: hash_image(after),
-        });
-        self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Compares an image read from the pad with the last commit. The note is set only when the
-    /// pad went away and came back in the same mode showing the image from before the commit
-    /// (not the committed one): the change went back. Any other image is somebody else's change:
-    /// the remembered commit is forgotten and nothing is said. The note itself is never cleared
-    /// here; it lasts until the app restarts.
-    fn check_after_away(&self, image: &[u8]) {
-        let mut committed = self.inner.committed.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(c) = *committed else { return };
-        let away = self.inner.away_since_commit.load(std::sync::atomic::Ordering::SeqCst);
-        let mode = mode_of(image);
-        let hash = hash_image(image);
-        if mode == c.mode && hash == c.after_hash {
-            // The pad kept the change. Once it has been away and come back, stop watching it.
-            if away {
-                *committed = None;
-                self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
-            }
-            return;
-        }
-        // Not what was committed: somebody else's change, or the pad went back to before.
-        *committed = None;
-        self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
-        if away && mode == c.mode && hash == c.before_hash {
-            self.inner.last_change_not_kept.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
-
-    /// Why the last change was not kept, when the check after a power cycle found that out. It
-    /// lasts until the app restarts.
-    fn change_note(&self) -> Option<&'static str> {
-        self.inner
-            .last_change_not_kept
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .then_some(LAST_CHANGE_NOT_KEPT)
+    /// Records that this connection carries no `0x14`, until it is opened again.
+    fn set_no_platform_select(&self) {
+        self.inner.no_platform_select.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Why nothing can be read from or written to the profile, when the pad has none saved.
@@ -1699,15 +1677,10 @@ impl VendorHandle {
     fn apply(&self, slot: &mut Option<Box<dyn VendorTransport>>, change: Option<Pending>) {
         *slot = match change {
             Some(Pending::Open(transport)) => {
-                if slot.is_some() {
-                    self.mark_away();
-                }
+                self.inner.no_platform_select.store(false, std::sync::atomic::Ordering::SeqCst);
                 Some(transport)
             }
-            Some(Pending::Close) => {
-                self.mark_away();
-                None
-            }
+            Some(Pending::Close) => None,
             None => return,
         };
         // Again here: the session this change waited for may have said it of the old channel.
@@ -1868,11 +1841,6 @@ impl EightBitDoUltimate2 {
     /// the values it keeps.
     pub fn read_mode(&self) -> Option<&'static str> {
         self.vendor.mode().map(|m| codec::mode_name(m).unwrap_or("unknown"))
-    }
-
-    /// Why the last change was not kept, when the check after a power cycle found that out.
-    pub fn change_note(&self) -> Option<&'static str> {
-        self.vendor.change_note()
     }
 
     /// Why settings that are shown cannot be changed (#1205): the mode behind the values on show
@@ -2045,9 +2013,13 @@ impl EightBitDoUltimate2 {
                     at: 0,
                     record: new_image.clone(),
                 };
-                if let Err(e) =
-                    ring::put_and_verify_for(v, pace, &prepared, "the controller's profile")
-                {
+                if let Err(e) = ring::put_and_verify_for_handle(
+                    v,
+                    pace,
+                    &prepared,
+                    "the controller's profile",
+                    Some(&handle),
+                ) {
                     let detail = match e {
                         AdapterError::Protocol(m) => m,
                         other => other.to_string(),
@@ -2056,7 +2028,6 @@ impl EightBitDoUltimate2 {
                         "{detail} A copy of what was on the controller is at peripheral-backups/{backup_label}."
                     )));
                 }
-                handle.remember_commit(&prepared.saved, &new_image);
                 Ok((mode.to_string(), Some(new_image)))
             })
         })
@@ -2319,9 +2290,7 @@ impl EightBitDoUltimate2 {
             }
         };
         self.vendor.set_mode(Some(mode_of(&image)));
-        self.vendor.check_after_away(&image);
-        // Nothing in a blank image is a setting: none of it is decoded or kept. The no-profile
-        // sentence stays the reason; a note about a lost change stands beside it.
+        // Nothing in a blank image is a setting: none of it is decoded or kept.
         if codec::active_profile(&image).is_none() {
             let why = no_profile_words(&image);
             self.image = None;
@@ -2413,8 +2382,7 @@ impl EightBitDoUltimate2 {
         }
         self.check_writable_profile(props)?;
         let packets = self.plan(props)?;
-        let before = self.image.clone().unwrap_or_default();
-        let expected = image_after_packets(&before, &packets);
+        let expected = image_after_packets(self.image.as_deref().unwrap_or(&[]), &packets);
         // The planned bytes came from the image read in its stored mode: a pad that loaded the
         // other store since must not take them (#1205).
         let want = Some(mode_of(&expected));
@@ -2424,7 +2392,7 @@ impl EightBitDoUltimate2 {
         let pace = self.pace;
         let handle = self.vendor.clone();
         let result = tokio::task::spawn_blocking(move || {
-            handle.with(|v| write_session(v, pace, &packets, want))
+            handle.with(|v| write_session(v, pace, &packets, want, Some(&handle)))
         })
         .await
         .map_err(join_error)?;
@@ -2437,7 +2405,6 @@ impl EightBitDoUltimate2 {
         match result {
             Ok(()) => {
                 self.image = Some(expected.clone());
-                self.vendor.remember_commit(&before, &expected);
                 Ok(())
             }
             Err(SessionError::Failed(AdapterError::Protocol(message))) => {
@@ -4601,7 +4568,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_wrong_reply_to_the_write_stops_before_the_commit_but_closes_the_bracket() {
+    async fn a_reply_to_another_request_is_dropped_before_the_commit_and_closes_the_bracket() {
         let (mut a, s) = ready().await;
         s.lock().unwrap().write_ack = Ack::WrongWord;
         let before = s.lock().unwrap().sent.len();
@@ -4610,7 +4577,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, AdapterError::Io(m) if m.to_string().contains("unexpected answer") && m.to_string().contains("Press Read again")),
+            matches!(&err, AdapterError::Io(m) if m.to_string().contains("did not answer the change") && m.to_string().contains("Press Read again")),
             "{err:?}"
         );
         let sent = session(&s, before);

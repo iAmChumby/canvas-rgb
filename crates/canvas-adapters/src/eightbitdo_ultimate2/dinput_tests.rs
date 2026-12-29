@@ -114,7 +114,6 @@ async fn a_field_save_in_each_mode_survives_the_power_cycle_and_leaves_the_other
         assert_eq!(props["profile-1-stick-left-start"], PropValue::Number(40.0));
         let (_, other_after) = stores_for(&pad, mode);
         assert_eq!(other_after, other_before, "mode {mode}: other store still untouched");
-        assert_eq!(a.change_note(), None, "mode {mode}: the pad kept it");
     }
 }
 
@@ -218,7 +217,8 @@ fn restoring_a_copy_in_each_mode_uses_its_store_and_cross_mode_stays_refused_120
 /// starts at XInput), always refused in DInput mode; a wrong or negative reply is always refused.
 #[test]
 fn platform_select_reply_rules_1205() {
-    // XInput missing reply: three sends at the start, three before the commit, then the save goes on.
+    // XInput missing reply: three sends at the start, three before the commit; after the silent
+    // second select the mode is read again and the commit follows that read at once.
     let image = fake_pad::ring_fixture_image();
     let pad = FakePad::with_image(image.clone(), Personality::XInput);
     pad.silence_platform_select();
@@ -227,8 +227,12 @@ fn platform_select_reply_rules_1205() {
     assert!(result.is_ok(), "{result:?}");
     let (reads, writes, commits, states) = pad.report_counts();
     assert_eq!((writes, commits, states), (1, 1, 2), "the XInput save went through");
-    assert_eq!(reads, 2, "the mode was read before the chunks and before the commit");
+    assert_eq!(reads, 3, "mode reads: gate, before the silent select, and after its tries");
     assert_eq!(pad.platform_select_count(), 6, "three sends at the start and three before the commit");
+    let sent = pad.sent_reports();
+    let read = codec::read_request(0).unwrap();
+    let last_read = sent.iter().rposition(|r| *r == read).expect("the mode was read again");
+    assert_eq!(sent[last_read + 1], codec::commit_request(), "nothing but the commit follows that read");
     assert_ne!(pad.xinput_store(), xi, "the save went to the XInput store");
     assert_eq!(pad.dinput_store(), di, "the DInput store is untouched");
     assert_ne!(pad.image(), image, "memory changed");
@@ -279,6 +283,102 @@ fn platform_select_reply_rules_1205() {
             assert_eq!((pad.xinput_store(), pad.dinput_store()), (xi, di));
             assert_eq!(pad.image(), image);
         }
+    }
+}
+
+/// Reviewer probe A: every `0x14` gets no reply and the pad restarts in DInput at the second
+/// select. After the silent tries the mode is read again: it is no longer 3, so no commit goes
+/// out and the XInput store keeps its profile.
+#[tokio::test]
+async fn a_silent_second_select_reads_the_mode_again_before_the_commit_1205() {
+    let image = fake_pad::ring_fixture_image();
+    let pad = FakePad::with_image(image.clone(), Personality::XInput);
+    let xinput_before = pad.xinput_store();
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    pad.silence_platform_select();
+    // Select reports 1..3 are the first select's tries; report 4 is the second select.
+    pad.restart_at_platform_select(4, codec::MODE_DINPUT);
+    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(50.0))]);
+    let err = a.write_settings(&id, &change).await.unwrap_err();
+    assert!(err.to_string().contains("it was not saved"), "{err}");
+    assert_eq!(pad.xinput_store(), xinput_before, "the XInput store stays as it was");
+    assert_eq!(mode_of(&pad.xinput_store()), codec::MODE_XINPUT);
+    let (writes, commits, states) = written(&pad);
+    assert_eq!(writes, 1, "the chunk was sent before the silent second select");
+    assert_eq!(commits, 0, "no commit after the mode read said DInput");
+    assert_eq!(states, 2);
+}
+
+/// A silent XInput connection: the first write learns it carries no `0x14`, the second sends no
+/// `0x14` and commits right after a mode read; DInput on the same connection is still refused.
+#[tokio::test]
+async fn a_connection_without_0x14_skips_selects_and_still_refuses_dinput_1205() {
+    let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    pad.silence_platform_select();
+    let first = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]);
+    a.write_settings(&id, &first).await.unwrap();
+    assert_eq!(pad.platform_select_count(), 6, "the first write learned the connection carries no 0x14");
+
+    let before = pad.sent_reports().len();
+    let second = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(60.0))]);
+    a.write_settings(&id, &second).await.unwrap();
+    assert_eq!(pad.platform_select_count(), 6, "the second write sent no 0x14");
+    let sent = pad.sent_reports()[before..].to_vec();
+    assert!(
+        !sent.iter().any(|r| u16::from_le_bytes([r[2], r[3]]) == codec::REQ_PLATFORM_SELECT),
+        "no select on the remembered connection"
+    );
+    let commit = sent.iter().position(|r| *r == codec::commit_request()).expect("the second write committed");
+    assert_eq!(sent[commit - 1], codec::read_request(0).unwrap(), "the commit follows a mode read");
+    assert_eq!((written(&pad).1, written(&pad).2), (2, 4), "two commits, two complete sessions");
+
+    // DInput on the remembered connection is still refused, without a select or a write.
+    pad.set_image(dinput_profile());
+    a.read_settings(&id).await.unwrap();
+    let before = written(&pad);
+    let err = a
+        .write_settings(&id, &Props::from([("profile-3-paddle-1".to_string(), PropValue::Choice("a".into()))]))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("did not answer the mode switch"), "{err}");
+    assert!(err.to_string().contains("nothing was written"), "{err}");
+    assert_eq!(written(&pad), before);
+    assert_eq!(pad.platform_select_count(), 6);
+
+    // A new connection starts over: its first select is sent again.
+    a.disconnect().await.unwrap();
+    pad.set_image(fake_pad::ring_fixture_image());
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    a.write_settings(&id, &first).await.unwrap();
+    assert_eq!(pad.platform_select_count(), 12, "a reopened connection tries 0x14 again");
+}
+
+/// Late (replied only after a second select) and doubled `0x14` acknowledgements are dropped by
+/// `await_ack` while a 36-chunk write waits for each chunk and the commit.
+#[test]
+fn late_and_doubled_platform_select_replies_are_dropped_through_36_chunks_1205() {
+    let image = fake_pad::ring_fixture_image();
+    for doubled in [false, true] {
+        let pad = FakePad::with_image(image.clone(), Personality::XInput);
+        if doubled {
+            pad.double_platform_select_reply();
+        } else {
+            pad.late_platform_select_reply();
+        }
+        let result = ring::put_bytes(&mut pad.vendor(), pace(), 0, &image, Some(codec::MODE_XINPUT));
+        assert!(result.is_ok(), "doubled={doubled}: {result:?}");
+        let (reads, writes, commits, states) = pad.report_counts();
+        assert_eq!((writes, commits, states), (36, 1, 2), "doubled={doubled}: 36 chunks, one commit");
+        assert_eq!(reads, 2, "doubled={doubled}: the two mode reads");
+        assert_eq!(pad.xinput_store(), image, "doubled={doubled}: the commit went to the XInput store");
     }
 }
 
@@ -380,230 +480,6 @@ async fn an_app_selected_store_before_we_came_is_put_right_1205() {
         pad.power_cycle();
         assert_eq!(pad.image(), expected, "mode {mode}: kept after the power cycle");
     }
-}
-
-/// A kept save after the power cycle says nothing.
-#[tokio::test]
-async fn a_kept_save_after_the_power_cycle_says_nothing_1205() {
-    for (mode, image) in [
-        (codec::MODE_DINPUT, dinput_profile()),
-        (codec::MODE_XINPUT, fake_pad::ring_fixture_image()),
-    ] {
-        let pad = FakePad::with_image(image.clone(), Personality::XInput);
-        let mut a = adapter_on(&pad);
-        let id = a.device_id();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        a.write_settings(&id, &Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]))
-            .await
-            .unwrap();
-        a.disconnect().await.unwrap();
-        pad.power_cycle();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        assert_eq!(a.change_note(), None, "mode {mode}: the same image says nothing more");
-    }
-}
-
-/// A real loss: the pad comes back after a new connection in the same mode showing the image from
-/// before the save, not the committed one. The note is set and lasts until the app restarts.
-#[tokio::test]
-async fn a_real_loss_says_the_controller_did_not_keep_the_last_change_1205() {
-    for (mode, image) in [
-        (codec::MODE_DINPUT, dinput_profile()),
-        (codec::MODE_XINPUT, fake_pad::ring_fixture_image()),
-    ] {
-        let pad = FakePad::with_image(image.clone(), Personality::XInput);
-        let mut a = adapter_on(&pad);
-        let id = a.device_id();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        a.write_settings(&id, &Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]))
-            .await
-            .unwrap();
-        assert_eq!(a.change_note(), None, "mode {mode}");
-        a.disconnect().await.unwrap();
-        // The pad lost the save: it holds the image from before it, same mode.
-        pad.set_image(image.clone());
-        a.connect().await.unwrap();
-        let props = a.read_settings(&id).await.unwrap();
-        assert_eq!(a.change_note(), Some(LAST_CHANGE_NOT_KEPT), "mode {mode}");
-        assert_eq!(props["profile-1-stick-left-start"], PropValue::Number(codec::byte_to_percent(10)));
-
-        // A new handle (the app restarted) starts without the note.
-        let mut restarted = adapter_on(&pad);
-        restarted.connect().await.unwrap();
-        restarted.read_settings(&id).await.unwrap();
-        assert_eq!(restarted.change_note(), None, "mode {mode}: new handle");
-    }
-}
-
-/// The profile button changes `cur_slot`, which the firmware saves. It must not look like a lost
-/// save, pressed before or after the save.
-#[tokio::test]
-async fn a_profile_button_before_or_after_a_save_is_not_a_lost_change_1205() {
-    for (mode, image) in [
-        (codec::MODE_DINPUT, dinput_profile()),
-        (codec::MODE_XINPUT, fake_pad::ring_fixture_image()),
-    ] {
-        let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]);
-
-        // Before the save: the button moves the slot between the read and the save.
-        let pad = FakePad::with_image(image.clone(), Personality::XInput);
-        let mut a = adapter_on(&pad);
-        let id = a.device_id();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        pad.press_profile_button();
-        a.write_settings(&id, &change).await.unwrap();
-        a.disconnect().await.unwrap();
-        pad.power_cycle();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        assert_eq!(a.change_note(), None, "mode {mode}: profile button before the save");
-
-        // After the save: the button moves the slot on the saved image, read now and after a restart.
-        let pad = FakePad::with_image(image.clone(), Personality::XInput);
-        let mut a = adapter_on(&pad);
-        let id = a.device_id();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        a.write_settings(&id, &change).await.unwrap();
-        pad.press_profile_button();
-        a.read_settings(&id).await.unwrap();
-        assert_eq!(a.change_note(), None, "mode {mode}: profile button after the save, same connection");
-        a.disconnect().await.unwrap();
-        pad.power_cycle();
-        a.connect().await.unwrap();
-        a.read_settings(&id).await.unwrap();
-        assert_eq!(a.change_note(), None, "mode {mode}: profile button after the save, after a restart");
-    }
-}
-
-/// Flipping the switch to the other mode and back is another mode's image, not a lost change.
-#[tokio::test]
-async fn a_switch_flipped_and_back_is_not_a_lost_change_1205() {
-    let image = fake_pad::ring_fixture_image();
-    let pad = FakePad::with_image(image.clone(), Personality::XInput);
-    let mut a = adapter_on(&pad);
-    let id = a.device_id();
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    a.write_settings(&id, &Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]))
-        .await
-        .unwrap();
-    a.disconnect().await.unwrap();
-
-    // Flip to the DInput position: the blank DInput store loads, a different mode.
-    pad.power_cycle_in(codec::MODE_DINPUT);
-    a.connect().await.unwrap();
-    let err = a.read_settings(&id).await.unwrap_err();
-    assert!(err.to_string().contains("no saved profile"), "{err}");
-    assert_eq!(a.change_note(), None, "the other mode is somebody else's change");
-    a.disconnect().await.unwrap();
-
-    // Flip back to XInput: the save is there, and the remembered commit was forgotten.
-    pad.power_cycle_in(codec::MODE_XINPUT);
-    a.connect().await.unwrap();
-    let props = a.read_settings(&id).await.unwrap();
-    assert_eq!(props["profile-1-stick-left-start"], PropValue::Number(40.0));
-    assert_eq!(a.change_note(), None);
-}
-
-/// An edit made by another app (or another pad on the same adapter) is somebody else's change:
-/// the remembered commit is forgotten and nothing is said.
-#[tokio::test]
-async fn a_change_from_another_app_or_pad_is_not_a_lost_change_1205() {
-    let image = fake_pad::ring_fixture_image();
-    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]);
-
-    // Another app edits a different byte of the same mode's image.
-    let pad = FakePad::with_image(image.clone(), Personality::XInput);
-    let mut a = adapter_on(&pad);
-    let id = a.device_id();
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    a.write_settings(&id, &change).await.unwrap();
-    let saved = pad.image();
-    a.disconnect().await.unwrap();
-    let mut edited = saved.clone();
-    edited[codec::NAME] ^= 0x01;
-    pad.set_image(edited);
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    assert_eq!(a.change_note(), None, "another app's edit");
-    // The commit was forgotten: going back to the image before the save says nothing now.
-    a.disconnect().await.unwrap();
-    pad.set_image(image.clone());
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    assert_eq!(a.change_note(), None, "the commit was forgotten");
-
-    // A second pad on the same adapter shows another image.
-    let pad_a = FakePad::with_image(image.clone(), Personality::XInput);
-    let mut a = adapter_on(&pad_a);
-    let id = a.device_id();
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    a.write_settings(&id, &change).await.unwrap();
-    a.disconnect().await.unwrap();
-    let pad_b = FakePad::with_image(fake_pad::real_profile_capture().image, Personality::XInput);
-    a.vendor.open_with(pad_b.open_vendor(Personality::XInput).unwrap().unwrap());
-    a.bound = Some(Personality::XInput);
-    a.read_settings(&id).await.unwrap();
-    assert_eq!(a.change_note(), None, "a second pad");
-}
-
-/// A lost first profile: the no-profile sentence stays the reason and the note stands beside it.
-#[tokio::test]
-async fn a_lost_first_profile_keeps_no_profile_words_and_sets_the_note_1205() {
-    for (mode, blank, name) in [
-        (codec::MODE_DINPUT, fake_pad::blank_profile_image(), "DInput"),
-        (codec::MODE_XINPUT, fake_pad::blank_profile_for_mode(codec::MODE_XINPUT), "XInput"),
-    ] {
-        let pad = FakePad::with_image(blank.clone(), Personality::XInput);
-        let mut a = adapter_on(&pad);
-        let id = a.device_id();
-        a.connect().await.unwrap();
-        assert!(a.read_settings(&id).await.is_err());
-        let path = temp_backup(&format!("lost-{mode}"));
-        assert_eq!(a.create_profile(&id, &path, false).await.unwrap(), name);
-        assert_eq!(a.change_note(), None, "mode {mode}");
-        a.disconnect().await.unwrap();
-        pad.set_image(blank.clone());
-        a.connect().await.unwrap();
-        let err = a.read_settings(&id).await.unwrap_err();
-        let words = no_profile_words(&blank);
-        assert!(matches!(&err, AdapterError::Protocol(m) if m == words), "mode {mode}: {err:?}");
-        assert_eq!(a.no_saved_profile(), Some(words), "mode {mode}");
-        assert_eq!(a.change_note(), Some(LAST_CHANGE_NOT_KEPT), "mode {mode}");
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
-/// A ring write after a lost save sets the note when it reads the pad, and remembering its own
-/// commit must not clear the note.
-#[tokio::test]
-async fn a_ring_write_does_not_clear_the_note_1205() {
-    let image = fake_pad::ring_fixture_image();
-    let pad = FakePad::with_image(image.clone(), Personality::XInput);
-    let mut a = adapter_on(&pad);
-    let id = a.device_id();
-    a.connect().await.unwrap();
-    a.read_settings(&id).await.unwrap();
-    a.write_settings(&id, &Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(40.0))]))
-        .await
-        .unwrap();
-    a.disconnect().await.unwrap();
-    pad.set_image(image.clone());
-    a.connect().await.unwrap();
-    let handle = a.vendor.clone();
-    handle.set_writes_enabled(true);
-    handle.set_idle_source(Arc::new(|| Duration::from_secs(60)));
-    let mut rings = ring::RingLightAdapter::without_store(handle).without_pauses();
-    let red = vec![Rgb8::new(255, 0, 0); ring::RING_LEDS];
-    rings.write_frame(&ring::ring_device_id(), &red).await.unwrap();
-    assert_eq!(a.change_note(), Some(LAST_CHANGE_NOT_KEPT));
 }
 
 /// A mode other than DInput or XInput is refused by the gate before any write.

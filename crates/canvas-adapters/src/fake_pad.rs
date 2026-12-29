@@ -117,6 +117,8 @@ pub fn blank_profile_for_mode(mode: u16) -> Vec<u8> {
 enum SelectReply {
     #[default]
     Good,
+    /// Two positive acknowledgements to one `0x14`.
+    Double,
     Wrong,
     /// A reply to `0x14` with a non-zero byte after the request word.
     Negative,
@@ -149,8 +151,14 @@ struct State {
     commit_target: u16,
     /// How the fake answers request `0x14`.
     select_reply: SelectReply,
-    /// When set, the pad restarts in this mode right after answering `0x14`.
-    restart_after_select: Option<u16>,
+    /// How many `0x14` requests the pad has received.
+    select_count: usize,
+    /// Restart in this mode on the Nth `0x14` (1-based), before answering it.
+    restart_at_select: Option<(usize, u16)>,
+    /// When set, the first `0x14` answer is delayed until a second `0x14` is sent.
+    late_select_reply: bool,
+    /// A delayed `0x14` reply waiting out its empty reads.
+    pending_select_reply: Option<(usize, Vec<u8>)>,
     /// The reply to the read request for each chunk offset. Replies of a stored capture are
     /// replayed byte for byte until a write touches their chunk; then they are rebuilt from the
     /// image.
@@ -341,26 +349,6 @@ impl FakePad {
         s.rebuild_replies(0, codec::IMAGE_LEN);
     }
 
-    /// Presses the pad's profile button: the active slot (`cur_slot`) moves to the next profile
-    /// and the firmware saves the image in the store of the mode the pad is in.
-    pub fn press_profile_button(&self) {
-        let mut s = self.lock();
-        if s.image.len() < codec::CUR_SLOT + 2 {
-            return;
-        }
-        let cur = u16::from_le_bytes([s.image[codec::CUR_SLOT], s.image[codec::CUR_SLOT + 1]]) as usize;
-        let next = if cur < codec::PROFILES { (cur + 1) % codec::PROFILES } else { 0 };
-        s.image[codec::CUR_SLOT..codec::CUR_SLOT + 2].copy_from_slice(&(next as u16).to_le_bytes());
-        s.rebuild_replies(codec::CUR_SLOT, 2);
-        if s.image.len() >= codec::MODE + 2
-            && u16::from_le_bytes([s.image[codec::MODE], s.image[codec::MODE + 1]]) == codec::MODE_DINPUT
-        {
-            s.dinput_store = s.image.clone();
-        } else {
-            s.xinput_store = s.image.clone();
-        }
-    }
-
     /// The stored XInput profile image (flash `0x7A000` on the real pad).
     pub fn xinput_store(&self) -> Vec<u8> {
         self.lock().xinput_store.clone()
@@ -401,10 +389,31 @@ impl FakePad {
         self.lock().select_reply = SelectReply::Negative;
     }
 
+    /// The pad acknowledges every platform-select request (`0x14`) twice.
+    pub fn double_platform_select_reply(&self) {
+        self.lock().select_reply = SelectReply::Double;
+    }
+
+    /// The next platform-select request (`0x14`) gets no reply for four polls; the reply arrives
+    /// once the request is sent again, with a second acknowledgement behind it.
+    pub fn late_platform_select_reply(&self) {
+        let mut s = self.lock();
+        s.late_select_reply = true;
+        s.pending_select_reply = None;
+    }
+
+    /// The pad restarts in `mode` on the Nth platform-select request (1-based, before answering
+    /// it): loads that mode's store and resets the commit target to XInput, as a power cycle does.
+    pub fn restart_at_platform_select(&self, nth: usize, mode: u16) {
+        self.lock().restart_at_select = Some((nth, mode));
+    }
+
     /// After the next `0x14` is answered, the pad restarts in `mode` (loads that mode's store and
     /// resets the commit target to XInput, as a power cycle does).
     pub fn restart_after_select(&self, mode: u16) {
-        self.lock().restart_after_select = Some(mode);
+        let mut s = self.lock();
+        let nth = s.select_count + 1;
+        s.restart_at_select = Some((nth, mode));
     }
 
     /// Turns the pad off and on in the mode it started in: memory is loaded from that mode's
@@ -569,7 +578,15 @@ impl InputTransport for FakePadVendor {
         if s.vanished {
             return Err("The device is not connected. (os error 1167)".to_string());
         }
-        let Some(reply) = s.queue.pop_front() else {
+        let reply = if let Some(reply) = s.queue.pop_front() {
+            reply
+        } else if let Some((remaining, _)) = s.pending_select_reply.as_mut() {
+            if *remaining > 0 {
+                *remaining -= 1;
+                return Ok(0);
+            }
+            s.pending_select_reply.take().expect("checked above").1
+        } else {
             return Ok(0);
         };
         let n = reply.len().min(buf.len());
@@ -695,11 +712,15 @@ impl VendorTransport for FakePadVendor {
                 } else {
                     codec::MODE_XINPUT
                 };
-                let reply = s.select_reply;
-                let restart = s.restart_after_select.take();
+                s.select_count += 1;
+                let restart = if s.restart_at_select.is_some_and(|(n, _)| n == s.select_count) {
+                    s.restart_at_select.take().map(|(_, mode)| mode)
+                } else {
+                    None
+                };
                 if let Some(mode) = restart {
-                    // Restart before queueing the answer: the pad boots in the other mode, then
-                    // its reply (still on the old request) is read.
+                    // Restart before answering: the pad boots in that mode, then the reply (still
+                    // on the old request) is read.
                     let image = if mode == codec::MODE_DINPUT {
                         s.dinput_store.clone()
                     } else {
@@ -707,15 +728,31 @@ impl VendorTransport for FakePadVendor {
                     };
                     s.restart_in_mode(mode, image);
                 }
-                match reply {
-                    SelectReply::Good => s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT)),
-                    SelectReply::Wrong => s.queue.push_back(codec::ack_frame(codec::REQ_READ)),
-                    SelectReply::Negative => {
-                        let mut f = codec::ack_frame(codec::REQ_PLATFORM_SELECT);
-                        f[6] = 1;
-                        s.queue.push_back(f);
+                let reply = s.select_reply;
+                if let Some((_, late)) = s.pending_select_reply.take() {
+                    // The first reply was late and a second request went out: both replies arrive.
+                    s.queue.push_back(late);
+                    s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT));
+                } else if s.late_select_reply {
+                    s.late_select_reply = false;
+                    s.pending_select_reply = Some((5, codec::ack_frame(codec::REQ_PLATFORM_SELECT)));
+                } else {
+                    match reply {
+                        SelectReply::Good => {
+                            s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT));
+                        }
+                        SelectReply::Double => {
+                            s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT));
+                            s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT));
+                        }
+                        SelectReply::Wrong => s.queue.push_back(codec::ack_frame(codec::REQ_READ)),
+                        SelectReply::Negative => {
+                            let mut f = codec::ack_frame(codec::REQ_PLATFORM_SELECT);
+                            f[6] = 1;
+                            s.queue.push_back(f);
+                        }
+                        SelectReply::Silent => {}
                     }
-                    SelectReply::Silent => {}
                 }
             }
             _ => {}

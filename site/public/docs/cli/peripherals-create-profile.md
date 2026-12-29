@@ -6,7 +6,7 @@
 canvas-rgb peripherals create-profile <id> [--dry-run]
 ```
 
-Creates a first saved default profile on a controller whose fresh read shows a blank image. Saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. With `--dry-run`, checks every precondition without saving a copy or writing to the controller. It saves to the store of the mode the controller is in (XInput or DirectInput). Keeping a DirectInput save through a power cycle and using it over Bluetooth come from reading the controller's firmware and are not yet tried on a controller. After a profile is saved, turn the controller off and on; the app checks the controller's image and says if it did not keep the last change; that note lasts until the app restarts.
+Creates a first saved default profile on a controller whose fresh read shows a blank image. Saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. With `--dry-run`, checks every precondition without saving a copy or writing to the controller. It saves to the store of the mode the controller is in (XInput or DirectInput). Keeping a DirectInput save through a power cycle and using it over Bluetooth come from reading the controller's firmware and are not yet tried on a controller. After a profile is saved, turn the controller off and on to check that it kept it.
 
 ## Flags
 

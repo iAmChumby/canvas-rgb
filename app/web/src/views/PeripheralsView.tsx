@@ -1296,11 +1296,6 @@ function PeripheralDetail({
             {detail.problem}
           </p>
         )}
-        {detail.change_note && (
-          <p className="rule rule-warn" data-role="change-note">
-            {detail.change_note}
-          </p>
-        )}
         {created && (
           <p className="rule" data-role="created" role="status">
             {PROFILE_CREATED}

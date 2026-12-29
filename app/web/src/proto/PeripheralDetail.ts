@@ -24,11 +24,6 @@ access: PeripheralAccess,
  */
 problem: string | null, 
 /**
- * A note about the last change the controller did not keep (#1205). It stands beside any
- * `problem` and lasts until the app restarts.
- */
-change_note?: string,
-/**
  * Issue #127: when `values` were last read from the device, in Unix milliseconds. The daemon
  * answers from kept values (they survive restarts), so the editor shows how old they are.
  * `None` when nothing has been read yet, and from daemons before this field existed.
