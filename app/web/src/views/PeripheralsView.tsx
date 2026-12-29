@@ -8,7 +8,6 @@ import {
   ArrowsClockwise,
   BatteryCharging,
   BatteryFull,
-  CaretDown,
   ClockCountdown,
   EyeSlash,
   GameController,
@@ -20,7 +19,6 @@ import { Button, ButtonLink, Swap } from "@/components/Button";
 import { FaultNote } from "@/components/FaultNote";
 import { Chip } from "@/components/Chip";
 import { Panel, StateDot } from "@/components/Panel";
-import { Popover } from "@/components/Popover";
 import { ErrorPanel, LoadFrame, type LoadState } from "@/components/Loading";
 import { PeripheralDetailShape, PeripheralListShape } from "@/components/LoadShapes";
 import { Toggle } from "@/components/Toggle";
@@ -46,10 +44,8 @@ import { usePoll } from "@/lib/usePoll";
 import { useAnyTyped } from "@/lib/typedPending";
 import { useUnsavedPage } from "@/lib/useUnsavedPage";
 import {
-  batteryAbilityWord,
   choiceWord,
   connectionLacksSettings,
-  connectionLabel,
   connectionStateText,
   createProfilePrompt,
   isUnread,
@@ -68,7 +64,6 @@ import {
 } from "@/lib/peripherals";
 import type { ConnectionKind } from "@/proto/ConnectionKind";
 import type { PeripheralDetail } from "@/proto/PeripheralDetail";
-import type { PeripheralInfo } from "@/proto/PeripheralInfo";
 import type { ReadProgress } from "@/proto/ReadProgress";
 import type { PropertyDef } from "@/proto/PropertyDef";
 import type { PropertySchema } from "@/proto/PropertySchema";
@@ -1164,9 +1159,6 @@ function PeripheralDetail({
     );
   }
 
-  const canChangeHere = showsSettings && !noSettings && !offline;
-  const hasConnectionTable = Boolean(info.connections && info.connections.length > 0);
-
   return (
     <div className="stack">
       {/* The device head, with Access merged into it: what may be done with it is a switch
@@ -1184,16 +1176,10 @@ function PeripheralDetail({
               data-tip={`${kindWord(info.kind)} · ${info.vendor} · ${info.location}`}
               data-tip-cut=""
             >
-              {kindWord(info.kind)} · {info.vendor} · <span className="fig">{info.location}</span>
+              {kindWord(info.kind)} · {info.vendor}
             </p>
           </div>
-          {/* With settings on the page the table waits behind the state it explains, so the
-              settings keep the window to themselves. */}
-          {canChangeHere && hasConnectionTable ? (
-            <ConnectionKey info={info} />
-          ) : (
-            <StateDot tone={info.connected ? "ok" : "mute"}>{connectionStateText(info)}</StateDot>
-          )}
+          <StateDot tone={info.connected ? "ok" : "mute"}>{connectionStateText(info)}</StateDot>
           <div className="rd-peri-access">
             {/* One cell for every wording, so the head keeps its width between states; it is
                 there, empty, while reads are off or an older daemon sends no read time. */}
@@ -1356,7 +1342,7 @@ function PeripheralDetail({
                 </>
               )}
               {/* The way on is the key beside the sentence when a profile can be created. */}
-              {!canCreateProfile && (
+              {!canCreateProfile && info.connection !== "bluetooth" && (
                 <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
                   Why isn&apos;t my peripheral here?
                 </ButtonLink>
@@ -1385,9 +1371,11 @@ function PeripheralDetail({
                 : `You do not need to change this ${noun}'s settings.`,
             }}
           >
-            <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
-              Why isn&apos;t my peripheral here?
-            </ButtonLink>
+            {info.connection !== "bluetooth" && (
+              <ButtonLink href="/help/#checklist" size="sm" variant="ghost">
+                Why isn&apos;t my peripheral here?
+              </ButtonLink>
+            )}
           </FaultNote>
         </div>
       )}
@@ -1431,12 +1419,6 @@ function PeripheralDetail({
         </Panel>
       )}
 
-      {!canChangeHere && hasConnectionTable && (
-        <Panel title={CONNECTIONS_TITLE}>
-          <ConnectionTable info={info} />
-        </Panel>
-      )}
-
       {/* The sections in columns: a panel never breaks across two of them. */}
       {showsSettings && <div className="rd-peri-sections">{columnPanels}</div>}
 
@@ -1450,108 +1432,6 @@ function PeripheralDetail({
           </p>
         </Panel>
       )}
-    </div>
-  );
-}
-
-const CONNECTIONS_TITLE = "What each connection can do";
-
-/** The connection in use, as a key that opens what each connection can do (#1155). */
-function ConnectionKey({ info }: { info: PeripheralInfo }) {
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Button
-        ref={anchor}
-        size="sm"
-        variant="ghost"
-        aria-haspopup="true"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <StateDot tone="ok">{connectionStateText(info)}</StateDot>
-        <CaretDown size={12} aria-hidden="true" />
-      </Button>
-      <Popover
-        anchor={anchor}
-        open={open}
-        onClose={() => setOpen(false)}
-        label={CONNECTIONS_TITLE}
-        className={w.connPopover}
-      >
-        <p className={w.connPopoverTitle}>{CONNECTIONS_TITLE}</p>
-        <ConnectionTable info={info} />
-      </Popover>
-    </>
-  );
-}
-
-/** What each connection for this device can do (#1155). */
-function ConnectionTable({ info }: { info: PeripheralInfo }) {
-  const isMouse = info.kind === "mouse";
-  const isController = info.kind === "game_controller";
-  // An idle receiver with no controller linked is a state, not a connection to choose.
-  const rows = (info.connections ?? []).filter(
-    (c) => !(isController && c.kind === "receiver"),
-  );
-  if (rows.length === 0) return null;
-  // The connections canvas-rgb does not support yet share one row: there is one thing to say.
-  const isActive = (kind: string) => info.connected && info.connection === kind;
-  const unsupported = rows.filter((c) => !c.supported && !isActive(c.kind));
-  const listed = rows.filter((c) => !unsupported.includes(c));
-  return (
-    <div className="table-scroll">
-      <table className={w.connTable}>
-        <thead>
-          <tr>
-            <th scope="col">Connection</th>
-            <th scope="col">Buttons and sticks</th>
-            <th scope="col">Battery</th>
-            <th scope="col">Read settings</th>
-            <th scope="col">Change settings</th>
-            <th scope="col">RGB rings</th>
-          </tr>
-        </thead>
-        <tbody>
-          {listed.map((c) => {
-            const active = isActive(c.kind);
-            const label = connectionLabel(c.kind);
-            if (!c.supported) {
-              return (
-                <tr key={c.kind} aria-current={active ? "true" : undefined}>
-                  <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                  <td colSpan={5} className={w.connMute}>Not supported yet</td>
-                </tr>
-              );
-            }
-            if (!c.tried) {
-              return (
-                <tr key={c.kind} aria-current={active ? "true" : undefined}>
-                  <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                  <td colSpan={5} className={w.connMute}>Not tried</td>
-                </tr>
-              );
-            }
-            return (
-              <tr key={c.kind} aria-current={active ? "true" : undefined}>
-                <td className={`${w.connName} ${active ? w.connCurrent : ""}`}>{label}</td>
-                <td>{isMouse ? "—" : c.buttons_sticks ? "Yes" : "No"}</td>
-                <td>{batteryAbilityWord(c.battery)}</td>
-                <td>{c.read_settings ? "Yes" : "No"}</td>
-                <td>{c.change_settings ? "Yes" : "No"}</td>
-                <td>{c.rings ? "Yes" : "No"}</td>
-              </tr>
-            );
-          })}
-          {unsupported.length > 0 && (
-            <tr>
-              <td className={w.connName}>{unsupported.map((c) => connectionLabel(c.kind)).join(", ")}</td>
-              <td colSpan={5} className={w.connMute}>Not supported yet</td>
-            </tr>
-          )}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -1609,7 +1489,7 @@ function DpiPanel({
         values={values}
         readOnly={readOnly}
         disabled={disabled}
-        optionLabel={choiceWord}
+        optionLabel={dpiOptionWord}
         onChange={onChange}
       />
       {/* The stage count is on the element so the columns are chosen from it (#387): the row is a
@@ -1653,6 +1533,11 @@ function DpiPanel({
       )}
     </Panel>
   );
+}
+
+/** The active stage's choices are stage numbers: "Stage 2" says what the figure is. */
+export function dpiOptionWord(id: string): string {
+  return /^[1-8]$/.test(id) ? `Stage ${id}` : choiceWord(id);
 }
 
 /** The controller: the plan of the pad, and the mapping of every button. */

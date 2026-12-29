@@ -10417,3 +10417,10 @@ p.effect-export-note {
     grid-column: 1;
   }
 }
+
+/* Under the wide layout the line would push the curve down: the key's tooltip says it there. */
+@media (max-width: 1279px) {
+  .fan-back-note {
+    display: none;
+  }
+}

@@ -79,6 +79,13 @@ describe("the owner's word on a header", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith("cpu_fan", { available: false }));
   });
 
+  it("'Not on my board' says the fan goes back to BIOS, beside the key", async () => {
+    await page();
+    const key = screen.getByRole("button", { name: "Not on my board" });
+    const words = screen.getByText("Gives this fan back to BIOS.");
+    expect(key.closest('[data-slot="fan-header-availability"]')?.contains(words)).toBe(true);
+  });
+
   it("a header the board does not route offers 'Show anyway', and it sends true", async () => {
     await page("?state=unavailable:sys_fan5");
     fireEvent.click(screen.getByText("System fan 5"));

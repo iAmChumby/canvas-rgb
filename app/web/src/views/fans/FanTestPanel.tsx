@@ -236,7 +236,7 @@ export function FanTestPanel({
             {ANSWER_KEYS.map((item) => (
               <Button
                 key={item.answer}
-                variant={item.answer === "something_slowed" ? "danger" : "default"}
+                variant="default"
                 disabled={busy}
                 onClick={() => void onAnswer(item.answer)}
               >

@@ -1,0 +1,3 @@
+- Peripherals: the table of what each connection can do is gone; the page names the connection in use.
+- Peripherals: the hardware ID is no longer beside the name; point at the line to see it.
+- Mouse: the active DPI stage reads "Stage 2" instead of "2".

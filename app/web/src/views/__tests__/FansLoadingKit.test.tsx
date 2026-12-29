@@ -189,11 +189,11 @@ describe("the header availability keys", () => {
 describe("the don't exceed control", () => {
   it("typing a figure makes the entry busy (focus kept, unit kept in its room) and Reset waits shut", async () => {
     await page();
-    // Give Reset to automatic something to be: a limit the user set.
+    // Give Reset to default something to be: a limit the user set.
     const input = await screen.findByLabelText("Don't exceed temperature");
     fireEvent.change(input, { target: { value: "70" } });
     fireEvent.blur(input);
-    await screen.findByRole("button", { name: "Reset to automatic" });
+    await screen.findByRole("button", { name: "Reset to default" });
 
     const real = api.putFanHot.bind(api);
     const gate = hold(undefined);
@@ -210,7 +210,7 @@ describe("the don't exceed control", () => {
     expect(field.getAttribute("aria-disabled")).toBe("true");
     expect(field.disabled).toBe(false);
     expect(field.readOnly).toBe(true);
-    const reset = screen.getByRole("button", { name: "Reset to automatic" }) as HTMLButtonElement;
+    const reset = screen.getByRole("button", { name: "Reset to default" }) as HTMLButtonElement;
     expect(reset.disabled).toBe(true);
     await delay();
     expect(field.parentElement?.querySelector(".unit-spinner")).toBeTruthy();
@@ -220,12 +220,12 @@ describe("the don't exceed control", () => {
     expect(field.readOnly).toBe(false);
   });
 
-  it("Reset to automatic is busy while it sends null, keeps its label, and the figure waits shut", async () => {
+  it("Reset to default is busy while it sends null, keeps its label, and the figure waits shut", async () => {
     await page();
     const input = await screen.findByLabelText("Don't exceed temperature");
     fireEvent.change(input, { target: { value: "70" } });
     fireEvent.blur(input);
-    const reset = await screen.findByRole("button", { name: "Reset to automatic" });
+    const reset = await screen.findByRole("button", { name: "Reset to default" });
 
     const real = api.putFanHot.bind(api);
     const gate = hold(undefined);
@@ -234,12 +234,12 @@ describe("the don't exceed control", () => {
       return real(limits);
     });
     fireEvent.click(reset);
-    await waitFor(() => expectBusy(reset, "Reset to automatic"));
+    await waitFor(() => expectBusy(reset, "Reset to default"));
     expect((screen.getByLabelText("Don't exceed temperature") as HTMLInputElement).disabled).toBe(true);
     await delay();
     expect(reset.querySelector(".btn-spinner")).toBeTruthy();
     await gate.release();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset to automatic" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull());
   });
 });
 

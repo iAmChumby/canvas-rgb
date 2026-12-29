@@ -1,0 +1,3 @@
+- Fans: "Not on my board" says it gives the fan back to BIOS, and a fan that can only be read says "no control".
+- Fans: the lowest speed of the board and of one fan no longer share a name.
+- The fan test's answer "A fan slowed or stopped" is no longer red: it is a normal answer.

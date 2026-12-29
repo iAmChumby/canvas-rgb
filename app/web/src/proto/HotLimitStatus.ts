@@ -14,7 +14,7 @@ limit_c: number,
  */
 user_set: boolean, 
 /**
- * The automatic value (what "Reset to automatic" gives).
+ * The automatic value (what "Reset to default" gives).
  */
 auto_c: number, 
 /**

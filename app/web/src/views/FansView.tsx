@@ -381,7 +381,7 @@ export function FansView() {
         context={
           fans ? (
             <>
-              {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
+              {fans.chip ?? "No chip"} · never below <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
             </>
           ) : undefined
         }
@@ -392,7 +392,7 @@ export function FansView() {
           body. CSS shows one copy: the strip decides from its own content box. */}
       {fans && (
         <p className="bar-context-mirror fig">
-          {fans.chip ?? "No chip"} · lowest speed <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
+          {fans.chip ?? "No chip"} · never below <AnimatedNumber value={Math.min(100, fans.floor_percent)} />%
         </p>
       )}
       {chipFault && !chipFault.dismissed && (
@@ -730,7 +730,7 @@ function FanRow({
             unavailable
               ? `${header.label}: not on this board, cannot be selected`
               : tach
-                ? `${header.label}: tach only, cannot be selected`
+                ? `${header.label}: no control, cannot be selected`
                 : unreadDuty
                   ? `${header.label}: duty not read, cannot be selected`
                   : `Select ${header.label}`
@@ -748,7 +748,7 @@ function FanRow({
           <span className="fig" style={{ fontWeight: 600 }}>{plainLabel(header.label)}</span>
           {unavailable && <Chip className="rd-hdr-chip">Not on this board</Chip>}
           {!unavailable && duty === null && (
-            <Chip className="rd-hdr-chip">{tachOnly ? "tach only" : "duty not read"}</Chip>
+            <Chip className="rd-hdr-chip">{tachOnly ? "no control" : "duty not read"}</Chip>
           )}
           {isStopped(header) && <Chip className="rd-hdr-chip">Stopped</Chip>}
           <Handoff header={header} ticked={checked} />
@@ -854,7 +854,7 @@ function FanCard({
         {unavailable && (
           <span className="fan-card-editing">{selectMode ? "Not on this board, cannot be set" : "Not on this board"}</span>
         )}
-        {selectMode && tach && <span className="fan-card-editing">Tach only, cannot be set</span>}
+        {selectMode && tach && <span className="fan-card-editing">No control, cannot be set</span>}
         {selectMode && unreadDuty && <span className="fan-card-editing">Duty not read, cannot be set</span>}
         {isStopped(header) && <span className="fan-card-editing">Stopped</span>}
         <Handoff header={header} ticked={selectMode && checked} />
@@ -1368,6 +1368,8 @@ function MoreKey({ open, onToggle, fallback }: { open: boolean; onToggle: () => 
   );
 }
 
+const BACK_TO_BIOS = "Gives this fan back to BIOS.";
+
 /**
  * Issue #146: the owner's word on whether a header is on this board. A header the board does
  * not route can be shown anyway; a header on the board can be taken off it. While the word is
@@ -1383,6 +1385,8 @@ function HeaderAvailability({ header }: { header: FanHeaderStatus }) {
   const unavailable = isUnavailable(header);
   // The owner's word, when there is one: `false` "not on my board", `true` "show anyway".
   const override = header.override_available ?? null;
+  // A board that is only read is never handed back to BIOS, so the key says nothing of the kind.
+  const readOnly = useSnap((s) => s.fans?.read_only === true);
 
   const send = async (key: "show" | "hide" | "list", available: boolean | null) => {
     if (sent !== null) return;
@@ -1412,16 +1416,20 @@ function HeaderAvailability({ header }: { header: FanHeaderStatus }) {
           Show anyway
         </Button>
       ) : (
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<EyeSlash size={14} />}
-          busy={sent === "hide"}
-          disabled={sent !== null && sent !== "hide"}
-          onClick={() => void send("hide", false)}
-        >
-          Not on my board
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<EyeSlash size={14} />}
+            busy={sent === "hide"}
+            disabled={sent !== null && sent !== "hide"}
+            title={readOnly ? undefined : BACK_TO_BIOS}
+            onClick={() => void send("hide", false)}
+          >
+            Not on my board
+          </Button>
+          {!readOnly && <span className="mute fan-back-note">{BACK_TO_BIOS}</span>}
+        </>
       )}
       {override !== null && (
         <Button
@@ -1876,7 +1884,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
           aria-hidden="true"
           className="hot-sizer"
         >
-          Reset to automatic
+          Reset to default
         </Button>
         {hotRow.user_set ? (
           <Button
@@ -1887,10 +1895,10 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
             disabled={hotSent === "set"}
             onClick={() => void commitHot(null)}
           >
-            Reset to automatic
+            Reset to default
           </Button>
         ) : (
-          <span className="mute">automatic</span>
+          <span className="mute">default</span>
         )}
       </span>
     </span>
