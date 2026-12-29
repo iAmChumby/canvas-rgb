@@ -62,8 +62,8 @@ use canvas_proto::traits::{AdapterError, DeviceAdapter};
 
 use super::probe::CUSTOM_COLOURS;
 use super::{
-    codec, read_image, refuse, write_session, Pace, SessionError, VendorHandle, VendorTransport,
-    DISPLAY_NAME, MANUFACTURER, VENDOR_ID,
+    codec, mode_of, read_image, refuse, restore_allowed, write_session, Expect, Pace, SessionError,
+    VendorHandle, VendorTransport, DISPLAY_NAME, MANUFACTURER, VENDOR_ID,
 };
 use crate::royuan::{
     StillStore, StoredStills, LOST_HISTORY_HOLD_OFF, STORE_HOLD_OFF, UPLOADS_PER_DAY_MAX,
@@ -524,7 +524,7 @@ impl DeviceAdapter for RingLightAdapter {
                 let still = write_still(v, pace, &words);
                 match still {
                     Ok(Some(Unwritten::NoProfile(why))) => handle.set_no_profile(Some(why)),
-                    Ok(Some(Unwritten::DInput)) => handle.set_dinput(true),
+                    Ok(Some(Unwritten::DInput)) => handle.set_mode(Some(super::MODE_DINPUT)),
                     _ => {}
                 }
                 Ok(still)
@@ -714,12 +714,12 @@ pub(super) fn put_and_verify_for(
     prepared: &Prepared,
     what: &str,
 ) -> Result<(), AdapterError> {
-    match put_bytes(vendor, pace, prepared.at, &prepared.record) {
+    match put_bytes(vendor, pace, prepared.at, &prepared.record, Expect::NotDInput) {
         Ok(()) => {}
         // Nothing was sent, so there is nothing to put back.
         Err(SessionError::Refused(e)) => return Err(e),
         Err(SessionError::Failed(first)) => {
-            let restored = restore_for(vendor, pace, &prepared.saved, what);
+            let restored = restore_for(vendor, pace, prepared, what);
             return Err(refuse(format!("{first}; {restored}")));
         }
     }
@@ -727,13 +727,13 @@ pub(super) fn put_and_verify_for(
     let after = match read_image(vendor, pace) {
         Ok(img) => img,
         Err(e) => {
-            let restored = restore_for(vendor, pace, &prepared.saved, what);
+            let restored = restore_for(vendor, pace, prepared, what);
             return Err(refuse(format!("the commit was sent, but the image could not be read back ({e}); {restored}")));
         }
     };
     if after != expected {
         let diff = diff_summary(&expected, &after);
-        let restored = restore_for(vendor, pace, &prepared.saved, what);
+        let restored = restore_for(vendor, pace, prepared, what);
         return Err(refuse(format!(
             "the pad's image did not read back as written ({diff}); {restored}"
         )));
@@ -747,6 +747,7 @@ pub(super) fn put_bytes(
     pace: Pace,
     at: usize,
     bytes: &[u8],
+    expect: Expect,
 ) -> Result<(), SessionError> {
     let mut packets = Vec::new();
     for (n, chunk) in bytes.chunks(codec::CHUNK).enumerate() {
@@ -754,7 +755,7 @@ pub(super) fn put_bytes(
         packets.push(packet.map_err(|e| SessionError::Refused(refuse(e)))?);
     }
     packets.push(codec::commit_request());
-    write_session(vendor, pace, &packets)
+    write_session(vendor, pace, &packets, expect)
 }
 
 /// Where two images differ: the first few differing ranges and the count of differing bytes.
@@ -804,10 +805,14 @@ pub enum Restored {
 /// end: the image is read again, and if it reads back as saved the restore is done (a lost
 /// acknowledgement does not make the bytes wrong). If the span does not do it, every byte is
 /// written back. An image that still differs after that is an error.
+///
+/// Each write-back is judged first ([`restore_allowed`]): `attempted` is the image the failed
+/// write was making, or `None` when the copy comes from a file.
 pub(super) fn restore_exact(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     saved: &[u8],
+    attempted: Option<&[u8]>,
 ) -> Result<Restored, AdapterError> {
     if saved.len() != codec::IMAGE_LEN {
         return Err(refuse(format!("the saved image is {} bytes, not {}", saved.len(), codec::IMAGE_LEN)));
@@ -816,27 +821,33 @@ pub(super) fn restore_exact(
     if now == saved {
         return Ok(Restored::AlreadyMatched);
     }
+    restore_allowed(&now, saved, attempted)?;
+    let expect = |now: &[u8]| Expect::Restore { live: mode_of(now), saved: mode_of(saved) };
     let first = now.iter().zip(saved).position(|(a, b)| a != b).unwrap_or(0);
     let last = now.iter().zip(saved).rposition(|(a, b)| a != b).unwrap_or(first);
-    super::check_restore_mode(&now, saved)?;
-    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last]) {
+    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last], expect(&now)) {
         Ok(()) => None,
+        // Nothing was sent.
         Err(SessionError::Refused(e)) => return Err(e),
         Err(SessionError::Failed(e)) => Some(e.to_string()),
     };
-    match read_image(vendor, pace) {
+    let held = match read_image(vendor, pace) {
         Ok(img) if img == saved => return Ok(Restored::Range),
-        Ok(_) => {}
+        Ok(img) => img,
         Err(e) => {
             return Err(refuse(format!(
                 "the saved bytes were written back but the image could not be read to check it ({e})"
             )))
         }
-    }
-    let whole = match put_bytes(vendor, pace, 0, saved) {
-        Ok(()) => None,
-        Err(SessionError::Refused(e)) => return Err(e),
-        Err(SessionError::Failed(e)) => Some(e.to_string()),
+    };
+    // Judged again: the pad may have restarted since the first write-back.
+    let whole = match restore_allowed(&held, saved, attempted) {
+        Err(e) => Some(format!("not sent: {e}")),
+        Ok(()) => match put_bytes(vendor, pace, 0, saved, expect(&held)) {
+            Ok(()) => None,
+            Err(SessionError::Refused(e)) => Some(format!("not sent: {e}")),
+            Err(SessionError::Failed(e)) => Some(e.to_string()),
+        },
     };
     match read_image(vendor, pace) {
         Ok(img) if img == saved => Ok(Restored::Whole),
@@ -853,9 +864,14 @@ pub(super) fn restore_exact(
     }
 }
 
-/// [`restore_exact`], as a sentence for an error message.
-fn restore_for(vendor: &mut dyn VendorTransport, pace: Pace, saved: &[u8], what: &str) -> String {
-    match restore_exact(vendor, pace, saved) {
+/// [`restore_exact`] after the write of `prepared`, as a sentence for an error message.
+fn restore_for(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    prepared: &Prepared,
+    what: &str,
+) -> String {
+    match restore_exact(vendor, pace, &prepared.saved, Some(&prepared.expected())) {
         Ok(Restored::AlreadyMatched) => {
             "the image already read back as saved; nothing needed writing back".to_string()
         }
@@ -1047,7 +1063,7 @@ mod tests {
         let id = ring_device_id();
         r.adapter.write_frame(&id, &solid(255, 0, 0)).await.unwrap();
         let (reads, writes, commits, states) = counts(&r.pad);
-        assert_eq!(reads, 73, "the image is read before and after, and the mode once: 2 x 36 + 1");
+        assert_eq!(reads, 74, "the image is read before and after, and the mode twice: 2 x 36 + 2");
         assert_eq!(writes, 3, "the 100-byte record is three chunks");
         assert_eq!(commits, 1);
         assert_eq!(states, 2, "Reportstate(0) before and Reportstate(1) after");

@@ -282,9 +282,17 @@ which canvas-rgb does not send. So a commit from a pad that loaded the DInput st
 profile, and the read-back, which reads memory only, still matches. This comes from reading the pad's firmware
 (1.09 and 1.10); it is UNKNOWN for other versions. While the image says mode 1, canvas-rgb therefore writes
 nothing: no field, no ring color, no first profile, no copy put back. The one gate is `check_mode` in
-`write_session` (`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): it reads the pad's mode right
-before every session. Settings are still read and shown. A copy also goes back only to a pad in the mode it
-was made in.
+`write_session` (`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): right before every session it
+empties the input queue, so no reply left over from an earlier read can answer, and reads the pad's mode. It
+asks again right before the commit: a changed mode or no answer means no commit, because a pad that restarted
+in between loaded the other store. Settings are still read and shown, read-only. The mode is kept with the
+kept values (`peripheral-values.json`), so they are read-only before the first new read too; values an
+earlier version kept have no mode and are read-only until a read.
+
+**Putting a copy back.** After a write that failed, the mode is the one read before the write, so mode bytes
+that the write damaged in memory do not stop the restore. A start of the pad loads mode 1 or 3, so when the
+pad reads one of those, differs from the copy's and holds none of the write, it has restarted and nothing is
+written to it. A copy from a file goes back only to a pad in the mode it was made in.
 
 **Creating a first profile (#1172).** `Create a profile` on the page, or
 `canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1

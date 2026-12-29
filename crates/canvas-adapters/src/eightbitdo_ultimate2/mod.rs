@@ -334,9 +334,26 @@ macro_rules! cannot_save {
 /// do yet. The editor holds the same sentence, and a test keeps the two equal.
 pub const DINPUT_CANNOT_SAVE: &str = cannot_save!();
 
+/// Why kept values are not changeable when the mode they were read in was not kept with them
+/// (values an earlier version kept), until a read says the mode (#1205).
+pub const MODE_NOT_KNOWN: &str = "canvas-rgb does not know which mode this controller was in when these \
+settings were read, so they cannot be changed. Press Read again.";
+
+/// The stored mode of an image or its first chunk. A chunk too short to say reads as DInput, so
+/// that nothing is written.
+fn mode_of(head: &[u8]) -> u16 {
+    head.get(codec::MODE..codec::MODE + 2).map_or(MODE_DINPUT, |b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+/// The stored mode that is never written (#1205).
+const MODE_DINPUT: u16 = 1;
+
+/// The stored mode of a pad on XInput.
+const MODE_XINPUT: u16 = 3;
+
 /// True when `head`, an image or its first chunk, stores mode 1 (DInput).
 fn in_dinput_mode(head: &[u8]) -> bool {
-    head.get(codec::MODE..codec::MODE + 2) == Some(&1u16.to_le_bytes()[..])
+    mode_of(head) == MODE_DINPUT
 }
 
 /// A copy goes back only to a pad in the mode it was made in, and never to one in DInput mode
@@ -354,6 +371,48 @@ fn check_restore_mode(now: &[u8], saved: &[u8]) -> Result<(), AdapterError> {
         )));
     }
     Ok(())
+}
+
+/// Whether the copy `saved` may be put back over `now`, what the pad holds (#1205).
+///
+/// `attempted` is the image a write of this session was making, when this is the restore after it.
+/// `saved` was read before that write, so it says which mode the session proved, and the mode
+/// bytes of `now` may be damage. A start of the pad loads one of its two stores and sets mode 1 or
+/// 3 from which one (firmware 1.09 and 1.10), so any other mode is damage and the copy goes back.
+/// Mode 1 or 3 in place of the saved one means a restart, unless the pad still holds some of the
+/// write: that never reached the other mode's store. With no `attempted`, the copy comes from a
+/// file and [`check_restore_mode`] decides.
+fn restore_allowed(
+    now: &[u8],
+    saved: &[u8],
+    attempted: Option<&[u8]>,
+) -> Result<(), AdapterError> {
+    let Some(attempted) = attempted else {
+        return check_restore_mode(now, saved);
+    };
+    let live = mode_of(now);
+    let started = live == MODE_DINPUT || live == MODE_XINPUT;
+    if live == mode_of(saved) || !started || holds_some_of(now, saved, attempted) {
+        Ok(())
+    } else {
+        check_restore_mode(now, saved)
+    }
+}
+
+/// True when `now` is `saved` with some of `attempted` written over it, the mode bytes aside.
+fn holds_some_of(now: &[u8], saved: &[u8], attempted: &[u8]) -> bool {
+    let mut some = false;
+    for (i, ((n, s), a)) in now.iter().zip(saved).zip(attempted).enumerate() {
+        if (codec::MODE..codec::MODE + 2).contains(&i) {
+            continue;
+        }
+        if n == a && a != s {
+            some = true;
+        } else if n != s {
+            return false;
+        }
+    }
+    some
 }
 
 /// [`no_profile!`] with the mode the image stores, named only when [`codec::mode_name`] knows it.
@@ -1129,18 +1188,24 @@ fn await_ack(
     Err(refuse("The controller did not answer the change. Press Read again to see what it holds."))
 }
 
-/// Throws away anything the pad has already queued (a late answer to `Reportstate`), so it
-/// cannot be mistaken for the reply to the write.
-fn drain_input(vendor: &mut dyn VendorTransport, pace: Pace) {
-    for _ in 0..8 {
+/// The most queued reports thrown away in one go. A queue that still holds one after that many is
+/// not empty.
+const DRAIN_MAX: usize = 64;
+
+/// Throws away anything the pad has already queued (a late answer to `Reportstate`, or to an
+/// earlier read), so it cannot be mistaken for the reply to what is sent next. False when the
+/// queue did not run dry within [`DRAIN_MAX`] reports.
+fn drain_input(vendor: &mut dyn VendorTransport, pace: Pace) -> bool {
+    for _ in 0..DRAIN_MAX {
         let mut buf = [0u8; codec::REPORT_LEN];
         match vendor.read_input(&mut buf, pace.poll_ms) {
             Ok(n) if n > 0 => {
                 tracing::info!(raw = %codec::hex(&buf[..n]), "a queued pad report is dropped before the write");
             }
-            _ => break,
+            _ => return true,
         }
     }
+    false
 }
 
 /// Why a write session did not go through.
@@ -1152,20 +1217,51 @@ enum SessionError {
     Failed(AdapterError),
 }
 
+/// What the pad's mode has to read as around one write session.
+#[derive(Clone, Copy, Debug)]
+enum Expect {
+    /// A new write: any mode but DInput, and the same one again before the commit.
+    NotDInput,
+    /// Putting a copy back, which [`restore_allowed`] has judged: `live` is the mode the pad read
+    /// as when it was judged, and `saved` the mode the copy brings back.
+    Restore { live: u16, saved: u16 },
+}
+
+/// The mode the pad says it is in now, asked with the input queue empty so that a reply left over
+/// from an earlier read cannot answer (#1205).
+fn mode_now(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<u16, AdapterError> {
+    if !drain_input(vendor, pace) {
+        return Err(refuse(
+            "The controller keeps sending old answers, so nothing was written. Press Read again.",
+        ));
+    }
+    read_chunk(vendor, pace, 0).map(|(head, _)| mode_of(&head))
+}
+
 /// The one gate of every write (#1205). The pad itself is asked which mode it is in, right before
-/// the session, and nothing but that read goes out unless it answers with a mode other than DInput.
-fn check_mode(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<(), SessionError> {
-    let (head, _) = read_chunk(vendor, pace, 0).map_err(|e| match e {
+/// the session, and nothing but that read goes out unless the answer is what `expect` allows.
+/// Returns the mode the pad has to read as before the commit.
+fn check_mode(
+    vendor: &mut dyn VendorTransport,
+    pace: Pace,
+    expect: Expect,
+) -> Result<u16, SessionError> {
+    let live = mode_now(vendor, pace).map_err(|e| match e {
         // A report the pad would not take: told and treated as a refused start of a session.
         AdapterError::Io(_) => SessionError::Failed(refused_write()),
         _ => SessionError::Refused(refuse(
             "The controller did not answer, so nothing was written. Press Read again.",
         )),
     })?;
-    if in_dinput_mode(&head) {
-        return Err(SessionError::Refused(refuse(DINPUT_CANNOT_SAVE)));
+    let refused = |why: &str| Err(SessionError::Refused(refuse(why)));
+    match expect {
+        Expect::NotDInput if live == MODE_DINPUT => refused(DINPUT_CANNOT_SAVE),
+        Expect::NotDInput => Ok(live),
+        Expect::Restore { live: judged, saved } if live == judged => Ok(saved),
+        Expect::Restore { .. } => {
+            refused("The controller's mode changed, so nothing was written. Press Read again.")
+        }
     }
-    Ok(())
 }
 
 /// One config write, bracketed the way the vendor's write wrappers bracket it
@@ -1177,16 +1273,19 @@ fn check_mode(vendor: &mut dyn VendorTransport, pace: Pace) -> Result<(), Sessio
 /// unless every write chunk got a good reply. `Reportstate(1)` is always sent last, even after a
 /// failure. `packets` is the plan: the write chunks, then the commit.
 ///
-/// Every write to the pad goes through here, and [`check_mode`] runs before the first of it.
+/// Every write to the pad goes through here. [`check_mode`] runs before the first of it, and the
+/// mode is asked for again right before the commit: a pad that restarted in between loaded the
+/// other store, and gets no commit (#1205).
 fn write_session(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     packets: &[Vec<u8>],
+    expect: Expect,
 ) -> Result<(), SessionError> {
     let Some((commit, writes)) = packets.split_last() else {
         return Ok(());
     };
-    check_mode(vendor, pace)?;
+    let at_commit = check_mode(vendor, pace, expect)?;
     let outcome = (|| -> Result<(), AdapterError> {
         vendor.send_report(&codec::report_state_request(0)).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the start of a write session");
@@ -1203,6 +1302,13 @@ fn write_session(
             await_ack(vendor, pace, codec::REQ_WRITE, &format!("write chunk {}", i + 1))?;
         }
         std::thread::sleep(pace.write_pause);
+        let mode = mode_now(vendor, pace);
+        if !matches!(mode, Ok(m) if m == at_commit) {
+            tracing::warn!(?mode, expected = at_commit, "the pad's mode is not confirmed; no commit");
+            return Err(refuse(
+                "The controller changed or stopped answering during the change, so it was not saved. Press Read again to see what it holds.",
+            ));
+        }
         tracing::info!(raw = %codec::hex(commit), "the pad commit goes out");
         vendor.send_report(commit).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the write commit");
@@ -1313,8 +1419,8 @@ struct HandleInner {
     no_profile: std::sync::Mutex<Option<NoProfile>>,
     /// True while a first-profile write is in progress on this handle (#1172 Rule 6).
     creating_profile: std::sync::atomic::AtomicBool,
-    /// Set while the last image on this connection said the pad is in DInput mode (#1205).
-    dinput: std::sync::atomic::AtomicBool,
+    /// The mode the last image on this connection stored (#1205).
+    mode: std::sync::Mutex<Option<u16>>,
 }
 
 #[derive(Clone, Copy)]
@@ -1358,7 +1464,7 @@ impl Default for VendorHandle {
                 pending: std::sync::Mutex::new(None),
                 no_profile: std::sync::Mutex::new(None),
                 creating_profile: std::sync::atomic::AtomicBool::new(false),
-                dinput: std::sync::atomic::AtomicBool::new(false),
+                mode: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -1386,7 +1492,7 @@ impl VendorHandle {
     pub fn open_with(&self, transport: Box<dyn VendorTransport>) {
         self.inner.open.store(true, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
-        self.set_dinput(false);
+        self.set_mode(None);
         self.change(Pending::Open(transport));
     }
 
@@ -1395,7 +1501,7 @@ impl VendorHandle {
     pub fn close(&self) {
         self.inner.open.store(false, std::sync::atomic::Ordering::SeqCst);
         self.set_no_profile(None);
-        self.set_dinput(false);
+        self.set_mode(None);
         self.change(Pending::Close);
     }
 
@@ -1411,13 +1517,17 @@ impl VendorHandle {
         *blank = words.map(|words| NoProfile { words, logged });
     }
 
-    /// Whether the last image on this connection said the pad is in DInput mode.
-    fn set_dinput(&self, on: bool) {
-        self.inner.dinput.store(on, std::sync::atomic::Ordering::SeqCst);
+    /// The mode the last image on this connection stored, `None` while none was read.
+    fn set_mode(&self, mode: Option<u16>) {
+        *self.inner.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    }
+
+    fn mode(&self) -> Option<u16> {
+        *self.inner.mode.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn dinput(&self) -> bool {
-        self.inner.dinput.load(std::sync::atomic::Ordering::SeqCst)
+        self.mode() == Some(MODE_DINPUT)
     }
 
     /// Why nothing can be read from or written to the profile, when the pad has none saved.
@@ -1467,7 +1577,7 @@ impl VendorHandle {
         };
         // Again here: the session this change waited for may have said it of the old channel.
         self.set_no_profile(None);
-        self.set_dinput(false);
+        self.set_mode(None);
     }
 
     /// Runs `f` with the channel to itself and returns what it returns; `None` when the channel is
@@ -1619,10 +1729,21 @@ impl EightBitDoUltimate2 {
         }
     }
 
-    /// Why no setting can be changed on a connection that does read them: the pad is in DInput
-    /// mode (#1205). `None` when changes are not blocked.
-    pub fn changes_blocked(&self) -> Option<&'static str> {
-        self.vendor.dinput().then_some(DINPUT_CANNOT_SAVE)
+    /// The mode the last read on this connection found, by name (#1205). The daemon keeps it with
+    /// the values it keeps.
+    pub fn read_mode(&self) -> Option<&'static str> {
+        self.vendor.mode().map(|m| codec::mode_name(m).unwrap_or("unknown"))
+    }
+
+    /// Why settings that are shown cannot be changed (#1205): the pad is in DInput mode, or the
+    /// mode behind the values on show is not known. `kept_mode` is the mode kept with those values,
+    /// for a connection that has not read the pad yet. `None` when changes are not blocked.
+    pub fn changes_blocked(&self, kept_mode: Option<&str>) -> Option<&'static str> {
+        match self.read_mode().or(kept_mode) {
+            Some("DInput") => Some(DINPUT_CANNOT_SAVE),
+            Some(_) => None,
+            None => Some(MODE_NOT_KNOWN),
+        }
     }
 
     /// True when the pad is on the cable or 2.4G receiver and the last read saw a blank image
@@ -1731,7 +1852,7 @@ impl EightBitDoUltimate2 {
                 }
                 let (saved, replies) = read_image_raw(v, pace)?;
                 // Before the blank check, the dry run and the backup: nothing is created here.
-                handle.set_dinput(in_dinput_mode(&saved));
+                handle.set_mode(Some(mode_of(&saved)));
                 if in_dinput_mode(&saved) {
                     return Err(refuse(DINPUT_CANNOT_SAVE));
                 }
@@ -2067,7 +2188,7 @@ impl EightBitDoUltimate2 {
                 }));
             }
         };
-        self.vendor.set_dinput(in_dinput_mode(&image));
+        self.vendor.set_mode(Some(mode_of(&image)));
         // Nothing in a blank image is a setting: none of it is decoded or kept.
         if codec::active_profile(&image).is_none() {
             let why = no_profile_words(&image);
@@ -2142,8 +2263,8 @@ impl EightBitDoUltimate2 {
         if self.personality == Some(Personality::Idle) || self.bound == Some(Personality::Idle) {
             return Err(refuse(RECEIVER_IDLE));
         }
-        if let Some(why) = self.changes_blocked() {
-            return Err(refuse(why));
+        if self.vendor.dinput() {
+            return Err(refuse(DINPUT_CANNOT_SAVE));
         }
         let schema = self.schema();
         for (key, value) in props {
@@ -2169,7 +2290,7 @@ impl EightBitDoUltimate2 {
         let pace = self.pace;
         let handle = self.vendor.clone();
         let result = tokio::task::spawn_blocking(move || {
-            handle.with(|v| write_session(v, pace, &packets))
+            handle.with(|v| write_session(v, pace, &packets, Expect::NotDInput))
         })
         .await
         .map_err(join_error)?;
@@ -2188,7 +2309,7 @@ impl EightBitDoUltimate2 {
             // DInput mode says so for the schema too.
             SessionError::Refused(e) => {
                 if matches!(&e, AdapterError::Protocol(m) if m == DINPUT_CANNOT_SAVE) {
-                    self.vendor.set_dinput(true);
+                    self.vendor.set_mode(Some(MODE_DINPUT));
                 }
                 e
             }
@@ -2563,6 +2684,10 @@ mod tests {
         write_ack: Ack,
         /// How the fake answers the commit (request word 6).
         commit_ack: Ack,
+        /// How many reports had been sent when the last one was answered: each gets one reply.
+        answered: usize,
+        /// A late reply that arrives once the next write session has started.
+        after_report_state: Option<Vec<u8>>,
     }
 
     /// How the fake pad answers a write or commit request.
@@ -2616,6 +2741,9 @@ mod tests {
                 None => {
                     // Answer the last request by its request word: reads from the image, writes
                     // and commits as the test set the fake up; everything else is not answered.
+                    if s.answered == s.sent.len() {
+                        return Ok(0);
+                    }
                     let request = s.sent.last().cloned().unwrap_or_default();
                     if request.len() < 18 || request[0] != codec::OUT_ID || request[1] != 0x04 {
                         return Ok(0);
@@ -2634,6 +2762,7 @@ mod tests {
                         };
                         let n = reply.len().min(buf.len());
                         buf[..n].copy_from_slice(&reply[..n]);
+                        s.answered = s.sent.len();
                         return Ok(n);
                     }
                     if word != codec::REQ_READ {
@@ -2649,6 +2778,7 @@ mod tests {
                     let reply = codec::reply_frame(len, true, offset as u32, data);
                     let n = reply.len().min(buf.len());
                     buf[..n].copy_from_slice(&reply[..n]);
+                    s.answered = s.sent.len();
                     Ok(n)
                 }
             }
@@ -2659,6 +2789,11 @@ mod tests {
         fn send_report(&mut self, data: &[u8]) -> Result<(), String> {
             let mut s = self.0.lock().unwrap();
             s.sent.push(data.to_vec());
+            if data == codec::report_state_request(0) {
+                if let Some(late) = s.after_report_state.take() {
+                    s.queued.push_back(Some(late));
+                }
+            }
             // A write request (request word 1) carries bytes into the image at its offset. The
             // fake is a small model of the pad, so a re-read shows what was written.
             if data.len() >= codec::DATA_AT
@@ -2760,11 +2895,16 @@ mod tests {
         image
     }
 
-    /// What a write sent since `before`, without the mode read that goes ahead of every write
-    /// session (#1205).
+    /// What a write sent since `before`, without the mode reads: one ahead of every write session
+    /// and one ahead of its commit (#1205).
     fn session(shared: &Mutex<Shared>, before: usize) -> Vec<Vec<u8>> {
         let mut sent = shared.lock().unwrap().sent[before..].to_vec();
-        assert_eq!(sent.remove(0), codec::read_request(0).unwrap(), "the mode is read first");
+        let mode_read = codec::read_request(0).unwrap();
+        assert_eq!(sent[0], mode_read, "the mode is read first");
+        if let Some(commit) = sent.iter().position(|r| *r == codec::commit_request()) {
+            assert_eq!(sent[commit - 1], mode_read, "and again right before the commit");
+        }
+        sent.retain(|r| *r != mode_read);
         sent
     }
 
@@ -4363,7 +4503,7 @@ mod tests {
     async fn a_stale_reply_queued_before_the_write_is_dropped_not_mistaken_for_its_answer() {
         let (mut a, s) = ready().await;
         // A late answer to Reportstate(0): request word 7.
-        s.lock().unwrap().queued.push_back(Some(codec::ack_frame(7)));
+        s.lock().unwrap().after_report_state = Some(codec::ack_frame(7));
         a.write_settings(&a.device_id(), &choice(&[("profile-3-paddle-1", "a")])).await.unwrap();
     }
 

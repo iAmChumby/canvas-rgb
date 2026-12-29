@@ -159,20 +159,20 @@ pub(super) fn run(
 
     if let Err(why) = (io.hold)() {
         (io.say)(&format!("the wait ended with an error ({why}); restoring"));
-        return finish_restore(vendor, pace, &prepared.saved, io, Some(why));
+        return finish_restore(vendor, pace, &prepared, io, Some(why));
     }
-    finish_restore(vendor, pace, &prepared.saved, io, None)
+    finish_restore(vendor, pace, &prepared, io, None)
 }
 
 fn finish_restore(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
-    saved: &[u8],
+    prepared: &ring::Prepared,
     io: &mut S3Io<'_>,
     cause: Option<String>,
 ) -> Result<S3Outcome, AdapterError> {
     (io.say)("restoring the saved image: write back, commit, read back");
-    match ring::restore_exact(vendor, pace, saved) {
+    match ring::restore_exact(vendor, pace, &prepared.saved, Some(&prepared.expected())) {
         Ok(how) => {
             (io.say)("the image reads back byte-identical to the backup; the rings are as they were");
             match cause {
@@ -213,7 +213,7 @@ pub(super) fn restore_backup(
         say(&format!("the pad's image differs from the backup: {}", ring::diff_summary(&backup.image, &now)));
         say("writing back the span that differs, then a commit and a read-back");
     }
-    let how = ring::restore_exact(vendor, pace, &backup.image)?;
+    let how = ring::restore_exact(vendor, pace, &backup.image, None)?;
     say("the image reads back byte-identical to the backup");
     Ok(how)
 }

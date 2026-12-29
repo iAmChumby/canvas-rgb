@@ -169,6 +169,14 @@ struct State {
     vanish_on_next_read: bool,
     /// True once the fake vendor channel has vanished.
     vanished: bool,
+    /// The pad restarts into this image once it has answered that many more reads.
+    restart_after_reads: Option<(usize, Vec<u8>)>,
+    /// The pad restarts into this image after that many more write chunks.
+    restart_after_write_chunks: Option<(usize, Vec<u8>)>,
+    /// The pad restarts into this image right after the next commit.
+    restart_on_commit: Option<Vec<u8>>,
+    /// On the next commit the pad also sets this byte of its image to this value.
+    set_byte_on_commit: Option<(usize, u8)>,
     /// Ignore all writes starting right after the next commit completes (#1172).
     ignore_writes_after_commit: bool,
 }
@@ -292,6 +300,27 @@ impl FakePad {
     /// The next commit is acknowledged but the pad drops what was written since the last one.
     pub fn drop_next_commit(&self) {
         self.lock().drop_next_commit = true;
+    }
+
+    /// The pad restarts once it has answered `n` more reads: from the next one on it holds
+    /// `image`, the store it loaded.
+    pub fn restart_after_reads(&self, n: usize, image: Vec<u8>) {
+        self.lock().restart_after_reads = Some((n, image));
+    }
+
+    /// The pad restarts into `image` right after it has taken `n` more write chunks.
+    pub fn restart_after_write_chunks(&self, n: usize, image: Vec<u8>) {
+        self.lock().restart_after_write_chunks = Some((n, image));
+    }
+
+    /// The pad restarts into `image` right after the next commit.
+    pub fn restart_on_next_commit(&self, image: Vec<u8>) {
+        self.lock().restart_on_commit = Some(image);
+    }
+
+    /// At the next commit the pad also sets the byte at `offset` of its image to `value`.
+    pub fn set_byte_on_next_commit(&self, offset: usize, value: u8) {
+        self.lock().set_byte_on_commit = Some((offset, value));
     }
 
     /// The image the pad holds now.
@@ -425,6 +454,11 @@ impl VendorTransport for FakePadVendor {
                     return Ok(());
                 }
                 s.answered += 1;
+                match s.restart_after_reads.take() {
+                    Some((0, image)) => s.restart(image),
+                    Some((n, image)) => s.restart_after_reads = Some((n - 1, image)),
+                    None => {}
+                }
                 let offset = u32::from_le_bytes([data[14], data[15], data[16], data[17]]) as usize;
                 if let Some(reply) = s.replies.get(&offset).cloned() {
                     s.queue.push_back(reply);
@@ -457,6 +491,11 @@ impl VendorTransport for FakePadVendor {
                 } else {
                     s.queue.push_back(codec::ack_frame(codec::REQ_WRITE));
                 }
+                match s.restart_after_write_chunks.take() {
+                    Some((1, image)) => s.restart(image),
+                    Some((n, image)) => s.restart_after_write_chunks = Some((n - 1, image)),
+                    None => {}
+                }
             }
             codec::REQ_COMMIT => {
                 if s.drop_next_commit {
@@ -471,6 +510,13 @@ impl VendorTransport for FakePadVendor {
                         s.image[at] ^= 0xFF;
                         s.rebuild_replies(at, 1);
                     }
+                }
+                if let Some((at, value)) = s.set_byte_on_commit.take() {
+                    s.image[at] = value;
+                    s.rebuild_replies(at, 1);
+                }
+                if let Some(image) = s.restart_on_commit.take() {
+                    s.restart(image);
                 }
                 s.before_write = None;
                 if s.silent_commits > 0 {
@@ -494,6 +540,13 @@ impl VendorTransport for FakePadVendor {
 }
 
 impl State {
+    /// The pad's memory after a start: the store it loaded, and no write under way.
+    fn restart(&mut self, image: Vec<u8>) {
+        self.image = image;
+        self.before_write = None;
+        self.rebuild_replies(0, codec::IMAGE_LEN);
+    }
+
     /// Rebuilds the stored reply of every chunk that overlaps `len` bytes at `offset`.
     fn rebuild_replies(&mut self, offset: usize, len: usize) {
         let mut at = 0;
