@@ -123,6 +123,8 @@ describe("a preset on the Effects page (#1211)", () => {
       scenes: scenesWith([
         group("g-case", "Case fans", "aurora"),
         group("g-ram", "Memory", "rainbow_wave"),
+        // The same name twice: a name would find only the first of the two.
+        group("g-case-2", "Case fans", "rainbow_wave"),
       ]),
     });
     render(
@@ -142,7 +144,7 @@ describe("a preset on the Effects page (#1211)", () => {
       expect(activate).toHaveBeenCalledWith("aurora", {
         props: {},
         preset: "Late shift",
-        groups: ["Case fans"],
+        groups: ["g-case"],
       }),
     );
   });

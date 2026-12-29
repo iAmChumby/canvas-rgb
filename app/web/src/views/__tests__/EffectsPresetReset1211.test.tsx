@@ -68,7 +68,7 @@ describe("Reset on the preset strip (#1211)", () => {
       expect(activate).toHaveBeenCalledWith("aurora", {
         props: {},
         preset: "Slow dusk",
-        groups: ["Case fans"],
+        groups: ["g-case"],
       }),
     );
   });
