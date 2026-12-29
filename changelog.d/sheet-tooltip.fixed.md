@@ -1,0 +1,1 @@
+- Opening a sheet no longer opens a tooltip for cut-off text elsewhere on the page by itself.

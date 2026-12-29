@@ -212,7 +212,7 @@
 .row {
   position: relative;
   display: grid;
-  grid-template-columns: 28px minmax(150px, 220px) minmax(0, 1fr) 168px 140px 176px;
+  grid-template-columns: 28px minmax(150px, 220px) minmax(0, 1fr) 192px 140px 176px;
   align-items: center;
   column-gap: var(--s4);
   padding: var(--s3) var(--s4) var(--s3) calc(var(--s4) + var(--s15));

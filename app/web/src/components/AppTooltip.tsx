@@ -154,7 +154,10 @@ function hostOf(target: Element): Element | null {
     if (owner) return owner;
     return tipIn(marked) ? marked : null;
   }
-  const control = target.closest("a, button, [tabindex], [role=option], [role=checkbox]");
+  // A tab stop of -1 is where a script puts focus (the page's main region, a dialog): it is not
+  // a control, and pointing inside it must not open the tooltip of some cut text it happens to
+  // hold (a sheet opening over Scenes opened the Graphics card's bubble by itself).
+  const control = target.closest("a, button, [tabindex]:not([tabindex='-1']), [role=option], [role=checkbox]");
   return control && tipIn(control) ? control : null;
 }
 

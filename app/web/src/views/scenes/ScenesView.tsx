@@ -44,6 +44,28 @@ import { nameTaken, nextFreeName } from "@/lib/presetMatch";
 /** The room the list holds while the scenes are read: the strip's rows, drawn as placeholders. */
 const SKEL_NAMES = ["52%", "38%", "46%"] as const;
 
+/** The most characters a scene's name may hold: the daemon's own cap (`SCENE_NAME_MAX`). */
+const SCENE_NAME_MAX = 40;
+
+/**
+ * A name no other scene has: the one asked for, or the next free numbered form ("Focus 2"), as
+ * New scene names a copy. A name already at the cap is shortened to make room for the number.
+ * Scenes that already share a name elsewhere stay valid: only a new clash is numbered.
+ */
+export function freeSceneName(name: string, taken: Pick<Scene, "name">[][], except?: string): string {
+  const asked = name.trim();
+  if (!nameTaken(asked, taken, except)) return asked;
+  const stem = asked.replace(/\s+\d+$/, "");
+  for (let i = 2; i < 1000; i += 1) {
+    const suffix = ` ${i}`;
+    const room = Math.max(1, SCENE_NAME_MAX - suffix.length);
+    const capped = [...stem].slice(0, room).join("").trimEnd();
+    const candidate = `${capped}${suffix}`;
+    if (!nameTaken(candidate, taken, except)) return candidate;
+  }
+  return nextFreeName(asked, taken);
+}
+
 function ScenesShape({ rows }: { rows: number }) {
   return (
     <div className={s.list}>
@@ -280,7 +302,9 @@ export function ScenesView() {
     const target = use.scenes.find((s) => s.id === targetId) ?? (scene?.id === targetId ? scene : undefined);
     setRenameId(null);
     if (!target || !clean || clean === target.name) return;
-    use.renameScene(target.id, clean);
+    // Two scenes with the same name would show two identical tabs: number the name, as New
+    // scene does for a copy. A scene that already shares a name from an older file is left alone.
+    use.renameScene(target.id, freeSceneName(clean, [use.scenes], target.name));
   };
 
   /**
@@ -760,7 +784,7 @@ export function ScenesView() {
           <div className={s.list} ref={listRef} data-f6-region="groups" role="region" aria-label="Groups">
             {groups.length === 0 && (
               <EmptyState icon={<SquaresFour size={22} />} title="This scene has no groups yet">
-                Make a group from the devices below and they light up.
+                Press New group to light them.
               </EmptyState>
             )}
             {groups.map((g) => {

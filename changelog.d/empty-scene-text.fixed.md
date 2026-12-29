@@ -1,0 +1,1 @@
+- An empty scene now says to press New group, which is the key that can light its devices.

@@ -1,0 +1,1 @@
+- Choosing an effect in a group's effect picker now names it properly in Undo and keeps its starting values even when its details have not loaded yet.

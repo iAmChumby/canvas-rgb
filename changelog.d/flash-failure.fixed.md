@@ -1,0 +1,1 @@
+- A light that refuses to flash now says so in the sheet where the device is, in the error colour, instead of a green success message over the Create group key.

@@ -170,6 +170,7 @@ type StacksRead =
 export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   const { edit } = use;
   const effects = useSnap((st) => st.effects);
+  const entries = useMemo(() => effects ?? [], [effects]);
   const scene = use.scene;
   const group = useMemo(
     () => scene?.groups.find((g) => g.id === groupId) ?? null,
@@ -196,6 +197,10 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   const generation = useRef(0);
   /** Whether the owner chose an effect: then the preview is the choice and it stays. */
   const chosen = useRef(false);
+  /** A choice waiting for the effect's detail before it writes; one at a time. */
+  const choosing = useRef(false);
+  /** The picker is still mounted: a detail that lands after it closes writes nothing. */
+  const alive = useRef(true);
   /** The restore, kept where the way out of the picker can reach it. */
   const restoreRef = useRef<() => void>(() => undefined);
   // Opening the picker forgets the remembered details (#919 A-222): a preview or a choice made
@@ -368,14 +373,15 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
    * scrim, the way out of the group, and the popover's own outside click. The picker does it
    * when it goes, unless the owner chose an effect: then the preview is the choice and it stays.
    */
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
       // A detail that comes back now belongs to a preview nobody wants: it writes nothing.
       generation.current += 1;
       if (!chosen.current) restoreRef.current();
-    },
-    [],
-  );
+    };
+  }, []);
 
   /**
    * The window going away runs no unmount: the shell destroys it, dispatching `pagehide` for
@@ -408,33 +414,54 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
     (target: string) => {
       // An HTML-bearing row that waits is never chosen: the scene's total may be over the limit.
       if (target !== OFF && waitsForStacks(target)) return;
-      chosen.current = true;
-      // The old effect goes back first, so the undo step the choice makes restores what was
-      // there before the preview, and not the preview itself.
-      restore();
+      if (choosing.current) return;
+      // A detail still on its way from a hover belongs to the preview: the choice writes its own.
+      generation.current += 1;
+      const pick = (props: EffectDetail["props"], label: string) => {
+        chosen.current = true;
+        restore();
+        edit((d) => setPlays(d, groupId, { type: "effect", effect: target, props }), label);
+        onClose();
+      };
       if (target === OFF) {
+        chosen.current = true;
+        // The old effect goes back first, so the undo step the choice makes restores what was
+        // there before the preview, and not the preview itself.
+        restore();
         // Already playing nothing: nothing changed, so no undo step for it.
         if (original?.type !== "off") {
           edit((d) => setPlays(d, groupId, { type: "off" }), "Play nothing");
         }
-      } else {
-        // Picking the effect already playing keeps its tuned settings (#931 A-220), and
-        // changes nothing: the restore above has put them back if a preview replaced them,
-        // so there is no undo step either. (Choosing a different effect before its detail
-        // has loaded still writes no props: that is a different fault, left as it was.)
-        const same = original?.type === "effect" && original.effect === target;
-        if (!same) {
-          const detail = details.get(target);
-          const props = detail?.props ?? {};
-          edit(
-            (d) => setPlays(d, groupId, { type: "effect", effect: target, props }),
-            `Play ${detail?.schema.name ?? target}`,
-          );
-        }
+        onClose();
+        return;
       }
-      onClose();
+      // Picking the effect already playing keeps its tuned settings (#931 A-220), and
+      // changes nothing: the restore above has put them back if a preview replaced them,
+      // so there is no undo step either.
+      const same = original?.type === "effect" && original.effect === target;
+      if (same) {
+        chosen.current = true;
+        restore();
+        onClose();
+        return;
+      }
+      // The name comes from the effects list the picker already has, never from a raw id; the
+      // starting values come from the detail, read before the choice is written.
+      const listed = entries.find((e) => e.id === target)?.name;
+      const loaded = details.get(target);
+      if (loaded) {
+        pick(loaded.props, `Play ${loaded.schema.name || listed || target}`);
+        return;
+      }
+      choosing.current = true;
+      restore();
+      void effectDetail(target).then((detail) => {
+        choosing.current = false;
+        if (!alive.current) return;
+        pick(detail?.props ?? {}, `Play ${detail?.schema.name ?? listed ?? target}`);
+      });
     },
-    [edit, groupId, onClose, original, restore, waitsForStacks],
+    [edit, entries, groupId, onClose, original, restore, waitsForStacks],
   );
 
   const onHighlight = useCallback(
@@ -449,7 +476,6 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   );
 
   const current = group?.plays.type === "effect" ? group.plays.effect : OFF;
-  const entries = useMemo(() => effects ?? [], [effects]);
   /** The lights the group holds, in its order: what a pattern would land on. */
   const lights = useSnap((st) => st.lights);
   /** The saved patterns, so a pattern row draws its own dots in their colours. */

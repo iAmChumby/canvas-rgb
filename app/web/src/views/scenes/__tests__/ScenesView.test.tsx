@@ -56,7 +56,7 @@ import { Rail } from "@/shell/Rail";
 import { RegionNav } from "@/shell/RegionNav";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
 import { SEEN_LIGHTS_KEY } from "@/views/scenes/newLights";
-import { ScenesView } from "@/views/scenes/ScenesView";
+import { freeSceneName, ScenesView } from "@/views/scenes/ScenesView";
 import type { EffectSummary } from "@/proto/EffectSummary";
 import type { ChainView } from "@/proto/ChainView";
 import type { Scene } from "@/proto/Scene";
@@ -224,6 +224,8 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/");
   api.stacks.mockReset();
   api.stacks.mockResolvedValue({ stacks: [] });
+  api.lights.flash.mockReset();
+  api.lights.flash.mockResolvedValue({ ok: true });
   chainSetup.request.mockReset();
   api.effect.mockReset();
   api.effect.mockResolvedValue({
@@ -555,6 +557,8 @@ describe("the Scenes page", () => {
     empty.groups = [];
     mount(fake({ scene: empty, states: [] }));
     expect(screen.getByText("This scene has no groups yet")).toBeTruthy();
+    // The way to light them is the New group key, not pressing the devices below.
+    expect(screen.getByText("Press New group to light them.")).toBeTruthy();
     expect(screen.getByTestId("unassigned-row")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/ 0 LEDs/);
     expect(document.body.textContent).toContain("no groups yet");
@@ -714,6 +718,48 @@ describe("the Scenes page", () => {
     expect(notified).toHaveBeenCalledWith("New scene was not created: The disk is full", "down");
   });
 
+  it("renaming a scene to a name another scene already has numbers the name, as New scene does", async () => {
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "More about this scene" })).toBeNull());
+    const fields = screen.getAllByRole("textbox", { name: "Scene name" });
+    await waitFor(() => expect(fields).toContain(document.activeElement));
+    const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
+    fireEvent.change(shown, { target: { value: "Focus" } });
+    fireEvent.blur(shown, { relatedTarget: document.body });
+    await waitFor(() => expect(use.calls.renameScene).toEqual([["gaming", "Focus 2"]]));
+  });
+
+  it("two scenes that already share a name stay valid, and renaming another still works", async () => {
+    const use = fake();
+    const duplicate = clone(DEMO_SCENES.scenes[1] as Scene);
+    duplicate.name = "Gaming";
+    use.scenes = [use.scene as Scene, duplicate, clone(DEMO_SCENES.scenes[2] as Scene)];
+    mount(use);
+    // The duplicate names load without a refusal; a rename of a different scene is unchanged.
+    fireEvent.click(screen.getByRole("button", { name: "More about this scene" }));
+    const menu = screen.getByRole("dialog", { name: "More about this scene" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Rename" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "More about this scene" })).toBeNull());
+    const fields = screen.getAllByRole("textbox", { name: "Scene name" });
+    await waitFor(() => expect(fields).toContain(document.activeElement));
+    const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
+    fireEvent.change(shown, { target: { value: "Movie" } });
+    fireEvent.blur(shown, { relatedTarget: document.body });
+    await waitFor(() => expect(use.calls.renameScene).toEqual([["gaming", "Movie"]]));
+  });
+
+  it("a rename keeps the name within the daemon's 40 characters when it numbers it", () => {
+    const long = "A".repeat(40);
+    expect(freeSceneName(long, [[{ name: long }]])).toBe(`${"A".repeat(38)} 2`);
+    expect(freeSceneName(long, [[{ name: long }, { name: `${"A".repeat(38)} 2` }]])).toBe(`${"A".repeat(38)} 3`);
+    // No clash: the name is kept as asked.
+    expect(freeSceneName("Evening", [[{ name: "Gaming" }]])).toBe("Evening");
+  });
+
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
     const use = fake();
     mount(use);
@@ -730,9 +776,9 @@ describe("the Scenes page", () => {
 
     // A real leave still commits the typed name for an in-place rename.
     const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
-    fireEvent.change(shown, { target: { value: "Evening" } });
+    fireEvent.change(shown, { target: { value: "Evening wind-down" } });
     fireEvent.blur(shown, { relatedTarget: document.body });
-    await waitFor(() => expect(use.calls.renameScene).toEqual([[(use.scene as Scene).id, "Evening"]]));
+    await waitFor(() => expect(use.calls.renameScene).toEqual([[(use.scene as Scene).id, "Evening wind-down"]]));
   });
 
   it("a rename commits to the scene it started on, even when the active scene changes under it", async () => {
@@ -746,7 +792,7 @@ describe("the Scenes page", () => {
     const fields = screen.getAllByRole("textbox", { name: "Scene name" });
     await waitFor(() => expect(fields).toContain(document.activeElement));
     const shown = fields.find((field) => field === document.activeElement) as HTMLInputElement;
-    fireEvent.change(shown, { target: { value: "Evening" } });
+    fireEvent.change(shown, { target: { value: "Evening wind-down" } });
 
     // Another window switches the active scene while the field is still open.
     const other = clone(DEMO_SCENES.scenes[1] as Scene);
@@ -759,7 +805,7 @@ describe("the Scenes page", () => {
 
     // Leaving the field names it for the scene the rename started on, never the new one.
     fireEvent.blur(shown, { relatedTarget: document.body });
-    await waitFor(() => expect(use.calls.renameScene).toEqual([[original.id, "Evening"]]));
+    await waitFor(() => expect(use.calls.renameScene).toEqual([[original.id, "Evening wind-down"]]));
   });
 
   it("a failed New scene does not open a rename box on the next scene switch", async () => {
@@ -1407,6 +1453,19 @@ describe("the New group page and the + key (#751)", () => {
     expect(made?.name).toBe("Group 5");
     expect(made?.members).toEqual([DEMO_LIGHTS[0]?.light.id, DEMO_LIGHTS[1]?.light.id]);
     expect(made?.plays).toEqual({ type: "off" });
+  });
+
+  it("a refused flash is said in the New group sheet above its keys, not as a success toast over them", async () => {
+    api.lights.flash.mockRejectedValueOnce(new Error("the daemon refused the flash"));
+    const use = fake();
+    mount(use);
+    fireEvent.click(screen.getByTestId("new-group"));
+    const dialog = screen.getByRole("dialog", { name: "New group" });
+    fireEvent.pointerEnter(pickRow(DEMO_LIGHTS[0]?.light.id ?? ""));
+    expect(
+      await within(dialog).findByText("That light could not be flashed: the daemon refused the flash"),
+    ).toBeTruthy();
+    expect(notified.mock.calls.some((c) => String(c[0]).includes("could not be flashed"))).toBe(false);
   });
 
   it("Create with no device picked answers in words and moves focus to the list, writing nothing (#751)", () => {
