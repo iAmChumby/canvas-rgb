@@ -585,8 +585,12 @@ while the editor is open, stops when you press Stop or leave the editor, and the
 before comes back. A preset key inside the editor sets the draft's values; it never starts the
 saved effect.
 
-**Save** writes the file into the effects folder, starts it, and the library shows it. A new
-effect has one **Name**: the field shows the code's `<title>`, typing in the field rewrites that
+**Save** writes the file into the effects folder, keeps its values, and the library shows it. A
+group of the active scene that already plays the effect is reloaded with the new file and values;
+the other groups are left playing what they had. Save never starts the effect on a group that does
+not already play it: **Play on …** on the Effects page is the separate press that starts it there.
+**Save without playing** writes the file and values without reloading the groups that play it.
+A new effect has one **Name**: the field shows the code's `<title>`, typing in the field rewrites that
 one line, and the file name shown under it is worked out from the name (with a free-numbered
 variant when the plain one is already in the library). A file of
 the same name is replaced only after the editor asks. **Edit code**, beside Delete on any
