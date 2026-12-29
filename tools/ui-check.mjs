@@ -40,7 +40,8 @@ const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 const mutate = args.includes("--mutate");
 const shots = flag("--shots");
 const PAGES = 12; // tabs at work at once: the whole run stays near the 315 s baseline on a shared PC
-const WAIT_MS = 15000;
+const WAIT_MS = 15000; // with nothing new finished; a page that keeps finishing pictures gets up to LONGEST_MS
+const LONGEST_MS = 60000;
 const MOVE_PX = 6;
 
 const VIEWS = [
@@ -693,7 +694,9 @@ async function run() {
       return r.result.value;
     };
     const settle = async (what) => {
-      const until = Date.now() + WAIT_MS;
+      const start = Date.now();
+      let until = start + WAIT_MS;
+      let fewest = Infinity;
       let again = what === "the page";
       for (;;) {
         const why = await js(`window.__ui ? window.__ui.waiting(${view.busy === true}) : ["the page to load"]`).catch((e) => [e.message]);
@@ -704,7 +707,11 @@ async function run() {
           // Not Page.navigate: to an address with a # it only scrolls, and the file stays lost.
           await s("Page.reload", { ignoreCache: true });
         }
-        if (Date.now() > until) throw new Error(`${what} did not settle in ${WAIT_MS / 1000} s, still waiting for: ${why.slice(0, 5).join("; ")}`);
+        if (why.length < fewest) {
+          fewest = why.length;
+          until = Math.min(Date.now() + WAIT_MS, start + LONGEST_MS);
+        }
+        if (Date.now() > until) throw new Error(`${what} did not settle in ${Math.round((Date.now() - start) / 1000)} s, still waiting for: ${why.slice(0, 5).join("; ")}${why.length > 5 ? ` and ${why.length - 5} more` : ""}`);
         await sleep(50);
       }
     };
