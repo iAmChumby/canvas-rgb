@@ -139,4 +139,17 @@ describe("FoundHardware (#1186)", () => {
     const summaryEl = screen.getByText("104 LEDs controlled.");
     expect(summaryEl.hasAttribute("data-tip-cut")).toBe(false);
   });
+
+  it("renders a more-below cue that turns on when rows overflow the scroll pane", async () => {
+    vi.mocked(api.hardware).mockResolvedValueOnce(sampleReport);
+    render(<FoundHardware />);
+    await screen.findAllByTestId("found-hardware-row");
+    const cue = screen.getByText("More below ↓");
+    const scroll = cue.previousElementSibling as HTMLElement;
+    Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 600 });
+    Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 280 });
+    Object.defineProperty(scroll, "scrollTop", { configurable: true, value: 0 });
+    act(() => void scroll.dispatchEvent(new Event("scroll")));
+    expect(scroll.dataset.more).toBe("true");
+  });
 });

@@ -76,13 +76,18 @@ function UpdateKey({
   const busy = isWorking(u);
   const acts = canUpdate();
   const downloading = u.phase.kind === "downloading";
+  const skipped = isSkipped(u);
+  const labels =
+    skipped && u.available
+      ? KEY_LABELS.map((l, i) => (i === 0 ? `Install ${u.available!.version} anyway` : l))
+      : KEY_LABELS;
   return (
     <>
       <div className="upd-key">
         <div className={s.keyRow}>
           <Button
             ref={installRef}
-            variant="primary"
+            variant={skipped && step === 0 ? "default" : "primary"}
             busy={busy}
             disabled={!acts || isGoingBack(u)}
             onClick={() => {
@@ -91,7 +96,7 @@ function UpdateKey({
               void sendUpdate(updateInstall).then(setErr);
             }}
           >
-            <Swap labels={KEY_LABELS} at={step} shown={step === 1 ? downloadingLabel(u) : undefined} />
+            <Swap labels={labels} at={step} shown={step === 1 ? downloadingLabel(u) : undefined} />
           </Button>
           {/* Only while downloading: after a stop the key is gone and Install is the one press back. */}
           {downloading && (
@@ -351,7 +356,7 @@ export function UpdatesView() {
                 {!isSkipped(u) && busy && acts && (
                   <span className="mute upd-note upd-note-line">Skip is off while the update runs.</span>
                 )}
-                {isSkipped(u) && !wentBack && <span className="mute upd-note">{avail.version} is skipped. Update now still works.</span>}
+                {isSkipped(u) && !wentBack && <span className="mute upd-note">{avail.version} is skipped.</span>}
                 {u.phase.kind === "install_failed" && <SaveDiagnosticsLink />}
                 {!acts && (
                   <span className="mute upd-note">Tray app only</span>
@@ -378,6 +383,9 @@ export function UpdatesView() {
                 <span className="mute upd-note">
                   {acts ? `Last checked ${fmtChecked(u.last_check)}` : "Tray app only"}
                 </span>
+                {goingBack && acts && (
+                  <span className="mute upd-note">Check is off while going back.</span>
+                )}
                 <GoBack u={u} />
               </div>
               <GoingBack u={u} />

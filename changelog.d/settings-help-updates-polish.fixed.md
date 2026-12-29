@@ -1,0 +1,4 @@
+- Settings shows dBFS beside the audio peak reading, removes the stray dash under the tray-only updates note, and uses Backup and Restore row labels beside the Export and Import buttons.
+- Help boosts contrast on found-hardware badges and shows a More below cue when the list scrolls.
+- Updates raises contrast on issue tags, stops styling the single Go back button as primary, explains why Check now is off during rollback, and demotes the Install anyway button for skipped versions.
+- Stack builder raises the on-canvas speed pill clear of device label boxes and adds tooltips to cut device labels.

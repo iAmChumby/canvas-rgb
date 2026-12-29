@@ -105,7 +105,7 @@ export function fixtureState(name: string): UpdateState | null {
     case "back-signature":
       return failed("The download failed its signature check: the signature does not match.");
     case "back-failed":
-      return failed("Setup stopped before changing anything. Its own message says why.");
+      return failed("Setup stopped before changing anything: Setup could not replace canvas-rgb.exe because it is in use.");
     case "went-back":
       return { ...avail({ kind: "available" }), skipped_version: NEXT, went_back_to: CURRENT };
     case "idle":

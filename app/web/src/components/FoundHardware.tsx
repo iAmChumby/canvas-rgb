@@ -23,6 +23,7 @@ import { Panel } from "@/components/Panel";
 import { InlineSkeleton } from "@/components/Skeleton";
 import { api } from "@/lib/endpoints";
 import { caught, type Failure } from "@/lib/errors";
+import { useMoreBelow } from "@/views/effects/useMoreBelow";
 import type { HardwareKind } from "@/proto/HardwareKind";
 import type { HardwareReport } from "@/proto/HardwareReport";
 import type { HardwareRow } from "@/proto/HardwareRow";
@@ -97,6 +98,9 @@ export function FoundHardware({
   const [report, setReport] = useState<HardwareReport | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const live = useRef(true);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rows = report?.rows ?? [];
+  useMoreBelow(scrollRef, String(rows.length));
 
   const fetchReport = useCallback(() => {
     void api
@@ -125,7 +129,6 @@ export function FoundHardware({
     };
   }, [fetchReport]);
 
-  const rows = report?.rows ?? [];
   const countLabel = report ? `${rows.length}` : undefined;
 
   const content = (
@@ -176,45 +179,48 @@ export function FoundHardware({
           </div>
         </div>
       ) : (
-        <div className={s.scroll}>
-          {rows.length === 0 ? (
-            <p className={s.empty}>Nothing reported yet.</p>
-          ) : (
-            <ul className={s.list} aria-label="What canvas-rgb found">
-              {rows.map((row, index) => {
-                const KindGlyph = KIND_ICON[row.kind] ?? Cpu;
-                const StateGlyph = STATE_ICON[row.state] ?? Question;
-                const summary = rowSummary(row);
-                return (
-                  <li
-                    key={`${row.kind}:${row.name}:${index}`}
-                    className={s.row}
-                    data-state={row.state}
-                    data-kind={row.kind}
-                    data-testid="found-hardware-row"
-                  >
-                    <span
-                      className={s.kindIcon}
-                      aria-label={KIND_LABEL[row.kind]}
-                      data-tip={KIND_LABEL[row.kind]}
+        <div className={s.scrollWrap}>
+          <div className={s.scroll} ref={scrollRef}>
+            {rows.length === 0 ? (
+              <p className={s.empty}>Nothing reported yet.</p>
+            ) : (
+              <ul className={s.list} aria-label="What canvas-rgb found">
+                {rows.map((row, index) => {
+                  const KindGlyph = KIND_ICON[row.kind] ?? Cpu;
+                  const StateGlyph = STATE_ICON[row.state] ?? Question;
+                  const summary = rowSummary(row);
+                  return (
+                    <li
+                      key={`${row.kind}:${row.name}:${index}`}
+                      className={s.row}
+                      data-state={row.state}
+                      data-kind={row.kind}
+                      data-testid="found-hardware-row"
                     >
-                      <KindGlyph size={16} aria-hidden="true" />
-                    </span>
-                    <div className={s.body}>
-                      <span className={s.name} data-tip={row.name} data-tip-cut="">
-                        {row.name}
+                      <span
+                        className={s.kindIcon}
+                        aria-label={KIND_LABEL[row.kind]}
+                        data-tip={KIND_LABEL[row.kind]}
+                      >
+                        <KindGlyph size={16} aria-hidden="true" />
                       </span>
-                      <span className={s.summary}>{summary}</span>
-                    </div>
-                    <span className={s.badge}>
-                      <StateGlyph size={13} weight="bold" aria-hidden="true" />
-                      {STATE_LABEL[row.state]}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                      <div className={s.body}>
+                        <span className={s.name} data-tip={row.name} data-tip-cut="">
+                          {row.name}
+                        </span>
+                        <span className={s.summary}>{summary}</span>
+                      </div>
+                      <span className={s.badge}>
+                        <StateGlyph size={13} weight="bold" aria-hidden="true" />
+                        {STATE_LABEL[row.state]}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <span className={s.moreCue} aria-hidden="true">More below ↓</span>
         </div>
       )}
 

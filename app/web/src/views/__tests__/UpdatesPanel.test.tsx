@@ -35,6 +35,7 @@ describe("the Updates panel", () => {
     const checkNow = screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement;
     await waitFor(() => expect(checkNow.disabled).toBe(true));
     expect(screen.getByText("Update checks run in the tray app only.")).toBeTruthy();
+    expect(document.querySelector(".upd-status")).toBeNull();
   });
 
   it("has no channel switch and no Editor choice, on a release and on a dev build alike", () => {
