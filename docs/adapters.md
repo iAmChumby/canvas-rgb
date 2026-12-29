@@ -253,11 +253,18 @@ so there is no channel for the profile image. The profiles, the button map, the 
 ranges, the vibration strengths and the paddle mapping can be read and changed only through the
 2.4G receiver or a USB cable. A settings read over Bluetooth answers with that sentence
 (`BLUETOOTH_NO_SETTINGS`), and nothing is ever sent to the pad. The stick rings (#376) are listed only in
-the XInput personality (`set_pad_present`), so they do not change over Bluetooth either. The pad's non-standard
-GATT service `00010203-0405-0607-0809-0a0b0c0d1912` may be the vendor's config channel over BLE:
-Windows answered `AccessDenied` when its contents were asked for on a real pad (2026-12-28), so what it
-holds is UNKNOWN. The whole listing is in `docs/protocols/8bitdo-ble.md`, made by the read-only script
+the XInput personality (`set_pad_present`), so they do not change over Bluetooth either. The pad's one
+non-standard GATT service, `00010203-0405-0607-0809-0a0b0c0d1912`, is the radio chip's firmware-update service:
+its write handler in the pad's firmware (1.10) takes update blocks only and never reaches the settings. **Never
+write to it.** The whole listing is in `docs/protocols/8bitdo-ble.md`, made by the read-only script
 `tools/ble-list.ps1`.
+
+**What a stored profile does over Bluetooth.** With its switch on Bluetooth the pad loads its DInput profile,
+and applies its button map, macros and vibration strengths itself, before anything is sent. So a DInput profile
+saved over a cable also counts over Bluetooth. The pad also takes a vibration report there (output report `05`:
+left, right, two unused bytes). This is read from the pad's firmware (1.10), not tried on a pad. UNKNOWN:
+whether the stick and trigger ranges and the ring lights of that profile count over Bluetooth too, and whether
+Windows lets a program send the vibration report.
 
 ## The 8BitDo Ultimate 2 with no saved profile (#1089)
 

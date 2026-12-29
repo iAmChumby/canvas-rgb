@@ -6335,6 +6335,12 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   flex-wrap: wrap;
 }
 
+/* A note under the head's own row (what a create did, why nothing can be changed) keeps a gap to
+   the buttons above it. */
+.peripheral-head ~ .rule {
+  margin-top: var(--s2);
+}
+
 .peripheral-head-icon {
   display: grid;
   place-items: center;

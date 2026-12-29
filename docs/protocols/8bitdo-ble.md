@@ -10,12 +10,11 @@ From the 2026-11-26 capture in #566 and `crates/canvas-adapters/src/eightbitdo_u
 - It reports the DInput product id `2DC8:6012`. The adapter tells it apart from a cabled DInput pad by the HID-over-GATT service GUID in the Windows collection path (`is_bluetooth_path`).
 - Windows exposes one HID gamepad collection (`usage page 0x0001`, `usage 0x0005`) and no vendor collection.
 - Input report `0x01` is 34 bytes at about 120 Hz and carries the hat, sticks, triggers, buttons, battery level (byte 14, low 7 bits; charging bit 7 is from SDL's layout and was not seen set), and motion sensors (bytes 15-26). The HID report descriptor is 128 bytes.
-- Output report `0x05` (page `0x0F`, usage `0x70`, 4 bytes) is the only host-to-device HID report in that descriptor; its exact meaning is not known yet (most likely rumble magnitude).
+- Output report `0x05` (page `0x0F`, usage `0x70`, 4 bytes) is the only host-to-device HID report in that descriptor. The pad's firmware (1.10) takes it as vibration: byte 1 left, byte 2 right, two unused, and it runs until the next report. Not tried on a pad.
 - The adapter does not read or change settings over Bluetooth (`BLUETOOTH_NO_SETTINGS`). Stick rings are listed only in the XInput personality (`2DC8:310B`).
 - One non-standard GATT service appears in `docs/adapters.md`: `00010203-0405-0607-0809-0a0b0c0d1912`.
-  - Vendor ownership of that UUID: **not known yet**.
-  - Whether it carries settings, profiles, or firmware updates: **not known yet**.
-  - One public device dump mentions a characteristic described as "OTA" under the same UUID, so a write there could brick the pad.
+  - It is the radio chip maker's (Telink) firmware-update service. The same two ids, service `...1912` and characteristic `...2b12`, are in the pad's firmware 1.09 and 1.10; the ids 8BitDo's phone app uses to change settings on other pads (`...1910`, `...2b11`) are in neither.
+  - Its write handler in firmware 1.10 takes update blocks and commands only, and nothing it calls reaches the settings. **Never write to it:** a wrong write can break the pad.
 
 ## What `tools/ble-list.ps1` reads
 
@@ -63,6 +62,8 @@ The Device Information service has no firmware version, serial number or maker n
 
 ## Open questions
 
-- What the private service holds: **not known**. Windows answers `AccessDenied` when a program asks for its characteristics. Why it refuses is not known.
-- Whether that service belongs to 8BitDo or to the maker of the radio chip, and whether it is for firmware updates: **not known**.
-- Whether settings or profiles can be read or changed over Bluetooth: **not known**. Nothing in the services that can be read carries them. Any write would be a separate decision.
+- Why Windows answers `AccessDenied` when a program asks for the private service's characteristics: **not known**.
+- Whether Windows lets a program send the vibration report (`0x05`) over Bluetooth: **not known**.
+- Whether the stick and trigger ranges and the ring lights of the stored DInput profile count over Bluetooth: **not known**. Its button map, macros and vibration strengths do, by the firmware.
+
+Settled from the firmware (1.10): settings and profiles cannot be read or changed over Bluetooth. No report and no service reaches them. They need the 2.4G receiver or a USB cable.
