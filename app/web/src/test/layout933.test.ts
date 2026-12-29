@@ -115,7 +115,7 @@ describe("layout contracts (#933)", () => {
 
   it("stack builder: the speed pill clears the part names when they are drawn (A-107)", () => {
     const pill = block(read("styles/app.css"), ".rd-canvas:has(> .rd-parts) .rd-speed-pill");
-    expect(pill).toContain("bottom: 24px");
+    expect(pill).toContain("bottom: 44px");
   });
 
   it("stack builder: in a short window the layers come before the library (A-109)", () => {

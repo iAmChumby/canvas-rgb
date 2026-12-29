@@ -381,12 +381,12 @@ export function SettingsView() {
           <Panel title="Setup">
             {/* The bundle carries settings, scenes, effects, layouts and fans (#733), so
                 the buttons name the whole scope, not settings alone. */}
-            <Field label="Export everything">
+            <Field label="Backup">
               <Button icon={<DownloadSimple size={16} />} onClick={() => void doExport()}>
                 Export everything
               </Button>
             </Field>
-            <Field label="Import everything">
+            <Field label="Restore">
               {/* Deliberate exception to the undo-instead-of-asking rule from #737: importing
                   replaces the whole setup with no in-app undo, so ask first (#911). */}
               <FileButton ref={importBtnRef} accept="application/json,.json" icon={<UploadSimple size={16} />} onFile={setPendingImport}>

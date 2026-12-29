@@ -1,0 +1,3 @@
+- First-time setup fits a small window: the steps under "No lights found" are no longer cut off.
+- Check again, on the SignalRGB step, tells you when the check itself failed.
+- The Credits page says in plain words when its file is missing.

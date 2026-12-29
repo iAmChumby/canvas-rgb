@@ -300,7 +300,7 @@
   padding: 0 var(--s15);
   border-radius: var(--r-xs);
   background: var(--sunk);
-  color: var(--mute);
+  color: var(--dim);
   font-size: var(--t14);
   line-height: 1;
   text-decoration: none;

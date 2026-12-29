@@ -145,12 +145,15 @@ export function problems(
   }
   // #577: safe start is first: it changes what the app is doing to every light and fan.
   if (status.safe_start?.active) out.push({ tone: "warn", text: "Safe start", short: "Safe" });
-  // #580 (R2, R15, C4): a fault array replaces the old OpenRGB entry only when the daemon sent
-  // one. An older daemon has no field, so its old line stays. "Fan control off" always stays: it
-  // means the service is down, which is a different thing. Dismissed faults stay here too.
+  // #580 (R2, R15, C4): a fault entry for OpenRGB replaces the plain "OpenRGB down" line so it is
+  // never said twice. An empty or unrelated fault list must not hide that OpenRGB is down.
+  // "Fan control off" always stays: it means the service is down, which is a different thing.
+  // Dismissed faults stay here too.
   const faults = Array.isArray(status.faults) ? status.faults : null;
+  let hasOpenRgbFault = false;
   if (faults) {
     for (const fault of faults) {
+      if (fault.kind === "open_rgb_down") hasOpenRgbFault = true;
       out.push({
         tone: fault.kind === "open_rgb_down" ? "down" : "warn",
         text: fault.affected,
@@ -168,7 +171,8 @@ export function problems(
         dismissed: fault.dismissed,
       });
     }
-  } else if (status.openrgb === "down") {
+  }
+  if (status.openrgb === "down" && !hasOpenRgbFault) {
     out.push({ tone: "down", text: "OpenRGB down", short: "OpenRGB" });
   }
   if (status.service === "down") out.push({ tone: "down", text: "Fan control off", short: "Fans" });
@@ -196,13 +200,12 @@ export function problems(
   if (status.power === "running" && !status.parked && status.fps_measured < status.fps_target - 1) {
     out.push({ tone: "warn", text: "Running slow" });
   }
-  if (out.length === 0) {
-    // Still coming up: the link is named, so "connecting" is never a mystery.
-    if (status.openrgb === "connecting") {
-      out.push({ tone: "work", text: "OpenRGB connecting", short: "OpenRGB" });
-    } else if (status.service === "connecting") {
-      out.push({ tone: "work", text: "Fan service connecting", short: "Fan service" });
-    }
+  // Still coming up: the link is named, so "connecting" is never hidden behind an away device.
+  if (status.openrgb === "connecting") {
+    out.push({ tone: "work", text: "OpenRGB connecting", short: "OpenRGB" });
+  }
+  if (status.service === "connecting") {
+    out.push({ tone: "work", text: "Fan service connecting", short: "Fan service" });
   }
   return out;
 }

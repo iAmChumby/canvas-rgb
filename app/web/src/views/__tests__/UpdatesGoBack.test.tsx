@@ -62,7 +62,9 @@ describe("going back", () => {
     await show("go-back-no-copy");
     fireEvent.click(key()!);
     expect(screen.queryByRole("button", { name: "My settings now" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    const goBack = screen.getByRole("button", { name: "Go back" });
+    expect(goBack.className).not.toContain("btn-primary");
+    fireEvent.click(goBack);
     await act(async () => {});
     expect(sent()).toEqual([["update_rollback", { settings: "keep" }]]);
   });
@@ -71,6 +73,7 @@ describe("going back", () => {
     await show("back-downloading");
     expect(key()).toBeNull();
     expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Check is off while going back.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Cancel download" })).toBeTruthy();
     act(() => patchSnap({ update: fixtureState("back-starting") }));
     expect(screen.queryByRole("button", { name: "Cancel download" })).toBeNull();
@@ -79,12 +82,17 @@ describe("going back", () => {
 
   it("says why it could not go back", async () => {
     await show("back-failed");
-    expect(screen.getByText(/canvas-rgb could not go back\. Setup stopped before changing anything/)).toBeTruthy();
+    expect(
+      screen.getByText(/canvas-rgb could not go back\. Setup stopped before changing anything: Setup could not replace canvas-rgb\.exe/),
+    ).toBeTruthy();
+    expect(screen.getByText(/save diagnostics from Help/i)).toBeTruthy();
   });
 
-  it("shows the notice and dismisses it once", async () => {
+  it("shows the notice, demotes the skipped release button, and dismisses once", async () => {
     await show("went-back");
     expect(screen.getByText("Went back to canvas-rgb 0.1.0. 0.1.1 is skipped until a newer release.")).toBeTruthy();
+    const install = screen.getByRole("button", { name: /Install 0\.1\.1 anyway/ });
+    expect(install.className).not.toContain("btn-primary");
     expect(invoke.mock.calls.filter(([cmd]) => cmd === "update_dismiss_updated")).toHaveLength(1);
   });
 });

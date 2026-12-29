@@ -873,7 +873,7 @@
   }
 }
 
-/* ---------- narrower than the wide layout: the panel is a bottom sheet ---------- */
+/* ---------- narrower than the wide layout: a card alone is centered, a panel under a drawing is a bottom sheet ---------- */
 
 @media (max-width: 960px) {
   .main {
@@ -883,10 +883,12 @@
     padding: var(--s4);
   }
 
-  /* The sheet spans the window with the app's gutter on every side: a 960 px window is a tall
-     desktop window, and the old 420 px cap left the panel flush in the lower-left corner (LA7). */
+  /* A card with no drawing above it has the whole window to itself (LA7). */
   .main[data-solo="true"] .panel {
     width: auto;
+    margin: auto;
+    max-height: calc(100vh - 2 * var(--s4));
+    max-height: calc(100dvh - 2 * var(--s4));
   }
 
   .panel {

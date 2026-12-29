@@ -164,6 +164,7 @@ export function StatusStrip({
   const everyNoteDismissed = faultEntries.every((p) => p.dismissed);
   const allDismissed = warnings > 0 && !live;
   const showCount = warnings > 0 && !(everyNoteDismissed && live);
+  const shortText = !showCount && tone !== "ok" ? (live?.short ?? undefined) : undefined;
   const markText = showCount
     ? `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`
     : (live?.text ?? ALL_GOOD);
@@ -347,7 +348,12 @@ export function StatusStrip({
           onClick={() => onDetailsOpen(!detailsOpen)}
         >
           <Crossfade swapKey={`${tone}:${fullText}`}>
-            <span className="strip-mark-icon" data-count={showCount ? String(warnings) : undefined} aria-hidden="true">
+            <span
+              className="strip-mark-icon"
+              data-count={showCount ? String(warnings) : undefined}
+              data-short={shortText}
+              aria-hidden="true"
+            >
               {markIcon(tone)}
             </span>
             <span className="strip-mark-text" data-muted={allDismissed ? "true" : undefined}>{markText}</span>
@@ -389,7 +395,7 @@ export function StatusStrip({
           ) : null}
           {onOpenPalette && (
             <IconButton
-              label="Open the command palette"
+              label="Search (Ctrl+K)"
               size="sm"
               icon={<MagnifyingGlass size={16} />}
               onClick={onOpenPalette}
@@ -466,8 +472,9 @@ export function StatusStrip({
                   </div>
                 ) : (
                   <>
-                    <span>{p.text}</span>
-                    {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
+                    <span>
+                      {p.devices && awayNames.length > 0 ? `${p.text}: ${awayNames.join(", ")}` : p.text}
+                    </span>
                     {p.dismissed && p.key && (
                       <Button
                         size="sm"
@@ -498,9 +505,8 @@ export function StatusStrip({
 }
 
 /**
- * A refused Pause or Resume. It floats, so nothing in the strip moves: beside the keys in the bar
- * where there is free room, else under them over the page. It goes on its close key, on Escape and
- * on a press anywhere else.
+ * A refused Pause or Resume. It floats under the strip, over the page, so nothing in the strip
+ * moves. It goes on its close key, on Escape and on a press anywhere else.
  */
 function FailedKey({
   error,
@@ -518,20 +524,8 @@ function FailedKey({
   useLayoutEffect(() => {
     const el = box.current;
     const controls = el?.parentElement;
-    const row = el?.closest(".strip-row");
-    if (!el || !controls || !row) return;
+    if (!el || !controls) return;
     const place = () => {
-      // The free room left of the keys: from the last thing drawn in the row to the keys.
-      let used = row.getBoundingClientRect().left;
-      for (const node of row.querySelectorAll("button, input, h1, span, a")) {
-        // A key counts whole; any other box only when it holds no boxes of its own.
-        if (controls.contains(node) || (node.tagName !== "BUTTON" && node.children.length > 0)) continue;
-        const rect = node.getBoundingClientRect();
-        if (rect.width > 0) used = Math.max(used, rect.right);
-      }
-      const room = Math.floor(controls.getBoundingClientRect().left - used - 24);
-      el.dataset.place = room >= ROOM_PX ? "bar" : "below";
-      el.style.setProperty("--room", `${room}px`);
       // Below means under the whole strip.
       const strip = el.closest(".strip");
       if (strip) el.style.setProperty("--under", `${strip.getBoundingClientRect().bottom - controls.getBoundingClientRect().top}px`);
@@ -566,9 +560,6 @@ function FailedKey({
     </div>
   );
 }
-
-/** The least width the line needs to stand inside the bar. */
-const ROOM_PX = 370;
 
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (

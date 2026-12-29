@@ -39,6 +39,7 @@ export function CrashScreen({ title, hint, error }: { title: string; hint: strin
         message={title}
         hint={hint}
         error={error}
+        collapseError
         onRetry={() => window.location.reload()}
         retryLabel="Reload"
         onReport={openReport}

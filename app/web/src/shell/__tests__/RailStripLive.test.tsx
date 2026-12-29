@@ -440,3 +440,26 @@ describe("the deck's line goes with news from elsewhere (#798)", () => {
     expect(screen.queryByText(/The effect did not change/)).toBeNull();
   });
 });
+
+describe("the sidebar strip when the service is down", () => {
+  it.each([
+    ["daemon down", "down" as const],
+    ["engine not answering", "engine" as const],
+  ])("clears old colours and does not paint thumbnails when %s", async (_label, fault) => {
+    show([group("g1", ["a"], "rain")], [lightView("a", 4)]);
+    const { rerender } = render(<RailDeck />);
+    const socket = await openFeed({ "0": "a" });
+    act(() => {
+      socket.onmessage?.({ data: frame([{ index: 0, rgb: run(4, PURPLE) }]) } as MessageEvent);
+    });
+    expect(cells()[0]).toBe(rgb(PURPLE));
+
+    thumbs.loadThumb.mockClear();
+    act(() => {
+      patchSnap({ status: null, statusFault: fault, statusError: "offline" });
+    });
+    rerender(<RailDeck />);
+    expect(cells()).toEqual(Array.from({ length: 12 }, () => ""));
+    expect(thumbs.loadThumb).not.toHaveBeenCalled();
+  });
+});

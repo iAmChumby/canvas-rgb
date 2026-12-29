@@ -119,6 +119,7 @@ export function AudioReadings({ state }: { state: AudioTestState | null }) {
       <div className="audio-reading-row">
         <LedMeter peak={state?.peak ?? null} />
         <DbFigure peakDb={state?.peak_db ?? null} />
+        <span className="unit" aria-hidden="true">dBFS</span>
       </div>
       <BandCells bands={state?.bands ?? []} />
     </div>
