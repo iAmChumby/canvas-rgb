@@ -31,6 +31,7 @@ import { EffectCode } from "@/views/effects/EffectCode";
 import { StackSession, newEpoch } from "@/views/effects/stackDraft";
 import { fileNameForName, fileStem, slugOf, titleOf, withTitle } from "@/views/effects/blankEffect";
 import { api } from "@/lib/endpoints";
+import { groupsPlaying, groupsPlayingNow } from "@/lib/groupsPlaying";
 import { ApiFailure, caught, inContext, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, setNavigationGuard } from "@/lib/navigationGuard";
 import { STAYED_OPEN } from "@/lib/useLeaveGuard";
@@ -232,12 +233,7 @@ export function EffectEditor({
   const derivedFileName = isNew
     ? (ownFile ?? fileNameForName(shownName || fileStem(target.fileName), takenIds))
     : fileName;
-  const activeScene = scenes?.scenes.find((scene) => scene.id === scenes.active) ?? null;
-  const groupsPlaying = (id: string | null) =>
-    id === null
-      ? []
-      : (activeScene?.groups ?? []).filter((g) => g.plays.type === "effect" && g.plays.effect === id);
-  const playingNow = groupsPlaying(target.id).map((g) => g.name);
+  const playingNow = groupsPlaying(scenes, target.id).map((g) => g.name);
   const saveScope =
     playingNow.length > 0
       ? `Save writes the file and reloads it on ${playingNow.join(", ")}.`
@@ -1006,14 +1002,7 @@ export function EffectEditor({
 
     // Only the groups of the active scene that already play this effect are reloaded: a new
     // effect, or one playing elsewhere, is never put on every group by a Save.
-    const ids = new Set<string>([savedId, target.id ?? ""]);
-    const reloadOn = [
-      ...new Set(
-        (activeScene?.groups ?? [])
-          .filter((g) => g.plays.type === "effect" && ids.has(g.plays.effect))
-          .map((g) => g.name),
-      ),
-    ];
+    const reloadOn = groupsPlayingNow(savedId, target.id).map((g) => g.id);
     if (!play || reloadOn.length === 0) {
       // Save without playing, or nothing plays the effect to reload: the file and its values are
       // kept, and the lights stay as they are. A draft this editor put on them ends here, putting

@@ -1,1 +1,1 @@
-- Saving an effect in the code editor now writes the file and reloads it only on the groups that already play it; it no longer starts it on every group of the scene. Use Play on … to start it on another group.
+- Saving an effect or a stack restarts it only on the groups that already play it. Use Play on … to start it on other groups.

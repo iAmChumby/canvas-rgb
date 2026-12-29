@@ -1,0 +1,4 @@
+- Settings shows the unit beside the audio level, and names its Export and Import rows Backup and Restore.
+- The list of found hardware in Help shows when there is more below, and its labels are easier to read in the light theme.
+- Updates says why Check now is off while going back to an older version, and a version you skipped is offered as "Install it anyway".
+- In the stack editor, the speed control no longer covers the device names, and a cut-off name shows in full when you point at it.

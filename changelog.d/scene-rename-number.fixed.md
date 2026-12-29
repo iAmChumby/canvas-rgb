@@ -1,1 +1,1 @@
-- Renaming a scene to a name another scene already has now gives it the next free number, like a copied scene, instead of leaving two identical tabs.
+- Renaming a scene to a name that is taken adds the next free number.

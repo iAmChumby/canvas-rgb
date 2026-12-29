@@ -15,7 +15,8 @@
   white-space: normal;
 }
 
-/* A refused Pause or Resume (#798): under its key, over the page, so nothing in the strip moves. */
+/* A refused Pause or Resume (#798): always below the strip, over the page, so it never clips
+   off the top edge of the window or moves anything in the strip. */
 .failed {
   position: absolute;
   top: calc(var(--under, 100%) + var(--s2));
@@ -32,12 +33,4 @@
   border-radius: var(--r-sm);
   background: var(--panel);
   white-space: normal;
-}
-
-/* Room in the bar: it stands beside the keys, inside the strip, and covers nothing. */
-.failed[data-place="bar"] {
-  top: 50%;
-  right: calc(100% + var(--s2));
-  translate: 0 -50%;
-  max-width: min(var(--room), 420px);
 }

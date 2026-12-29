@@ -18,6 +18,7 @@ export function BuilderHeader({
   groupName,
   backRef,
   onBack,
+  playingOn,
   canUndo,
   canRedo,
   onUndo,
@@ -34,6 +35,8 @@ export function BuilderHeader({
   count: number;
   dirty: boolean;
   saveState: "idle" | "saving";
+  /** The groups that play this stack now, by name: a Save reloads it on them and on no other. */
+  playingOn: string[];
   canSave: boolean;
   /** The Scenes page's open group, when the builder was opened from it. */
   groupHref?: string | null;
@@ -55,6 +58,7 @@ export function BuilderHeader({
   canExport?: boolean;
 }) {
   const contextInBody = useContextInBody();
+  const saveWords = playingOn.length > 0 ? `Save the stack and reload it on ${playingOn.join(", ")}` : "Save the stack";
   return (
     <>
       <PageTitle
@@ -143,8 +147,8 @@ export function BuilderHeader({
           size="sm"
           variant="primary"
           icon={<FloppyDisk size={14} />}
-          aria-label={dirty ? "Save the stack and show it on the lights, unsaved changes" : "Save the stack and show it on the lights"}
-          title="Save the stack and show it on the lights"
+          aria-label={dirty ? `${saveWords}, unsaved changes` : saveWords}
+          title={saveWords}
           busy={saveState === "saving"}
           disabled={!canSave}
           onClick={onSave}

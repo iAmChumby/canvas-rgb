@@ -1,1 +1,1 @@
-- With no effects installed, the Effects page no longer shows loading placeholders in the inspector; the empty library takes the whole page.
+- With no effects installed, the Effects page no longer looks as if it were still loading.

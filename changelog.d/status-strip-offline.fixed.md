@@ -1,0 +1,3 @@
+- The bar at the top says when OpenRGB is down or still connecting, even while another warning is showing.
+- When the lights cannot be paused or resumed, the message is no longer cut off at the top of the window.
+- The small light strip in the sidebar goes blank when canvas-rgb is not answering, instead of keeping old colors.

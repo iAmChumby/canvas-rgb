@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
@@ -141,6 +141,11 @@ describe("the stack builder's states", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add Solid" }));
     await waitFor(() => expect(layerNames()).toHaveLength(4));
     // The write lands; only the start is refused (#235).
+    // The stack plays already, so a Save starts it again on the groups that play it.
+    await act(async () => {
+      await api.activateEffect("stack:Sunset glow", { props: {}, preset: null });
+      await refreshAll();
+    });
     const start = vi.spyOn(api, "activateEffect").mockRejectedValueOnce(
       new ApiFailure(503, "service_unavailable", "the effect could not start: the engine is busy"),
     );
@@ -173,6 +178,11 @@ describe("the stack builder's states", () => {
     const loaded = layerNames().length;
     fireEvent.click(await screen.findByRole("button", { name: "Add Solid" }));
     await waitFor(() => expect(layerNames()).toHaveLength(loaded + 1));
+    // The stack plays already, so a Save starts it again on the groups that play it.
+    await act(async () => {
+      await api.activateEffect("stack:Sunset glow", { props: {}, preset: null });
+      await refreshAll();
+    });
     const start = vi.spyOn(api, "activateEffect").mockRejectedValueOnce(
       new ApiFailure(503, "service_unavailable", "the effect could not start: the engine is busy"),
     );

@@ -300,8 +300,8 @@ button.chip::before,
 /* ---------- the switch: a slot and a knob ---------- */
 
 .switch {
-  width: 40px;
-  height: 22px;
+  width: 42px;
+  height: 24px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--sunk);
@@ -312,8 +312,8 @@ button.chip::before,
 }
 
 .switch::after {
-  top: 2px;
-  left: 2px;
+  top: 3px;
+  left: 3px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -334,18 +334,18 @@ button.chip::before,
   background-color: var(--on-accent);
 }
 
-/* A peripheral switch that cannot be switched looks it (#572): faded, flat, no hover answer. */
-.rd-peri-toggle .switch:disabled {
+/* Any switch that cannot be switched looks it (#572): faded, flat, no hover answer. */
+.switch:disabled {
   cursor: not-allowed;
   opacity: 0.4;
   box-shadow: none;
 }
 
-.rd-peri-toggle .switch:disabled:hover {
+.switch:disabled:hover {
   border-color: var(--line);
 }
 
-.rd-peri-toggle .switch:disabled::after {
+.switch:disabled::after {
   box-shadow: none;
 }
 

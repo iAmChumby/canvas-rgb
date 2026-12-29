@@ -61,6 +61,11 @@
   text-overflow: ellipsis;
 }
 
+.scrollWrap {
+  position: relative;
+  min-height: 0;
+}
+
 .scroll {
   display: flex;
   flex-direction: column;
@@ -70,6 +75,31 @@
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--sunk);
+}
+
+.moreCue {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  left: 1px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 36px;
+  padding-bottom: var(--s1);
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  background: linear-gradient(to bottom, transparent, var(--sunk) 72%);
+  color: var(--dim);
+  font-size: var(--t14);
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.scroll[data-more="true"] + .moreCue {
+  opacity: 1;
 }
 
 .compact .scroll {
@@ -170,7 +200,7 @@
   border: 1px solid color-mix(in srgb, var(--hw-tone) 45%, var(--line));
   border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--hw-tone) 12%, var(--panel));
-  color: var(--hw-tone);
+  color: color-mix(in srgb, var(--hw-tone) 80%, var(--ink));
   font-size: var(--t14);
   font-weight: 600;
   line-height: 1.2;

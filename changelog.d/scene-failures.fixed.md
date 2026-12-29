@@ -1,2 +1,2 @@
-- A failed scene command now says what failed instead of the playing scene's name: a refused switch names the scene it could not switch to, a new or duplicated scene says it was not created, a delete names the scene it did not delete, and a reorder says the scene order was not saved.
-- A failed scene rename shows one message under the new name and no longer adds a false "Changed in another window" message.
+- When a scene cannot be switched, made, renamed, moved or deleted, the message says which one and what failed.
+- A failed rename shows one message, without a false "Changed in another window".

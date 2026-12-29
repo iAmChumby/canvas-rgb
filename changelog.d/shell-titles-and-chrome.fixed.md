@@ -1,0 +1,5 @@
+- A switch that cannot be used now looks switched off, and every switch is a little larger.
+- Each page has its own window title.
+- In a small window, "Help and About" fits in the sidebar and a warning keeps its words beside the icon.
+- When the editor stops working, the technical text is folded away under Technical details.
+- The search button names its shortcut, Ctrl+K.

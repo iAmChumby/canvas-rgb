@@ -109,6 +109,7 @@ export function RailDeck() {
       {tab === "lights" ? (
         <LightsPanel
           paused={paused}
+          offline={down || status === null}
           activeId={activeId}
           activeName={sceneName ?? active?.name ?? null}
           presetId={sceneName ? null : activeId}
@@ -135,6 +136,7 @@ export function RailDeck() {
 
 function LightsPanel({
   paused,
+  offline,
   activeId,
   activeName,
   presetId,
@@ -149,6 +151,7 @@ function LightsPanel({
   onFail,
 }: {
   paused: boolean;
+  offline: boolean;
   activeId: string | null;
   activeName: string | null;
   /** The effect whose preset the row names after it: none when the row names a scene. */
@@ -203,7 +206,7 @@ function LightsPanel({
 
   return (
     <div className="rail-deck-panel" role="group" aria-label="Lights">
-      <RailStrip scene={scene} effectId={activeId} paused={paused} />
+      <RailStrip scene={scene} effectId={activeId} paused={paused} offline={offline} />
 
       <div className="rail-deck-row">
         <span className="rail-deck-name">

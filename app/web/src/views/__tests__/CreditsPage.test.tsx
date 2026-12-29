@@ -88,6 +88,23 @@ describe("the Credits page", () => {
     await waitFor(() => expect(screen.getByText("Talks to the hardware.")).toBeTruthy());
   });
 
+  it("explains a missing credits file without showing raw HTTP status codes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    render(<CreditsView />);
+    expect(await screen.findByText("The credits file is missing from this build.")).toBeTruthy();
+    expect(screen.queryByText(/404/)).toBeNull();
+    expect(screen.queryByText(/answered/i)).toBeNull();
+    expect(screen.getByText(/docs\/thanks\.md/)).toBeTruthy();
+  });
+
+  it("does not show raw HTTP status codes for other non-OK responses", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500 })));
+    render(<CreditsView />);
+    expect(await screen.findByText("The credits and licenses could not be loaded.")).toBeTruthy();
+    expect(screen.queryByText(/500/)).toBeNull();
+    expect(screen.queryByText(/answered/i)).toBeNull();
+  });
+
   it("says so when the browser refuses to open a credit link", async () => {
     vi.mocked(openExternal).mockRejectedValueOnce(new Error("no browser"));
     render(<CreditsView />);

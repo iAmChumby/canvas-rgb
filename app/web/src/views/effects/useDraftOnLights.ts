@@ -126,7 +126,8 @@ export function useDraftOnLights({
     }
   };
 
-  const stopDraft = async () => {
+  /** Puts back what played before the draft. True when the lights are free of it. */
+  const stopDraft = async (): Promise<boolean> => {
     draftOn.current = false;
     cancelRestorePolling();
     setDraftState("restoring");
@@ -135,17 +136,19 @@ export function useDraftOnLights({
     const epoch = session.current?.epoch;
     try {
       const answer = await api.deleteDraft(epoch);
-      if (!mounted.current) return;
+      if (!mounted.current) return true;
       setDraftState("off");
       if (answer.applied === false) {
         // Another page owns the lights now: this Stop ended nothing, and saying it did would be
         // a lie (D95.4.4, item 4).
         setDraftNote("Another window has the lights now; this window's Stop ended nothing.");
       } else if (answer.note) setDraftNote(answer.note);
+      return true;
     } catch (e) {
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       setDraftState("restore-error");
       setDraftError(caught(e));
+      return false;
     }
   };
 

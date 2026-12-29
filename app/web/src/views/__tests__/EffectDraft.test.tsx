@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
-import { getSnap, patchSnap, refreshAll } from "@/lib/store";
+import { getSnap, refreshAll } from "@/lib/store";
 import { editorContent } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
@@ -84,23 +84,16 @@ async function beatGaps(): Promise<number[]> {
   return times.slice(1).map((at, i) => at - (times[i] ?? at));
 }
 
-/** Makes one group of the active scene play the sample effect in the snapshot, so Save tries to reload it. */
-function markSamplePlaying() {
-  const current = getSnap().scenes;
-  if (!current) return;
-  const scene = current.scenes.find((s) => s.id === current.active) ?? current.scenes[0];
-  if (!scene) return;
-  const first = scene.groups[0];
-  if (!first) return;
-  const changed = {
-    ...scene,
-    groups: [
-      { ...first, plays: { type: "effect" as const, effect: "html:fixture-sample", props: {} } },
-      ...scene.groups.slice(1),
-    ],
-  };
-  patchSnap({ scenes: { ...current, scenes: current.scenes.map((s) => (s.id === changed.id ? changed : s)) } });
+/** Makes the first group of the active scene play this effect, so a Save reloads the sample there (or, put back, does not). */
+async function markPlaying(effect: string) {
+  const current = await api.scenes.list();
+  const scene = current.scenes.find((s) => s.id === current.active)!;
+  const [first, ...rest] = scene.groups;
+  const groups = [{ ...first!, plays: { type: "effect" as const, effect, props: {} } }, ...rest];
+  await api.scenes.put(scene.id, { scene: { ...scene, groups }, expected_rev: scene.rev });
+  await refreshAll();
 }
+const markSamplePlaying = () => markPlaying("html:fixture-sample");
 
 async function replaceSource(text: string) {
   const content = await editorContent();
@@ -450,6 +443,7 @@ describe("the draft on the lights", () => {
   });
 
   it("saves through the import route and ends the draft without starting the effect on every group", async () => {
+    await act(async () => markPlaying("aurora"));
     // The failed-activate test before this one saved the file under the new title.
     await openEditor("Edited sample");
     await replaceSource(EDITED);

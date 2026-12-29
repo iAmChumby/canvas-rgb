@@ -1,1 +1,1 @@
-- An out-of-range number in an effect's settings now shows its message across the whole row instead of in a narrow column.
+- The message for a number that is out of range uses the full width of an effect's settings.

@@ -154,7 +154,7 @@ describe("saving an effect from the code editor", () => {
       expect(spy).toHaveBeenCalledWith("html:fixture-sample", {
         props: {},
         preset: null,
-        groups: ["Case fans"],
+        groups: [before.find((g) => g.name === "Case fans")?.id],
       }),
     );
     // No press played the effect on another group.

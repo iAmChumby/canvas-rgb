@@ -123,6 +123,7 @@ describe("Updates while the background service is down (#1087)", () => {
       );
     });
     expect(screen.getByRole("heading", { name: "canvas-rgb is not answering" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Fans" })).toBeTruthy();
     expect(screen.queryByTestId("fans-child")).toBeNull();
   });
 

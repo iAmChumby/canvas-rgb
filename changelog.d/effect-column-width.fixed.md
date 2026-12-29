@@ -1,1 +1,1 @@
-- A group row's effect column is wider, so Rainbow Wave and other long effect names show whole at 1440 wide.
+- Long effect names, such as Rainbow Wave, show in full on a scene's groups in a wide window.

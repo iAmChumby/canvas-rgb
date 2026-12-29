@@ -3,7 +3,7 @@
 // The stack builder (D95.5): the Effects route in build mode. The picture and its layers on the
 // left, the picked layer on the right, the stack's presets below it. The preview is the daemon's
 // second engine (`?stack=1`); Try on the lights is a stack draft; Save writes the stack and
-// activates it. Nothing here writes an effect file or a stack except those two routes.
+// reloads it on the groups that already play it. Nothing here writes an effect file or a stack except those two routes.
 //
 // #257 phase 4 split the former 3,300-line component: the history (useStackHistory), the read
 // (useStackLoad), the preview and the draft on the lights (usePreview, useDraftOnLights), the
@@ -56,6 +56,7 @@ import { stackExportedSentence, stackExportFileName } from "@/lib/stackPack";
 import { notify } from "@/components/Notify";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { useSnap } from "@/lib/store";
+import { groupsPlaying } from "@/lib/groupsPlaying";
 import { buildGroupCanvas, wholeLightsCanvas } from "@/lib/groupCanvas";
 import { useStackHistory } from "@/views/effects/useStackHistory";
 import { useStackLoad } from "@/views/effects/useStackLoad";
@@ -292,6 +293,7 @@ export function StackBuilder({
   });
 
   const lights = useDraftOnLights({ count, session, mounted: mountedRef, stackForServer });
+  const playingOn = groupsPlaying(scenes, load.base?.id ?? null).map((g) => g.name);
   const saver = useSaveAndLeave({
     isNew,
     name,
@@ -312,6 +314,8 @@ export function StackBuilder({
     onName,
     onWriteCode,
     endDraft: lights.endDraft,
+    draftState: lights.draftState,
+    stopDraft: lights.stopDraft,
     loadPresets: load.loadPresets,
     backRef,
     libraryRef,
@@ -392,6 +396,7 @@ export function StackBuilder({
         count={count}
         dirty={dirty}
         saveState={saver.saveState}
+        playingOn={playingOn}
         canSave={count > 0 && load.phase === "ready" && load.loadError === null}
         groupHref={groupHref}
         groupName={groupName}

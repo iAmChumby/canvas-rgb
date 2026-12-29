@@ -45,7 +45,12 @@ export function GoBack({ u }: { u: UpdateState }) {
         />
       )}
       {u.go_back_error && (
-        <ErrorState compact className="upd-back-line" message={`canvas-rgb could not go back. ${u.go_back_error}`} />
+        <ErrorState
+          compact
+          className="upd-back-line"
+          message={`canvas-rgb could not go back. ${u.go_back_error}`}
+          next="Try again, or save diagnostics from Help if it keeps happening."
+        />
       )}
       {err && <ErrorState compact className="upd-back-line" error={err} />}
     </>
@@ -143,7 +148,7 @@ function GoBackPrompt({
               </Button>
             </>
           ) : (
-            <Button size="sm" variant="primary" data-access-key="g" aria-keyshortcuts="Alt+G" onClick={() => onChoose("keep")}>
+            <Button size="sm" data-access-key="g" aria-keyshortcuts="Alt+G" onClick={() => onChoose("keep")}>
               {key("Go back", "g")}
             </Button>
           )}

@@ -204,15 +204,28 @@ function CanvasStrip({ effectId, paused }: { effectId: string | null; paused: bo
   return <Cells paused={paused} setRef={setRef} />;
 }
 
+/** The strip while the daemon or engine is offline: cells stay neutral, never old colours. */
+function OfflineStrip({ paused }: { paused: boolean }) {
+  const { paint, setRef } = useCells();
+  useEffect(() => {
+    paint([]);
+  }, [paint]);
+  return <Cells paused={paused} setRef={setRef} />;
+}
+
 export function RailStrip({
   scene,
   effectId,
   paused,
+  offline = false,
 }: {
   /** True while a scene is active: the strip then reads the lights, never a thumbnail. */
   scene: boolean;
   effectId: string | null;
   paused: boolean;
+  /** True while the daemon or engine is down: clear cells instead of showing old colours. */
+  offline?: boolean;
 }) {
+  if (offline) return <OfflineStrip paused={paused} />;
   return scene ? <SceneStrip paused={paused} /> : <CanvasStrip effectId={effectId} paused={paused} />;
 }

@@ -59,27 +59,29 @@ export function UpdatesPanel() {
       </Field>
       {/* The reason sits with the controls it governs (#738), not three rows below them. */}
       {!acts && <p className="mute upd-note">Update checks run in the tray app only.</p>}
-      <div className="upd-status">
-        {status && u ? (
-          <>
-            <StateDot tone={status.tone}>{status.text}</StateDot>
-            <span className="upd-status-acts">
-              {isSkipped(u) && u.phase.kind !== "checking" && (
-                <Button size="sm" variant="ghost" disabled={!acts} onClick={() => run(updateUnskip)}>
-                  Undo
-                </Button>
-              )}
-              {u.available && !isSkipped(u) && (
-                <ButtonLink href="/updates/" size="sm" variant="ghost">
-                  What&rsquo;s new
-                </ButtonLink>
-              )}
-            </span>
-          </>
-        ) : (
-          <span className="mute upd-note" aria-busy={(acts && !u) || undefined}>{acts && !u ? <InlineSkeleton width="18ch" /> : "—"}</span>
-        )}
-      </div>
+      {(status && u) || acts ? (
+        <div className="upd-status">
+          {status && u ? (
+            <>
+              <StateDot tone={status.tone}>{status.text}</StateDot>
+              <span className="upd-status-acts">
+                {isSkipped(u) && u.phase.kind !== "checking" && (
+                  <Button size="sm" variant="ghost" disabled={!acts} onClick={() => run(updateUnskip)}>
+                    Undo
+                  </Button>
+                )}
+                {u.available && !isSkipped(u) && (
+                  <ButtonLink href="/updates/" size="sm" variant="ghost">
+                    What&rsquo;s new
+                  </ButtonLink>
+                )}
+              </span>
+            </>
+          ) : (
+            <span className="mute upd-note" aria-busy="true"><InlineSkeleton width="18ch" /></span>
+          )}
+        </div>
+      ) : null}
       {err && <ErrorState compact error={err} />}
     </>
   );

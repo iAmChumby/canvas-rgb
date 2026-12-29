@@ -8,7 +8,7 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { Greeting } from "@/views/editor/Greeting";
 import { Fold, StepFrame } from "@/views/editor/OnboardStep";
 import { HELLO_EFFECT } from "@/views/editor/onboardEffects";
-import { rescanForDevices, refreshStatus, useSnap } from "@/lib/store";
+import { getSnap, rescanForDevices, refreshStatus, useSnap } from "@/lib/store";
 import { signalRgbStep } from "@/lib/setup";
 import s from "@/views/editor/onboarding.module.css";
 import { ErrorState } from "@/components/ErrorState";
@@ -142,13 +142,23 @@ function Gate({
   }, []);
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const check = async () => {
     setChecking(true);
+    setCheckError(null);
+    setChecked(false);
     try {
       await refreshStatus();
+      const snap = getSnap();
+      if (snap.statusError !== null) {
+        setCheckError(snap.statusError);
+        return;
+      }
+      if (snap.status?.conflicts.some((c) => c.kind === "signal_rgb")) {
+        setChecked(true);
+      }
     } finally {
       setChecking(false);
-      setChecked(true);
     }
   };
   // One message per cause the service can tell apart: the process has a tray icon, the
@@ -167,9 +177,18 @@ function Gate({
         <Waiting />
         Watching for it to quit
       </p>
-      <p className={`${s.hint} ${s.outcome}`} aria-live="polite">
-        {checked ? "SignalRGB is still running." : ""}
-      </p>
+      {checkError ? (
+        <ErrorState
+          compact
+          context="Could not check whether SignalRGB is still running:"
+          error={checkError}
+          next="Press Check again."
+        />
+      ) : (
+        <p className={`${s.hint} ${s.outcome}`} aria-live="polite">
+          {checked ? "SignalRGB is still running." : ""}
+        </p>
+      )}
     </StepFrame>
   );
 }

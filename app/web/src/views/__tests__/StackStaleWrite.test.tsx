@@ -216,7 +216,7 @@ describe("a stack builder that stays open after Save and leave (#473)", () => {
     // #798: one message says both, the save and why the page is still open.
     const why = await screen.findByText(STAYED);
     const note = why.closest(".notify-body")!;
-    expect(note.textContent).toContain("is saved and running on your lights");
+    expect(note.textContent).toContain("is saved. No group plays it yet.");
     expect(document.querySelectorAll(".notify-body")).toHaveLength(1);
   });
 

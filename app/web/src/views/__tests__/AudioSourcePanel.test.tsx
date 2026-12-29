@@ -298,6 +298,13 @@ describe("AudioSourcePanel (#166)", () => {
     expect(el.querySelectorAll("*")).toHaveLength(0);
   });
 
+  it("shows the dBFS unit visibly beside the peak reading", async () => {
+    const { container } = render(<AudioSourcePanel />);
+    await screen.findByRole("combobox", { name: /^Audio source/ });
+    const row = container.querySelector(".audio-reading-row");
+    expect(row?.textContent).toContain("dBFS");
+  });
+
   it("shows Listen for a saved input that is missing from the endpoint list (S8)", async () => {
     // GONE (an unplugged mic) is not listed; the request still names a capture
     // endpoint, so it is an input selection and Listen belongs on screen.

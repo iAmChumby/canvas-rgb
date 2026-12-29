@@ -1,1 +1,1 @@
-- Opening a sheet by a click no longer opens a tooltip by itself: not for cut-off text elsewhere on the page, and not for its Close key.
+- Opening a panel with a click no longer opens a tooltip by itself.

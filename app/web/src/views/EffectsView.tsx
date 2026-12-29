@@ -713,6 +713,7 @@ export function EffectsView() {
         props: {},
         preset,
         // No group named is every group: a daemon from before scenes has no groups to name.
+        // By id: two groups can carry the same name, and a name finds only the first.
         ...(onGroups && onGroups.length > 0 ? { groups: onGroups } : {}),
       });
       await refreshAll();
@@ -751,8 +752,25 @@ export function EffectsView() {
   const applyPreset = async (name: string) => {
     const d = detailRef.current;
     if (!d) return;
+    // A preset is a value of this effect, so it changes only the groups that already play it
+    // (#1211). No group named is every group in the API, so never send that when the scene has
+    // answered and none of its groups plays the effect. A daemon without scenes has no groups:
+    // there the old call still plays on every light.
+    const groups = playedGroups
+      .filter((g) => g.plays.type === "effect" && g.plays.effect === d.schema.id)
+      .map((g) => g.id);
+    if (scenesAnswer !== null && groups.length === 0) {
+      throw new Error("No group plays this effect. Play it on a group first.");
+    }
+    if (scenesAnswer === null && scenesError === null) {
+      throw new Error("The scene is still being read. Try again in a moment.");
+    }
     try {
-      await api.activateEffect(d.schema.id, { props: {}, preset: name });
+      await api.activateEffect(d.schema.id, {
+        props: {},
+        preset: name,
+        ...(groups.length > 0 ? { groups } : {}),
+      });
     } catch (e) {
       if (e instanceof ApiFailure && e.status === 404) return gone("That preset was removed in another window");
       throw e;
@@ -1533,7 +1551,7 @@ export function EffectsView() {
             ? [{ id: g.id, name: g.name, props: g.plays.props }]
             : [],
         );
-  const playingHere = appliedGroups.map((g) => g.name);
+  const playingHere = appliedGroups.map((g) => g.id);
   // A daemon without scenes has no groups to read: its one active effect is the running one.
   const running =
     selectedId !== null &&

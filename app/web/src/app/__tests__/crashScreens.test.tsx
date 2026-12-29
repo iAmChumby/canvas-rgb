@@ -15,7 +15,11 @@ describe("crash and unknown-address screens (#886)", () => {
     render(<PageError error={new Error("boom")} />);
     expect(screen.getByText("This page stopped working.")).toBeTruthy();
     expect(screen.getByText(/lights and fans are not stopped/)).toBeTruthy();
-    expect(screen.getByText("boom")).toBeTruthy();
+    const detail = screen.getByText("boom");
+    const disclosure = detail.closest("details");
+    expect(disclosure).toBeTruthy();
+    expect(disclosure?.open).toBe(false);
+    expect(screen.getByText("Technical details")).toBeTruthy();
     for (const name of ["Reload", "Copy error", "Report issue"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }

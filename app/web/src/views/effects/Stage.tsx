@@ -666,7 +666,11 @@ export function Stage({
                 >
                   {light.label &&
                     (!labelPlan || labelPlan.has(key)) &&
-                    !(drop && stageW > 0 && light.box.y * pxPerUnit < STRIP_PX) && <em>{light.label}</em>}
+                    !(drop && stageW > 0 && light.box.y * pxPerUnit < STRIP_PX) && (
+                      <em data-tip={light.label} data-tip-cut="">
+                        {light.label}
+                      </em>
+                    )}
                 </span>
               );
             })}

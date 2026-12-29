@@ -1,1 +1,1 @@
-- A refused fan profile switch now says so under the profile keys, where the switch was pressed, and the profile that was on stays on.
+- When a fan profile cannot be switched to, the reason shows under the profile keys.

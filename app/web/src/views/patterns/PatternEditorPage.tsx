@@ -24,6 +24,7 @@ import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
 import { refreshPatterns } from "@/lib/store";
+import { PageTitle } from "@/shell/PageHeader";
 import { PATTERN_GUARD, PatternEditor } from "@/views/patterns/PatternEditor";
 import type { Arrangement } from "@/proto/Arrangement";
 import type { Frame } from "@/proto/Frame";
@@ -131,51 +132,63 @@ export function PatternEditorPage() {
 
   if (error !== null) {
     return (
-      <ErrorState
-        className={s.pageBlock}
-        error={error}
-        onRetry={retry}
-      />
+      <>
+        <PageTitle title="Patterns" />
+        <ErrorState
+          className={s.pageBlock}
+          error={error}
+          onRetry={retry}
+        />
+      </>
     );
   }
   if (noneYet) {
     return (
-      <EmptyState
-        icon={<SquaresFour size={24} weight="bold" />}
-        title="No patterns yet"
-        action={
-          <Button
-            variant="primary"
-            icon={<Plus size={14} weight="bold" aria-hidden="true" />}
-            onClick={() => router.push("/effects/")}
-          >
-            New pattern
-          </Button>
-        }
-      >
-        None are saved on this machine. Patterns are made in Effects: New effect, then Pattern.
-      </EmptyState>
+      <>
+        <PageTitle title="Patterns" />
+        <EmptyState
+          icon={<SquaresFour size={24} weight="bold" />}
+          title="No patterns yet"
+          action={
+            <Button
+              variant="primary"
+              icon={<Plus size={14} weight="bold" aria-hidden="true" />}
+              onClick={() => router.push("/effects/")}
+            >
+              New pattern
+            </Button>
+          }
+        >
+          None are saved on this machine. Patterns are made in Effects: New effect, then Pattern.
+        </EmptyState>
+      </>
     );
   }
   if (pattern === null) {
     return (
-      <p className={s.pageLine} aria-busy="true">
-        Opening the pattern… <WaitMark busy label="Opening the pattern" />
-      </p>
+      <>
+        <PageTitle title="Patterns" />
+        <p className={s.pageLine} aria-busy="true">
+          Opening the pattern… <WaitMark busy label="Opening the pattern" />
+        </p>
+      </>
     );
   }
   return (
-    <PatternEditor
-      // A saved pattern and a rebuilt one are two editors, never one document drawn twice.
-      key={pattern.id}
-      pattern={pattern}
-      note={note}
-      onSave={save}
-      // Replace, not push: the editor's entry becomes the effects page, so one Back goes to where
-      // the person came from and never reopens a fresh editor.
-      onCancel={() => router.replace("/effects/")}
-      ownsEntry
-    />
+    <>
+      <PageTitle title="Patterns" />
+      <PatternEditor
+        // A saved pattern and a rebuilt one are two editors, never one document drawn twice.
+        key={pattern.id}
+        pattern={pattern}
+        note={note}
+        onSave={save}
+        // Replace, not push: the editor's entry becomes the effects page, so one Back goes to where
+        // the person came from and never reopens a fresh editor.
+        onCancel={() => router.replace("/effects/")}
+        ownsEntry
+      />
+    </>
   );
 }
 
