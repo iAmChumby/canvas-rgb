@@ -35,9 +35,8 @@ pub enum PeripheralsCommand {
     },
     /// Create a first saved profile on a controller with no saved profile.
     ///
-    /// Saves to the store of the mode the controller is in (XInput or DirectInput). Keeping a
-    /// DirectInput save through a power cycle and using it over Bluetooth come from reading the
-    /// controller's firmware and are not yet tried on a controller.
+    /// Saves to the store of the mode the controller is in (XInput or DirectInput). Playing
+    /// with a DirectInput save over Bluetooth is not yet tried on a controller.
     CreateProfile {
         /// The peripheral's id.
         id: String,

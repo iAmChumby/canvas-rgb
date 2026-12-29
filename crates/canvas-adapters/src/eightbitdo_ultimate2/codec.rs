@@ -165,12 +165,12 @@ pub fn platform_select_request(mode: u16) -> Vec<u8> {
 }
 
 /// Check the pad's reply to the platform-select request: report `0x02`, class `04`, the `04 00`
-/// header copy, request word `0x14` and zeros after it (a positive acknowledgement). This is the
-/// reply `mode_probe.py` accepted from the pad; a negative reply carries a non-zero byte after
-/// the word and is refused.
+/// header copy, request word `0x14`, a zero length with its empty checksum `ff ff` in bytes 8 and 9,
+/// and zeros after it (a positive acknowledgement). A real pad sent exactly this on 2026-12-29
+/// (#1205); anything else is refused.
 pub fn parse_platform_select_reply(frame: &[u8]) -> Result<(), String> {
-    if frame.len() < 6 {
-        return Err(format!("reply is {} bytes, an acknowledgement needs 6", frame.len()));
+    if frame.len() < 10 {
+        return Err(format!("reply is {} bytes, a platform select reply needs 10", frame.len()));
     }
     if frame[0] != IN_ID || frame[1] != 0x04 {
         return Err(format!("reply starts {:02x} {:02x}, not {IN_ID:02x} 04", frame[0], frame[1]));
@@ -182,8 +182,8 @@ pub fn parse_platform_select_reply(frame: &[u8]) -> Result<(), String> {
     if req != REQ_PLATFORM_SELECT {
         return Err(format!("reply answers request word {req}, not {REQ_PLATFORM_SELECT}"));
     }
-    if frame[6..].iter().any(|b| *b != 0) {
-        return Err("reply is negative or carries extra bytes after the request word".into());
+    if frame[6..10] != [0, 0, 0xFF, 0xFF] || frame[10..].iter().any(|b| *b != 0) {
+        return Err("reply is negative or carries unexpected bytes after the request word".into());
     }
     Ok(())
 }
@@ -275,13 +275,18 @@ pub fn parse_ack_reply(frame: &[u8], want: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// A pad acknowledgement as the fake pad sends it: `02 04 04 00 <request word>` + zeros.
+/// A pad acknowledgement as the fake pad sends it: `02 04 04 00 <request word>` + zeros. The answer
+/// to the platform select also carries the empty checksum `ff ff` in bytes 8 and 9, as a real pad's
+/// does (read 2026-12-29, #1205).
 pub fn ack_frame(request_word: u16) -> Vec<u8> {
     let mut f = vec![0u8; REPORT_LEN];
     f[0] = IN_ID;
     f[1] = 0x04;
     f[2..4].copy_from_slice(&4u16.to_le_bytes());
     f[4..6].copy_from_slice(&request_word.to_le_bytes());
+    if request_word == REQ_PLATFORM_SELECT {
+        f[8..10].copy_from_slice(&[0xFF, 0xFF]);
+    }
     f
 }
 
@@ -1422,12 +1427,18 @@ mod tests {
         assert!(mode_query_request()[6..].iter().all(|b| *b == 0));
         assert_eq!(mode_query_request().len(), REPORT_LEN);
 
-        // The reply mode_probe.py waited for: 02 04 04 00 14 00 ... (byte 2..4 = 04 00, word 0x14).
+        // What a real pad answered on 2026-12-29 (#1205): the empty checksum `ff ff` is in bytes 8
+        // and 9, and everything after it is zero.
         let mut reply = vec![0u8; REPORT_LEN];
-        reply[..6].copy_from_slice(&hex_bytes("020404001400"));
+        reply[..10].copy_from_slice(&hex_bytes("0204040014000000ffff"));
         assert_eq!(parse_platform_select_reply(&reply), Ok(()));
+        assert_eq!(ack_frame(REQ_PLATFORM_SELECT), reply, "the fake pad answers as the real one");
         let mut negative = reply.clone();
         negative[6] = 1;
+        let mut checksum = reply.clone();
+        checksum[8] = 0;
+        let mut extra = reply.clone();
+        extra[10] = 1;
         for (what, bytes) in [
             ("short", hex_bytes("02040400")),
             ("report id", hex_bytes("030404001400")),
@@ -1435,6 +1446,8 @@ mod tests {
             ("header copy", hex_bytes("020405001400")),
             ("request word", hex_bytes("020404000100")),
             ("negative", negative),
+            ("checksum", checksum),
+            ("extra bytes", extra),
         ] {
             assert!(parse_platform_select_reply(&bytes).is_err(), "{what}");
         }
