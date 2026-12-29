@@ -1,2 +1,3 @@
-- The fan page says "Not on my board" gives the fan back to the board, says "never below" for the board's lowest speed, calls a hot limit "default" rather than "automatic", and says "no control" for a fan that can only be read.
-- The fan test answer "A fan slowed or stopped" is no longer red.
+- Fans: "Not on my board" says it gives the fan back to BIOS, and a fan that can only be read says "no control".
+- Fans: the lowest speed of the board and of one fan no longer share a name.
+- The fan test's answer "A fan slowed or stopped" is no longer red: it is a normal answer.

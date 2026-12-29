@@ -43,7 +43,7 @@ describe("LitCountStep", () => {
     show();
     expect(
       screen.getByText(
-        "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal.",
+        "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal, so type how many devices.",
       ),
     ).toBeTruthy();
   });

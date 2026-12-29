@@ -1340,6 +1340,8 @@ function MoreKey({ open, onToggle, fallback }: { open: boolean; onToggle: () => 
   );
 }
 
+const BACK_TO_BIOS = "Gives this fan back to BIOS.";
+
 /**
  * Issue #146: the owner's word on whether a header is on this board. A header the board does
  * not route can be shown anyway; a header on the board can be taken off it. While the word is
@@ -1393,11 +1395,12 @@ function HeaderAvailability({ header }: { header: FanHeaderStatus }) {
             icon={<EyeSlash size={14} />}
             busy={sent === "hide"}
             disabled={sent !== null && sent !== "hide"}
+            title={readOnly ? undefined : BACK_TO_BIOS}
             onClick={() => void send("hide", false)}
           >
             Not on my board
           </Button>
-          {!readOnly && <span className="mute">Gives this fan back to BIOS.</span>}
+          {!readOnly && <span className="mute fan-back-note">{BACK_TO_BIOS}</span>}
         </>
       )}
       {override !== null && (

@@ -1159,7 +1159,6 @@ function PeripheralDetail({
     );
   }
 
-
   return (
     <div className="stack">
       {/* The device head, with Access merged into it: what may be done with it is a switch
@@ -1419,7 +1418,6 @@ function PeripheralDetail({
           </div>
         </Panel>
       )}
-
 
       {/* The sections in columns: a panel never breaks across two of them. */}
       {showsSettings && <div className="rd-peri-sections">{columnPanels}</div>}

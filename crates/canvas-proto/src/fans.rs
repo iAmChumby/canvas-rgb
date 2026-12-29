@@ -586,7 +586,7 @@ pub struct HotLimitStatus {
     pub limit_c: f32,
     /// `true` when the user set it; `false` when it is automatic.
     pub user_set: bool,
-    /// The automatic value (what "Reset to automatic" gives).
+    /// The automatic value (what "Reset to default" gives).
     pub auto_c: f32,
     /// The part's rated maximum, when known (`None` for board sensors).
     pub rated_max_c: Option<f32>,

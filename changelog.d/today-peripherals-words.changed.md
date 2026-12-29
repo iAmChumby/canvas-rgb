@@ -1,1 +1,3 @@
-- The peripherals page no longer lists what each connection can do. It names the connection in use, shows the kind and vendor under a device name without its hardware ID, offers no "Why isn't my peripheral here?" link over Bluetooth, and says "Stage 2" rather than "2" for the active DPI stage.
+- Peripherals: the table of what each connection can do is gone; the page names the connection in use.
+- Peripherals: the hardware ID is no longer beside the name; point at the line to see it.
+- Mouse: the active DPI stage reads "Stage 2" instead of "2".

@@ -25,7 +25,7 @@ const ENTRY_MOST = 65535;
 
 /** What each answer means, in plain words. Beside the entry until a refusal takes the line. */
 export const HINT =
-  "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal.";
+  "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal, so type how many devices.";
 
 export function LitCountStep({
   copies,
