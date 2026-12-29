@@ -1,3 +1,3 @@
-- First-run cards center cleanly at 900x600 without clipping the troubleshooting rows.
-- Pressing Check again on the SignalRGB screen shows an error when the status check fails instead of claiming SignalRGB is still running.
-- Credits explains in plain words when the generated credits file is missing from a build instead of showing an HTTP status code.
+- First-time setup fits a small window: the steps under "No lights found" are no longer cut off.
+- Check again, on the SignalRGB step, tells you when the check itself failed.
+- The Credits page says in plain words when its file is missing.

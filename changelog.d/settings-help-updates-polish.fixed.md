@@ -1,4 +1,4 @@
-- Settings shows dBFS beside the audio peak reading, removes the stray dash under the tray-only updates note, and uses Backup and Restore row labels beside the Export and Import buttons.
-- Help boosts contrast on found-hardware badges and shows a More below cue when the list scrolls.
-- Updates raises contrast on issue tags, stops styling the single Go back button as primary, explains why Check now is off during rollback, and demotes the Install anyway button for skipped versions.
-- Stack builder raises the on-canvas speed pill clear of device label boxes and adds tooltips to cut device labels.
+- Settings shows the unit beside the audio level, and names its Export and Import rows Backup and Restore.
+- The list of found hardware in Help shows when there is more below, and its labels are easier to read in the light theme.
+- Updates says why Check now is off while going back to an older version, and a version you skipped is offered as "Install it anyway".
+- In the stack editor, the speed control no longer covers the device names, and a cut-off name shows in full when you point at it.

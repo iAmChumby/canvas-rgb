@@ -1,3 +1,3 @@
-- The Pause/Resume error message now sits below the top strip instead of clipping off the top edge.
-- The top strip still shows when OpenRGB is down or links are connecting even when the fault list is empty or a device is away.
-- The sidebar light strip clears to neutral when the background service or render engine is down.
+- The bar at the top says when OpenRGB is down or still connecting, even while another warning is showing.
+- When the lights cannot be paused or resumed, the message is no longer cut off at the top of the window.
+- The small light strip in the sidebar goes blank when canvas-rgb is not answering, instead of keeping old colors.

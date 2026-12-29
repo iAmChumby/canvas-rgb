@@ -1683,11 +1683,6 @@ a.btn {
   border-color: var(--mute);
 }
 
-.switch:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
 .switch[aria-checked="true"] {
   border-color: transparent;
   background: var(--live);
