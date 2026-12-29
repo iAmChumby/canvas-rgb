@@ -314,6 +314,31 @@ scroll, so the content was clipped and unreachable.
   hyphen by itself), and a bounded native
   `<details>` disclosure; guarded by `site/tests/site-frame.test.mjs`.
 
+- A tenth mechanism, same cause: a minimum height inside a box that clips (`overflow: hidden`), where
+  the box can be given less room than the minimum. The minimum then wins over the room, and what
+  sits below it is cut off where it stands, with no scroller of its own to reach it.
+  [#1206](https://github.com/iAmChumby/canvas-rgb/issues/1206): at 900x600 with the ARGB banner
+  showing, the stacked effect-editor code pane gets 181px; `.eff-code-body` kept
+  `min-height: 180px` under a 38px head, so in the installed app the last line of code and the foot
+  of its scrollbar were clipped by the pane's edge (measured in the demo export: the body ended
+  12.6px below the pane and the head was squeezed from 38px to 14px, its row invisible).
+  **Class fix:** done (#1206). The body's floor is five code lines
+  (`min-height: calc(var(--code-line) * 5)`), the head is `flex: none`, the errors list under the
+  code shrinks and scrolls inside its own cap instead of taking the code's height, the host's
+  whole-line rounding keeps one line instead of rounding to nothing, and the loading skeleton
+  takes the pane's height instead of its own 180px. Measured at 900x600 with and without the
+  banner and with the leave prompt open, in both themes: the last line reachable, the scrollbar
+  whole, no half line, the document not scrolling. Guarded by `tools/overflow-check.mjs` §6 (the
+  `effects-editor-banner` row: the cursor is taken to the last line and the body, host, scroller,
+  head and that line are measured against the pane's own bottom edge; with the old 180px floor it
+  reports the clip). Searched for siblings: the stack builder's picked-layer panel keeps its 180px
+  floor inside the side column's `overflow: hidden` (`app/web/src/styles/app.css`), measured never
+  binding (247px of room at 900x600, the presets panel whole below it); the onboarding panel's
+  520px floor sits under the 552px the frame allows at the smallest window (#933); the unknown
+  devices textarea's 204px stands inside a scrolling list; the receipt's 320px is held by a pane
+  that scrolls itself. Left UNKNOWN, not measured: the pattern stage's 120px floor
+  (`app/web/src/views/patterns/patterns.module.css`), whose editor does not open on the demo
+  patterns route in a probe.
 - **Room held for words that are not there:** "nothing may move" was met by laying out the longest
   message unseen (`visibility: hidden`, a fixed height, a transparent edge), so cards at rest showed
   gaps and indents with no cause a person could see: the update state line (two lines and a 15px

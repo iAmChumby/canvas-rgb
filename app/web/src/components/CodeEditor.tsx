@@ -202,6 +202,11 @@ export default function CodeEditor({
     });
     const editor = new EditorView({ state, parent });
     view.current = editor;
+    // The scroller takes focus (CodeMirror gives it tabindex -1) and showed in the accessibility
+    // tree as a nameless generic (#1206). Name it as the region it is, with the content's own
+    // label; the label effect below keeps that name current as the effect is renamed in code.
+    editor.scrollDOM.setAttribute("role", "region");
+    editor.scrollDOM.setAttribute("aria-label", label);
     return () => {
       editor.destroy();
       view.current = null;
@@ -218,6 +223,7 @@ export default function CodeEditor({
         EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" }),
       ),
     });
+    view.current?.scrollDOM.setAttribute("aria-label", label);
   }, [label]);
 
   // The source from outside (a revert, or the first load): put it in the view when it differs.

@@ -21,6 +21,9 @@
 //   - a figure's unit that has wrapped under the figure ("70" over "°C", #268);
 //   - a portal (a Popover or a Select's list, both drawn into `body`) that passes the window on any
 //     side, or the right edge of the box its opening control sits in;
+//   - the effect editor's code pane clipped by its own edge (#1206): its body, host or scroller
+//     ending below the pane's bottom, its head squeezed, or the last line of code unreachable at
+//     the scroller's bottom (the effects-editor-banner row drives the cursor to the last line);
 //   - on a desktop window (721 px and over, where a view fits the window and the document never
 //     scrolls: R1), a view's own scroll pane (FIT_PANES) that scrolls vertically, and each panel
 //     it cuts off at the bottom (#294). A pane is where R1 sends what is taller than the window; a
@@ -229,6 +232,27 @@ async function effectEditor(page) {
   await page.waitForSelector(".eff-editor", { timeout: T });
 }
 
+/**
+ * Effects (#1206): the editor with the standing ARGB banner showing, taken to the last line of
+ * code. At 900x600 the banner leaves the stacked code pane 181px; the measure (§6) then fails if
+ * the last line, the scroller or the body ends below the pane's own bottom edge, or the head is
+ * squeezed. The wait is for the scroller to be at its bottom, which Ctrl+End reaches at every
+ * size (a document that fits is already there).
+ */
+async function effectEditorBanner(page) {
+  await effectEditor(page);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.waitForFunction(
+    () => {
+      const s = document.querySelector(".cm-scroller");
+      return s !== null && s.scrollTop + s.clientHeight >= s.scrollHeight - 1;
+    },
+    undefined,
+    { timeout: T },
+  );
+}
+
 /** Effects: the HTML effect's Play on popover, or the sheet's on a phone. */
 async function playOn(page) {
   await page.getByRole("button", { name: "Sample HTML", exact: true }).click();
@@ -311,6 +335,8 @@ const VIEWS = [
   { name: "scenes-devices", url: "/", boxes: SCENE_BOXES, prep: scenesAddDevices },
   { name: "effects", url: "/effects/", boxes: ".effect-toolbar, .effect-card" },
   { name: "effects-editor", url: "/effects/?state=html", before: ".effect-card", prep: effectEditor },
+  // #1206: the same editor under the standing banner (`first-run` shows it), at the last line.
+  { name: "effects-editor-banner", url: "/effects/?state=html,first-run", before: ".effect-card", prep: effectEditorBanner },
   {
     name: "effects-playon",
     url: "/effects/?state=complete,html",
@@ -828,6 +854,38 @@ const MEASURE = ({ slack, extraBoxes, KNOWN_CLIPPED, FIT_PANES, TALL_PANES, CUE_
       }
     }
   }
+  // 6. The effect editor's code pane (#1206): the pane is overflow:hidden, so anything of it that
+  // ends below the pane's own bottom edge is clipped where it stands: the last line unreachable at
+  // the scroller's bottom, the scrollbar's foot cut, or the head squeezed to nothing. The last-line
+  // part is measured only when the scroller is at its bottom (the banner row's prep drives it
+  // there): with the scroller elsewhere the document's last line sits below the fold on purpose,
+  // inside the scroller's own clipping, and says nothing.
+  {
+    const code = document.querySelector(".eff-code");
+    if (code && drawnBox(code)) {
+      const cr = code.getBoundingClientRect();
+      // The inside of the pane's border: content may end there, not a pixel lower.
+      const innerBottom = cr.bottom - 1;
+      for (const sel of [".eff-code-body", ".cm-host", ".cm-scroller"]) {
+        const el = code.querySelector(sel);
+        if (!el || !drawnBox(el)) continue;
+        const over = el.getBoundingClientRect().bottom - innerBottom;
+        if (over > slack) hits.push({ kind: "code-clipped", el: name(el), box: name(code), text: "", over: round(over) });
+      }
+      const head = code.querySelector(".eff-code-head");
+      if (head && drawnBox(head) && head.scrollHeight > head.clientHeight + slack) {
+        hits.push({ kind: "code-head", el: name(head), box: name(code), text: text(head), over: round(head.scrollHeight - head.clientHeight) });
+      }
+      const scroller = code.querySelector(".cm-scroller");
+      const atBottom = scroller !== null && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+      const lines = atBottom ? [...code.querySelectorAll(".cm-line")] : [];
+      const last = lines[lines.length - 1];
+      if (last && drawnBox(last)) {
+        const over = last.getBoundingClientRect().bottom - innerBottom;
+        if (over > slack) hits.push({ kind: "code-last-line", el: name(last), box: name(code), text: text(last), over: round(over) });
+      }
+    }
+  }
   return {
     vw,
     boxes: boxes.length,
@@ -886,6 +944,12 @@ const describe = (x) => {
       return `${x.el} "${x.text}" ends ${x.over}px below the bottom of ${x.pane}, so it is cut off until the pane scrolls`;
     case "wrapped":
       return `${x.el} "${x.text}" has wrapped under its figure, ${x.over}px below the figure's bottom`;
+    case "code-last-line":
+      return `${x.el} "${x.text}" (the last line of code) ends ${x.over}px below the bottom of ${x.box}, so it cannot be scrolled into view (#1206)`;
+    case "code-clipped":
+      return `${x.el} ends ${x.over}px below the bottom of ${x.box}, so the code pane clips it (#1206)`;
+    case "code-head":
+      return `${x.el} "${x.text}" is squeezed by ${x.over}px inside ${x.box}, so its own row does not fit (#1206)`;
     default:
       return JSON.stringify(x);
   }

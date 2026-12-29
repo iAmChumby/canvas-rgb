@@ -1385,7 +1385,8 @@ export function EffectEditor({
                 <span
                   className="fig eff-file"
                   data-tip={`Save writes ${derivedFileName}`}
-                  aria-description={`Save writes ${derivedFileName}`}
+                  role="note"
+                  aria-label={`Save writes ${derivedFileName}`}
                   tabIndex={0}
                 >
                   {derivedFileName}
@@ -1395,7 +1396,8 @@ export function EffectEditor({
               <span
                 className="fig eff-file"
                 data-tip={`Save writes ${fileName}`}
-                aria-description={`Save writes ${fileName}`}
+                role="note"
+                aria-label={`Save writes ${fileName}`}
                 tabIndex={0}
               >
                 {fileName}
