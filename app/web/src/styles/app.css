@@ -2570,7 +2570,7 @@ button.chip:active:not(:disabled):not([aria-disabled="true"]) {
 }
 
 .tip:hover .tip-bubble,
-.tip:focus-within .tip-bubble {
+.tip:has(:focus-visible) .tip-bubble {
   opacity: 1;
 }
 
