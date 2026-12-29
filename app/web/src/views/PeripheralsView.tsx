@@ -53,7 +53,9 @@ import {
   connectionStateText,
   createProfilePrompt,
   isUnread,
+  DINPUT_CANNOT_SAVE,
   NO_PROFILE_PROBLEM,
+  PROFILE_CREATED,
   noProfileMode,
   known,
   kindWord,
@@ -309,7 +311,7 @@ export function PeripheralsView() {
   const [pickedStage, setPickedStage] = useState<number | null>(null);
   const [pickedButton, setPickedButton] = useState<string | null>(null);
   // The device key a write just landed on: the head says so until the next read replaces it.
-  const [written, setWritten] = useState<{ key: string } | null>(null);
+  const [written, setWritten] = useState<{ key: string; created?: boolean } | null>(null);
 
   // The first device is open already: the keys are the way to the others.
   const selectedId = pickedId ?? (list?.[0]?.id ?? null);
@@ -719,6 +721,7 @@ export function PeripheralsView() {
     }
     setAskingCreate(false);
     await loadDetail(id, true, true);
+    setWritten({ key: cacheKey(id, detail.info), created: true });
     setCreatingProfile(false);
   };
 
@@ -841,7 +844,8 @@ export function PeripheralsView() {
         <PeripheralDetail
           detail={detail}
           values={values}
-          written={written !== null && written.key === cacheKey(detail.info.id, detail.info)}
+          written={written !== null && !written.created && written.key === cacheKey(detail.info.id, detail.info)}
+          created={written?.created === true && written.key === cacheKey(detail.info.id, detail.info)}
           pickedStage={pickedStage}
           pickedButton={pickedButton}
           onPickStage={setPickedStage}
@@ -998,6 +1002,7 @@ function PeripheralDetail({
   detail,
   values,
   written,
+  created,
   pickedStage,
   pickedButton,
   onPickStage,
@@ -1023,6 +1028,8 @@ function PeripheralDetail({
   values: Values;
   /** A write just landed on this device: the head says so until a read replaces it. */
   written: boolean;
+  /** A first profile was just saved to this controller. */
+  created: boolean;
   pickedStage: number | null;
   pickedButton: string | null;
   onPickStage: (n: number | null) => void;
@@ -1044,9 +1051,11 @@ function PeripheralDetail({
   // No settings on this connection: one plain sentence says why, and nothing that
   // reads or changes a setting can be pressed. Kept values read earlier stay visible disabled.
   const noSettings = hasNoSettings(detail);
+  // DInput mode (#1205): nothing can be changed. A blank pad in it has no settings either.
+  const dinput = (detail.problem ?? "").startsWith(DINPUT_CANNOT_SAVE);
   // No settings because the pad holds no saved profile, not because of its connection: one can be
   // saved at any time, so Read again stays (#1089).
-  const noProfile = noSettings && (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM);
+  const noProfile = noSettings && (dinput || (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM));
   const modeForCreate = noProfile ? noProfileMode(detail.problem) : null;
   const canCreateProfile =
     noProfile && !offline && info.connection === "receiver_or_cable" && modeForCreate !== null;
@@ -1197,7 +1206,11 @@ function PeripheralDetail({
               {written ? (
                 // A write just landed: a quiet, persistent line where the read time stands,
                 // until the next read replaces it (FB39: the confirmation is at the object).
-                <span className={w.written}>Settings on the {noun} · written just now</span>
+                <span className={w.written}>
+                  {/* The controller's write is not read back from its storage (#1205), so the line
+                      says what was done and no more. */}
+                  {isController ? "Sent to the controller just now" : `Settings on the ${noun} · written just now`}
+                </span>
               ) : (
                 <>
                   {/* The third wording is never shown: it holds the width of the longest one. */}
@@ -1253,6 +1266,8 @@ function PeripheralDetail({
               label={
                 offline
                   ? `The ${noun} is not connected.`
+                  : dinput
+                  ? DINPUT_CANNOT_SAVE
                   : canCreateProfile
                   ? `Lets canvas-rgb create a profile for this mode on the ${noun}.`
                   : noProfile
@@ -1267,8 +1282,8 @@ function PeripheralDetail({
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
                   label="Change settings on this peripheral"
-                  checked={(!noSettings || canCreateProfile) && !offline && writes}
-                  disabled={(!canCreateProfile && noSettings) || offline || !reads}
+                  checked={(!noSettings || canCreateProfile) && !dinput && !offline && writes}
+                  disabled={(!canCreateProfile && noSettings) || dinput || offline || !reads}
                   onChange={(v) => onAccess({ writes: v })}
                 />
               </span>
@@ -1279,6 +1294,11 @@ function PeripheralDetail({
         {detail.problem && !noSettings && !(unread && detail.problem === NOT_READ_YET_PROBLEM) && !(readsOff && detail.problem === READS_OFF_PROBLEM) && (
           <p className="rule rule-warn" data-role="problem">
             {detail.problem}
+          </p>
+        )}
+        {created && (
+          <p className="rule" data-role="created" role="status">
+            {PROFILE_CREATED}
           </p>
         )}
       </Panel>

@@ -135,6 +135,12 @@ pub async fn get_peripheral(
     } else {
         (schema, Props::new(), Some(READS_OFF.to_string()), None, None)
     };
+    // Values that are shown and cannot be changed say why (#1205). A problem of the read itself
+    // comes first.
+    let problem = match problem {
+        None if access.reads => app.peripherals.changes_blocked(&device).await.map(str::to_string),
+        other => other,
+    };
     Ok(Json(PeripheralDetail {
         info,
         schema,
@@ -344,6 +350,10 @@ pub async fn get_peripheral_read(
     Json(app.peripherals.read_progress(&DeviceId(id)))
 }
 
+/// What a created profile is reported as (#1205). The read-back after the write sees the
+/// controller's memory, so only a restart of the controller shows that it kept the profile.
+const CREATED: &str = "Saved. Turn the controller off and on to check that it kept it.";
+
 /// `POST /api/v1/peripherals/{id}/profile`: creates a first saved profile on a controller whose
 /// fresh read shows a blank image (#1172).
 ///
@@ -419,10 +429,10 @@ pub async fn post_peripheral_create_profile(
         )
     } else if let Some(ref backup_name) = backup {
         format!(
-            "Created a default profile for {mode}. The old image was saved to peripheral-backups/{backup_name}."
+            "{CREATED} The old image was saved to peripheral-backups/{backup_name}."
         )
     } else {
-        format!("Created a default profile for {mode}.")
+        CREATED.to_string()
     };
     Ok(Json(CreateProfileResponse {
         created: !dry_run,

@@ -1059,7 +1059,7 @@
     "title": "Create first controller profile",
     "hint": "peripherals",
     "href": "/docs/cli/peripherals-create-profile",
-    "keywords": "create first controller profile peripherals creates a first saved default profile on a controller whose fresh read shows a blank image. saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. with `--dry-run`, checks every precondition without saving a copy or writing to the controller. /docs/cli/peripherals-create-profile"
+    "keywords": "create first controller profile peripherals creates a first saved default profile on a controller whose fresh read shows a blank image. saves and reads back a copy of what was on the controller before writing anything, then reads the new image back and restores the copy if anything does not match. with `--dry-run`, checks every precondition without saving a copy or writing to the controller. a controller in directinput mode is refused, `--dry-run` too: canvas-rgb does not save to it in that mode. after a profile is saved, turn the controller off and on to check that it kept it. /docs/cli/peripherals-create-profile"
   },
   {
     "title": "List audio sources",

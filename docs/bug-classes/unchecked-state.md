@@ -795,3 +795,10 @@ or acts as if a step worked without checking that it did.
   `a_service_that_stopped_answering_canvas_rgb_is_found` and
   `get_diag_check_says_when_the_service_does_not_answer`. No other check reads the state of
   canvas-rgb's own service from Windows alone.
+- [#1205](https://github.com/iAmChumby/canvas-rgb/issues/1205): a write was checked against the device's
+  memory and not its storage. The 8BitDo Ultimate 2 answers a profile read from RAM, so a profile committed
+  to the other mode's flash store read back byte for byte, was reported as saved, and was gone after a
+  restart. Fixed in part: nothing is written while the pad is in DInput mode (`check_mode` in
+  `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`), and a created profile asks for a restart as the
+  check. Tests: `crates/canvas-adapters/src/eightbitdo_ultimate2/dinput_tests.rs`. **The rule:** a read-back
+  proves what it reads from. Say "saved" only for what was read from storage, or say how to check it.

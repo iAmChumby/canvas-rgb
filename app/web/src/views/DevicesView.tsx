@@ -31,7 +31,7 @@ import { InlineSkeleton } from "@/components/Skeleton";
 import { ErrorPanel, LoadFrame } from "@/components/Loading";
 import { DeviceListShape } from "@/components/LoadShapes";
 import { api } from "@/lib/endpoints";
-import { NO_PROFILE_PROBLEM } from "@/lib/peripherals";
+import { DINPUT_CANNOT_SAVE, NO_PROFILE_PROBLEM } from "@/lib/peripherals";
 import { ROW_STATUS, deviceRows, holdOrder, inOrder, type DeviceRow } from "@/lib/deviceRows";
 import { useInlinePlace } from "@/lib/useInlinePlace";
 import { caught, type Failure, toastText } from "@/lib/errors";
@@ -195,7 +195,8 @@ function NoProfileNote() {
     api.peripheral(RING_PAD_ID).then(
       (detail) => {
         const problem = detail.problem ?? "";
-        if (!gone && problem.startsWith(NO_PROFILE_PROBLEM)) setWhy(problem);
+        // A pad in DInput mode takes no ring write either (#1205).
+        if (!gone && (problem.startsWith(NO_PROFILE_PROBLEM) || problem.startsWith(DINPUT_CANNOT_SAVE))) setWhy(problem);
       },
       // Nothing to add when the peripheral cannot be asked: the row's own status stands.
       () => {},

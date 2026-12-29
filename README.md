@@ -73,7 +73,8 @@ four paddles and sets stick and trigger ranges through the 2.4G receiver or a US
 pad has a saved profile). Over Bluetooth you see its buttons, sticks, triggers and battery; change
 its settings on the receiver or a cable. For those jobs the makers' apps can stay closed. Firmware
 updates, the mouse's button map, and the controller's other buttons and motor strengths still need
-the maker's app. A controller with no saved profile gets its first one from the Peripherals page.
+the maker's app. A controller with no saved profile gets its first one from the Peripherals page. In DirectInput mode the
+controller's settings are shown and nothing is saved to it.
 
 ## For developers
 
