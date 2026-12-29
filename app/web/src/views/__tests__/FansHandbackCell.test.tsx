@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
@@ -118,6 +118,10 @@ describe("a handed-back header's name cell (#114)", () => {
     expect(screen.getByRole("combobox", { name: "CPU fan temperature source" }).hasAttribute("disabled")).toBe(true);
     expect(container.querySelector(".curve")?.getAttribute("data-disabled")).toBe("true");
     expect(container.textContent).not.toMatch(/back to BIOS/);
+    // Nothing offers to set several fans at once either.
+    expect(container.textContent).not.toContain("Select headers to set several at once");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select every header that can be set" }));
+    expect(container.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(0);
   });
 
   it("no rule makes the name cell nowrap, and the cell is flex-wrap with a width cap and a gap", () => {

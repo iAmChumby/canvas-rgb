@@ -1027,8 +1027,8 @@ function scenesAnswer(s: DemoState): ScenesResponse {
       let failed: string | null = null;
       if (effect !== null && !s.effects[effect] && !s.stacks[effect] && !pattern) {
         failed = effect.startsWith(PATTERN_ID_PREFIX)
-          ? `the pattern ${effect} is gone`
-          : `the effect ${effect} is not installed`;
+          ? `no pattern with the id ${effect}`
+          : `no effect with the id ${effect}`;
       } else {
         const runtimes = htmlRuntimesOf(s, effect);
         if (running + runtimes > SCENE_HTML_MAX) failed = htmlLimitSentence(total);

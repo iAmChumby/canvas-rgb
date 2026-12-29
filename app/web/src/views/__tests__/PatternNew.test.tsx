@@ -170,12 +170,12 @@ describe("a new pattern", () => {
     setState("patterns,pattern-unplugged");
     const step = await deviceStep();
     // The three DRAM sticks are unplugged: the kind is still offered, and says why it is dark.
-    expect(within(step).getByText("no device of this kind is connected")).toBeTruthy();
+    expect(within(step).getByText("not connected")).toBeTruthy();
     fireEvent.click(within(step).getByRole("button", { name: "Build on ENE DRAM · DRAM" }));
     const editor = await screen.findByLabelText(/, a pattern$/);
     expect(editor.textContent).toContain("strip of 8");
     // The daemon's note comes back with the first draft, in the editor's own row.
-    expect(await screen.findByText("no device of this kind is connected")).toBeTruthy();
+    expect(await screen.findByText("No device of this kind is connected")).toBeTruthy();
     setState("patterns");
   });
 

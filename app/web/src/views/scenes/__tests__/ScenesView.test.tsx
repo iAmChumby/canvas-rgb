@@ -407,7 +407,7 @@ describe("the Scenes page", () => {
         scene: evening,
         states: evening.groups.map((g) => ({
           id: g.id,
-          failed: g.id === lost?.id ? "the effect html:glow-removed is not installed" : null,
+          failed: g.id === lost?.id ? "no effect with the id html:glow-removed" : null,
           fits: [],
         })),
       }),
@@ -1111,7 +1111,7 @@ describe("the Scenes page", () => {
         scene: one,
         states: [
           { id: first.id, failed: null, fits: [] },
-          { id: second.id, failed: "the pattern pattern:Removed is gone", fits: [] },
+          { id: second.id, failed: "no pattern with the id pattern:Removed", fits: [] },
         ],
       }),
     );
@@ -1126,7 +1126,7 @@ describe("the Scenes page", () => {
     expect(within(lostRow).getByRole("button", { name: /plays Missing effect/ })).toBeTruthy();
     expect(within(lostRow).getByText("This effect is no longer installed.")).toBeTruthy();
     // The daemon's reason, with the pattern's id in it, is a tooltip and never the text.
-    expect(lostRow.innerHTML).toContain("the pattern pattern:Removed is gone");
+    expect(lostRow.innerHTML).toContain("no pattern with the id pattern:Removed");
     expect(document.body.textContent).not.toContain("pattern:Removed");
   });
 });

@@ -365,7 +365,7 @@ describe("the pattern editor", () => {
     fireEvent.pointerDown(canvas, at(dots[0]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
-    expect(screen.getByText(/another window has the lights/)).toBeTruthy();
+    expect(screen.getByText(/another window has the lights/i)).toBeTruthy();
 
     // A later stroke that the daemon answers as superseded by a newer one of this same page is
     // this editor's own older stroke, so the note goes: the newest colours are on the lights.
@@ -401,7 +401,7 @@ describe("the pattern editor", () => {
     fireEvent.pointerDown(canvas, at(dots[1]!));
     fireEvent.pointerUp(canvas, { pointerId: 1 });
     await frames();
-    expect(screen.getByText(/another window has the lights/)).toBeTruthy();
+    expect(screen.getByText(/another window has the lights/i)).toBeTruthy();
   });
 
   it("closing the editor deletes the draft", async () => {
@@ -416,7 +416,7 @@ describe("the pattern editor", () => {
     api.putPatternDraft.mockResolvedValue(status({ note: "no device of this kind is connected" }));
     show();
     await settle();
-    expect(screen.getByText("no device of this kind is connected")).toBeTruthy();
+    expect(screen.getByText("No device of this kind is connected")).toBeTruthy();
   });
 
   it("the draft beats while the editor is open", async () => {

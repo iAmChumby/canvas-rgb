@@ -93,8 +93,10 @@ describe("an effect's name for a reader", () => {
 
   it("shows a missing effect's name when known, else plain words, never the raw id", () => {
     const known = [{ id: "html:ink-drop", name: "Ink Drop" }] as unknown as EffectSummary[];
-    expect(missingEffectWords("the effect html:ink-drop is not installed", known)).toBe("Ink Drop is no longer installed.");
-    expect(missingEffectWords("the effect html:ink-drop is not installed", [])).toBe("This effect is no longer installed.");
+    expect(missingEffectWords("no effect with the id html:ink-drop", known)).toBe("Ink Drop is no longer installed.");
+    expect(missingEffectWords("no effect with the id html:ink-drop", [])).toBe("This effect is no longer installed.");
+    expect(missingEffectWords("no effect with the id html:My Effect", [])).toBe("This effect is no longer installed.");
+    expect(missingEffectWords("no pattern with the id pattern:ring", known)).toBe("This pattern no longer exists.");
     expect(missingEffectWords("the effect could not start", known)).toBe("the effect could not start");
     expect(missingEffectWords(null, known)).toBeNull();
   });

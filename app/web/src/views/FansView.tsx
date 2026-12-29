@@ -339,7 +339,8 @@ export function FansView() {
     active: selectedAt < 0 ? 0 : selectedAt,
   });
   const checked = headers.filter((h) => canDrive(h) && ticked.includes(h.id));
-  const drivable = headers.filter(canDrive);
+  // A board canvas-rgb only reads has nothing to set, one at a time or together.
+  const drivable = fans?.read_only ? [] : headers.filter(canDrive);
   /** Ticks or unticks a header; with shift, every header between the last tick and this one. */
   const toggleTick = (id: string, shift = false) => {
     const h = headers.find((x) => x.id === id);
@@ -533,7 +534,7 @@ export function FansView() {
                     variant={selectMode ? "primary" : "default"}
                     icon={<ListChecks size={14} />}
                     aria-pressed={selectMode}
-                    disabled={bulkBusy || headers.length === 0}
+                    disabled={bulkBusy || drivable.length === 0}
                     className="fan-select-key"
                     onClick={() => {
                       if (selectMode) clearTicks();
@@ -573,6 +574,7 @@ export function FansView() {
                         label="Select every header that can be set"
                         checked={allTicked}
                         mixed={checked.length > 0 && !allTicked}
+                        blocked={drivable.length === 0}
                         onToggle={() => setTicked(allTicked ? [] : drivable.map((h) => h.id))}
                       />
                     </th>
@@ -600,7 +602,7 @@ export function FansView() {
             </div>
           )}
           {/* Under the list: the bar grows when a header is ticked, and the rows above stay put. */}
-          {headers.length > 0 && (!narrow || selectMode) && (
+          {headers.length > 0 && !fans.read_only && (!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
               checked={checked}
@@ -746,7 +748,7 @@ function FanRow({
           }
           checked={checked}
           blocked={blocked}
-          title={unavailable ? UNAVAILABLE_WHY : tach ? TACH_ONLY_WHY : unreadDuty ? UNREAD_DUTY_WHY : undefined}
+          title={readOnly ? "This board's fans can only be read." : unavailable ? UNAVAILABLE_WHY : tach ? TACH_ONLY_WHY : unreadDuty ? UNREAD_DUTY_WHY : undefined}
           onToggle={onTick}
         />
       </td>
