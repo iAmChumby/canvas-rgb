@@ -30,6 +30,22 @@
   overflow-wrap: anywhere;
 }
 
+.disclosure {
+  margin: var(--s2) 0 0;
+}
+
+.summary {
+  color: var(--dim);
+  font-size: var(--t14);
+  cursor: pointer;
+}
+
+.summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+
 /* The raw error in an opened Details card: smaller than the words above it, and selectable. */
 .raw {
   margin: var(--s15) 0 0;

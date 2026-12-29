@@ -24,7 +24,7 @@ import { RailResizeHandle } from "@/components/RailResizeHandle";
 import { links, playing, playingLine } from "@/lib/status";
 import { missingDeviceCommand, sceneCommands } from "@/shell/commands";
 import { useTakeover } from "@/views/editor/takeover";
-import { StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
+import { PageTitle, StripSlotsProvider, useBarFlag } from "@/shell/PageHeader";
 import { PAGE_PATHS, routePageName } from "@/shell/pagePaths";
 import { PreviewMarker } from "@/shell/PreviewMarker";
 import { keepPreviewInAddress } from "@/lib/previewMode";
@@ -383,20 +383,23 @@ function Frame({ children }: { children: ReactNode }) {
           {/* canvas-rgb is up and its render engine is not answering (#241): the daemon's
               own words are shown, and starting it again would not help. */}
           {daemonDown && !keepPage && !keepUpdates ? (
-            statusFault === "engine" ? (
-              <EngineDown
-                onRetry={retryDaemon}
-                lastTryAt={statusRetry().lastTryAt}
-                nextTryInMs={statusRetry().nextTryInMs}
-                message={statusError}
-              />
-            ) : (
-              <DaemonDown
-                onRetry={retryDaemon}
-                lastTryAt={statusRetry().lastTryAt}
-                nextTryInMs={statusRetry().nextTryInMs}
-              />
-            )
+            <>
+              {routePageName(current) ? <PageTitle title={routePageName(current)!} /> : null}
+              {statusFault === "engine" ? (
+                <EngineDown
+                  onRetry={retryDaemon}
+                  lastTryAt={statusRetry().lastTryAt}
+                  nextTryInMs={statusRetry().nextTryInMs}
+                  message={statusError}
+                />
+              ) : (
+                <DaemonDown
+                  onRetry={retryDaemon}
+                  lastTryAt={statusRetry().lastTryAt}
+                  nextTryInMs={statusRetry().nextTryInMs}
+                />
+              )}
+            </>
           ) : !answered ? (
             <ShellLoadingFrame pathname={current} />
           ) : keepPage ? (

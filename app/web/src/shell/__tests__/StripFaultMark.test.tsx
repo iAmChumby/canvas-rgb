@@ -425,3 +425,37 @@ describe("saved file set aside note in the popover (#909 A-200)", () => {
     expect(document.activeElement).toBe(back);
   });
 });
+
+describe("strip mark wording, details spacing, and search shortcut", () => {
+  it("supplies short text on the icon for a single warning without a count", () => {
+    patchSnap({
+      status: status({ devices_connected: 12, devices_total: 13 }),
+      devices: [{ id: "a", name: "Strip", connected: false, zones: [] }] as never,
+    });
+    openStrip();
+    const icon = mark().querySelector(".strip-mark-icon") as HTMLElement;
+    expect(icon.getAttribute("data-short")).toBe("1 device away");
+    expect(icon.getAttribute("data-count")).toBeNull();
+  });
+
+  it("renders away device names inside the same text node after the colon", () => {
+    patchSnap({
+      status: status({ devices_connected: 12, devices_total: 13 }),
+      devices: [{ id: "a", name: "Strip", connected: false, zones: [] }] as never,
+    });
+    openStrip();
+    const li = document.querySelector(".strip-details-problems li") as HTMLElement;
+    expect(li.children).toHaveLength(1);
+    expect(li.children[0]!.textContent).toBe("1 device not connected: Strip");
+  });
+
+  it("names the Ctrl+K shortcut on the search button", () => {
+    patchSnap({ status: status(), statusError: null, statusFault: null, effects: [], scenes: null, scenesError: null });
+    render(
+      <StripSlotsProvider>
+        <StatusStrip onOpenPalette={() => undefined} detailsOpen={false} onDetailsOpen={() => undefined} />
+      </StripSlotsProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Search (Ctrl+K)" })).toBeTruthy();
+  });
+});

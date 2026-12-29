@@ -53,6 +53,7 @@ export function ErrorState({
   details = false,
   lineRetry = false,
   showRaw = false,
+  collapseError = false,
   className,
   style,
   id,
@@ -95,6 +96,8 @@ export function ErrorState({
   lineRetry?: boolean;
   /** The card a Details key opened: it shows the raw error too. Copy error always carries it. */
   showRaw?: boolean;
+  /** Put the raw error text behind a collapsed "Technical details" disclosure; Copy error keeps it. */
+  collapseError?: boolean;
   className?: string;
   style?: CSSProperties;
   id?: string;
@@ -196,7 +199,16 @@ export function ErrorState({
     >
       <p className={s.title}>{title}</p>
       {lead ? <p className={s.lead}>{lead}</p> : null}
-      {under ? <p className={s.detail}>{under}</p> : null}
+      {under ? (
+        collapseError ? (
+          <details className={s.disclosure}>
+            <summary className={s.summary}>Technical details</summary>
+            <p className={s.detail}>{under}</p>
+          </details>
+        ) : (
+          <p className={s.detail}>{under}</p>
+        )
+      ) : null}
       {showRaw && raw ? <p className={s.raw}>{raw}</p> : null}
       <div className={s.keys}>
         {onRetry ? (

@@ -164,6 +164,7 @@ export function StatusStrip({
   const everyNoteDismissed = faultEntries.every((p) => p.dismissed);
   const allDismissed = warnings > 0 && !live;
   const showCount = warnings > 0 && !(everyNoteDismissed && live);
+  const shortText = !showCount && tone !== "ok" ? (live?.short ?? undefined) : undefined;
   const markText = showCount
     ? `${warnings} warning${warnings === 1 ? "" : "s"}${allDismissed ? ", dismissed" : ""}`
     : (live?.text ?? ALL_GOOD);
@@ -347,7 +348,12 @@ export function StatusStrip({
           onClick={() => onDetailsOpen(!detailsOpen)}
         >
           <Crossfade swapKey={`${tone}:${fullText}`}>
-            <span className="strip-mark-icon" data-count={showCount ? String(warnings) : undefined} aria-hidden="true">
+            <span
+              className="strip-mark-icon"
+              data-count={showCount ? String(warnings) : undefined}
+              data-short={shortText}
+              aria-hidden="true"
+            >
               {markIcon(tone)}
             </span>
             <span className="strip-mark-text" data-muted={allDismissed ? "true" : undefined}>{markText}</span>
@@ -389,7 +395,7 @@ export function StatusStrip({
           ) : null}
           {onOpenPalette && (
             <IconButton
-              label="Open the command palette"
+              label="Search (Ctrl+K)"
               size="sm"
               icon={<MagnifyingGlass size={16} />}
               onClick={onOpenPalette}
@@ -466,8 +472,9 @@ export function StatusStrip({
                   </div>
                 ) : (
                   <>
-                    <span>{p.text}</span>
-                    {p.devices && awayNames.length > 0 ? <span>: {awayNames.join(", ")}</span> : null}
+                    <span>
+                      {p.devices && awayNames.length > 0 ? `${p.text}: ${awayNames.join(", ")}` : p.text}
+                    </span>
                     {p.dismissed && p.key && (
                       <Button
                         size="sm"

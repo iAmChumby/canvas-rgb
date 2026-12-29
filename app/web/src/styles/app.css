@@ -527,6 +527,8 @@ select,
   display: inline-flex;
   align-items: center;
   min-width: 0;
+  min-height: 28px;
+  padding-inline: var(--s15);
   flex: 0 1 auto;
   border: 0;
   border-radius: var(--r-sm);
@@ -657,6 +659,17 @@ select,
     content: attr(data-count);
     font-family: var(--fm);
     font-size: var(--t14);
+  }
+  /* A single warning without a count still keeps its short words beside the icon. */
+  .strip-mark-icon[data-short]:not([data-count]) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s1);
+  }
+  .strip-mark-icon[data-short]:not([data-count])::after {
+    content: attr(data-short);
+    font-size: var(--t14);
+    white-space: nowrap;
   }
   /* A hidden note keeps its own quiet edge and a muted badge. */
   .strip-mark[data-dismissed="true"] {
@@ -1447,7 +1460,7 @@ a.btn {
 .btn-ghost:disabled,
 .btn-ghost:disabled:hover {
   background: transparent;
-  border-color: transparent;
+  border-color: var(--line);
 }
 
 /* A latched plain key reads latched (#935): the pressed face the chips carry, folded skirt and
@@ -1640,8 +1653,8 @@ a.btn {
 .switch {
   position: relative;
   flex: none;
-  width: 36px;
-  height: 20px;
+  width: 42px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
@@ -1655,10 +1668,10 @@ a.btn {
 .switch::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--dim);
   transition:
@@ -1666,8 +1679,13 @@ a.btn {
     background var(--dur) var(--ease);
 }
 
-.switch:hover {
+.switch:hover:not(:disabled) {
   border-color: var(--mute);
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .switch[aria-checked="true"] {
@@ -1676,7 +1694,7 @@ a.btn {
 }
 
 .switch[aria-checked="true"]::after {
-  transform: translateX(16px);
+  transform: translateX(18px);
   background: var(--on-accent);
 }
 
@@ -5652,8 +5670,8 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
     align-content: center;
     justify-items: center;
     gap: var(--s05);
-    height: 52px;
-    padding: 0 var(--s1);
+    min-height: 52px;
+    padding: var(--s1);
     border-radius: 0 var(--r-md) var(--r-md) 0;
     /* The row is its own size container here: the value it can hold is a fact about this row,
        not about the window, and the window is what the viewport rule said (#586 R4). */
@@ -5667,9 +5685,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   .rail-link .rail-label {
     grid-row: 2;
     font-size: var(--t14);
-    line-height: 1.2;
+    line-height: 1.15;
     text-align: center;
-    white-space: nowrap;
+    white-space: normal;
   }
 
   /* A row this narrow carries no value (§586 R5's whole-or-nothing measurement stays with
@@ -9985,7 +10003,11 @@ p.effect-export-note {
 /* While the part outlines are drawn, their name chips sit along the frame's foot: the pill
    rises above them instead of lying over a name (A-107). */
 .rd-canvas:has(> .rd-parts) .rd-speed-pill {
-  bottom: 24px;
+  bottom: 44px;
+}
+
+.rd-canvas:not([data-dropping="true"]) .rd-part-outline em {
+  pointer-events: auto;
 }
 
 /* The band's foot is the stage's edge (the pill sits 4px up), because the stage clips what

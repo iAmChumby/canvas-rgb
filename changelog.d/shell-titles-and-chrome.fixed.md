@@ -1,0 +1,5 @@
+- Disabled toggle switches now look inactive and meet the 24 px height target across the editor.
+- Every page now sets its own window title and Patterns includes a page heading.
+- The Help and About label wraps inside the narrow rail, the top strip keeps short warning words at 900x600, and the warning button meets the 24 px height target.
+- Crash screens put raw exception text behind a collapsed Technical details section while keeping it in Copy error.
+- The status details popover puts the colon straight after the warning text, the search button tooltip shows Ctrl+K, the route title stays visible when the service is down, and disabled ghost keys keep their border.
