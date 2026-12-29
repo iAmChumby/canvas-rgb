@@ -203,6 +203,15 @@
     max-height: 50%;
     overflow: auto;
   }
+
+  /* The keys stay in reach while the rows scroll under them. */
+  .keys {
+    position: sticky;
+    bottom: calc(var(--s3) * -1);
+    padding: var(--s2) 0;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+  }
 }
 
 /* A box wide enough for the page and a column: the checklist is the right column. */
