@@ -43,7 +43,7 @@ describe("LitCountStep", () => {
     show();
     expect(
       screen.getByText(
-        "One orange light means your devices are in a row: each takes its own LEDs. An orange light on every device means they share one signal and show the same lights: type how many devices.",
+        "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal.",
       ),
     ).toBeTruthy();
   });

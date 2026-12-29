@@ -1,0 +1,1 @@
+- The light setup question is shorter: "One orange light: the devices are in a row, each with its own LEDs. One on every device: they share one signal."
