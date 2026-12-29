@@ -101,7 +101,7 @@ beforeEach(() => {
           name: "Scene",
           rev: 1,
           groups: [
-            { id: "g", name: "Everything", members: [], plays: { type: "off" }, mode: "flow_across", brightness: 100 },
+            { id: "g", name: "Everything", members: [], plays: { type: "effect", effect: "aurora", props: {} }, mode: "flow_across", brightness: 100 },
           ],
         },
       ],
