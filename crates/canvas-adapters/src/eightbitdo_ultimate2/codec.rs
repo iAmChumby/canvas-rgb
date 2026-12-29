@@ -165,7 +165,9 @@ pub fn platform_select_request(mode: u16) -> Vec<u8> {
 }
 
 /// Check the pad's reply to the platform-select request: report `0x02`, class `04`, the `04 00`
-/// header copy and request word `0x14`. This is the reply `mode_probe.py` accepted from the pad.
+/// header copy, request word `0x14` and zeros after it (a positive acknowledgement). This is the
+/// reply `mode_probe.py` accepted from the pad; a negative reply carries a non-zero byte after
+/// the word and is refused.
 pub fn parse_platform_select_reply(frame: &[u8]) -> Result<(), String> {
     if frame.len() < 6 {
         return Err(format!("reply is {} bytes, an acknowledgement needs 6", frame.len()));
@@ -179,6 +181,9 @@ pub fn parse_platform_select_reply(frame: &[u8]) -> Result<(), String> {
     let req = u16::from_le_bytes([frame[4], frame[5]]);
     if req != REQ_PLATFORM_SELECT {
         return Err(format!("reply answers request word {req}, not {REQ_PLATFORM_SELECT}"));
+    }
+    if frame[6..].iter().any(|b| *b != 0) {
+        return Err("reply is negative or carries extra bytes after the request word".into());
     }
     Ok(())
 }
@@ -1421,12 +1426,15 @@ mod tests {
         let mut reply = vec![0u8; REPORT_LEN];
         reply[..6].copy_from_slice(&hex_bytes("020404001400"));
         assert_eq!(parse_platform_select_reply(&reply), Ok(()));
+        let mut negative = reply.clone();
+        negative[6] = 1;
         for (what, bytes) in [
             ("short", hex_bytes("02040400")),
             ("report id", hex_bytes("030404001400")),
             ("class", hex_bytes("020504001400")),
             ("header copy", hex_bytes("020405001400")),
             ("request word", hex_bytes("020404000100")),
+            ("negative", negative),
         ] {
             assert!(parse_platform_select_reply(&bytes).is_err(), "{what}");
         }

@@ -118,6 +118,8 @@ enum SelectReply {
     #[default]
     Good,
     Wrong,
+    /// A reply to `0x14` with a non-zero byte after the request word.
+    Negative,
     Silent,
 }
 
@@ -339,6 +341,26 @@ impl FakePad {
         s.rebuild_replies(0, codec::IMAGE_LEN);
     }
 
+    /// Presses the pad's profile button: the active slot (`cur_slot`) moves to the next profile
+    /// and the firmware saves the image in the store of the mode the pad is in.
+    pub fn press_profile_button(&self) {
+        let mut s = self.lock();
+        if s.image.len() < codec::CUR_SLOT + 2 {
+            return;
+        }
+        let cur = u16::from_le_bytes([s.image[codec::CUR_SLOT], s.image[codec::CUR_SLOT + 1]]) as usize;
+        let next = if cur < codec::PROFILES { (cur + 1) % codec::PROFILES } else { 0 };
+        s.image[codec::CUR_SLOT..codec::CUR_SLOT + 2].copy_from_slice(&(next as u16).to_le_bytes());
+        s.rebuild_replies(codec::CUR_SLOT, 2);
+        if s.image.len() >= codec::MODE + 2
+            && u16::from_le_bytes([s.image[codec::MODE], s.image[codec::MODE + 1]]) == codec::MODE_DINPUT
+        {
+            s.dinput_store = s.image.clone();
+        } else {
+            s.xinput_store = s.image.clone();
+        }
+    }
+
     /// The stored XInput profile image (flash `0x7A000` on the real pad).
     pub fn xinput_store(&self) -> Vec<u8> {
         self.lock().xinput_store.clone()
@@ -372,6 +394,11 @@ impl FakePad {
     /// The pad answers the next platform-select request (`0x14`) with another request's reply.
     pub fn wrong_platform_select_reply(&self) {
         self.lock().select_reply = SelectReply::Wrong;
+    }
+
+    /// The pad answers the next platform-select request (`0x14`) with a negative reply.
+    pub fn negative_platform_select_reply(&self) {
+        self.lock().select_reply = SelectReply::Negative;
     }
 
     /// After the next `0x14` is answered, the pad restarts in `mode` (loads that mode's store and
@@ -683,6 +710,11 @@ impl VendorTransport for FakePadVendor {
                 match reply {
                     SelectReply::Good => s.queue.push_back(codec::ack_frame(codec::REQ_PLATFORM_SELECT)),
                     SelectReply::Wrong => s.queue.push_back(codec::ack_frame(codec::REQ_READ)),
+                    SelectReply::Negative => {
+                        let mut f = codec::ack_frame(codec::REQ_PLATFORM_SELECT);
+                        f[6] = 1;
+                        s.queue.push_back(f);
+                    }
                     SelectReply::Silent => {}
                 }
             }

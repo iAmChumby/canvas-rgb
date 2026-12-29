@@ -1166,33 +1166,67 @@ enum SessionError {
     Failed(AdapterError),
 }
 
-/// Waits for the pad's reply to the platform-select request (`0x14`) and checks it.
-fn await_platform_select(
+/// How many times the platform-select request (`0x14`) is sent while no reply comes.
+const PLATFORM_SELECT_TRIES: u32 = 3;
+
+/// Sends the platform-select request (`0x14`) with `mode` and requires a positive reply.
+///
+/// A wrong or negative reply refuses at once. With no reply at all after three sends, XInput
+/// mode goes on: the target starts at XInput and a connection that carries no `0x14` cannot have
+/// changed it (whether a 2.4G receiver carries it is UNKNOWN). In DInput mode a missing reply
+/// always refuses. `after_chunks` shapes the error: after chunks were sent a failure is a
+/// failed session, otherwise it is a refusal before any write.
+fn send_platform_select(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
+    mode: u16,
+    after_chunks: bool,
 ) -> Result<(), SessionError> {
-    for _ in 0..POLLS {
-        let mut buf = [0u8; codec::REPORT_LEN];
-        let n = vendor.read_input(&mut buf, pace.poll_ms).map_err(|e| {
-            tracing::warn!(error = %e, "the pad's platform-select reply could not be read");
-            SessionError::Refused(refuse(
-                "The controller stopped answering the mode switch, so nothing was written. Press Read again.",
-            ))
-        })?;
-        if n == 0 {
-            continue;
+    let problem = |what: &str| {
+        if after_chunks {
+            SessionError::Failed(refuse(format!(
+                "{what}, so the change was not saved. Press Read again to see what it holds."
+            )))
+        } else {
+            SessionError::Refused(refuse(format!(
+                "{what}, so nothing was written. Press Read again."
+            )))
         }
-        return codec::parse_platform_select_reply(&buf[..n]).map_err(|why| {
-            tracing::warn!(reason = %why, reply = %codec::hex(&buf[..n]), "the pad's platform-select reply was wrong");
-            SessionError::Refused(refuse(
-                "The controller sent an unexpected answer to the mode switch, so nothing was written. Press Read again.",
-            ))
-        });
+    };
+    let select = codec::platform_select_request(mode);
+    for attempt in 1..=PLATFORM_SELECT_TRIES {
+        tracing::info!(mode, attempt, raw = %codec::hex(&select), "the pad platform select goes out");
+        vendor.send_report(&select).map_err(|e| {
+            tracing::warn!(error = %e, "the pad refused the platform select");
+            problem("The controller did not take the mode switch")
+        })?;
+        for _ in 0..POLLS {
+            let mut buf = [0u8; codec::REPORT_LEN];
+            let n = vendor.read_input(&mut buf, pace.poll_ms).map_err(|e| {
+                tracing::warn!(error = %e, "the pad's platform-select reply could not be read");
+                problem("The controller stopped answering the mode switch")
+            })?;
+            if n == 0 {
+                continue;
+            }
+            match codec::parse_platform_select_reply(&buf[..n]) {
+                Ok(()) => return Ok(()),
+                Err(why) => {
+                    tracing::warn!(reason = %why, reply = %codec::hex(&buf[..n]), "the pad's platform-select reply was wrong");
+                    return Err(problem("The controller sent an unexpected answer to the mode switch"));
+                }
+            }
+        }
+        tracing::warn!(attempt, mode, "the pad did not answer the platform select");
     }
-    tracing::warn!("the pad sent no reply to the platform select");
-    Err(SessionError::Refused(refuse(
-        "The controller did not answer the mode switch, so nothing was written. Press Read again.",
-    )))
+    if mode == MODE_XINPUT {
+        tracing::warn!(
+            "the pad sent no reply to the platform select in XInput mode; going on, as the target starts at XInput"
+        );
+        Ok(())
+    } else {
+        Err(problem("The controller did not answer the mode switch"))
+    }
 }
 
 /// A whole image with the write chunks of `packets` applied: what the pad's memory holds after the
@@ -1256,9 +1290,10 @@ fn check_mode(
 /// unless every write chunk got a good reply. `Reportstate(1)` is always sent last, even after a
 /// failure. `packets` is the plan: the write chunks, then the commit.
 ///
-/// Every write to the pad goes through here. [`check_mode`] runs before the first of it, and the
-/// mode is asked for again right before the commit: a pad that restarted in between loaded the
-/// other store, and gets no commit (#1205).
+/// Every write to the pad goes through here. [`check_mode`] runs before the first of it, selects
+/// the store with `0x14`, and after the chunks asks the mode again: a pad that restarted in
+/// between loaded a store and reset its write target. The store is selected again with that
+/// confirmed mode and its reply is required, then the commit goes out at once (#1205).
 fn write_session(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
@@ -1276,17 +1311,8 @@ fn write_session(
         })?;
         std::thread::sleep(pace.session_pause);
         drain_input(vendor, pace);
-        // The platform select picks which store the commit writes. It carries the mode the
-        // second read at the commit must confirm (#1205).
-        let select = codec::platform_select_request(at_commit);
-        tracing::info!(mode = at_commit, raw = %codec::hex(&select), "the pad platform select goes out");
-        vendor.send_report(&select).map_err(|e| {
-            tracing::warn!(error = %e, "the pad refused the platform select");
-            SessionError::Refused(refuse(
-                "The controller did not take the mode switch, so nothing was written. Press Read again.",
-            ))
-        })?;
-        await_platform_select(vendor, pace)?;
+        // The platform select picks which store the commit writes.
+        send_platform_select(vendor, pace, at_commit, false)?;
         for (i, packet) in writes.iter().enumerate() {
             tracing::info!(raw = %codec::hex(packet), "the pad write goes out");
             vendor.send_report(packet).map_err(|e| {
@@ -1297,15 +1323,20 @@ fn write_session(
                 .map_err(SessionError::Failed)?;
         }
         std::thread::sleep(pace.write_pause);
-        // The mode is asked again right before the commit: a pad that restarted in between loaded
-        // the other store, and gets no commit. The commit target is the mode this second read confirms.
+        // The mode is asked again after the chunks: a pad that restarted in between loaded a
+        // store, and a restart resets the write target to XInput even in the same mode. Select the
+        // mode this read confirmed again and require its reply, then commit at once.
         let mode = mode_now(vendor, pace);
-        if !matches!(mode, Ok(m) if m == at_commit) {
-            tracing::warn!(?mode, expected = at_commit, "the pad's mode is not confirmed; no commit");
-            return Err(SessionError::Failed(refuse(
-                "The controller changed or stopped answering during the change, so it was not saved. Press Read again to see what it holds.",
-            )));
-        }
+        let mode = match mode {
+            Ok(m) if m == at_commit => m,
+            other => {
+                tracing::warn!(?other, expected = at_commit, "the pad's mode is not confirmed; no commit");
+                return Err(SessionError::Failed(refuse(
+                    "The controller changed or stopped answering during the change, so it was not saved. Press Read again to see what it holds.",
+                )));
+            }
+        };
+        send_platform_select(vendor, pace, mode, true)?;
         tracing::info!(raw = %codec::hex(commit), "the pad commit goes out");
         vendor.send_report(commit).map_err(|e| {
             tracing::warn!(error = %e, "the pad refused the write commit");
@@ -1406,28 +1437,25 @@ fn row_suffix(row: usize) -> &'static str {
 /// Where the daemon says how long the person has been away from the keyboard and mouse.
 pub type IdleSource = Arc<dyn Fn() -> Duration + Send + Sync>;
 
-/// What was last committed through this handle (#1205): a hash of the image and its mode.
+/// What was last committed through this handle (#1205): the mode and hashes of the image before
+/// and after the commit, with the active-slot bytes left out (a profile button changes them).
 #[derive(Clone, Copy)]
 struct Committed {
-    hash: u64,
     mode: u16,
+    before_hash: u64,
+    after_hash: u64,
 }
 
-/// How a read compares with the last committed image once the pad came back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AwayCheck {
-    /// No commit is waiting, or the pad was never away and the image still matches it.
-    NotDue,
-    /// The pad came back and its image is the one committed.
-    Same,
-    /// The pad came back with a different or empty image.
-    Different,
-}
-
-/// FNV-1a over the image bytes: small, deterministic, no dependency.
+/// FNV-1a over the image bytes, leaving out the active-slot bytes (`cur_slot` at [`codec::CUR_SLOT`]):
+/// the pad's profile button changes those and persists them without changing the profile.
+/// Small, deterministic, no dependency.
 fn hash_image(image: &[u8]) -> u64 {
+    let slot = codec::CUR_SLOT..codec::CUR_SLOT + 2;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in image {
+    for (i, &b) in image.iter().enumerate() {
+        if slot.contains(&i) {
+            continue;
+        }
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
@@ -1580,38 +1608,48 @@ impl VendorHandle {
         }
     }
 
-    /// Remembers the image a successful commit put in the pad's own store, with its mode.
-    fn remember_commit(&self, image: &[u8]) {
-        let mode = mode_of(image);
-        *self.inner.committed.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Committed { hash: hash_image(image), mode });
+    /// Remembers a successful commit: the mode and the images before and after it, with the
+    /// active-slot bytes left out. The note about a lost change is not cleared: it lasts until
+    /// the app restarts, or a new handle.
+    fn remember_commit(&self, before: &[u8], after: &[u8]) {
+        let mode = mode_of(after);
+        *self.inner.committed.lock().unwrap_or_else(|e| e.into_inner()) = Some(Committed {
+            mode,
+            before_hash: hash_image(before),
+            after_hash: hash_image(after),
+        });
         self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
-        self.inner.last_change_not_kept.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Compares an image read from the pad with the last committed one once the pad has been
-    /// away. A different image is noticed even without a recorded away, since the pad only shows
-    /// another image when it restarted or something else changed it.
-    fn check_after_away(&self, image: &[u8]) -> AwayCheck {
+    /// Compares an image read from the pad with the last commit. The note is set only when the
+    /// pad went away and came back in the same mode showing the image from before the commit
+    /// (not the committed one): the change went back. Any other image is somebody else's change:
+    /// the remembered commit is forgotten and nothing is said. The note itself is never cleared
+    /// here; it lasts until the app restarts.
+    fn check_after_away(&self, image: &[u8]) {
         let mut committed = self.inner.committed.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(c) = *committed else { return AwayCheck::NotDue };
+        let Some(c) = *committed else { return };
         let away = self.inner.away_since_commit.load(std::sync::atomic::Ordering::SeqCst);
-        let same = c.mode == mode_of(image) && c.hash == hash_image(image);
-        if !same {
-            *committed = None;
-            self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mode = mode_of(image);
+        let hash = hash_image(image);
+        if mode == c.mode && hash == c.after_hash {
+            // The pad kept the change. Once it has been away and come back, stop watching it.
+            if away {
+                *committed = None;
+                self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            return;
+        }
+        // Not what was committed: somebody else's change, or the pad went back to before.
+        *committed = None;
+        self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
+        if away && mode == c.mode && hash == c.before_hash {
             self.inner.last_change_not_kept.store(true, std::sync::atomic::Ordering::SeqCst);
-            return AwayCheck::Different;
         }
-        if away {
-            *committed = None;
-            self.inner.away_since_commit.store(false, std::sync::atomic::Ordering::SeqCst);
-            return AwayCheck::Same;
-        }
-        AwayCheck::NotDue
     }
 
-    /// Why the last change was not kept, when the check after a power cycle found that out.
+    /// Why the last change was not kept, when the check after a power cycle found that out. It
+    /// lasts until the app restarts.
     fn change_note(&self) -> Option<&'static str> {
         self.inner
             .last_change_not_kept
@@ -2018,7 +2056,7 @@ impl EightBitDoUltimate2 {
                         "{detail} A copy of what was on the controller is at peripheral-backups/{backup_label}."
                     )));
                 }
-                handle.remember_commit(&new_image);
+                handle.remember_commit(&prepared.saved, &new_image);
                 Ok((mode.to_string(), Some(new_image)))
             })
         })
@@ -2281,14 +2319,11 @@ impl EightBitDoUltimate2 {
             }
         };
         self.vendor.set_mode(Some(mode_of(&image)));
-        let away = self.vendor.check_after_away(&image);
-        // Nothing in a blank image is a setting: none of it is decoded or kept.
+        self.vendor.check_after_away(&image);
+        // Nothing in a blank image is a setting: none of it is decoded or kept. The no-profile
+        // sentence stays the reason; a note about a lost change stands beside it.
         if codec::active_profile(&image).is_none() {
-            let why = if away == AwayCheck::Different {
-                LAST_CHANGE_NOT_KEPT
-            } else {
-                no_profile_words(&image)
-            };
+            let why = no_profile_words(&image);
             self.image = None;
             self.vendor.set_no_profile(Some(why));
             return Err(refuse(why));
@@ -2378,7 +2413,8 @@ impl EightBitDoUltimate2 {
         }
         self.check_writable_profile(props)?;
         let packets = self.plan(props)?;
-        let expected = image_after_packets(self.image.as_deref().unwrap_or(&[]), &packets);
+        let before = self.image.clone().unwrap_or_default();
+        let expected = image_after_packets(&before, &packets);
         // The planned bytes came from the image read in its stored mode: a pad that loaded the
         // other store since must not take them (#1205).
         let want = Some(mode_of(&expected));
@@ -2401,7 +2437,7 @@ impl EightBitDoUltimate2 {
         match result {
             Ok(()) => {
                 self.image = Some(expected.clone());
-                self.vendor.remember_commit(&expected);
+                self.vendor.remember_commit(&before, &expected);
                 Ok(())
             }
             Err(SessionError::Failed(AdapterError::Protocol(message))) => {
@@ -3001,7 +3037,12 @@ mod tests {
         let mode_read = codec::read_request(0).unwrap();
         assert_eq!(sent[0], mode_read, "the mode is read first");
         if let Some(commit) = sent.iter().position(|r| *r == codec::commit_request()) {
-            assert_eq!(sent[commit - 1], mode_read, "and again right before the commit");
+            assert_eq!(sent[commit - 2], mode_read, "and again after the chunks");
+            assert_eq!(
+                sent[commit - 1],
+                codec::platform_select_request(codec::MODE_XINPUT),
+                "then the select goes out right before the commit"
+            );
         }
         sent.retain(|r| *r != mode_read);
         sent
@@ -4172,13 +4213,18 @@ mod tests {
             .await
             .unwrap();
         let sent = session(&s, before);
-        assert_eq!(sent.len(), 5, "Reportstate(0), the select, the write, the commit, Reportstate(1)");
+        assert_eq!(
+            sent.len(),
+            6,
+            "Reportstate(0), the select, the write, the select, the commit, Reportstate(1)"
+        );
         assert_eq!(sent[0], codec::report_state_request(0));
         assert_eq!(sent[1], codec::platform_select_request(codec::MODE_XINPUT));
         assert_eq!(sent[2].len(), 64);
         assert_eq!(u16::from_le_bytes([sent[2][2], sent[2][3]]), 1, "request word 1 is a write");
-        assert_eq!(sent[3], codec::commit_request());
-        assert_eq!(sent[4], codec::report_state_request(1));
+        assert_eq!(sent[3], codec::platform_select_request(codec::MODE_XINPUT));
+        assert_eq!(sent[4], codec::commit_request());
+        assert_eq!(sent[5], codec::report_state_request(1));
         // The byte that went out is the percentage the caller asked for.
         let field = codec::field_of("profile-1-stick-left-start").unwrap();
         let at = u32::from_le_bytes(sent[2][14..18].try_into().unwrap()) as usize;
@@ -4382,8 +4428,8 @@ mod tests {
         a.write_settings(&a.device_id(), &change).await.unwrap();
         let sent = session(&s, before);
         // Two records changed (the stick one and the trigger one), so Reportstate(0), the select,
-        // two writes, the commit and Reportstate(1).
-        assert_eq!(sent.len(), 6);
+        // two writes, the select, the commit and Reportstate(1).
+        assert_eq!(sent.len(), 7);
         let image = codec::synthetic_image();
         for packet in &sent[2..4] {
             let at = u32::from_le_bytes(packet[14..18].try_into().unwrap()) as usize;
@@ -4406,7 +4452,11 @@ mod tests {
         a.set_writes_enabled(true);
         a.write_settings(&a.device_id(), &choice(&[("profile-3-paddle-1", "a")])).await.unwrap();
         let sent = session(&s, before);
-        assert_eq!(sent.len(), 5, "Reportstate(0), the select, the entry, the commit, Reportstate(1)");
+        assert_eq!(
+            sent.len(),
+            6,
+            "Reportstate(0), the select, the entry, the select, the commit, Reportstate(1)"
+        );
 
         // The write request: request word 1, the entry's offset, four bytes of data.
         let at = codec::map_entry_offset(2, 18).expect("profile 3's first paddle");
@@ -4420,9 +4470,9 @@ mod tests {
         assert_eq!(&write[codec::DATA_AT..codec::DATA_AT + 4], &[0x00, 0x20, 0x00, 0x00]);
 
         // The commit: request 6 with the argument 0x0123, the vendor's own packet.
-        assert_eq!(sent[3], codec::commit_request());
-        assert_eq!(u16::from_le_bytes([sent[3][2], sent[3][3]]), 6);
-        assert_eq!(u16::from_le_bytes([sent[3][4], sent[3][5]]), 0x0123);
+        assert_eq!(sent[4], codec::commit_request());
+        assert_eq!(u16::from_le_bytes([sent[4][2], sent[4][3]]), 6);
+        assert_eq!(u16::from_le_bytes([sent[4][4], sent[4][5]]), 0x0123);
 
         // The pad holds it: the re-read shows the new mapping and nothing else moved.
         let props = a.read_settings(&a.device_id()).await.unwrap();
@@ -4471,13 +4521,17 @@ mod tests {
         .await
         .unwrap();
         let sent = session(&s, before);
-        assert_eq!(sent.len(), 6, "Reportstate(0), the select, two entries, the commit, Reportstate(1)");
+        assert_eq!(
+            sent.len(),
+            7,
+            "Reportstate(0), the select, two entries, the select, the commit, Reportstate(1)"
+        );
         let first = u32::from_le_bytes(sent[2][14..18].try_into().unwrap()) as usize;
         let second = u32::from_le_bytes(sent[3][14..18].try_into().unwrap()) as usize;
         assert_eq!(first, codec::map_entry_offset(2, 18).unwrap());
         assert_eq!(second, codec::map_entry_offset(2, 19).unwrap());
-        assert_eq!(sent[4], codec::commit_request());
-        assert_eq!(sent[5], codec::report_state_request(1));
+        assert_eq!(sent[5], codec::commit_request());
+        assert_eq!(sent[6], codec::report_state_request(1));
     }
 
     #[tokio::test]
@@ -4535,8 +4589,9 @@ mod tests {
         select[6..10].copy_from_slice(&0xFFFF_0000u32.to_le_bytes());
         let expected = vec![
             report("81 04 07 00 00 00"),
-            select,
+            select.clone(),
             write,
+            select,
             report("81 04 06 00 23 01"),
             report("81 04 07 00 01 00"),
         ];
@@ -4597,9 +4652,9 @@ mod tests {
                 "{err:?}"
             );
             let sent = session(&s, before);
-            assert_eq!(sent.len(), 5, "the commit went out, then Reportstate(1)");
-            assert_eq!(sent[3], codec::commit_request());
-            assert_eq!(sent[4], codec::report_state_request(1));
+            assert_eq!(sent.len(), 6, "the commit went out, then Reportstate(1)");
+            assert_eq!(sent[4], codec::commit_request());
+            assert_eq!(sent[5], codec::report_state_request(1));
         }
     }
 
