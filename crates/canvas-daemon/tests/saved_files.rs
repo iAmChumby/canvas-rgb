@@ -281,6 +281,7 @@ fn seed(kind: Kind, home: &Path) -> Vec<u8> {
                 adapter: "fake-peripheral".into(),
                 read_at_ms: 1_700_000_000_000,
                 read_from: None,
+                mode: None,
                 values,
             };
             let file = KeptValuesFile {

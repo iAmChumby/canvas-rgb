@@ -135,11 +135,21 @@ pub async fn get_peripheral(
     } else {
         (schema, Props::new(), Some(READS_OFF.to_string()), None, None)
     };
-    // Values that are shown and cannot be changed say why (#1205). A problem of the read itself
-    // comes first.
-    let problem = match problem {
-        None if access.reads => app.peripherals.changes_blocked(&device).await.map(str::to_string),
-        other => other,
+    // Values that are shown and cannot be changed are marked so and say why (#1205), also values
+    // kept from before this connection read the device. A problem of the read itself comes first.
+    // While the device is away only a mode known to take nothing is said: the other sentence asks
+    // for a read, which cannot be done then.
+    let shown = access.reads && unavailable.is_none();
+    let blocked = if shown { app.peripherals.changes_blocked(&device).await } else { None };
+    let (schema, problem) = match blocked {
+        Some(why) => {
+            let mut schema = schema;
+            schema.read_only =
+                schema.sections.iter().flat_map(|s| &s.properties).map(|p| p.key.clone()).collect();
+            let say = info.connected || why == canvas_adapters::eightbitdo_ultimate2::DINPUT_CANNOT_SAVE;
+            (schema, problem.or_else(|| say.then(|| why.to_string())))
+        }
+        None => (schema, problem),
     };
     Ok(Json(PeripheralDetail {
         info,

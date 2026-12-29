@@ -1980,9 +1980,16 @@ async fn a_pad_over_bluetooth_says_why_on_a_plain_get_and_offers_no_settings() {
 fn build_pad(pad: FakePad) -> (axum::Router, TempHome, String) {
     use canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2;
 
-    let adapter = EightBitDoUltimate2::with_opener(Arc::new(pad));
-    let id = adapter.device_id().0;
+    let id = EightBitDoUltimate2::new().device_id().0;
     let home = TempHome::new();
+    (build_pad_in(pad, &home), home, id)
+}
+
+/// [`build_pad`] on a home that holds an earlier run's files.
+fn build_pad_in(pad: FakePad, home: &TempHome) -> axum::Router {
+    use canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2;
+
+    let adapter = EightBitDoUltimate2::with_opener(Arc::new(pad));
     let store = canvas_daemon::storage::Store::load_from(&home.path);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let app = Arc::new(
@@ -1997,7 +2004,7 @@ fn build_pad(pad: FakePad) -> (axum::Router, TempHome, String) {
         )
         .with_peripherals(vec![Box::new(adapter) as Box<dyn canvas_daemon::peripherals::Peripheral>]),
     );
-    (api::router(app), home, id)
+    api::router(app)
 }
 
 /// Opens a pad on the receiver and reads it once, so a write has a profile to plan from.
@@ -2817,4 +2824,104 @@ fn the_editor_holds_the_daemons_dinput_sentence_1205() {
     let daemon = canvas_adapters::eightbitdo_ultimate2::DINPUT_CANNOT_SAVE;
     assert_eq!(daemon, CANNOT_SAVE);
     assert!(editor.contains(&format!("\"{daemon}\"")), "peripherals.ts lost the sentence");
+}
+
+const MODE_NOT_KNOWN: &str = canvas_adapters::eightbitdo_ultimate2::MODE_NOT_KNOWN;
+
+/// The settings of a detail answer, and how many of them are read-only.
+fn settings_and_read_only(body: &serde_json::Value) -> (usize, usize) {
+    let settings = body["schema"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["properties"].as_array().unwrap().len())
+        .sum();
+    (settings, body["schema"]["read_only"].as_array().unwrap().len())
+}
+
+/// #1205: values kept of a DInput pad are read-only, with the sentence, before this run has read
+/// the pad: after a restart of the app, and after a replug.
+#[tokio::test]
+async fn kept_values_of_a_dinput_pad_are_read_only_before_a_new_read_1205() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad::ring_fixture_image;
+
+    let mut image = ring_fixture_image();
+    image[0x10] = 1;
+    let pad = FakePad::with_image(image.clone(), Personality::XInput);
+    let (router, home, id) = build_pad(pad.clone());
+    let path = open_and_read_pad(&router, &id).await;
+
+    // A replug: gone, then listed again, with no read in between.
+    for listed in [false, true] {
+        pad.set_listed(listed);
+        call(&router, "GET", routes::PERIPHERALS).await;
+    }
+    let body = json(call(&router, "GET", &path).await).await;
+    assert_eq!(body["problem"], CANNOT_SAVE, "replug: {body}");
+    let (settings, read_only) = settings_and_read_only(&body);
+    assert!(settings > 0 && settings == read_only, "replug: {read_only} of {settings}");
+    drop(router);
+
+    // A restart of the app: the kept file carries the mode.
+    let file = std::fs::read_to_string(home.path.join("peripheral-values.json")).unwrap();
+    assert!(file.contains("\"mode\": \"DInput\""), "{file}");
+    let pad = FakePad::with_image(image, Personality::XInput);
+    let router = build_pad_in(pad.clone(), &home);
+    let body = json(call(&router, "GET", &path).await).await;
+    assert_eq!(body["problem"], CANNOT_SAVE, "restart: {body}");
+    let (settings, read_only) = settings_and_read_only(&body);
+    assert!(settings > 0 && settings == read_only, "restart: {read_only} of {settings}");
+    assert!(pad.sent_reports().is_empty(), "the pad is not read for it");
+}
+
+/// #1205: values an earlier version kept have no mode: they are not changeable until a read says
+/// the mode.
+#[tokio::test]
+async fn kept_values_with_no_mode_are_read_only_until_a_read_1205() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad::ring_fixture_image;
+
+    let pad = FakePad::with_image(ring_fixture_image(), Personality::XInput);
+    let (router, home, id) = build_pad(pad);
+    let path = open_and_read_pad(&router, &id).await;
+    drop(router);
+    let file = home.path.join("peripheral-values.json");
+    let mut kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let entry = kept["devices"][&id].as_object_mut().unwrap();
+    assert_eq!(entry.remove("mode"), Some(serde_json::json!("XInput")));
+    std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+
+    let router = build_pad_in(FakePad::with_image(ring_fixture_image(), Personality::XInput), &home);
+    // The app opens the pad at start, as the saved access says; nothing is read by that.
+    let access = r#"{"reads":true,"writes":true}"#;
+    call_with_body(&router, "PUT", &access_path_of(&id), access).await;
+    let body = json(call(&router, "GET", &path).await).await;
+    assert_eq!(body["problem"], MODE_NOT_KNOWN, "{body}");
+    let (settings, read_only) = settings_and_read_only(&body);
+    assert!(settings > 0 && settings == read_only, "{read_only} of {settings}");
+
+    let body = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    assert_eq!(body["problem"], serde_json::Value::Null, "{body}");
+    let (settings, read_only) = settings_and_read_only(&body);
+    assert!(read_only < settings, "{read_only} of {settings}");
+}
+
+/// #1205: the command line's table says no change for the connection of a pad in DInput mode.
+#[tokio::test]
+async fn the_command_line_table_says_no_change_for_a_dinput_pad_1205() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+
+    let pad = FakePad::with_image(canvas_adapters::fake_pad::blank_profile_image(), Personality::XInput);
+    let (router, _home, id) = build_pad(pad);
+    let path = open_and_read_pad(&router, &id).await;
+    let detail = json(call(&router, "GET", &path).await).await;
+    let Output::Text(text) =
+        canvas_daemon::cli::peripherals_show(&FakeApi::new(detail), &id, false, false).unwrap()
+    else {
+        panic!("expected text");
+    };
+    let row = text.lines().find(|l| l.contains("2.4G receiver or cable") && l.contains("Rough level")).unwrap();
+    let words: Vec<&str> = row.split_whitespace().rev().take(3).collect();
+    assert_eq!(words, ["No", "No", "Yes"], "rings, change, read: {row}");
 }

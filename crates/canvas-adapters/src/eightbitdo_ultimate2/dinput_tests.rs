@@ -127,7 +127,7 @@ fn a_restore_to_a_dinput_pad_sends_nothing_1205() {
     let pad = FakePad::with_image(dinput_profile(), Personality::XInput);
     let mut saved = dinput_profile();
     saved[codec::NAME] ^= 0x01;
-    let result = ring::restore_exact(&mut pad.vendor(), pace(), &saved);
+    let result = ring::restore_exact(&mut pad.vendor(), pace(), &saved, None);
     assert_eq!(written(&pad), NOTHING, "{result:?}");
     assert!(matches!(&result, Err(AdapterError::Protocol(m)) if m == WORDS), "{result:?}");
 }
@@ -136,7 +136,8 @@ fn a_restore_to_a_dinput_pad_sends_nothing_1205() {
 #[test]
 fn a_record_write_to_a_dinput_pad_sends_nothing_1205() {
     let pad = FakePad::with_image(dinput_profile(), Personality::XInput);
-    let result = ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8]).map_err(|e| format!("{e:?}"));
+    let result = ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], Expect::NotDInput)
+        .map_err(|e| format!("{e:?}"));
     assert_eq!(written(&pad), NOTHING, "{result:?}");
     assert!(result.unwrap_err().contains("DirectInput mode"));
 }
@@ -189,6 +190,7 @@ async fn an_xinput_pad_is_still_written_1205() {
     let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(50.0))]);
     a.write_settings(&id, &change).await.unwrap();
     assert_eq!(written(&pad), (1, 1, 2));
+    assert_eq!(pad.report_counts().0, 36 + 2, "the mode before the session and before the commit");
 
     let blank = in_mode(fake_pad::blank_profile_image(), 3);
     let pad = FakePad::with_image(blank, Personality::XInput);
@@ -201,4 +203,185 @@ async fn an_xinput_pad_is_still_written_1205() {
     assert_eq!(a.create_profile(&id, &path, false).await.unwrap(), "XInput");
     assert!(written(&pad).0 > 0 && written(&pad).1 == 1);
     let _ = std::fs::remove_file(&path);
+}
+
+/// Replies to earlier reads that nobody took, from before the pad restarted in DInput mode, are
+/// thrown away before the mode is asked: an old "XInput" cannot open the gate.
+#[tokio::test]
+async fn a_queued_xinput_reply_does_not_open_the_gate_1205() {
+    for queued in [1, 12] {
+        let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+        let mut a = adapter_on(&pad);
+        let id = a.device_id();
+        a.connect().await.unwrap();
+        a.read_settings(&id).await.unwrap();
+        for _ in 0..queued {
+            pad.vendor().send_report(&codec::read_request(0).unwrap()).unwrap();
+        }
+        pad.set_image(dinput_profile());
+        let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(10.0))]);
+        let result = a.write_settings(&id, &change).await;
+        assert_eq!(written(&pad), NOTHING, "{queued} queued: {result:?}");
+        assert!(matches!(&result, Err(AdapterError::Protocol(m)) if m == WORDS), "{queued} queued: {result:?}");
+    }
+}
+
+/// Every write path, with nothing but `check_mode` in the way: each one has read the pad in XInput
+/// mode, so its own checks pass, and the pad is in DInput mode by the time of the write session.
+/// With the gate gone, every row sends chunks.
+#[tokio::test]
+async fn every_write_path_is_stopped_by_the_gate_alone_1205() {
+    let xinput = fake_pad::ring_fixture_image();
+    let blank = in_mode(fake_pad::blank_profile_image(), 3);
+    let fresh = |image: &[u8]| FakePad::with_image(image.to_vec(), Personality::XInput);
+    let mut rows: Vec<(&str, (usize, usize, usize))> = Vec::new();
+
+    let pad = fresh(&xinput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    pad.set_image(dinput_profile());
+    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(10.0))]);
+    assert!(a.write_settings(&id, &change).await.is_err());
+    rows.push(("a field write", written(&pad)));
+
+    let pad = fresh(&xinput);
+    let handle = VendorHandle::new();
+    handle.open_with(pad.open_vendor(Personality::XInput).unwrap().unwrap());
+    handle.set_writes_enabled(true);
+    handle.set_idle_source(Arc::new(|| Duration::from_secs(60)));
+    let mut rings = ring::RingLightAdapter::without_store(handle).without_pauses();
+    pad.restart_after_reads(36, dinput_profile());
+    let green = vec![Rgb8::new(0, 255, 0); ring::RING_LEDS];
+    let _ = rings.write_frame(&ring::ring_device_id(), &green).await;
+    rows.push(("a ring write", written(&pad)));
+
+    let pad = fresh(&blank);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    assert!(a.read_settings(&id).await.is_err());
+    // The blank check read and the read again after the backup.
+    pad.restart_after_reads(72, fake_pad::blank_profile_image());
+    let path = temp_backup("table");
+    assert!(a.create_profile(&id, &path, false).await.is_err());
+    let _ = std::fs::remove_file(&path);
+    rows.push(("create a profile", written(&pad)));
+
+    let mut saved = xinput.clone();
+    saved[codec::NAME] ^= 0x01;
+    let pad = fresh(&xinput);
+    pad.restart_after_reads(36, dinput_profile());
+    assert!(ring::restore_exact(&mut pad.vendor(), pace(), &saved, None).is_err());
+    rows.push(("a restore", written(&pad)));
+
+    let pad = fresh(&xinput);
+    pad.restart_after_reads(72, dinput_profile());
+    let copy = fake_pad::capture_of(&saved, Personality::XInput);
+    assert!(s3::restore_backup(&mut pad.vendor(), pace(), &copy, &mut |_| {}).is_err());
+    rows.push(("ring_s3 --restore-from", written(&pad)));
+
+    let pad = fresh(&xinput);
+    pad.restart_after_reads(36, dinput_profile());
+    let mut say = |_: &str| {};
+    let mut backup = |_: &ProfileCapture| Ok(());
+    let mut hold = || Ok(());
+    let mut io = s3::S3Io { say: &mut say, backup: &mut backup, hold: &mut hold };
+    let opts = s3::S3Options { pattern: s3::Pattern::Red, order: ring::ByteOrder::Bgr, expect_profile: 2 };
+    assert!(s3::run(&mut pad.vendor(), pace(), &opts, &mut io).is_err());
+    rows.push(("ring_s3", written(&pad)));
+
+    let pad = fresh(&dinput_profile());
+    assert!(ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], Expect::NotDInput).is_err());
+    rows.push(("one record", written(&pad)));
+
+    let open: Vec<_> = rows.iter().filter(|(_, sent)| *sent != NOTHING).collect();
+    assert!(open.is_empty(), "(write chunks, commits, session reports) went to a DInput pad: {open:?}");
+}
+
+/// The pad restarts in DInput mode after it has taken the chunks: no commit, and nothing is
+/// written back to it.
+#[tokio::test]
+async fn a_pad_that_restarts_in_dinput_mode_before_the_commit_gets_none_1205() {
+    let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    pad.restart_after_write_chunks(1, dinput_profile());
+    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(10.0))]);
+    let err = a.write_settings(&id, &change).await.unwrap_err();
+    assert_eq!(written(&pad), (1, 0, 2), "{err}");
+    assert!(err.to_string().contains("it was not saved"), "{err}");
+
+    // The whole ring write, whose failure goes on to the restore.
+    let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+    let words = ring::pack_ring_colours(&[Rgb8::new(0, 255, 0); ring::RING_LEDS]);
+    let prepared = ring::prepare_from(fake_pad::ring_fixture_image(), &words, None).unwrap();
+    pad.restart_after_write_chunks(3, dinput_profile());
+    let err = ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap_err().to_string();
+    assert_eq!(written(&pad), (3, 0, 2), "{err}");
+    assert_eq!(pad.image(), dinput_profile(), "{err}");
+}
+
+/// No answer to the mode read before the commit means no commit.
+#[tokio::test]
+async fn a_pad_that_stops_answering_before_the_commit_gets_none_1205() {
+    let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    // The profile read, then the read ahead of the session, are answered.
+    pad.go_silent_after(37);
+    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(10.0))]);
+    let err = a.write_settings(&id, &change).await.unwrap_err();
+    assert_eq!(written(&pad), (1, 0, 2), "{err}");
+}
+
+/// The ring write of the tests below: the pad's image and what is to be written to it.
+fn ring_write() -> (Vec<u8>, ring::Prepared) {
+    let image = fake_pad::ring_fixture_image();
+    let words = ring::pack_ring_colours(&[Rgb8::new(0, 255, 0); ring::RING_LEDS]);
+    (image.clone(), ring::prepare_from(image, &words, None).unwrap())
+}
+
+/// A write that damaged the mode bytes in the pad's memory is still put back: the mode was proven
+/// before the write. Also when the damage reads as DInput, since the write is still in memory.
+#[test]
+fn a_restore_is_not_refused_for_mode_bytes_the_write_damaged_1205() {
+    for damaged in [0xFCu8, 1, 0] {
+        let (before, prepared) = ring_write();
+        let pad = FakePad::with_image(before.clone(), Personality::XInput);
+        pad.set_byte_on_next_commit(codec::MODE, damaged);
+        let err = ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap_err().to_string();
+        assert!(err.contains("written back and the image read back as saved"), "{damaged}: {err}");
+        assert_eq!(pad.image(), before, "{damaged}: {err}");
+    }
+    // The pad kept none of the write and damaged the mode to one no start sets.
+    let (before, prepared) = ring_write();
+    let mut held = before.clone();
+    held[codec::MODE] = 0xFC;
+    let pad = FakePad::with_image(held, Personality::XInput);
+    let how = ring::restore_exact(&mut pad.vendor(), pace(), &before, Some(&prepared.expected()));
+    assert!(how.is_ok(), "{how:?}");
+    assert_eq!(pad.image(), before);
+}
+
+/// The pad itself restarted in another mode before the restore: nothing is written to it, also
+/// when its other store holds the same profile.
+#[test]
+fn nothing_is_put_back_on_a_pad_that_restarted_in_another_mode_1205() {
+    let mut other = in_mode(fake_pad::real_profile_capture().image, 1);
+    other[codec::NAME] ^= 0x01;
+    for (what, store) in [("another profile", other), ("the same profile", dinput_profile())] {
+        let (_, prepared) = ring_write();
+        let pad = FakePad::with_image(fake_pad::ring_fixture_image(), Personality::XInput);
+        pad.restart_on_next_commit(store.clone());
+        let err = ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap_err().to_string();
+        assert_eq!(written(&pad), (3, 1, 2), "{what}: only the write itself: {err}");
+        assert_eq!(pad.image(), store, "{what}");
+        assert!(err.contains("may be partly written"), "{what}: {err}");
+    }
 }

@@ -167,6 +167,10 @@ pub struct KeptValues {
     /// Which connection these values were read over (#1155). Absent in older files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_from: Option<ConnectionKind>,
+    /// The mode the device was in when these values were read, for a device that has modes
+    /// (#1205). Absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// The values, keyed by property key.
     pub values: Props,
 }
@@ -268,9 +272,16 @@ pub trait Peripheral: PeripheralAdapter + canvas_adapters::resume::ResumeBehavio
         None
     }
 
-    /// Why settings that are read and shown cannot be changed, when that is so (#1205): the schema
-    /// marks them read-only, and this is the reason to say.
-    fn changes_blocked(&self) -> Option<&'static str> {
+    /// The mode the last read on this connection found, for a device that has modes (#1205). It
+    /// is kept with the values.
+    fn read_mode(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Why settings that are shown cannot be changed, when that is so (#1205): the schema marks
+    /// them read-only, and this is the reason to say. `kept_mode` is the mode kept with the values
+    /// on show, for a connection that has not read the device yet.
+    fn changes_blocked(&self, _kept_mode: Option<&str>) -> Option<&'static str> {
         None
     }
 
@@ -424,8 +435,12 @@ impl Peripheral for canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2 {
         canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::settings_unavailable(self)
     }
 
-    fn changes_blocked(&self) -> Option<&'static str> {
-        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::changes_blocked(self)
+    fn read_mode(&self) -> Option<&'static str> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::read_mode(self)
+    }
+
+    fn changes_blocked(&self, kept_mode: Option<&str>) -> Option<&'static str> {
+        canvas_adapters::eightbitdo_ultimate2::EightBitDoUltimate2::changes_blocked(self, kept_mode)
     }
 
     fn settings_recheckable(&self) -> bool {
@@ -573,6 +588,8 @@ struct Kept {
     /// Which connection these values were read over (#1155).
     read_from: Option<ConnectionKind>,
     /// The number the producing read took when it started (0 for values loaded from the file).
+    /// [`KeptValues::mode`].
+    mode: Option<String>,
     started_seq: u64,
 }
 
@@ -1101,7 +1118,18 @@ impl PeripheralHub {
     pub async fn changes_blocked(&self, device: &DeviceId) -> Option<&'static str> {
         let mut adapters = self.adapters.lock().await;
         let (index, _) = owner_of(&mut adapters, device).await.ok()?;
-        adapters[index].changes_blocked()
+        let adapter = &adapters[index];
+        let kept = self
+            .reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(device)
+            .map(|kept| kept.mode.clone());
+        // Nothing read, now or earlier: there is nothing on show to block.
+        if adapter.read_mode().is_none() && kept.is_none() {
+            return None;
+        }
+        adapter.changes_blocked(kept.flatten().as_deref())
     }
 
     /// Like [`PeripheralHub::describe_reach`], also returning the full settings schema when
@@ -1202,6 +1230,7 @@ impl PeripheralHub {
                         props: props.clone(),
                         read_at_ms,
                         read_from,
+                        mode: adapter.read_mode().map(str::to_string),
                         started_seq: seq,
                     },
                 );
@@ -1384,6 +1413,7 @@ impl PeripheralHub {
                             adapter: kept.adapter.clone(),
                             read_at_ms: kept.read_at_ms,
                             read_from: kept.read_from,
+                            mode: kept.mode.clone(),
                             values: kept.props.clone(),
                         },
                     )
@@ -1480,6 +1510,7 @@ impl PeripheralHub {
                     props,
                     read_at_ms,
                     read_from,
+                    mode: adapter.read_mode().map(str::to_string),
                     started_seq: seq,
                 },
             );
@@ -1757,6 +1788,7 @@ fn load_kept_values(path: &Path) -> std::io::Result<BTreeMap<DeviceId, Kept>> {
                     props: values.values,
                     read_at_ms: values.read_at_ms,
                     read_from: values.read_from,
+                    mode: values.mode,
                     started_seq: 0,
                 },
             )
@@ -2024,7 +2056,7 @@ mod tests {
         );
         hub.reads.lock().unwrap().insert(
             id.clone(),
-            Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, started_seq: 0 },
+            Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, mode: None, started_seq: 0 },
         );
         let found = hub.discover().await;
         let rev_before = found[0].settings_rev;
@@ -2333,7 +2365,7 @@ mod tests {
             props.insert("dpi".into(), canvas_proto::props::PropValue::Number(value));
             hub.reads.lock().unwrap().insert(
                 id.clone(),
-                Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, started_seq: 0 },
+                Kept { adapter: "held".into(), props, read_at_ms: 1, read_from: None, mode: None, started_seq: 0 },
             );
         };
 

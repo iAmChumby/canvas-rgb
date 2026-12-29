@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PeripheralsView } from "@/views/PeripheralsView";
 import { DINPUT_CANNOT_SAVE, PROFILE_CREATED } from "@/lib/peripherals";
@@ -126,6 +126,54 @@ describe("a controller in DInput mode", () => {
     expect(screen.getByText("Profile 1 in use")).toBeTruthy();
     expect(changeSwitch().disabled).toBe(true);
     expect(changeSwitch().getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("kept values whose mode is not known", () => {
+  it("are shown, take no change, and say why", async () => {
+    const why =
+      "canvas-rgb does not know which mode this controller was in when these settings were read, so they cannot be changed. Press Read again.";
+    const schema = {
+      ...empty,
+      sections: [
+        {
+          id: "profiles",
+          title: "Profiles",
+          properties: [{ key: "profile-1-in-use", label: "Profile 1 in use", kind: "bool", default: false }],
+        },
+      ],
+      read_only: ["profile-1-in-use"],
+    };
+    api.peripheral.mockResolvedValue(
+      detail({ schema, values: { "profile-1-in-use": { type: "bool", value: true } }, problem: why, read_at_ms: Date.now() }),
+    );
+    render(<PeripheralsView />);
+    expect(await screen.findByText(why, { selector: '[data-role="problem"]' })).toBeTruthy();
+    expect(changeSwitch().disabled).toBe(true);
+    expect(changeSwitch().getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByRole("button", { name: "Read again" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("the table of connections in DInput mode", () => {
+  it("says no change and no rings for the connection in use", async () => {
+    const ability = {
+      supported: true,
+      tried: true,
+      buttons_sticks: true,
+      battery: "rough",
+      read_settings: true,
+      change_settings: true,
+      rings: true,
+    };
+    const connections = [{ kind: "receiver_or_cable", ...ability }];
+    api.peripheral.mockResolvedValue(detail({ info: { ...info, connections }, problem: BLANK_DINPUT }));
+    render(<PeripheralsView />);
+    await screen.findByText(BLANK_DINPUT);
+    const cells = within(screen.getByRole("table")).getAllByRole("cell").map((cell) => cell.textContent);
+    // Connection, buttons and sticks, battery, read, change, rings.
+    expect(cells.slice(3)).toEqual(["Yes", "No", "No"]);
+    expect(screen.getByText(/save a profile for DirectInput mode in 8BitDo's own app/)).toBeTruthy();
   });
 });
 
