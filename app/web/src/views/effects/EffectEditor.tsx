@@ -220,8 +220,9 @@ export function EffectEditor({
   const schema = preview?.schema ?? target.schema;
   const defs = schema?.properties ?? [];
 
-  // Save plays the effect on every group of the active scene: the scene is named so the press
-  // is not a surprise on the lights.
+  // Saving never starts the effect on groups that do not play it: it reloads the saved file only
+  // on the groups of the active scene that already play this effect. The line under the keys
+  // names those groups, or says the file is written without starting it anywhere.
   const scenes = useSnap((s) => s.scenes);
   // The library this editor already holds, for the free file name a new effect derives (#731).
   const library = useSnap((s) => s.effects);
@@ -231,10 +232,16 @@ export function EffectEditor({
   const derivedFileName = isNew
     ? (ownFile ?? fileNameForName(shownName || fileStem(target.fileName), takenIds))
     : fileName;
-  const sceneName = scenes?.scenes.find((scene) => scene.id === scenes.active)?.name ?? null;
-  const saveScope = sceneName
-    ? `Save writes the file and plays it on every group of ${sceneName}.`
-    : "Save writes the file and plays it on every group.";
+  const activeScene = scenes?.scenes.find((scene) => scene.id === scenes.active) ?? null;
+  const groupsPlaying = (id: string | null) =>
+    id === null
+      ? []
+      : (activeScene?.groups ?? []).filter((g) => g.plays.type === "effect" && g.plays.effect === id);
+  const playingNow = groupsPlaying(target.id).map((g) => g.name);
+  const saveScope =
+    playingNow.length > 0
+      ? `Save writes the file and reloads it on ${playingNow.join(", ")}.`
+      : "Save writes the file and does not start it on any group.";
 
   // Async work reads these, never the closed-over state.
   const sourceRef = useRef(source);
@@ -997,10 +1004,21 @@ export function EffectEditor({
     setSavedValues(tuned);
     await refreshAll();
 
-    if (!play) {
-      // Save without playing: the file and its values are kept, and the lights stay as they
-      // are. A draft this editor put on them ends here, putting back what played before it;
-      // a draft whose stop failed before is tried again, never left behind silently.
+    // Only the groups of the active scene that already play this effect are reloaded: a new
+    // effect, or one playing elsewhere, is never put on every group by a Save.
+    const ids = new Set<string>([savedId, target.id ?? ""]);
+    const reloadOn = [
+      ...new Set(
+        (activeScene?.groups ?? [])
+          .filter((g) => g.plays.type === "effect" && ids.has(g.plays.effect))
+          .map((g) => g.name),
+      ),
+    ];
+    if (!play || reloadOn.length === 0) {
+      // Save without playing, or nothing plays the effect to reload: the file and its values are
+      // kept, and the lights stay as they are. A draft this editor put on them ends here, putting
+      // back what played before it; a draft whose stop failed before is tried again, never left
+      // behind silently.
       if (draftOn.current || draftState === "restore-error") {
         draftOn.current = false;
         cancelRestorePolling();
@@ -1042,7 +1060,7 @@ export function EffectEditor({
     setDraftState("off");
     let startError: Failure | null = null;
     try {
-      await api.activateEffect(savedId, { props: {}, preset: null });
+      await api.activateEffect(savedId, { props: {}, preset: null, groups: reloadOn });
       await refreshAll();
     } catch (e) {
       startError = caught(e);

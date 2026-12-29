@@ -28,7 +28,7 @@ Press **New effect** and choose one:
 - **Pattern**: you pick a color for every light of one device.
 - **HTML effect**: an effect written as a small web page. Start from **Blank effect** or **Copy an effect**.
 
-In the code editor, **Save** writes the file and plays it on every group of the scene that is playing.
+In the code editor, **Save** writes the file and reloads it on the groups of the scene that already play it. It does not start the effect on groups that do not play it; use **Play on …** on the Effects page for that.
 
 ## Add an effect file
 

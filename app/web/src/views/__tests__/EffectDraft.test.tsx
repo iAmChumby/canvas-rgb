@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { api } from "@/lib/endpoints";
-import { getSnap, refreshAll } from "@/lib/store";
+import { getSnap, patchSnap, refreshAll } from "@/lib/store";
 import { editorContent } from "@/test/editor";
 import { EffectsView } from "@/views/EffectsView";
 
@@ -82,6 +82,24 @@ async function beatGaps(): Promise<number[]> {
   });
   const times = draftCalls().filter((c) => c.method === "PUT").map((c) => c.at);
   return times.slice(1).map((at, i) => at - (times[i] ?? at));
+}
+
+/** Makes one group of the active scene play the sample effect in the snapshot, so Save tries to reload it. */
+function markSamplePlaying() {
+  const current = getSnap().scenes;
+  if (!current) return;
+  const scene = current.scenes.find((s) => s.id === current.active) ?? current.scenes[0];
+  if (!scene) return;
+  const first = scene.groups[0];
+  if (!first) return;
+  const changed = {
+    ...scene,
+    groups: [
+      { ...first, plays: { type: "effect" as const, effect: "html:fixture-sample", props: {} } },
+      ...scene.groups.slice(1),
+    ],
+  };
+  patchSnap({ scenes: { ...current, scenes: current.scenes.map((s) => (s.id === changed.id ? changed : s)) } });
 }
 
 async function replaceSource(text: string) {
@@ -369,6 +387,7 @@ describe("the draft on the lights", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
     await screen.findByText("Trying it on the lights.");
     draftCalls().length = 0;
+    await act(async () => markSamplePlaying());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // Saved, but it did not start: the lights go back rather than keeping the draft behind a
     // cleared banner.
@@ -388,6 +407,7 @@ describe("the draft on the lights", () => {
     await replaceSource(EDITED);
     fireEvent.click(screen.getByRole("button", { name: "Try on the lights" }));
     await screen.findByText("Trying it on the lights.");
+    await act(async () => markSamplePlaying());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // The save landed, the activate failed, and the Stop that would put the lights back failed
     // too: the editor stays, with the banner asking for the Retry that settles it.
@@ -415,6 +435,8 @@ describe("the draft on the lights", () => {
   it("reports a saved effect that did not start as saved, never as a failed save", async () => {
     setState("html,fast-draft,presets,activate-fail");
     await openEditor("Edited sample");
+    // The effect is playing on a group, so Save tries to reload it there and that start is refused.
+    await act(async () => markSamplePlaying());
     // No draft is running: the header's Save writes the file, and the activation is refused.
     await replaceSource(`${EDITED}
 <!-- saved, not started -->`);
@@ -427,7 +449,7 @@ describe("the draft on the lights", () => {
     setState("html,fast-draft,presets");
   });
 
-  it("saves through the import route, activates the effect, and ends the draft", async () => {
+  it("saves through the import route and ends the draft without starting the effect on every group", async () => {
     // The failed-activate test before this one saved the file under the new title.
     await openEditor("Edited sample");
     await replaceSource(EDITED);
@@ -443,9 +465,10 @@ describe("the draft on the lights", () => {
     // An effect that is already on disk is saved over itself: replace is asked up front.
     expect(imports.map((call) => call.replace)).toEqual([true]);
     expect(imports[0]?.file_name).toBe("fixture-sample.html");
-    // The import replaced the file, and the activate put it on the lights.
-    expect(getSnap().status?.active_effects?.[0]).toBe("html:fixture-sample");
-    // The activate ended the draft, so nothing is left on the lights but the saved effect.
+    // A save starts an effect only where it already plays; this one played nowhere, so the
+    // lights kept what they had.
+    expect(getSnap().status?.active_effects?.[0]).not.toBe("html:fixture-sample");
+    // The save ended the draft, so nothing is left on the lights.
     await act(async () => {
       const status = await api.draft();
       expect(status.active).toBe(false);
