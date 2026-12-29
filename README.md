@@ -74,9 +74,8 @@ pad has a saved profile). Over Bluetooth you see its buttons, sticks, triggers a
 its settings on the receiver or a cable. For those jobs the makers' apps can stay closed. Firmware
 updates, the mouse's button map, and the controller's other buttons and motor strengths still need
 the maker's app. A controller with no saved profile gets its first one from the Peripherals page, saved to
-the store of the mode it is in (XInput or DirectInput). Keeping a DirectInput save through a power cycle
-and using it over Bluetooth come from reading the controller's firmware and are not yet tried on a
-controller.
+the store of the mode it is in (XInput or DirectInput). Playing with a DirectInput save over
+Bluetooth is not yet tried on a controller.
 
 ## For developers
 
