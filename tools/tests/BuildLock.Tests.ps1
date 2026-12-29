@@ -92,6 +92,15 @@ try {
         Assert-True ($log -match 'acquired.*lane=light.*cargo --version fmt') $log
         Assert-True ($log -match 'released.*lane=heavy.*cmd /c exit 7') $log
     }
+    Test-Case 'a command runs below normal priority, with four test workers' {
+        $say = Join-Path $work 'say.ps1'
+        Set-Content -LiteralPath $say -Value '"$((Get-Process -Id $PID).PriorityClass) $env:VITEST_MAX_WORKERS"'
+        $oldWorkers = $env:VITEST_MAX_WORKERS
+        $env:VITEST_MAX_WORKERS = $null
+        try { $p = Start-Locked 'prio' "powershell -NoProfile -ExecutionPolicy Bypass -File `"$say`"" } finally { $env:VITEST_MAX_WORKERS = $oldWorkers }
+        Assert-True ($p.WaitForExit(60000)) 'the command ended'
+        Assert-Equal "$(Get-Content -LiteralPath (Join-Path $work 'prio.out') -Raw)".Trim() 'BelowNormal 4' 'priority and workers'
+    }
     Test-Case 'a log another lane is writing never fails or dirties a command' {
         $log = [System.IO.Path]::Combine($work, 'agent-build-lock', 'lock.log')
         $busy = [System.IO.File]::Open($log, 'Open', 'ReadWrite', 'None')

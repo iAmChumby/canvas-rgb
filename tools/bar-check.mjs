@@ -14,7 +14,7 @@
 //
 // Usage (after `npm --prefix app/web run build`):
 //   node tools/bar-check.mjs                  exit 1 on any failure
-//   node tools/bar-check.mjs --workers <n>    walk n size and theme pairs at once (default 4)
+//   node tools/bar-check.mjs --workers <n>    walk n size and theme pairs at once (default 4; 3 on a PC)
 //   node tools/bar-check.mjs --shard <i>/<n>  walk only the i-th of n shares of those pairs (CI)
 //   node tools/bar-check.mjs --shots <dir>    also save a screenshot of every measured state
 //   node tools/bar-check.mjs --mutate-<name>  plant a regression; the check must fail (fix pass 1)
@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { browserTurn, TABS } from "./browser-turn.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
@@ -39,7 +40,7 @@ const shotsDir = flag("--shots");
 const only = flag("--only");
 const onlySizes = flag("--sizes");
 /** Contexts walked at once. Four pages fit a CI runner's four cores. */
-const WORKERS = Number(flag("--workers") ?? 4);
+const WORKERS = Number(flag("--workers") ?? Math.min(4, TABS));
 if (!Number.isInteger(WORKERS) || WORKERS < 1) throw new Error("--workers takes a whole number, 1 or more");
 const mutation = (args.find((a) => a.startsWith("--mutate-")) ?? "").slice(2);
 let CHECK_SIZES;
@@ -879,6 +880,7 @@ async function main() {
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
   let channel = "chromium";
+  await browserTurn();
   try { browser = await chromium.launch({ headless: true }); }
   catch { channel = "chrome"; browser = await chromium.launch({ headless: true, channel: "chrome" }); }
   console.log(`bar-check: browser channel ${channel}`);
