@@ -701,6 +701,19 @@ describe("the Scenes page", () => {
     expect(notified).toHaveBeenCalledWith("The scene was not saved: Changed in another window", "down");
   });
 
+  it("a scene-level command's failure is announced with its own lead, never the active scene's name", () => {
+    notified.mockClear();
+    mount(
+      fake({
+        error: "The disk is full",
+        errorSeq: 1,
+        errorScene: null,
+        errorLead: "New scene was not created:",
+      }),
+    );
+    expect(notified).toHaveBeenCalledWith("New scene was not created: The disk is full", "down");
+  });
+
   it("a rename opened from the More dialog keeps its field, focused, and commits on a real leave", async () => {
     const use = fake();
     mount(use);

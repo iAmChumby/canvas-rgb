@@ -127,7 +127,7 @@ export function ScenesView() {
   const topStep = useRef<string | null>(null);
   /** The id a group made here gets. */
   const groupSeq = useRef(0);
-  const { scene, unassigned, error, errorSeq, errorScene, undo, redo } = use;
+  const { scene, unassigned, error, errorSeq, errorScene, errorLead, undo, redo } = use;
   /** The groups of the scene that plays, in the order they are in. */
   const groups = scene?.groups ?? [];
   /** The list the group rows are in: the drag's marker stands in the gaps of it. */
@@ -195,8 +195,11 @@ export function ScenesView() {
     // scene is active now. Only a source that carries no scene at all (`undefined`, a fake)
     // falls back to the active scene's name.
     const who = errorScene ?? (errorScene === undefined ? (scene?.name ?? "The scene") : "The scene");
-    notify(toastText(error, `${who} was not saved:`), "down");
-  }, [error, errorSeq, errorScene, scene?.name]);
+    // A scene-level command (New scene, Duplicate, switch, order) names itself in `errorLead`
+    // instead of blaming whichever scene is playing.
+    const lead = errorLead ?? `${who} was not saved:`;
+    notify(toastText(error, lead), "down");
+  }, [error, errorSeq, errorScene, errorLead, scene?.name]);
 
   // Ctrl+Z and Ctrl+Shift+Z are the undo and redo of every change on this page. The shared guard
   // keeps AltGr, text fields, selects and open surfaces from being undone by the page.
