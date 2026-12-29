@@ -120,9 +120,6 @@ pub(super) fn run(
 ) -> Result<S3Outcome, AdapterError> {
     (io.say)("reading the pad's profile image: 36 read requests, nothing written yet");
     let (saved, replies) = read_image_raw(vendor, pace)?;
-    if super::in_dinput_mode(&saved) {
-        return Err(refuse(super::DINPUT_CANNOT_SAVE));
-    }
     let capture = ProfileCapture {
         personality: Some("XInput".to_string()),
         requests_sent: replies.len(),

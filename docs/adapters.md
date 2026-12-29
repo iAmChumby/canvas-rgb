@@ -275,43 +275,27 @@ to 2). The adapter then decodes nothing, and writes nothing unless the person as
 settings, and the Devices page says it in the stick rings' details. The idle background read leaves such a
 pad alone; **Read again** and a new connection ask it again.
 
-**Two stores, and nothing is written in DInput mode (#1205).** The pad keeps one stored profile per mode,
-one for XInput (flash `0x7A000`) and one for DInput (`0x7B000`), and holds the loaded one in memory. A commit
-goes to the store named by a separate value that powers on as XInput and is changed only by request `0x14`,
-which canvas-rgb does not send. So a commit from a pad that loaded the DInput store goes over the XInput
-profile, and the read-back, which reads memory only, still matches. This comes from reading the pad's firmware
-(1.09 and 1.10); it is UNKNOWN for other versions. While the pad says it is in mode 1, canvas-rgb therefore
-writes nothing: no field, no ring color, no first profile, no copy put back.
+**Two stores, each save to the store of the mode the pad is in (#1205).** The pad keeps one stored profile per mode, one for XInput (flash `0x7A000`) and one for DInput (`0x7B000`), and holds the loaded one in memory. A commit goes to the store named by a separate value that powers on as XInput and is changed only by request `0x14`. Before part 2 canvas-rgb never sent `0x14`, so a commit from a pad that loaded the DInput store went over the XInput profile, and the read-back, which reads memory only, still matched. This comes from reading the pad's firmware (1.09 and 1.10); it is UNKNOWN for other versions.
 
-canvas-rgb never writes the two mode bytes (`0x10` and `0x11`). The pad sets them when it starts, 3 from the
-XInput store and 1 from the DInput store, so what it answers says which store it loaded, also while a write
-is under way. The one gate is `check_mode` in `write_session`
-(`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): right before every session it empties the input
-queue, so no reply left over from an earlier read can answer, and reads the pad's mode. It asks again right
-before the commit: a changed mode or no answer means no commit. Settings are still read and shown,
-read-only. The mode is kept with the kept values (`peripheral-values.json`), so they are read-only before the
-first new read too; values an earlier version kept have no mode and are read-only until a read.
+canvas-rgb never writes the two mode bytes (`0x10` and `0x11`). Every write is planned by `codec::write_requests`, which leaves those two bytes out and splits a write that spans them into chunks on either side. The pad sets the mode bytes when it starts, 3 from the XInput store and 1 from the DInput store, so what it answers says which store it loaded, also while a write is under way. The one gate is `check_mode` in `write_session` (`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): right before every session it empties the input queue, so no reply left over from an earlier read can answer, and reads the pad's mode from its own image (chunk 0). It accepts only mode 1 (DInput) or 3 (XInput), and refuses a `want` that differs from the live mode: a copy, a first profile, a ring color set or a field write is held to the mode it was made in. `write_session` then sends `Reportstate(0)`, the platform select (`0x14` with the mode `check_mode` returned, the exact frame the mode probe sent and got answered) and requires its reply. No reply or a wrong reply sends no write chunk and no commit, sends `Reportstate(1)` and returns an error that says nothing was written; an unknown mode is refused by the gate before the session starts, with the same promise. The mode is read again right before the commit: a changed mode or no answer means no commit, because a pad that restarted in between loaded the other store; the commit target is the mode that second read confirms. So settings, ring lights, a first profile and a copy put back all work in both modes, each in its own store. The handle keeps the mode the last read found, and the daemon keeps it with the kept values (`peripheral-values.json`). Values an earlier version kept have no mode and are read-only until a read (`MODE_NOT_KNOWN`).
 
-**Putting a copy back.** A copy goes back only to a pad in the mode it was made in, and never to one in
-mode 1; a new profile and a ring color set are held to the mode of the image they were planned from. The pad
-is asked before each write-back and again before its commit, so a pad that has restarted into the other
-store by then gets no commit.
+After a power cycle the adapter checks by itself: it remembers a hash of the last committed image and its mode (`VendorHandle::remember_commit`); when the pad comes back after being away and its image is read, a matching image says nothing more, and a different or empty image sets a one-line note, "The controller did not keep the last change.", shown where the other peripheral notes stand (`problem`). The Change switch shows its real state for kept values whose mode is unknown; the page still shows the mode note.
 
-**Creating a first profile (#1172).** `Create a profile` on the page, or
-`canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1
-for the mode the pad reports. It needs Change on, the receiver or a cable, and a mode other than DInput. `create_profile` in
-`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs` reads the image, refuses anything but a blank one
-with a known mode, saves a copy to `peripheral-backups/8bitdo-ultimate-2-profile-<time>.txt` in the
-canvas-rgb data folder and reads that file back, reads the pad a second time, and only then writes the
-image (all but the two mode bytes), commits and compares. When the write or the comparison fails, it puts the old image back; when
-that cannot be confirmed either, the message says so and names the copy.
+**Putting a copy back.** A copy goes back only to a pad in the mode it was made in. The gate judges it before each write-back and again before its commit, so a pad that has restarted into the other store by then gets no commit. The rules for mode bytes a write had damaged are gone: no write touches those bytes.
+
+**Creating a first profile (#1172).** `Create a profile` on the page, or `canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1 for the mode the pad reports, in both XInput and DInput mode. It needs Change on and the receiver or a cable. `create_profile` in `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs` reads the image, refuses anything but a blank one with a known mode, saves a copy to `peripheral-backups/8bitdo-ultimate-2-profile-<time>.txt` in the canvas-rgb data folder and reads that file back, reads the pad a second time, and only then writes the image (all but the two mode bytes), commits and compares. When the write or the comparison fails, it puts the old image back; when that cannot be confirmed either, the message says so and names the copy.
 
 The app has no command that puts a copy back. From a checkout,
 `cargo run -p canvas-adapters --example ring_s3 -- --restore-from <file> --i-mean-it` does, on a cable or the
 receiver with canvas-rgb closed. A read-back sees the pad's memory, so it cannot show that the profile was
-kept: turn the pad off and on and read it again. The one create run on a real pad (2026-12-28, blank, mode
-DInput) read back the same and was gone later (#1205). Creating a profile and putting a copy back are proven
-on the fake pad only: whether a real pad keeps one, and takes `0xFF` back as erased flash, is UNKNOWN.
+kept: the app now compares the image with its remembered commit after the pad comes back, and the message
+still says to turn the controller off and on. The one create run on a real pad (2026-12-28, blank, mode
+DInput) read back the same and was gone later (#1205). The fake pad has both stores, a memory image, a commit
+target that starts at XInput and changes only with `0x14`, a mode chosen at start and a power cycle that
+reloads memory from the matching store; each mode's save, the power cycle and the untouched other store are
+tested. This is proven on the fake pad only: whether a real pad keeps one, takes `0xFF` back as erased flash,
+and stores a DInput profile in the DInput store is UNKNOWN until the real-pad run written in the #1205
+report.
 
 ## 8. ROYUAN MonsGeek (3151:4015): per-key colors
 

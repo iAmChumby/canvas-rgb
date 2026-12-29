@@ -53,7 +53,6 @@ import {
   connectionStateText,
   createProfilePrompt,
   isUnread,
-  DINPUT_CANNOT_SAVE,
   NO_PROFILE_PROBLEM,
   PROFILE_CREATED,
   noProfileMode,
@@ -1051,11 +1050,9 @@ function PeripheralDetail({
   // No settings on this connection: one plain sentence says why, and nothing that
   // reads or changes a setting can be pressed. Kept values read earlier stay visible disabled.
   const noSettings = hasNoSettings(detail);
-  // DInput mode (#1205): nothing can be changed. A blank pad in it has no settings either.
-  const dinput = (detail.problem ?? "").startsWith(DINPUT_CANNOT_SAVE);
   // No settings because the pad holds no saved profile, not because of its connection: one can be
   // saved at any time, so Read again stays (#1089).
-  const noProfile = noSettings && (dinput || (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM));
+  const noProfile = noSettings && (detail.problem ?? "").startsWith(NO_PROFILE_PROBLEM);
   const modeForCreate = noProfile ? noProfileMode(detail.problem) : null;
   const canCreateProfile =
     noProfile && !offline && info.connection === "receiver_or_cable" && modeForCreate !== null;
@@ -1193,7 +1190,7 @@ function PeripheralDetail({
           {/* With settings on the page the table waits behind the state it explains, so the
               settings keep the window to themselves. */}
           {canChangeHere && hasConnectionTable ? (
-            <ConnectionKey info={info} noChange={dinput} />
+            <ConnectionKey info={info} />
           ) : (
             <StateDot tone={info.connected ? "ok" : "mute"}>{connectionStateText(info)}</StateDot>
           )}
@@ -1269,8 +1266,6 @@ function PeripheralDetail({
               label={
                 offline
                   ? `The ${noun} is not connected.`
-                  : dinput
-                  ? DINPUT_CANNOT_SAVE
                   : allReadOnly && detail.problem
                   ? detail.problem
                   : canCreateProfile
@@ -1287,8 +1282,8 @@ function PeripheralDetail({
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
                   label="Change settings on this peripheral"
-                  checked={(!noSettings || canCreateProfile) && !dinput && !offline && writes}
-                  disabled={(!canCreateProfile && noSettings) || dinput || offline || !reads}
+                  checked={(!noSettings || canCreateProfile) && !offline && writes}
+                  disabled={(!canCreateProfile && noSettings) || offline || !reads}
                   onChange={(v) => onAccess({ writes: v })}
                 />
               </span>
@@ -1380,9 +1375,7 @@ function PeripheralDetail({
                 : `The ${noun}'s settings cannot be read or changed over this connection.`,
               cause: detail.problem,
               // C3: pad-specific advice only for a game controller.
-              fix: dinput
-                ? "To set this controller up, save a profile for DirectInput mode in 8BitDo's own app, then press Read again."
-                : noProfile
+              fix: noProfile
                 ? "Save a profile for this mode in 8BitDo's own app, then press Read again."
                 : info.kind === "game_controller"
                 ? "Switch to XInput mode and connect through the 2.4G receiver or a USB cable."
@@ -1440,7 +1433,7 @@ function PeripheralDetail({
 
       {!canChangeHere && hasConnectionTable && (
         <Panel title={CONNECTIONS_TITLE}>
-          <ConnectionTable info={info} noChange={dinput} />
+          <ConnectionTable info={info} />
         </Panel>
       )}
 
@@ -1464,7 +1457,7 @@ function PeripheralDetail({
 const CONNECTIONS_TITLE = "What each connection can do";
 
 /** The connection in use, as a key that opens what each connection can do (#1155). */
-function ConnectionKey({ info, noChange }: { info: PeripheralInfo; noChange: boolean }) {
+function ConnectionKey({ info }: { info: PeripheralInfo }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
@@ -1488,17 +1481,14 @@ function ConnectionKey({ info, noChange }: { info: PeripheralInfo; noChange: boo
         className={w.connPopover}
       >
         <p className={w.connPopoverTitle}>{CONNECTIONS_TITLE}</p>
-        <ConnectionTable info={info} noChange={noChange} />
+        <ConnectionTable info={info} />
       </Popover>
     </>
   );
 }
 
-/**
- * What each connection for this device can do (#1155). `noChange` is set while the device itself
- * takes no change, so the connection in use does not say it does (#1205).
- */
-function ConnectionTable({ info, noChange }: { info: PeripheralInfo; noChange: boolean }) {
+/** What each connection for this device can do (#1155). */
+function ConnectionTable({ info }: { info: PeripheralInfo }) {
   const isMouse = info.kind === "mouse";
   const isController = info.kind === "game_controller";
   // An idle receiver with no controller linked is a state, not a connection to choose.
@@ -1549,8 +1539,8 @@ function ConnectionTable({ info, noChange }: { info: PeripheralInfo; noChange: b
                 <td>{isMouse ? "—" : c.buttons_sticks ? "Yes" : "No"}</td>
                 <td>{batteryAbilityWord(c.battery)}</td>
                 <td>{c.read_settings ? "Yes" : "No"}</td>
-                <td>{c.change_settings && !(noChange && active) ? "Yes" : "No"}</td>
-                <td>{c.rings && !(noChange && active) ? "Yes" : "No"}</td>
+                <td>{c.change_settings ? "Yes" : "No"}</td>
+                <td>{c.rings ? "Yes" : "No"}</td>
               </tr>
             );
           })}

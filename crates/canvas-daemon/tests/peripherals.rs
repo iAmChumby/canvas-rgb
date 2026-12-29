@@ -2422,7 +2422,7 @@ async fn a_pad_with_no_saved_profile_says_so_until_read_again_finds_one_1089() {
     let access = r#"{"reads":true,"writes":true}"#;
     let put = call_with_body(&router, "PUT", &access_path_of(&id), access).await;
     assert_eq!(put.status(), StatusCode::OK);
-    let words = "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet. It has no saved profile for this mode, so there are no settings to show.";
+    let words = "This controller has no saved profile for the mode it is in (DInput), so there are no settings to show and its ring lights cannot be set.";
     for path in [format!("{}?fresh=true", path_of(&id)), path_of(&id), format!("{}?fresh=true", path_of(&id))] {
         let body = json(call(&router, "GET", &path).await).await;
         assert_eq!(body["problem"], words, "{path}");
@@ -2709,10 +2709,9 @@ async fn create_profile_route_enforces_access_dry_run_backup_and_bluetooth() {
     use canvas_adapters::eightbitdo_ultimate2::Personality;
     use canvas_adapters::fake_pad;
 
-    // Mode 3 (XInput), the one a first profile can be written to (#1205).
-    let mut blank = fake_pad::blank_profile_image();
-    blank[0x10] = 3;
-    let pad = fake_pad::FakePad::with_image(blank, Personality::XInput);
+    // Mode 1 (DInput), the blank pad a cable found (#1205 part 2: a first profile can be written
+    // to it, into its own store).
+    let pad = fake_pad::FakePad::with_image(fake_pad::blank_profile_image(), Personality::XInput);
     let (router, home, id) = build_pad(pad.clone());
     let profile_path = format!("{}/profile", path_of(&id));
 
@@ -2730,7 +2729,7 @@ async fn create_profile_route_enforces_access_dry_run_backup_and_bluetooth() {
     assert_eq!(dry.status(), StatusCode::OK);
     let dry_json = json(dry).await;
     assert_eq!(dry_json["created"], false);
-    assert_eq!(dry_json["mode"], "XInput");
+    assert_eq!(dry_json["mode"], "DInput");
     assert_eq!(pad.report_counts().1, 0);
     assert!(!home.path.join("peripheral-backups").exists());
 
@@ -2747,7 +2746,7 @@ async fn create_profile_route_enforces_access_dry_run_backup_and_bluetooth() {
     assert_eq!(created.status(), StatusCode::OK);
     let created_json = json(created).await;
     assert_eq!(created_json["created"], true);
-    assert_eq!(created_json["mode"], "XInput");
+    assert_eq!(created_json["mode"], "DInput");
     let message = created_json["message"].as_str().unwrap();
     assert!(
         message.starts_with("Saved. Turn the controller off and on to check that it kept it."),
@@ -2764,43 +2763,21 @@ async fn create_profile_route_enforces_access_dry_run_backup_and_bluetooth() {
     assert_eq!(pad.report_counts().1, writes_after_first);
 }
 
-const CANNOT_SAVE: &str = "This controller is in DirectInput mode. canvas-rgb cannot save to it safely yet.";
-
-/// #1205: a blank pad in DInput mode. No profile is created, dry run or not, and the answer is the
-/// one sentence.
+/// #1205 part 2: a real profile in DInput mode is read and shown like one in XInput, and a change
+/// is saved into the DInput store, leaving the XInput store byte for byte alone.
 #[tokio::test]
-async fn a_blank_dinput_pad_creates_no_profile_1205() {
+async fn a_dinput_profile_is_shown_and_takes_a_change_in_its_own_store_1205() {
     use canvas_adapters::eightbitdo_ultimate2::Personality;
-    use canvas_adapters::fake_pad;
-
-    let pad = fake_pad::FakePad::with_image(fake_pad::blank_profile_image(), Personality::XInput);
-    let (router, home, id) = build_pad(pad.clone());
-    let access = r#"{"reads":true,"writes":true}"#;
-    call_with_body(&router, "PUT", &access_path_of(&id), access).await;
-    let profile_path = format!("{}/profile", path_of(&id));
-    for body in [r#"{"dry_run":true}"#, "{}"] {
-        let res = call_with_body(&router, "POST", &profile_path, body).await;
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-        assert_eq!(json(res).await["message"], CANNOT_SAVE, "{body}");
-    }
-    assert_eq!(pad.non_read_reports(), 0, "nothing is written");
-    assert!(!home.path.join("peripheral-backups").exists());
-}
-
-/// #1205: a real profile in DInput mode is read and shown, every setting read-only with the
-/// reason, and a change sends nothing.
-#[tokio::test]
-async fn a_dinput_profile_is_shown_and_takes_no_change_1205() {
-    use canvas_adapters::eightbitdo_ultimate2::Personality;
-    use canvas_adapters::fake_pad::ring_fixture_image;
+    use canvas_adapters::fake_pad::{self, ring_fixture_image};
 
     let mut image = ring_fixture_image();
     image[0x10] = 1;
     let pad = FakePad::with_image(image, Personality::XInput);
+    let xinput_before = pad.xinput_store();
     let (router, _home, id) = build_pad(pad.clone());
     let path = open_and_read_pad(&router, &id).await;
     let body = json(call(&router, "GET", &path).await).await;
-    assert_eq!(body["problem"], CANNOT_SAVE);
+    assert_eq!(body["problem"], serde_json::Value::Null);
     assert_eq!(body["values"]["active-profile"]["value"], "3");
     let settings: usize = body["schema"]["sections"]
         .as_array()
@@ -2809,21 +2786,39 @@ async fn a_dinput_profile_is_shown_and_takes_no_change_1205() {
         .map(|s| s["properties"].as_array().unwrap().len())
         .sum();
     assert!(settings > 0);
-    assert_eq!(body["schema"]["read_only"].as_array().unwrap().len(), settings);
+    assert!(body["schema"]["read_only"].as_array().unwrap().len() < settings, "settings can be changed");
 
     let res = call_with_body(&router, "PATCH", &path, PADDLE_WRITE).await;
-    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(json(res).await["message"], CANNOT_SAVE);
-    assert_eq!(pad.non_read_reports(), 0, "nothing is written");
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(pad.dinput_store(), pad.image(), "the change went to the DInput store");
+    assert_eq!(pad.xinput_store(), xinput_before, "the XInput store is untouched");
+    assert_eq!(xinput_before, fake_pad::blank_profile_for_mode(3));
 }
 
-/// The editor says the same sentence as the daemon (#1205).
-#[test]
-fn the_editor_holds_the_daemons_dinput_sentence_1205() {
-    let editor = include_str!("../../../app/web/src/lib/peripherals.ts");
-    let daemon = canvas_adapters::eightbitdo_ultimate2::DINPUT_CANNOT_SAVE;
-    assert_eq!(daemon, CANNOT_SAVE);
-    assert!(editor.contains(&format!("\"{daemon}\"")), "peripherals.ts lost the sentence");
+/// #1205 part 2: after a power cycle whose read shows a different image from the last commit, the
+/// answer says the controller did not keep it, on the same line the other notes use.
+#[tokio::test]
+async fn a_change_the_controller_did_not_keep_says_so_1205() {
+    use canvas_adapters::eightbitdo_ultimate2::Personality;
+    use canvas_adapters::fake_pad::ring_fixture_image;
+
+    let pad = FakePad::with_image(ring_fixture_image(), Personality::XInput);
+    let (router, _home, id) = build_pad(pad.clone());
+    let path = open_and_read_pad(&router, &id).await;
+    let res = call_with_body(&router, "PATCH", &path, PADDLE_WRITE).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let before = json(call(&router, "GET", &path).await).await;
+    assert_eq!(before["problem"], serde_json::Value::Null);
+
+    // The pad comes back with the older image, as when the change did not reach its store.
+    pad.set_image(ring_fixture_image());
+    let body = json(call(&router, "GET", &format!("{path}?fresh=true")).await).await;
+    assert_eq!(
+        body["problem"],
+        canvas_adapters::eightbitdo_ultimate2::LAST_CHANGE_NOT_KEPT,
+        "{body}"
+    );
+    assert_eq!(body["values"]["active-profile"]["value"], "3", "the settings are still shown");
 }
 
 const MODE_NOT_KNOWN: &str = canvas_adapters::eightbitdo_ultimate2::MODE_NOT_KNOWN;
@@ -2839,10 +2834,10 @@ fn settings_and_read_only(body: &serde_json::Value) -> (usize, usize) {
     (settings, body["schema"]["read_only"].as_array().unwrap().len())
 }
 
-/// #1205: values kept of a DInput pad are read-only, with the sentence, before this run has read
-/// the pad: after a restart of the app, and after a replug.
+/// #1205 part 2: values kept of a DInput pad stay editable after a replug or a restart of the app
+/// before this run has read the pad: the kept mode says DInput, which is writable now.
 #[tokio::test]
-async fn kept_values_of_a_dinput_pad_are_read_only_before_a_new_read_1205() {
+async fn kept_values_of_a_dinput_pad_stay_editable_before_a_new_read_1205() {
     use canvas_adapters::eightbitdo_ultimate2::Personality;
     use canvas_adapters::fake_pad::ring_fixture_image;
 
@@ -2858,9 +2853,9 @@ async fn kept_values_of_a_dinput_pad_are_read_only_before_a_new_read_1205() {
         call(&router, "GET", routes::PERIPHERALS).await;
     }
     let body = json(call(&router, "GET", &path).await).await;
-    assert_eq!(body["problem"], CANNOT_SAVE, "replug: {body}");
+    assert_eq!(body["problem"], serde_json::Value::Null, "replug: {body}");
     let (settings, read_only) = settings_and_read_only(&body);
-    assert!(settings > 0 && settings == read_only, "replug: {read_only} of {settings}");
+    assert!(read_only < settings, "replug: {read_only} of {settings}");
     drop(router);
 
     // A restart of the app: the kept file carries the mode.
@@ -2869,9 +2864,9 @@ async fn kept_values_of_a_dinput_pad_are_read_only_before_a_new_read_1205() {
     let pad = FakePad::with_image(image, Personality::XInput);
     let router = build_pad_in(pad.clone(), &home);
     let body = json(call(&router, "GET", &path).await).await;
-    assert_eq!(body["problem"], CANNOT_SAVE, "restart: {body}");
+    assert_eq!(body["problem"], serde_json::Value::Null, "restart: {body}");
     let (settings, read_only) = settings_and_read_only(&body);
-    assert!(settings > 0 && settings == read_only, "restart: {read_only} of {settings}");
+    assert!(read_only < settings, "restart: {read_only} of {settings}");
     assert!(pad.sent_reports().is_empty(), "the pad is not read for it");
 }
 
@@ -2905,23 +2900,4 @@ async fn kept_values_with_no_mode_are_read_only_until_a_read_1205() {
     assert_eq!(body["problem"], serde_json::Value::Null, "{body}");
     let (settings, read_only) = settings_and_read_only(&body);
     assert!(read_only < settings, "{read_only} of {settings}");
-}
-
-/// #1205: the command line's table says no change for the connection of a pad in DInput mode.
-#[tokio::test]
-async fn the_command_line_table_says_no_change_for_a_dinput_pad_1205() {
-    use canvas_adapters::eightbitdo_ultimate2::Personality;
-
-    let pad = FakePad::with_image(canvas_adapters::fake_pad::blank_profile_image(), Personality::XInput);
-    let (router, _home, id) = build_pad(pad);
-    let path = open_and_read_pad(&router, &id).await;
-    let detail = json(call(&router, "GET", &path).await).await;
-    let Output::Text(text) =
-        canvas_daemon::cli::peripherals_show(&FakeApi::new(detail), &id, false, false).unwrap()
-    else {
-        panic!("expected text");
-    };
-    let row = text.lines().find(|l| l.contains("2.4G receiver or cable") && l.contains("Rough level")).unwrap();
-    let words: Vec<&str> = row.split_whitespace().rev().take(3).collect();
-    assert_eq!(words, ["No", "No", "Yes"], "rings, change, read: {row}");
 }
