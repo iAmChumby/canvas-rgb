@@ -62,7 +62,7 @@ use canvas_proto::traits::{AdapterError, DeviceAdapter};
 
 use super::probe::CUSTOM_COLOURS;
 use super::{
-    codec, mode_of, read_image, refuse, restore_allowed, write_session, Expect, Pace, SessionError,
+    codec, mode_of, read_image, refuse, write_session, Pace, SessionError,
     VendorHandle, VendorTransport, DISPLAY_NAME, MANUFACTURER, VENDOR_ID,
 };
 use crate::royuan::{
@@ -714,7 +714,8 @@ pub(super) fn put_and_verify_for(
     prepared: &Prepared,
     what: &str,
 ) -> Result<(), AdapterError> {
-    match put_bytes(vendor, pace, prepared.at, &prepared.record, Expect::NotDInput) {
+    let mode = Some(mode_of(&prepared.expected()));
+    match put_bytes(vendor, pace, prepared.at, &prepared.record, mode) {
         Ok(()) => {}
         // Nothing was sent, so there is nothing to put back.
         Err(SessionError::Refused(e)) => return Err(e),
@@ -741,21 +742,19 @@ pub(super) fn put_and_verify_for(
     Ok(())
 }
 
-/// One session that writes `bytes` at image offset `at` in chunks and commits.
+/// One session that writes `bytes` at image offset `at` in chunks ([`codec::write_requests`]) and
+/// commits. `mode` is the mode the pad has to be in, when the bytes are of a known one.
 pub(super) fn put_bytes(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     at: usize,
     bytes: &[u8],
-    expect: Expect,
+    mode: Option<u16>,
 ) -> Result<(), SessionError> {
-    let mut packets = Vec::new();
-    for (n, chunk) in bytes.chunks(codec::CHUNK).enumerate() {
-        let packet = codec::write_request(at + n * codec::CHUNK, chunk);
-        packets.push(packet.map_err(|e| SessionError::Refused(refuse(e)))?);
-    }
+    let mut packets =
+        codec::write_requests(at, bytes).map_err(|e| SessionError::Refused(refuse(e)))?;
     packets.push(codec::commit_request());
-    write_session(vendor, pace, &packets, expect)
+    write_session(vendor, pace, &packets, mode)
 }
 
 /// Where two images differ: the first few differing ranges and the count of differing bytes.
@@ -794,7 +793,8 @@ pub enum Restored {
     /// The bytes from the first to the last difference were written back and the image then read
     /// back as saved.
     Range,
-    /// The whole saved image was written back and the image then read back as saved.
+    /// The whole saved image was written back, the mode bytes aside, and the image then read back
+    /// as saved.
     Whole,
 }
 
@@ -806,13 +806,11 @@ pub enum Restored {
 /// acknowledgement does not make the bytes wrong). If the span does not do it, every byte is
 /// written back. An image that still differs after that is an error.
 ///
-/// Each write-back is judged first ([`restore_allowed`]): `attempted` is the image the failed
-/// write was making, or `None` when the copy comes from a file.
+/// Each write-back goes only to a pad in the copy's mode, and never to one in DInput mode (#1205).
 pub(super) fn restore_exact(
     vendor: &mut dyn VendorTransport,
     pace: Pace,
     saved: &[u8],
-    attempted: Option<&[u8]>,
 ) -> Result<Restored, AdapterError> {
     if saved.len() != codec::IMAGE_LEN {
         return Err(refuse(format!("the saved image is {} bytes, not {}", saved.len(), codec::IMAGE_LEN)));
@@ -821,33 +819,28 @@ pub(super) fn restore_exact(
     if now == saved {
         return Ok(Restored::AlreadyMatched);
     }
-    restore_allowed(&now, saved, attempted)?;
-    let expect = |now: &[u8]| Expect::Restore { live: mode_of(now), saved: mode_of(saved) };
+    let mode = Some(mode_of(saved));
     let first = now.iter().zip(saved).position(|(a, b)| a != b).unwrap_or(0);
     let last = now.iter().zip(saved).rposition(|(a, b)| a != b).unwrap_or(first);
-    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last], expect(&now)) {
+    let ranged = match put_bytes(vendor, pace, first, &saved[first..=last], mode) {
         Ok(()) => None,
         // Nothing was sent.
         Err(SessionError::Refused(e)) => return Err(e),
         Err(SessionError::Failed(e)) => Some(e.to_string()),
     };
-    let held = match read_image(vendor, pace) {
+    match read_image(vendor, pace) {
         Ok(img) if img == saved => return Ok(Restored::Range),
-        Ok(img) => img,
+        Ok(_) => {}
         Err(e) => {
             return Err(refuse(format!(
                 "the saved bytes were written back but the image could not be read to check it ({e})"
             )))
         }
-    };
-    // Judged again: the pad may have restarted since the first write-back.
-    let whole = match restore_allowed(&held, saved, attempted) {
-        Err(e) => Some(format!("not sent: {e}")),
-        Ok(()) => match put_bytes(vendor, pace, 0, saved, expect(&held)) {
-            Ok(()) => None,
-            Err(SessionError::Refused(e)) => Some(format!("not sent: {e}")),
-            Err(SessionError::Failed(e)) => Some(e.to_string()),
-        },
+    }
+    let whole = match put_bytes(vendor, pace, 0, saved, mode) {
+        Ok(()) => None,
+        Err(SessionError::Refused(e)) => Some(format!("not sent: {e}")),
+        Err(SessionError::Failed(e)) => Some(e.to_string()),
     };
     match read_image(vendor, pace) {
         Ok(img) if img == saved => Ok(Restored::Whole),
@@ -871,7 +864,7 @@ fn restore_for(
     prepared: &Prepared,
     what: &str,
 ) -> String {
-    match restore_exact(vendor, pace, &prepared.saved, Some(&prepared.expected())) {
+    match restore_exact(vendor, pace, &prepared.saved) {
         Ok(Restored::AlreadyMatched) => {
             "the image already read back as saved; nothing needed writing back".to_string()
         }

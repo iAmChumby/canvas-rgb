@@ -172,7 +172,7 @@ fn finish_restore(
     cause: Option<String>,
 ) -> Result<S3Outcome, AdapterError> {
     (io.say)("restoring the saved image: write back, commit, read back");
-    match ring::restore_exact(vendor, pace, &prepared.saved, Some(&prepared.expected())) {
+    match ring::restore_exact(vendor, pace, &prepared.saved) {
         Ok(how) => {
             (io.say)("the image reads back byte-identical to the backup; the rings are as they were");
             match cause {
@@ -209,11 +209,11 @@ pub(super) fn restore_backup(
     if now == backup.image {
         say("the pad's image already matches the backup; nothing to write");
     } else {
-        super::check_restore_mode(&now, &backup.image)?;
+        super::check_live(super::mode_of(&now), Some(super::mode_of(&backup.image)))?;
         say(&format!("the pad's image differs from the backup: {}", ring::diff_summary(&backup.image, &now)));
         say("writing back the span that differs, then a commit and a read-back");
     }
-    let how = ring::restore_exact(vendor, pace, &backup.image, None)?;
+    let how = ring::restore_exact(vendor, pace, &backup.image)?;
     say("the image reads back byte-identical to the backup");
     Ok(how)
 }

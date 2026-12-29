@@ -280,19 +280,22 @@ one for XInput (flash `0x7A000`) and one for DInput (`0x7B000`), and holds the l
 goes to the store named by a separate value that powers on as XInput and is changed only by request `0x14`,
 which canvas-rgb does not send. So a commit from a pad that loaded the DInput store goes over the XInput
 profile, and the read-back, which reads memory only, still matches. This comes from reading the pad's firmware
-(1.09 and 1.10); it is UNKNOWN for other versions. While the image says mode 1, canvas-rgb therefore writes
-nothing: no field, no ring color, no first profile, no copy put back. The one gate is `check_mode` in
-`write_session` (`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): right before every session it
-empties the input queue, so no reply left over from an earlier read can answer, and reads the pad's mode. It
-asks again right before the commit: a changed mode or no answer means no commit, because a pad that restarted
-in between loaded the other store. Settings are still read and shown, read-only. The mode is kept with the
-kept values (`peripheral-values.json`), so they are read-only before the first new read too; values an
-earlier version kept have no mode and are read-only until a read.
+(1.09 and 1.10); it is UNKNOWN for other versions. While the pad says it is in mode 1, canvas-rgb therefore
+writes nothing: no field, no ring color, no first profile, no copy put back.
 
-**Putting a copy back.** After a write that failed, the mode is the one read before the write, so mode bytes
-that the write damaged in memory do not stop the restore. A start of the pad loads mode 1 or 3, so when the
-pad reads one of those, differs from the copy's and holds none of the write, it has restarted and nothing is
-written to it. A copy from a file goes back only to a pad in the mode it was made in.
+canvas-rgb never writes the two mode bytes (`0x10` and `0x11`). The pad sets them when it starts, 3 from the
+XInput store and 1 from the DInput store, so what it answers says which store it loaded, also while a write
+is under way. The one gate is `check_mode` in `write_session`
+(`crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs`): right before every session it empties the input
+queue, so no reply left over from an earlier read can answer, and reads the pad's mode. It asks again right
+before the commit: a changed mode or no answer means no commit. Settings are still read and shown,
+read-only. The mode is kept with the kept values (`peripheral-values.json`), so they are read-only before the
+first new read too; values an earlier version kept have no mode and are read-only until a read.
+
+**Putting a copy back.** A copy goes back only to a pad in the mode it was made in, and never to one in
+mode 1; a new profile and a ring color set are held to the mode of the image they were planned from. The pad
+is asked before each write-back and again before its commit, so a pad that has restarted into the other
+store by then gets no commit.
 
 **Creating a first profile (#1172).** `Create a profile` on the page, or
 `canvas-rgb peripherals create-profile <id>` (`--dry-run` only reads), writes a default profile into slot 1
@@ -300,7 +303,7 @@ for the mode the pad reports. It needs Change on, the receiver or a cable, and a
 `crates/canvas-adapters/src/eightbitdo_ultimate2/mod.rs` reads the image, refuses anything but a blank one
 with a known mode, saves a copy to `peripheral-backups/8bitdo-ultimate-2-profile-<time>.txt` in the
 canvas-rgb data folder and reads that file back, reads the pad a second time, and only then writes the
-1592 bytes, commits and compares. When the write or the comparison fails, it puts the old image back; when
+image (all but the two mode bytes), commits and compares. When the write or the comparison fails, it puts the old image back; when
 that cannot be confirmed either, the message says so and names the copy.
 
 The app has no command that puts a copy back. From a checkout,

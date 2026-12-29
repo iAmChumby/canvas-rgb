@@ -111,6 +111,22 @@ pub fn write_request(offset: usize, data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(frame(REQ_WRITE, 0, data.len() as u32, crc16(data), IMAGE_LEN as u32, offset as u32, data))
 }
 
+/// The write chunks for `data` at image offset `at`. Every write to the pad is planned here, and
+/// the two mode bytes are in none of them (#1205): the pad sets them when it starts, from the store
+/// it loads, so what it says its mode is stays true while a write is under way.
+pub fn write_requests(at: usize, data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let end = at + data.len();
+    let mut packets = Vec::new();
+    for (from, to) in [(at, end.min(MODE)), (at.max(MODE + 2), end)] {
+        if from < to {
+            for (n, chunk) in data[from - at..to - at].chunks(CHUNK).enumerate() {
+                packets.push(write_request(from + n * CHUNK, chunk)?);
+            }
+        }
+    }
+    Ok(packets)
+}
+
 /// The commit that follows a field write: `81 04 06 00 23 01` + zeros (request word 6, the
 /// argument `0x0123`).
 ///

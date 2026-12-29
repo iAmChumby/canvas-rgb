@@ -1064,7 +1064,6 @@ function PeripheralDetail({
   // Every setting on show is read-only: the daemon says why in `problem` (#1205).
   const shownKeys = detail.schema.sections.flatMap((section) => section.properties);
   const allReadOnly = shownKeys.length > 0 && shownKeys.every((p) => readOnly.includes(p.key));
-  const cannotChange = dinput || allReadOnly;
   // Nothing was read yet: a frame that says so replaces the controls (no setting is made up).
   const unread = !noSettings && !offline && isUnread(detail);
   // Reads off: the daemon has read nothing and will read nothing until Read is turned on, so the
@@ -1288,8 +1287,8 @@ function PeripheralDetail({
                 <span className="rd-peri-toggle-label">Change</span>
                 <Toggle
                   label="Change settings on this peripheral"
-                  checked={(!noSettings || canCreateProfile) && !cannotChange && !offline && writes}
-                  disabled={(!canCreateProfile && noSettings) || cannotChange || offline || !reads}
+                  checked={(!noSettings || canCreateProfile) && !dinput && !offline && writes}
+                  disabled={(!canCreateProfile && noSettings) || dinput || offline || !reads}
                   onChange={(v) => onAccess({ writes: v })}
                 />
               </span>

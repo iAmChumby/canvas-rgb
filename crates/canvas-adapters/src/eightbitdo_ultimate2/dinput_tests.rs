@@ -127,7 +127,7 @@ fn a_restore_to_a_dinput_pad_sends_nothing_1205() {
     let pad = FakePad::with_image(dinput_profile(), Personality::XInput);
     let mut saved = dinput_profile();
     saved[codec::NAME] ^= 0x01;
-    let result = ring::restore_exact(&mut pad.vendor(), pace(), &saved, None);
+    let result = ring::restore_exact(&mut pad.vendor(), pace(), &saved);
     assert_eq!(written(&pad), NOTHING, "{result:?}");
     assert!(matches!(&result, Err(AdapterError::Protocol(m)) if m == WORDS), "{result:?}");
 }
@@ -136,7 +136,7 @@ fn a_restore_to_a_dinput_pad_sends_nothing_1205() {
 #[test]
 fn a_record_write_to_a_dinput_pad_sends_nothing_1205() {
     let pad = FakePad::with_image(dinput_profile(), Personality::XInput);
-    let result = ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], Expect::NotDInput)
+    let result = ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], None)
         .map_err(|e| format!("{e:?}"));
     assert_eq!(written(&pad), NOTHING, "{result:?}");
     assert!(result.unwrap_err().contains("DirectInput mode"));
@@ -273,7 +273,7 @@ async fn every_write_path_is_stopped_by_the_gate_alone_1205() {
     saved[codec::NAME] ^= 0x01;
     let pad = fresh(&xinput);
     pad.restart_after_reads(36, dinput_profile());
-    assert!(ring::restore_exact(&mut pad.vendor(), pace(), &saved, None).is_err());
+    assert!(ring::restore_exact(&mut pad.vendor(), pace(), &saved).is_err());
     rows.push(("a restore", written(&pad)));
 
     let pad = fresh(&xinput);
@@ -293,7 +293,7 @@ async fn every_write_path_is_stopped_by_the_gate_alone_1205() {
     rows.push(("ring_s3", written(&pad)));
 
     let pad = fresh(&dinput_profile());
-    assert!(ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], Expect::NotDInput).is_err());
+    assert!(ring::put_bytes(&mut pad.vendor(), pace(), codec::SINGLE, &[0u8; 8], None).is_err());
     rows.push(("one record", written(&pad)));
 
     let open: Vec<_> = rows.iter().filter(|(_, sent)| *sent != NOTHING).collect();
@@ -347,26 +347,127 @@ fn ring_write() -> (Vec<u8>, ring::Prepared) {
     (image.clone(), ring::prepare_from(image, &words, None).unwrap())
 }
 
-/// A write that damaged the mode bytes in the pad's memory is still put back: the mode was proven
-/// before the write. Also when the damage reads as DInput, since the write is still in memory.
+/// A blank XInput pad restarts into its blank DInput store right after the gate read, so every
+/// chunk of the new profile goes into the DInput store's memory. None of them holds the mode, so
+/// the read before the commit still says DInput.
+#[tokio::test]
+async fn a_new_profile_is_not_committed_to_a_pad_that_restarted_under_it_1205() {
+    let pad = FakePad::with_image(in_mode(fake_pad::blank_profile_image(), 3), Personality::XInput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    assert!(a.read_settings(&id).await.is_err());
+    // The blank check, the read again after the backup, and the gate.
+    pad.restart_after_reads(73, fake_pad::blank_profile_image());
+    let path = temp_backup("restart");
+    let result = a.create_profile(&id, &path, false).await;
+    let _ = std::fs::remove_file(&path);
+    assert!(result.is_err());
+    assert_eq!((written(&pad).1, written(&pad).2), (0, 2), "{result:?}");
+}
+
+/// The DInput store holds what the ring write is making, so only the mode tells the two apart.
 #[test]
-fn a_restore_is_not_refused_for_mode_bytes_the_write_damaged_1205() {
-    for damaged in [0xFCu8, 1, 0] {
-        let (before, prepared) = ring_write();
-        let pad = FakePad::with_image(before.clone(), Personality::XInput);
-        pad.set_byte_on_next_commit(codec::MODE, damaged);
-        let err = ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap_err().to_string();
-        assert!(err.contains("written back and the image read back as saved"), "{damaged}: {err}");
-        assert_eq!(pad.image(), before, "{damaged}: {err}");
-    }
-    // The pad kept none of the write and damaged the mode to one no start sets.
+fn a_twin_dinput_store_gets_no_commit_1205() {
     let (before, prepared) = ring_write();
-    let mut held = before.clone();
-    held[codec::MODE] = 0xFC;
-    let pad = FakePad::with_image(held, Personality::XInput);
-    let how = ring::restore_exact(&mut pad.vendor(), pace(), &before, Some(&prepared.expected()));
-    assert!(how.is_ok(), "{how:?}");
-    assert_eq!(pad.image(), before);
+    let twin = in_mode(prepared.expected(), 1);
+    let pad = FakePad::with_image(before, Personality::XInput);
+    pad.restart_after_write_chunks(3, twin.clone());
+    let err = ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap_err().to_string();
+    assert_eq!(written(&pad), (3, 0, 2), "{err}");
+    assert_eq!(pad.image(), twin, "{err}");
+}
+
+/// The pad restarts after the first write-back: the whole image is not sent after it.
+#[test]
+fn the_whole_write_back_is_not_sent_to_a_pad_that_restarted_1205() {
+    let (before, prepared) = ring_write();
+    let mut other = dinput_profile();
+    other[codec::NAME] ^= 0x01;
+    let pad = FakePad::with_image(prepared.expected(), Personality::XInput);
+    pad.restart_on_next_commit(other.clone());
+    let err = ring::restore_exact(&mut pad.vendor(), pace(), &before).unwrap_err().to_string();
+    assert_eq!(written(&pad), (3, 1, 2), "{err}");
+    assert_eq!(pad.image(), other, "{err}");
+    assert!(err.contains("not sent"), "{err}");
+}
+
+/// Whether any write chunk the pad was sent covers one of its two mode bytes, and how many chunks
+/// there were.
+fn over_the_mode(pad: &FakePad) -> (bool, usize) {
+    let chunks: Vec<(usize, usize)> = pad
+        .sent_reports()
+        .iter()
+        .filter(|r| r[1] == 0x04 && u16::from_le_bytes([r[2], r[3]]) == codec::REQ_WRITE)
+        .map(|r| {
+            let at = u32::from_le_bytes([r[14], r[15], r[16], r[17]]) as usize;
+            (at, at + u16::from_le_bytes([r[6], r[7]]) as usize)
+        })
+        .collect();
+    let over = chunks.iter().any(|&(from, to)| from < codec::MODE + 2 && to > codec::MODE);
+    (over, chunks.len())
+}
+
+/// Every write path on a pad in XInput mode, with bytes to put right on both sides of the mode.
+#[tokio::test]
+async fn no_write_path_sends_the_mode_bytes_1205() {
+    let xinput = fake_pad::ring_fixture_image();
+    let mut saved = xinput.clone();
+    saved[0] ^= 0x01;
+    saved[codec::NAME] ^= 0x01;
+    let fresh = |image: &[u8]| FakePad::with_image(image.to_vec(), Personality::XInput);
+    let mut rows: Vec<(&str, (bool, usize))> = Vec::new();
+
+    let pad = fresh(&xinput);
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    a.read_settings(&id).await.unwrap();
+    let change = Props::from([("profile-1-stick-left-start".to_string(), PropValue::Number(50.0))]);
+    a.write_settings(&id, &change).await.unwrap();
+    rows.push(("a field write", over_the_mode(&pad)));
+
+    let (before, prepared) = ring_write();
+    let pad = fresh(&before);
+    ring::put_and_verify(&mut pad.vendor(), pace(), &prepared).unwrap();
+    rows.push(("a ring write", over_the_mode(&pad)));
+
+    let pad = fresh(&in_mode(fake_pad::blank_profile_image(), 3));
+    let mut a = adapter_on(&pad);
+    let id = a.device_id();
+    a.connect().await.unwrap();
+    assert!(a.read_settings(&id).await.is_err());
+    let path = temp_backup("mode-bytes");
+    a.create_profile(&id, &path, false).await.unwrap();
+    let _ = std::fs::remove_file(&path);
+    rows.push(("create a profile", over_the_mode(&pad)));
+
+    let pad = fresh(&xinput);
+    ring::restore_exact(&mut pad.vendor(), pace(), &saved).unwrap();
+    rows.push(("a restore", over_the_mode(&pad)));
+
+    let pad = fresh(&xinput);
+    pad.drop_next_commit();
+    let how = ring::restore_exact(&mut pad.vendor(), pace(), &saved).unwrap();
+    assert_eq!(how, ring::Restored::Whole);
+    rows.push(("a whole write-back", over_the_mode(&pad)));
+
+    let pad = fresh(&xinput);
+    let copy = fake_pad::capture_of(&saved, Personality::XInput);
+    s3::restore_backup(&mut pad.vendor(), pace(), &copy, &mut |_| {}).unwrap();
+    rows.push(("ring_s3 --restore-from", over_the_mode(&pad)));
+
+    let pad = fresh(&xinput);
+    let mut say = |_: &str| {};
+    let mut backup = |_: &ProfileCapture| Ok(());
+    let mut hold = || Ok(());
+    let mut io = s3::S3Io { say: &mut say, backup: &mut backup, hold: &mut hold };
+    let opts = s3::S3Options { pattern: s3::Pattern::Red, order: ring::ByteOrder::Bgr, expect_profile: 2 };
+    s3::run(&mut pad.vendor(), pace(), &opts, &mut io).unwrap();
+    rows.push(("ring_s3", over_the_mode(&pad)));
+
+    let wrong: Vec<_> = rows.iter().filter(|(_, (over, sent))| *over || *sent == 0).collect();
+    assert!(wrong.is_empty(), "(covers the mode bytes, chunks sent): {wrong:?}");
 }
 
 /// The pad itself restarted in another mode before the restore: nothing is written to it, also
