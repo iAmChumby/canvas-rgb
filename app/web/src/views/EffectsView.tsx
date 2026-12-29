@@ -625,6 +625,7 @@ export function EffectsView() {
         props: {},
         preset,
         // No group named is every group: a daemon from before scenes has no groups to name.
+        // By id: two groups can carry the same name, and a name finds only the first.
         ...(onGroups && onGroups.length > 0 ? { groups: onGroups } : {}),
       });
       await refreshAll();
@@ -665,7 +666,7 @@ export function EffectsView() {
     // there the old call still plays on every light.
     const groups = playedGroups
       .filter((g) => g.plays.type === "effect" && g.plays.effect === d.schema.id)
-      .map((g) => g.name);
+      .map((g) => g.id);
     if (scenesAnswer !== null && groups.length === 0) {
       throw new Error("No group plays this effect. Play it on a group first.");
     }
@@ -1458,7 +1459,7 @@ export function EffectsView() {
             ? [{ id: g.id, name: g.name, props: g.plays.props }]
             : [],
         );
-  const playingHere = appliedGroups.map((g) => g.name);
+  const playingHere = appliedGroups.map((g) => g.id);
   // A daemon without scenes has no groups to read: its one active effect is the running one.
   const running =
     selectedId !== null &&

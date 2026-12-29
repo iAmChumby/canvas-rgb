@@ -142,12 +142,12 @@ describe("Play on …", () => {
       fireEvent.click(play);
     });
     await waitFor(() =>
-      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["Everything"] }),
+      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-all"] }),
     );
     expect(screen.queryByRole("dialog", { name: "Play on" })).toBeNull();
   });
 
-  it("with three groups Play offers them and sends the chosen names", async () => {
+  it("with three groups Play offers them and sends the chosen groups", async () => {
     window.history.replaceState({}, "", URL);
     await mount("aurora");
     const groups = [group("g-case", "Case fans"), group("g-ram", "Memory"), group("g-gpu", "Graphics card")];
@@ -166,7 +166,7 @@ describe("Play on …", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
     await waitFor(() =>
-      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["Case fans", "Graphics card"] }),
+      expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-case", "g-gpu"] }),
     );
   });
 
@@ -202,10 +202,26 @@ describe("Play on …", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
     });
     // Only the group that was picked: the playing group keeps its own values.
-    await waitFor(() => expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["Memory"] }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-ram"] }));
   });
 
-  it("opens on every group and sends every name when nothing is changed", async () => {
+  it("tells two groups with one name apart", async () => {
+    window.history.replaceState({}, "", URL);
+    await mount("aurora");
+    patchSnap({ scenes: scenesWith([group("g-1", "Fans", "aurora"), group("g-2", "Fans"), group("g-3", "Desk")]) });
+    fireEvent.click(await screen.findByRole("button", { name: "Play on …" }));
+    const dialog = await screen.findByRole("dialog", { name: "Play on" });
+    const fans = within(dialog).getAllByRole("checkbox", { name: "Fans" });
+    expect(fans.map((box) => box.getAttribute("aria-disabled"))).toEqual(["true", null]);
+    const spy = vi.spyOn(api, "activateEffect").mockResolvedValue({ ok: true });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Desk" }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Play" }));
+    });
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("aurora", { props: {}, preset: null, groups: ["g-2"] }));
+  });
+
+  it("opens on every group and sends every group when nothing is changed", async () => {
     window.history.replaceState({}, "", URL);
     await mount("aurora");
     patchSnap({
@@ -223,7 +239,7 @@ describe("Play on …", () => {
       expect(spy).toHaveBeenCalledWith("aurora", {
         props: {},
         preset: null,
-        groups: ["Case fans", "Memory", "Graphics card"],
+        groups: ["g-case", "g-ram", "g-gpu"],
       }),
     );
   });
@@ -367,7 +383,7 @@ describe("Play on …", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith("html:fixture-sample", {
       props: {},
       preset: null,
-      groups: ["Memory"],
+      groups: ["g-ram"],
     }));
   });
 

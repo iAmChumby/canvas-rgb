@@ -49,7 +49,7 @@ export function PlayOn({
   /** The effect's id, for the button's name when two effects share a label. */
   effect: string;
   groups: Group[];
-  /** The names of the groups that already play this effect. */
+  /** The ids of the groups that already play this effect. Two groups can carry one name. */
   playing: string[];
   /** The scene routes answered: false while the scene is still being read. */
   groupsKnown: boolean;
@@ -60,6 +60,7 @@ export function PlayOn({
   variant?: "default" | "primary";
   size?: "sm" | "md";
   pulseRef?: Ref<HTMLButtonElement>;
+  /** The ids of the groups to play it on. */
   onPlay: (groups: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -68,16 +69,16 @@ export function PlayOn({
   const [chosen, setChosen] = useState<string[]>([]);
 
   const playingSet = new Set(playing);
-  const addable = groups.filter((g) => !playingSet.has(g.name));
+  const addable = groups.filter((g) => !playingSet.has(g.id));
   const allPlay = groups.length > 0 && addable.length === 0;
   const canPlay = groupsKnown && (groups.length === 0 || !allPlay);
   const label = playLabel(groups.length, groupsKnown, canPlay);
   const status = playStatus(groups.length, playing.length, groupsKnown, canPlay);
   const single = groups.length <= 1;
 
-  const start = (names: string[]) => {
+  const start = (ids: string[]) => {
     setOpen(false);
-    onPlay(names);
+    onPlay(ids);
   };
 
   // Each opening starts from every group it can still be added to, except an HTML effect,
@@ -88,7 +89,7 @@ export function PlayOn({
       return;
     }
     setEvery(!html);
-    setChosen(html && addable[0] ? [addable[0].name] : []);
+    setChosen(html && addable[0] ? [addable[0].id] : []);
     setOpen(true);
   };
 
@@ -110,7 +111,7 @@ export function PlayOn({
 
   if (single) {
     const alone = groups[0];
-    const plays = alone !== undefined && playingSet.has(alone.name);
+    const plays = alone !== undefined && playingSet.has(alone.id);
     return (
       <Button
         ref={pulseRef}
@@ -119,7 +120,7 @@ export function PlayOn({
         busy={busy}
         disabled={disabled || plays}
         title={groups.length === 0 ? "No scene: this plays on every light" : undefined}
-        onClick={() => start(alone ? [alone.name] : [])}
+        onClick={() => start(alone ? [alone.id] : [])}
         icon={<Play size={14} weight="fill" />}
       >
         <span className="play-on-label">{label}</span>
@@ -129,23 +130,23 @@ export function PlayOn({
 
   // Only groups that can still be added to are submitted: while the popover was open another
   // window may have deleted a ticked group, or started this effect on it (#918 A-286).
-  const addableNames = new Set(addable.map((g) => g.name));
-  const names = every ? addable.map((g) => g.name) : chosen.filter((name) => addableNames.has(name));
-  const toggleGroup = (name: string) => {
+  const addableIds = new Set(addable.map((g) => g.id));
+  const picked = every ? addable.map((g) => g.id) : chosen.filter((id) => addableIds.has(id));
+  const toggleGroup = (id: string) => {
     // A group that already plays it keeps its own values: it cannot be unticked here.
-    if (playingSet.has(name)) return;
+    if (playingSet.has(id)) return;
     if (html) {
-      setChosen([name]);
+      setChosen([id]);
       return;
     }
     if (every) {
       // "Every group" is a shortcut for all of them, not a mode: clearing one tick clears
       // that one and leaves the rest, instead of narrowing to the one that was pressed.
       setEvery(false);
-      setChosen(addable.filter((g) => g.name !== name).map((g) => g.name));
+      setChosen(addable.filter((g) => g.id !== id).map((g) => g.id));
       return;
     }
-    setChosen((cur) => (cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name]));
+    setChosen((cur) => (cur.includes(id) ? cur.filter((other) => other !== id) : [...cur, id]));
   };
 
   return (
@@ -199,15 +200,15 @@ export function PlayOn({
               </div>
             )}
             {groups.map((g) => {
-              const plays = playingSet.has(g.name);
+              const plays = playingSet.has(g.id);
               return (
                 <div className="play-on-row" key={g.id}>
                   <Checkbox
-                    checked={plays || every || chosen.includes(g.name)}
+                    checked={plays || every || chosen.includes(g.id)}
                     blocked={plays}
                     label={g.name}
                     title={plays ? "Already playing it here; it keeps its own values" : undefined}
-                    onToggle={() => toggleGroup(g.name)}
+                    onToggle={() => toggleGroup(g.id)}
                   />
                   <span className="one-line">{g.name}</span>
                   {plays && <span className="play-on-playing">Playing</span>}
@@ -218,7 +219,7 @@ export function PlayOn({
           </div>
           {/* A dialog's commit key sits at its right edge, where Windows users look for it. */}
           <div className={s.footer}>
-            <Button variant="primary" size="sm" disabled={names.length === 0} onClick={() => start(names)}>
+            <Button variant="primary" size="sm" disabled={picked.length === 0} onClick={() => start(picked)}>
               Play
             </Button>
           </div>
