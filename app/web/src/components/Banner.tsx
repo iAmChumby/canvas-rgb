@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { IconButton } from "@/components/Button";
 
@@ -31,8 +31,17 @@ export function Banner({
   onDismiss?: () => void;
 }) {
   const style = { "--tone": `var(--${tone})` } as CSSProperties;
+  // A notice that goes while one of its keys has the focus hands it to the page, so the next Tab
+  // starts there and not at the top of the window.
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    return () => {
+      if (el?.contains(document.activeElement)) document.getElementById("workspace")?.focus({ preventScroll: true });
+    };
+  }, []);
   return (
-    <div className={`banner banner-${tone}`} style={style} role={tone === "down" ? "alert" : "status"}>
+    <div ref={root} className={`banner banner-${tone}`} style={style} role={tone === "down" ? "alert" : "status"}>
       <span aria-hidden="true" className="banner-icon">
         {icon}
       </span>
