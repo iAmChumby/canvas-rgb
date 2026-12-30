@@ -320,6 +320,17 @@ struct Harness {
     seen: LaunchSeen,
 }
 
+/// Writes a report the way a started Setup does: dated after the start it answers.
+///
+/// A real Setup reports seconds after it starts. Files are stamped with a clock up to a timer tick
+/// behind `SystemTime::now()`, so a report a test writes at once can look older than the start, and
+/// the tray then ignores it. With a [`Harness`] at hand, use [`plant_report`].
+fn write_report_after_start(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
+}
+
 /// Starts the stub (whoami prints its help and exits) and gives its process handle away.
 fn spawn_stub(stub: &Path) -> Result<Started, RunError> {
     use std::os::windows::io::IntoRawHandle;
@@ -387,7 +398,7 @@ fn harness_with_service(current: &str, pubkey_file: &str, how: Launch, service: 
             Launch::NoHandle => Ok(None),
             Launch::Process => spawn_stub(&stub),
             Launch::ProcessWithReport(report) => {
-                std::fs::write(&report_path, report).map_err(|e| RunError::Failed(e.to_string()))?;
+                write_report_after_start(&report_path, report);
                 spawn_stub(&stub)
             }
             Launch::Declined => Err(RunError::Declined),
@@ -1077,7 +1088,7 @@ fn a_stale_pending_does_not_hide_a_newer_install_from_the_command_line() {
         &state::Loaded::new(Stored { pending: Some(info("0.1.4")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
-    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
+    plant_report(&h, "0.1.5", true, "");
     let ctl = after_update_controller(&h, "0.1.5");
     ctl.settle_unrecorded_update();
     ctl.reconcile_pending();
@@ -1109,7 +1120,7 @@ fn a_pending_for_the_running_version_still_settles_with_its_notes() {
         &state::Loaded::new(Stored { pending: Some(info("0.1.5")), pending_since_ms: Some(now_ms()), ..Stored::default() }),
     )
     .unwrap();
-    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.5","ok":true}"#).unwrap();
+    plant_report(&h, "0.1.5", true, "");
     let ctl = after_update_controller(&h, "0.1.5");
     ctl.settle_unrecorded_update();
     ctl.reconcile_pending();
@@ -2995,7 +3006,7 @@ fn a_repair_that_never_ran_is_not_reported_as_updated() {
 
     // A finished repair says so itself.
     let h = started();
-    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    plant_report(&h, "0.1.1", true, "");
     let done = after_update_controller(&h, "0.1.1");
     done.reconcile_pending();
     assert_eq!(done.state().updated_to.map(|u| u.version).as_deref(), Some("0.1.1"));
@@ -3030,7 +3041,7 @@ fn a_report_is_not_settled_as_failed_while_setup_still_runs() {
 
     // The repair finishes.
     let (h, ctl, lock) = started();
-    std::fs::write(h.dir.path().join("update-result.json"), r#"{"version":"0.1.1","ok":true}"#).unwrap();
+    plant_report(&h, "0.1.1", true, "");
     drop(lock);
     assert!(!ctl.follow_service_install());
     assert_eq!(ctl.state().phase, UpdatePhase::Idle);
@@ -3082,12 +3093,7 @@ impl GoBack for FakeBack {
         Ok(Box::new(move |settings| {
             started.lock().unwrap().push(settings);
             if let Some((path, text)) = report {
-                std::fs::write(&path, text).unwrap();
-                // A real Setup reports seconds after it starts. Files are stamped with a clock up
-                // to a timer tick behind `SystemTime::now()`, so a report written at once can look
-                // older than the start, and the tray would wait its 30 minutes for a newer one.
-                let file = std::fs::File::options().write(true).open(&path).unwrap();
-                file.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
+                write_report_after_start(&path, &text);
             }
             error.map_or(Ok(()), Err)
         }))
