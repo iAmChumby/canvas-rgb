@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotifyHost } from "@/components/Notify";
 import { refreshAll } from "@/lib/store";
-import { waitForStackGuard } from "@/test/historyGuard";
+import { cleanupHistory, waitForStackGuard } from "@/test/historyGuard";
 import { trackHistory, type HistoryTracker } from "@/test/historyTracker";
 import { Rail } from "@/shell/Rail";
 import { StripSlot, StripSlotsProvider } from "@/shell/PageHeader";
@@ -101,7 +101,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
+  cleanupHistory();
   push.mockReset();
   replace.mockReset();
   tracker?.stop();

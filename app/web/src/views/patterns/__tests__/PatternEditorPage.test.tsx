@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DraftStatus } from "@/proto/DraftStatus";
 import type { Pattern } from "@/proto/Pattern";
@@ -57,7 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
+  cleanupHistory();
   vi.unstubAllGlobals();
 });
 

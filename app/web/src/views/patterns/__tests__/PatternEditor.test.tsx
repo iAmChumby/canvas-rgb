@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { NotifyHost } from "@/components/Notify";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { layoutDots, type Dot } from "@/views/patterns/dotLayout";
@@ -70,7 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
+  cleanupHistory();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
