@@ -1136,7 +1136,7 @@ export function EffectEditor({
       <div className="eff-code-head" ref={toolbarRef}>
         <Code size={15} aria-hidden="true" />
         <span className="eff-code-title">Code</span>
-        <span className="eff-code-count fig">{lineCount} lines</span>
+        <span className="eff-code-count fig">{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
         <div className="eff-code-actions">
           <Button
             size="sm"

@@ -17,7 +17,7 @@ import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/Pa
 import { effectMissing, effectNameOf, missingEffectWords } from "@/lib/status";
 import { ledWord } from "@/lib/format";
 import { getSnap, retryScenes, useSnap } from "@/lib/store";
-import { NewGroup } from "@/views/scenes/NewGroup";
+import { NewGroup, type GroupInput } from "@/views/scenes/NewGroup";
 import { GroupRow, UnassignedRow, type LightsState } from "@/views/scenes/GroupRow";
 import { GroupSheet, Sheet } from "@/views/scenes/GroupSheet";
 import { LightFeedContext } from "@/views/scenes/LedRun";
@@ -136,6 +136,8 @@ export function ScenesView() {
   // The first run's hello (#310): the page behind it is Scenes, so the greeting lives here.
   const [hello, setHello] = useState(() => shouldOpen(getSnap().status));
   const [making, setMaking] = useState(false);
+  /** A New group that could not be saved: its page opens again with what was entered. */
+  const [keptGroup, setKeptGroup] = useState<GroupInput | null>(null);
   const [renaming, setRenaming] = useState(false);
   /** The scene the rename started on: a switch under the open field must not rename the new scene (#918 A-223). */
   const [renameId, setRenameId] = useState<string | null>(null);
@@ -465,15 +467,20 @@ export function ScenesView() {
     return `Group ${n}`;
   })();
 
+  const closeNewGroup = () => {
+    setMaking(false);
+    setKeptGroup(null);
+  };
+
   /**
    * Create was pressed on the one-page New group (#751): every picked device moves into the
    * new group in this one change, and the group plays what the page chose. Until this ran,
    * nothing was written, so Cancel and closing the sheet left the scene exactly as it was.
    */
-  const onCreateGroup = (input: { name: string; members: string[]; plays: Group["plays"] }) => {
+  const onCreateGroup = (input: GroupInput) => {
     const id = freshGroupId();
     const emptied: string[] = [];
-    use.edit((draft) => {
+    const saving = use.edit((draft) => {
       // A light is in one group: the group it was in lets it go, and goes with it when it was
       // the last device.
       for (const lightId of input.members) emptied.push(...moveLight(draft, lightId, null));
@@ -492,7 +499,14 @@ export function ScenesView() {
       offerDelete(groupGoneMessage(gone), "Make a group");
     }
     setMaking(false);
+    setKeptGroup(null);
     setOpenId(id);
+    void Promise.resolve(saving).then((saved) => {
+      if (saved !== false || getSnap().scenes?.scenes.some((x) => x.groups.some((g) => g.id === id))) return;
+      setOpenId((now) => (now === id ? null : now));
+      setKeptGroup(input);
+      setMaking(true);
+    });
   };
 
   // The scene on the page may be named in the URL: the builder's "Edit effect" links back with
@@ -886,14 +900,15 @@ export function ScenesView() {
           />
         )}
         {making && (
-          <Sheet title="New group" onClose={() => setMaking(false)}>
+          <Sheet title="New group" onClose={closeNewGroup}>
             <NewGroup
               lights={lights ?? []}
               use={use}
               defaultName={defaultGroupName}
               activeEffectId={status?.active_effects?.[0] ?? null}
-              onClose={() => setMaking(false)}
+              onClose={closeNewGroup}
               onCreateGroup={onCreateGroup}
+              kept={keptGroup}
             />
           </Sheet>
         )}

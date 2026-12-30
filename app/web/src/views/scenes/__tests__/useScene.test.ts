@@ -653,6 +653,24 @@ describe("useScene", () => {
     expect(last[2].amount).toEqual({ type: "number", value: 2 });
   });
 
+  it("an edit answers whether the scene was saved", async () => {
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const rename = async (name: string) => {
+      let saved: boolean | void = undefined;
+      await act(async () => {
+        saved = await result.current.edit((draft) => {
+          draft.name = name;
+        }, "Rename");
+      });
+      return saved;
+    };
+    api.scenes.put.mockRejectedValueOnce(new ApiFailure(500, "http", "the daemon said no"));
+    expect(await rename("Refused")).toBe(false);
+    api.scenes.put.mockResolvedValueOnce({ ...gaming(), name: "Saved", rev: 8 });
+    expect(await rename("Saved")).toBe(true);
+  });
+
   it("an edit that lands while a write is in flight carries the answered rev", async () => {
     let release!: () => void;
     api.scenes.put.mockImplementationOnce(

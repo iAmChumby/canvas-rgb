@@ -59,19 +59,28 @@ export interface NewGroupProps {
   /** Cancel: the page closes with nothing written. */
   onClose: () => void;
   /** Create pressed with a valid choice: the caller makes the group in one change. */
-  onCreateGroup: (input: { name: string; members: string[]; plays: Plays }) => void;
+  onCreateGroup: (input: GroupInput) => void;
+  /** What was entered before, when the group could not be saved: the page opens with it again. */
+  kept?: GroupInput | null;
 }
 
-export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, onCreateGroup }: NewGroupProps) {
+/** What the New group page was filled in with. */
+export interface GroupInput {
+  name: string;
+  members: string[];
+  plays: Plays;
+}
+
+export function NewGroup({ lights, use, defaultName, activeEffectId, onClose, onCreateGroup, kept }: NewGroupProps) {
   const effects = useSnap((st) => st.effects);
   const patterns = useSnap((st) => st.patterns);
   const scene = use.scene;
   /** The devices picked for the new group, in the order they were picked. */
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(kept?.members ?? []);
   /** The group's name: prefilled, and the prefill stands when the field is left blank. */
-  const [name, setName] = useState(defaultName);
+  const [name, setName] = useState(kept?.name ?? defaultName);
   /** What the owner chose: null until they pick, so the active effect below stands. */
-  const [chosenEffect, setChosenEffect] = useState<string | null>(null);
+  const [chosenEffect, setChosenEffect] = useState<string | null>(kept ? (kept.plays.type === "effect" ? kept.plays.effect : OFF) : null);
   /** Why Create refused, in a reserved line: "" while Create has nothing to say. */
   const [refusalText, setRefusalText] = useState("");
   /** How many times Create has refused: the focus move keys off this, not the words alone. */

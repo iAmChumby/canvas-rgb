@@ -119,8 +119,8 @@ export function PatternTile({
                   cy={dot.y}
                   r={Math.max(MIN_DRAWN_R, dot.r - 0.35)}
                   fill={on && ink !== null ? ink : "var(--led-off)"}
-                  // A socket big enough to see gets an edge, as the editor's own canvas draws it.
-                  {...(on || dot.r < 5 ? {} : { stroke: "var(--line-2)", strokeWidth: 0.5 })}
+                  // A dot big enough to see gets an edge, as the editor's own canvas draws it.
+                  {...(dot.r < 5 ? {} : { stroke: "var(--line-2)", strokeWidth: 0.5 })}
                 />
               );
             })}

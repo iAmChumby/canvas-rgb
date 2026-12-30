@@ -18,4 +18,10 @@ describe("effect search matching", () => {
   it("a longer word still matches with one letter wrong", () => {
     expect(matchEffect("raindow", "Rainbow Glow", "bright colors")).not.toBeNull();
   });
+
+  it("loose letters in a description stay inside one word", () => {
+    expect(matchEffect("fi", "White", "A white of the color temperature you pick")).toBeNull();
+    const found = matchEffect("fi", "Rain", "Drops falling from the top")!.excerpt!;
+    expect(found.ranges.map(([a, b]) => found.text.slice(a, b))).toEqual(["falli"]);
+  });
 });

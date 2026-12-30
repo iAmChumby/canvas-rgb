@@ -192,18 +192,14 @@ export function DotCanvas({
         const ink = inkOf(shown[dot.index]);
         ctx.beginPath();
         ctx.arc(dot.x, dot.y, Math.max(0.5, dot.r - 0.5), 0, Math.PI * 2);
-        if (ink !== null) {
-          ctx.fillStyle = ink;
-          ctx.fill();
-        } else {
-          // An unlit LED is a socket: a dim dot, with an edge once it is big enough to show one.
-          ctx.fillStyle = inks.off;
-          ctx.fill();
-          if (dot.r >= 5) {
-            ctx.strokeStyle = inks.line;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-          }
+        // An unlit LED is a socket: a dim dot. Lit or not, it has an edge once it is big enough to
+        // show one: without it a white LED is gone from the light theme's white page.
+        ctx.fillStyle = ink ?? inks.off;
+        ctx.fill();
+        if (dot.r >= 5) {
+          ctx.strokeStyle = inks.line;
+          ctx.lineWidth = 1;
+          ctx.stroke();
         }
       }
       // The keyboard's cursor: a ring on the LED the next key paints. A dark rim under a light

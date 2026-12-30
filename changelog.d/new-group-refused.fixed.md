@@ -1,0 +1,1 @@
+- A new group that cannot be saved opens again with the name, the devices and the effect you picked. (#1223)

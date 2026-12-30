@@ -1460,6 +1460,22 @@ describe("the New group page and the + key (#751)", () => {
     expect(made?.plays).toEqual({ type: "off" });
   });
 
+  it("a refused Create opens the page again with the name and the devices that were picked", async () => {
+    mount(fake({ edit: () => Promise.resolve(false) }));
+    fireEvent.click(screen.getByTestId("new-group"));
+    const first = screen.getByRole("dialog", { name: "New group" });
+    fireEvent.change(within(first).getByRole("textbox", { name: "Group name" }), { target: { value: "Back shelf" } });
+    fireEvent.click(pickRow(DEMO_LIGHTS[1]?.light.id ?? ""));
+    fireEvent.click(within(first).getByRole("button", { name: "Create group" }));
+    const again = await screen.findByRole("dialog", { name: "New group" });
+    expect(within(again).getByRole<HTMLInputElement>("textbox", { name: "Group name" }).value).toBe("Back shelf");
+    expect(pickRow(DEMO_LIGHTS[1]?.light.id ?? "").getAttribute("aria-pressed")).toBe("true");
+    // Cancel throws it away: the next New group starts empty.
+    fireEvent.click(within(again).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByTestId("new-group"));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Group name" }).value).toBe("Group 5");
+  });
+
   it("a refused flash is said in the New group sheet above its keys, not as a success toast over them", async () => {
     api.lights.flash.mockRejectedValueOnce(new Error("the daemon refused the flash"));
     const use = fake();

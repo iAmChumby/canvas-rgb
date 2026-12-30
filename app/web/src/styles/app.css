@@ -6609,9 +6609,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 /* The controller: the plan of the pad, and the mapping of every button. */
+.pad-fit {
+  container: pad / inline-size;
+}
+
 .pad-grid {
   display: grid;
-  grid-template-columns: minmax(280px, 420px) minmax(0, 1fr);
+  grid-template-columns: minmax(280px, 420px) minmax(320px, 1fr);
   gap: var(--s5);
   align-items: start;
 }
@@ -6947,6 +6951,9 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
 }
 
 .pad-map-label {
+  /* The label takes the room that is left, so every value starts at the same edge. */
+  flex: 1;
+  min-width: 0;
   color: var(--dim);
   font-size: var(--t14);
   overflow: hidden;
@@ -7327,7 +7334,8 @@ p.effect-export-note {
   display: none;
 }
 
-.pad-map-row .select-trigger {
+/* A list, a value that cannot change and a value that was not read all stand in one column. */
+.pad-map-row > .pad-map-label + * {
   flex: none;
   min-width: 0;
   width: 128px;
@@ -7335,14 +7343,20 @@ p.effect-export-note {
 
 /* These grids are declared after the 960px rule above, so the single column is restated here. */
 @media (max-width: 960px) {
-  .peripheral-grid,
+  .peripheral-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* No room for the plan beside the list: the plan stands over it and scrolls away with the page.
+   A plan that stayed in place would cover the rows. */
+@container pad (max-width: 640px) {
   .pad-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .pad-map-label {
-    flex: 1;
-    min-width: 0;
+  .pad-plan-wrap {
+    position: static;
   }
 }
 

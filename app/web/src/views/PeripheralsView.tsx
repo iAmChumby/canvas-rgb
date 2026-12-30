@@ -1695,7 +1695,7 @@ function ControllerPanel({
   const padNote = pad.unreadable ? PAD_UNREADABLE_WORD : pad.showing;
 
   return (
-    <Panel title={detail.info.name}>
+    <Panel title={detail.info.name} className="pad-fit">
       {/* What the pad is doing: three lines held in every state, so nothing below it moves. */}
       <div className="pad-state" data-state={pad.status} role="status">
         <span className="pad-state-dot" aria-hidden="true" />

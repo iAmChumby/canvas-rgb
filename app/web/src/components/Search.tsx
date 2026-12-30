@@ -27,9 +27,10 @@ function words(query: string): string[] {
 
 /**
  * Finds a word in the text: exactly, with one letter wrong, or as a loose run of letters.
- * Returns the range it covers.
+ * Returns the range it covers. In a sentence (`inWords`) the loose run stays inside one word: over
+ * a whole description almost any two letters come in order, and the mark covers half of it.
  */
-export function fuzzyFind(text: string, word: string): [number, number] | null {
+export function fuzzyFind(text: string, word: string, inWords = false): [number, number] | null {
   if (word.length === 0) return null;
 
   const exact = text.indexOf(word);
@@ -50,6 +51,13 @@ export function fuzzyFind(text: string, word: string): [number, number] | null {
   }
 
   // A loose run: the letters in order, with gaps between them.
+  if (inWords) {
+    for (const part of text.matchAll(/\S+/g)) {
+      const found = fuzzyFind(part[0], word);
+      if (found) return [part.index + found[0], part.index + found[1]];
+    }
+    return null;
+  }
   let at = 0;
   let start = -1;
   for (const letter of word) {
@@ -98,7 +106,7 @@ export function matchEffect(query: string, name: string, description: string, or
       else if (lowerName.startsWith(word)) score += 40;
       continue;
     }
-    const inDesc = fuzzyFind(lowerDesc, word);
+    const inDesc = fuzzyFind(lowerDesc, word, true);
     if (inDesc) {
       strong = false;
       descRanges.push(inDesc);
