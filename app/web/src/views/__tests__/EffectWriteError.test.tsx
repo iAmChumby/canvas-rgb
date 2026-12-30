@@ -168,6 +168,19 @@ describe("a failed favourite", () => {
   });
 });
 
+describe("the star beside the open effect's name", () => {
+  it("turns when pressed, and the next press takes the favourite off", async () => {
+    api.setFavorite.mockResolvedValue(undefined);
+    page();
+    const head = (await screen.findByRole("heading", { name: "Aurora" })).closest("section, header, .panel")!;
+    const star = () => head.querySelector<HTMLButtonElement>('button[aria-label$="avorite Aurora"]')!;
+    fireEvent.click(star());
+    await waitFor(() => expect(star().getAttribute("aria-label")).toBe("Unfavorite Aurora"));
+    fireEvent.click(star());
+    await waitFor(() => expect(api.setFavorite).toHaveBeenLastCalledWith("aurora", { favorite: false }));
+  });
+});
+
 describe("an edit after a failed write", () => {
   it("clears that effect's failure: the edit replaces what the failed write asked for", async () => {
     api.patchEffectDefaults.mockRejectedValueOnce(new Error("the effect did not take the change"));

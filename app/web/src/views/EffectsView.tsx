@@ -888,6 +888,8 @@ export function EffectsView() {
       (async () => {
         try {
           await api.setFavorite(id, { favorite });
+          // The open effect holds its own copy of the star.
+          setLoaded((l) => (l && l.id === id ? { ...l, detail: { ...l.detail, favorite } } : l));
           await refreshAll();
         } catch (e) {
           failWrite(null, e);

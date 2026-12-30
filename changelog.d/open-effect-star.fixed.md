@@ -1,0 +1,1 @@
+- Effects: the star beside the open effect changes when you press it, so a second press takes the favorite off. (#1222)

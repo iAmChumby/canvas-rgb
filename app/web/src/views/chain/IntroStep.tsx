@@ -59,8 +59,8 @@ export function IntroStep({
         {asking ? (
           <>
             <p className={s.note}>
-              Mark {zone} empty? The {lightCount} {lightCount === 1 ? "light" : "lights"} on it leave
-              every scene, and their names and splits are lost. You can set the header up again.
+              Mark {zone} empty? The {lightCount} {lightCount === 1 ? "light on it leaves" : "lights on it leave"}{" "}
+              every scene, and {lightCount === 1 ? "its name and split" : "their names and splits"} are lost. You can set the header up again.
             </p>
             <div className={s.aside}>
               <Button variant="ghost" onClick={() => setAsking(false)}>

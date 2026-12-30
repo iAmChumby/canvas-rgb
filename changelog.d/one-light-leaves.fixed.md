@@ -1,0 +1,1 @@
+- Light setup: marking a header with one light as empty says "The 1 light on it leaves". (#1222)

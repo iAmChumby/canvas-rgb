@@ -1,0 +1,1 @@
+- Scenes: a slider change that could not be saved no longer leaves an Undo step that does nothing. (#1222)

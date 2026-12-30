@@ -1535,6 +1535,20 @@ export function useScene(): UseScene {
           if (g.version[kind] === version) {
             delete g.queued[kind];
             delete g.shown[kind];
+            // Its step goes with it: an Undo would put back a change that never happened. When an
+            // earlier value of the same drag did land, the step stays and leads to that one.
+            const h = history.current;
+            const at = h.sceneId === g.sceneId ? h.past.map((e) => e.liveBurst).lastIndexOf(`${key}|${kind}`) : -1;
+            const step = h.past[at];
+            const kept = base()?.groups.find((x) => x.id === groupId);
+            const was = step?.scene?.groups.find((x) => x.id === groupId);
+            const after = step?.after?.groups.find((x) => x.id === groupId);
+            if (step && kept && was && after) {
+              if (kind === "brightness" ? kept.brightness === was.brightness : JSON.stringify(kept.plays) === JSON.stringify(was.plays)) {
+                h.past.splice(at, 1);
+              } else if (kind === "brightness") after.brightness = kept.brightness;
+              else after.plays = clone(kept.plays);
+            }
           }
         }
         fail(caught(failure), g.sceneId, writtenSceneName);
@@ -1550,6 +1564,7 @@ export function useScene(): UseScene {
     [
       adoptLive,
       adoptScene,
+      base,
       afterLostAnswer,
       fail,
       knownRev,
@@ -1783,10 +1798,12 @@ export function useScene(): UseScene {
   const create = useCallback(
     (name: string, copyOf?: string) => {
       let madeId: string | null = null;
+      let playedBefore: string | null = null;
       let command: Command | null = null;
       let madeNow = false;
       const make = async () => {
         madeNow = false;
+        playedBefore = known.current.activeId;
         const made = await api.scenes.create(copyOf ? { name, copy_of: copyOf } : { name });
         madeId = made.id;
         madeNow = true;
@@ -1823,6 +1840,11 @@ export function useScene(): UseScene {
               if (madeId) {
                 const realId = resolveId(madeId);
                 await assertOurs(realId);
+                // The scene that played before plays again. Deleting the playing scene alone
+                // would start the first scene of the list instead.
+                if (playedBefore && known.current.activeId === realId) {
+                  await api.scenes.setActive(resolveId(playedBefore)).catch(() => {});
+                }
                 try {
                   await api.scenes.remove(realId);
                   forgetProduced(realId);
