@@ -58,6 +58,13 @@ describe("a pattern tile", () => {
     );
   });
 
+  it("a white LED keeps an edge, so it can be seen on a white page", () => {
+    const pattern = strip(4);
+    pattern.frames[0]!.colors[0] = "#ffffff";
+    const { container } = render(<PatternTile pattern={pattern} size="lg" />);
+    expect(dots(container)[0]!.getAttribute("stroke")).toBe("var(--line-2)");
+  });
+
   it("a long strip keeps one dot per LED", () => {
     const { container } = render(<PatternTile pattern={strip(300)} size="md" />);
     const drawn = dots(container);
