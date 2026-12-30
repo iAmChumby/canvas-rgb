@@ -1631,6 +1631,40 @@ describe("useScene", () => {
     expect(api.scenes.patchGroupProps).toHaveBeenCalledTimes(3);
   });
 
+  it("a slider value refused for good leaves no step to undo", async () => {
+    api.scenes.putGroupBrightness.mockRejectedValue(new ApiFailure(500, "http", "the daemon said no"));
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+
+    vi.useFakeTimers();
+    act(() => { result.current.setBrightness(groupId, 20); });
+    expect(result.current.canUndo).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(api.scenes.putGroupBrightness).toHaveBeenCalledTimes(3);
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it("a drag whose last value is refused keeps its step, and a redo leads to the value that landed", async () => {
+    const { result } = renderHook(() => useScene());
+    await waitFor(() => expect(result.current.scene).not.toBeNull());
+    const groupId = result.current.scene?.groups[0]?.id ?? "";
+    const start = result.current.scene?.groups[0]?.brightness;
+
+    vi.useFakeTimers();
+    act(() => { result.current.setBrightness(groupId, 60); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    api.scenes.putGroupBrightness.mockRejectedValue(new ApiFailure(500, "http", "the daemon said no"));
+    act(() => { result.current.setBrightness(groupId, 20); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.scene?.groups[0]?.brightness).toBe(60);
+    expect(result.current.canUndo).toBe(true);
+    await act(async () => { result.current.undo(); await vi.advanceTimersByTimeAsync(100); });
+    expect(result.current.scene?.groups[0]?.brightness).toBe(start);
+    await act(async () => { result.current.redo(); await vi.advanceTimersByTimeAsync(100); });
+    expect(result.current.scene?.groups[0]?.brightness).toBe(60);
+  });
+
   it("after a conflict, undo takes back the kept edit and never the other window's change", async () => {
     const other = gaming();
     other.name = "Gaming (other window)";
@@ -2359,6 +2393,24 @@ describe("useScene", () => {
       result.current.undo();
     });
     await waitFor(() => expect(held.find((s) => s.id === start.id)?.groups[0]?.name).toBe(start.groups[0]?.name));
+  });
+
+  it.each([["Make a scene", undefined], ["Duplicate", "gaming"]])("undoing %s plays the scene that played before, not the first one", async (_name, copyOf) => {
+    const daemon = fakeDaemon();
+    const last = DEMO_SCENES.scenes[DEMO_SCENES.scenes.length - 1]!.id;
+    await api.scenes.setActive(last);
+    const { result } = renderHook(() => useScene());
+    await act(async () => { await refreshScenes(); });
+    await waitFor(() => expect(result.current.scene?.id).toBe(last));
+
+    await act(async () => { await result.current.create("Fresh", copyOf); });
+    await waitFor(() => expect(result.current.scene?.name).toBe("Fresh"));
+    const count = result.current.scenes.length;
+
+    await act(async () => { result.current.undo(); });
+    await waitFor(() => expect(result.current.scenes.length).toBe(count - 1));
+    expect(daemon.active).toBe(last);
+    expect(result.current.scene?.id).toBe(last);
   });
 
   it("redoing Make a scene keeps the command aimed at the scene it made again (#916 round 2)", async () => {

@@ -1,0 +1,1 @@
+- Scenes: Undo after making or duplicating a scene plays the scene that was playing before, instead of the first one in the list. (#1222)

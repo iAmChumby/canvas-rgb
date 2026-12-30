@@ -309,7 +309,7 @@ describe("the header setup screens", () => {
     await press("Nothing is plugged in here");
     // The write is final: the first press only asks, and says how many lights it affects.
     expect(api.chains.empty).not.toHaveBeenCalled();
-    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leave every scene/)).toBeTruthy();
+    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leaves every scene, and its name and split are lost/)).toBeTruthy();
     await press("Keep it");
     expect(api.chains.empty).not.toHaveBeenCalled();
 
@@ -819,7 +819,7 @@ describe("the header setup screens", () => {
     await press("Mark this header empty");
     // The write is final: the first press asks, and names what is affected.
     expect(api.chains.empty).not.toHaveBeenCalled();
-    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leave every scene/)).toBeTruthy();
+    expect(screen.getByText(/Mark JARGB 1 empty\? The 1 light on it leaves every scene, and its name and split are lost/)).toBeTruthy();
     await press("Mark it empty");
 
     expect(api.chains.empty).toHaveBeenCalledWith(DEVICE, 1, { session: SESSION });
