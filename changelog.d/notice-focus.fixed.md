@@ -1,1 +1,1 @@
-- The keyboard goes on from the page after you dismiss a notice, and no longer from the top of the window. (#PR)
+- The keyboard goes on from the page after you dismiss a notice, and no longer from the top of the window. (#1224)
