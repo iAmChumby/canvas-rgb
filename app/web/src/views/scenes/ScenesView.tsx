@@ -14,7 +14,7 @@ import { dismissNotification, notify } from "@/components/Notify";
 import { NameField } from "@/components/NameField";
 import { Popover } from "@/components/Popover";
 import { PageActions, PageTitle, useBarFlag, useContextInBody } from "@/shell/PageHeader";
-import { effectMissing, effectNameOf } from "@/lib/status";
+import { effectMissing, effectNameOf, missingEffectWords } from "@/lib/status";
 import { ledWord } from "@/lib/format";
 import { getSnap, retryScenes, useSnap } from "@/lib/store";
 import { NewGroup } from "@/views/scenes/NewGroup";
@@ -88,15 +88,16 @@ function ScenesShape({ rows }: { rows: number }) {
   );
 }
 
-/** The scene line: what is in the scene. The scene's name is the strip's and the rail's to say. */
+/** The scene line: what is in the scene. The scene's name is the strip's and the rail's to say;
+    an empty scene's one sentence is its empty state, so this says nothing. */
 function SceneLine({ groups, leds }: { groups: number; leds: number | null }) {
-  const counts =
-    groups === 0
-      ? "no groups yet"
-      : `${groups} ${groups === 1 ? "group" : "groups"}${leds === null ? "" : ` · ${leds} ${ledWord(leds)}`}`;
+  if (groups === 0) return null;
   return (
     <span className="rd-scenes-context">
-      <span className="rd-scenes-counts">{counts}</span>
+      <span className="rd-scenes-counts">
+        {groups} {groups === 1 ? "group" : "groups"}
+        {leds === null ? "" : ` · ${leds} ${ledWord(leds)}`}
+      </span>
     </span>
   );
 }
@@ -790,6 +791,7 @@ export function ScenesView() {
             )}
             {groups.map((g) => {
               const effect = effectFor(g);
+              const failed = use.states.find((x) => x.id === g.id)?.failed ?? null;
               return (
                 <GroupRow
                   key={g.id}
@@ -799,7 +801,8 @@ export function ScenesView() {
                   effectName={effect.name}
                   effectId={effect.id}
                   missing={effect.missing}
-                  failed={use.states.find((x) => x.id === g.id)?.failed ?? null}
+                  failed={failed}
+                  failedWords={missingEffectWords(failed, effects)}
                   open={openId === g.id}
                   use={use}
                   onOpen={(id) => {

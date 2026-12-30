@@ -28,7 +28,7 @@ import { useFocusTrap } from "@/components/useFocusTrap";
 import { type Failure } from "@/lib/errors";
 import { api } from "@/lib/endpoints";
 import { fillDefaults } from "@/lib/presetMatch";
-import { effectNameOf } from "@/lib/status";
+import { effectNameOf, missingEffectWords } from "@/lib/status";
 import { useSnap } from "@/lib/store";
 import { AddDevices } from "@/views/scenes/AddDevices";
 import { EffectPicker, isPatternEffect, isStackEffect, useEffectDetail } from "@/views/scenes/EffectPicker";
@@ -196,7 +196,7 @@ export function GroupSheet({ groupId, use, lights, onClose, initial, onDeleted }
   const paused = useSnap((st) => st.status?.power === "paused");
   // - why the group is dark, from the daemon.
   const groupState = use.states.find((s) => s.id === groupId);
-  const failed = groupState?.failed ?? null;
+  const failed = missingEffectWords(groupState?.failed ?? null, useSnap((st) => st.effects));
   const stillDrawing = groupState?.still_drawing === true;
   // - the devices of the group that are not connected.
   const away = members.filter((l) => !l.connected).length;

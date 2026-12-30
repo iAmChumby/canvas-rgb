@@ -1,0 +1,12 @@
+- Effects: "Play on" names the group that already plays an effect instead of showing its id.
+- Effects: while the list loads or fails, the header claims no count and the inspector shows no effect.
+- "+ New pattern" on the Patterns page opens a new pattern right there, and the old instruction to make one in Effects is gone.
+- Error messages that stand on their own start with a capital letter.
+- The fan test's speed cards call a tach-only fan "no control", the same word the fan list uses.
+- A fan test that did not return a fan says "Restart your PC" once.
+- On a read-only fan board, the reason is said once above the table and the mode, temperature source, curve and limit controls are disabled, and nothing there offers to set several fans at once.
+- Scenes: the "+" key no longer lies over a scene tab, an empty scene says it once, a pattern's effect key shows its whole name where there is room, and the side panel wraps a long scene name to two lines with the full name in its tooltip.
+- The Light setup dialog has room around it in a small window and its body scrolls; Start shows one focus ring.
+- A scene whose effect is gone names the effect if known, or says "This effect is no longer installed.", never a raw id.
+- The "New effect" menu opens under its key, from the key's left edge.
+- Building a pattern: a device with no LEDs, or one that is not connected, says so in words that fit its tile.

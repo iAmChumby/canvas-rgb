@@ -36,6 +36,11 @@ if ($env:CARGO_BUILD_JOBS) {
     exit 2
 }
 
+# The person at the PC comes first: the command and everything it starts inherit Below Normal, and
+# the editor's tests use four workers unless the caller asked for another number.
+try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
+if (-not $env:VITEST_MAX_WORKERS) { $env:VITEST_MAX_WORKERS = '4' }
+
 # Is this a light check? An allow-list: anything unknown is heavy. Never let a command in that compiles
 # (cargo check does: build scripts and proc macros) or runs a whole suite.
 function Test-LightCommand([string[]]$c) {

@@ -26,6 +26,7 @@
 //   node tools/ui-check.mjs --shots <dir>           save a picture of every page it opens
 //   node tools/ui-check.mjs --mutate                plant one of each fault: every page must report it
 import { spawn } from "node:child_process";
+import { browserTurn, TABS } from "./browser-turn.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -39,9 +40,8 @@ const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : und
 const out = path.resolve(flag("--out") ?? path.join(repo, "app", "web", "out"));
 const mutate = args.includes("--mutate");
 const shots = flag("--shots");
-// Tabs at work at once: 12 keep the whole run near the 315 s baseline on a shared PC. A GitHub
-// machine has 4 cores, and 12 tabs starting together there leave some with nothing done for 15 s.
-const PAGES = Math.min(12, os.availableParallelism() * 2);
+// Tabs at work at once: 3 on a person's PC, more on GitHub's.
+const PAGES = TABS;
 const WAIT_MS = process.env.CI ? 30000 : 15000; // with nothing new finished; a page that keeps finishing pictures gets up to LONGEST_MS
 const LONGEST_MS = 60000;
 const MOVE_PX = 6;
@@ -247,6 +247,7 @@ function browserPath() {
 /** Starts the browser with a profile of its own and gives back one `send` over its socket. */
 async function launch() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ui-check-"));
+  await browserTurn();
   const child = spawn(browserPath(), ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--hide-scrollbars=false", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const url = await new Promise((resolve, reject) => {
     let text = "";

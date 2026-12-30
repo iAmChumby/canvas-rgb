@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { browserTurn } from "./browser-turn.mjs";
 import { STATES, driveState } from "./bar-check.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -177,6 +178,7 @@ async function main() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   let browser;
+  await browserTurn();
   try { browser = await chromium.launch({ headless: true }); }
   catch { browser = await chromium.launch({ headless: true, channel: "chrome" }); }
   // Only the states that open something of their own: "regrow" and the bar's own variants add no

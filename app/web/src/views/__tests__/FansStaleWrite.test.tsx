@@ -137,8 +137,8 @@ describe("the fan profile Save and a profile another window saved (#473)", () =>
     // The message is the menu's own error, where every profile failure is said.
     fireEvent.click(screen.getByRole("button", { name: "The fan profiles" }));
     const menu = await screen.findByRole("dialog", { name: "The fan profiles" });
-    expect(await within(menu).findByText("the fan service is busy")).toBeTruthy();
-    expect(menu.textContent).toContain("the fan service is busy");
+    expect(await within(menu).findByText("The fan service is busy")).toBeTruthy();
+    expect(menu.textContent).toContain("The fan service is busy");
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
   });
 });

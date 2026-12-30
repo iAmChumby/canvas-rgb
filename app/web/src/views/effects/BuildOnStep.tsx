@@ -78,7 +78,7 @@ export function kindsOf(lights: LightView[], devices?: DeviceInfo[]): DeviceKind
 /** What the line under a device's name says: how many there are, or why it is dark. */
 function lineOf(kind: DeviceKind): string {
   if (kind.builtOn.led_count < 1) return "no LEDs to paint";
-  if (kind.connected === 0) return "no device of this kind is connected";
+  if (kind.connected === 0) return "not connected";
   return kind.count === 1 ? "1 device" : `${kind.count} devices`;
 }
 
@@ -131,10 +131,15 @@ export function BuildOnStep({
                 <PatternTile pattern={emptyPattern(kind.builtOn)} size="sm" />
               </span>
               <span className={s.rowText}>
-                <span className={s.rowName}>{kind.label}</span>
+                <span className={s.rowName} data-tip={kind.label} data-tip-cut="">{kind.label}</span>
                 <span className={s.rowLine}>
-                  <span>{kindWords(kind.builtOn)}</span>
-                  <span aria-hidden="true">·</span>
+                  {/* "strip of 0" says nothing the reason beside it does not, and pushes it out of the tile. */}
+                  {kind.builtOn.led_count > 0 && (
+                    <>
+                      <span>{kindWords(kind.builtOn)}</span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span
                     className={
                       kind.builtOn.led_count < 1 || kind.connected === 0 ? s.rowProblem : s.rowCount

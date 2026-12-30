@@ -50,9 +50,12 @@
   gap: var(--s3);
 }
 
-/* The keys and their edge fades; the "N new" slot sits beside them. */
+/* The keys and their edge fades; the "+" key and the "N new" slot sit beside them. The keys
+   take the room they need and scroll when it runs out; the "+" key follows the last of them. */
 .stripScroll {
   position: relative;
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -102,7 +105,7 @@
 }
 
 .fadeEnd {
-  /* left of the pinned "+" key (40 px and its 8 px of padding) */
+  /* left of the "+" key (40 px and its 8 px of padding) */
   right: 48px;
   background: linear-gradient(to left, var(--g1), transparent);
 }
@@ -114,7 +117,8 @@
 
 .strip {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: var(--s2);
   /* a key's skirt hangs 2 px under its face: the strip keeps that room so nothing is cut */
@@ -158,22 +162,14 @@
   opacity: 0.8;
 }
 
-/* The "+" key is pinned to the strip's right edge: when the scene keys outrun the window they slide
-   behind it, so the key that makes a scene is always on screen. The gap to its left is its own
-   padding, over the page's colour, so keys do not show through beside it. */
+/* The "+" key stands right after the last scene, and stays on screen beside the keys once they
+   scroll: it never lies over one. */
 .plusPin {
-  position: sticky;
-  right: 0;
-  z-index: 1;
   display: flex;
   flex: 0 0 auto;
-  align-self: stretch;
   align-items: center;
-  margin-left: calc(var(--s2) * -1);
   padding-left: var(--s2);
   background: var(--g1);
-  /* the strip's trailing padding is not the pin's: keys that slide behind it must not show there */
-  box-shadow: var(--s1) 0 0 0 var(--g1);
 }
 
 .strip button.plusKey {
@@ -347,6 +343,22 @@
   justify-content: flex-start;
   gap: var(--s2);
   font-weight: 500;
+}
+
+/* A pattern has no mode: its effect key takes the mode column's room too, so a name like "Front
+   fans" is not cut to three letters with empty space beside it. */
+@container page (min-width: 1100px) {
+  .row[data-pattern="true"] .effect {
+    grid-column: 4 / 6;
+  }
+
+  .row[data-pattern="true"] .mode {
+    display: none;
+  }
+
+  .row[data-pattern="true"] .fader {
+    grid-column: 6;
+  }
 }
 
 /* The mark that a key opens a list rather than acting (#746): at the key's far end, quiet. */

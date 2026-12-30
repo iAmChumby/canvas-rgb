@@ -10,7 +10,7 @@ import {
 } from "@phosphor-icons/react";
 import { Button } from "@/components/Button";
 import { COPY_REFUSED, useClipboardCopy } from "@/lib/clipboard";
-import { detailsOf, hintOf, messageOf } from "@/lib/errors";
+import { detailsOf, hintOf, messageOf, startSentence } from "@/lib/errors";
 import { SaveDiagnosticsLink } from "@/components/SaveDiagnosticsLink";
 import s from "./ErrorState.module.css";
 
@@ -102,12 +102,15 @@ export function ErrorState({
   style?: CSSProperties;
   id?: string;
 }) {
-  const said = error !== undefined && error !== null ? messageOf(error) : null;
+  const said = error !== undefined && error !== null ? startSentence(messageOf(error)) : null;
   const title = message ?? said ?? "Something went wrong.";
   // A repeated sentence is dropped: the detail never says the title again (U5).
   const words = detail ?? (message != null ? said : null);
   const lead = hint ?? (error !== undefined ? hintOf(error) : null);
-  const under = words && words !== title && words !== lead ? words : null;
+  // The first letter's case does not make it another sentence.
+  const same = (other: unknown) =>
+    words === other || (typeof words === "string" && typeof other === "string" && startSentence(words) === startSentence(other));
+  const under = words && !same(title) && !same(lead) ? words : null;
   const raw = detailsOf(error);
   const clipboard = useClipboardCopy();
   const [open, setOpen] = useState(false);
@@ -123,7 +126,7 @@ export function ErrorState({
     // A row-sized error still goes through this component; ErrorLine lives here, so no view
     // writes a bare error paragraph (F8/F9). With nothing to say the line stays, empty, so a
     // reserved row keeps its room.
-    const body = message ?? said;
+    const body = message ?? (context && said !== null ? messageOf(error) : said);
     const line = body !== null && context ? `${context} ${String(body)}` : body;
     const step = line !== null && next !== undefined ? (lead ?? next) : null;
     // The words end in a full stop before the next step starts.

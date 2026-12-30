@@ -23,10 +23,14 @@ import { BLACK_HEX, hsvToHex } from "@/lib/color";
 import { api } from "@/lib/endpoints";
 import { ApiFailure, caught, type Failure } from "@/lib/errors";
 import { CONFLICT_MESSAGE, removedMessage, staleWriteOf } from "@/lib/staleWrite";
-import { refreshPatterns } from "@/lib/store";
+import { refreshPatterns, useSnap } from "@/lib/store";
 import { PageTitle } from "@/shell/PageHeader";
+import { BuildOnStep } from "@/views/effects/BuildOnStep";
+import { PatternNew } from "@/views/effects/PatternNew";
+import { emptyPattern } from "@/views/effects/PatternTile";
 import { PATTERN_GUARD, PatternEditor } from "@/views/patterns/PatternEditor";
 import type { Arrangement } from "@/proto/Arrangement";
+import type { BuiltOn } from "@/proto/BuiltOn";
 import type { Frame } from "@/proto/Frame";
 import type { Pattern } from "@/proto/Pattern";
 import type { Rgb8 } from "@/proto/Rgb8";
@@ -47,6 +51,13 @@ export function PatternEditorPage() {
   const [error, setError] = useState<Failure | null>(null);
   /** No pattern is saved on this machine: a first screen, not a failure (#747). */
   const [noneYet, setNoneYet] = useState(false);
+  /** "+ New pattern" opens the creator here, on this page, instead of sending the person away. */
+  const [creating, setCreating] = useState<{ step: "choose" } | { step: "open"; pattern: Pattern } | null>(
+    null,
+  );
+  const lights = useSnap((st) => st.lights);
+  const devices = useSnap((st) => st.devices);
+  const patterns = useSnap((st) => st.patterns);
   /** Bumped by Try again: the read runs once more (#735). */
   const [attempt, setAttempt] = useState(0);
   /**
@@ -60,6 +71,7 @@ export function PatternEditorPage() {
   const retry = useCallback(() => {
     setError(null);
     setNoneYet(false);
+    setCreating(null);
     setPattern(null);
     setAttempt((n) => n + 1);
   }, []);
@@ -142,6 +154,34 @@ export function PatternEditorPage() {
       </>
     );
   }
+  if (creating !== null) {
+    return (
+      <>
+        <PageTitle title="Patterns" />
+        {creating.step === "choose" ? (
+          <BuildOnStep
+            lights={lights ?? []}
+            devices={devices ?? undefined}
+            onChoose={(builtOn: BuiltOn) => setCreating({ step: "open", pattern: emptyPattern(builtOn) })}
+            onCancel={() => setCreating(null)}
+          />
+        ) : (
+          <PatternNew
+            key={`${creating.pattern.id}:new`}
+            pattern={creating.pattern}
+            fresh
+            taken={(patterns ?? []).map((p) => p.id)}
+            onClose={() => setCreating(null)}
+            onSaved={(saved) => {
+              setCreating(null);
+              rev.current = saved.rev;
+              setPattern(saved);
+            }}
+          />
+        )}
+      </>
+    );
+  }
   if (noneYet) {
     return (
       <>
@@ -153,13 +193,13 @@ export function PatternEditorPage() {
             <Button
               variant="primary"
               icon={<Plus size={14} weight="bold" aria-hidden="true" />}
-              onClick={() => router.push("/effects/")}
+              onClick={() => setCreating({ step: "choose" })}
             >
               New pattern
             </Button>
           }
         >
-          None are saved on this machine. Patterns are made in Effects: New effect, then Pattern.
+          None are saved on this machine.
         </EmptyState>
       </>
     );
@@ -169,7 +209,7 @@ export function PatternEditorPage() {
       <>
         <PageTitle title="Patterns" />
         <p className={s.pageLine} aria-busy="true">
-          Opening the pattern… <WaitMark busy label="Opening the pattern" />
+          Loading the patterns. <WaitMark busy label="Loading the patterns" />
         </p>
       </>
     );

@@ -140,7 +140,7 @@ describe("a change that landed", () => {
 
     // The message comes from the rejected write: wait for that call, then for its words.
     await waitFor(() => expect(api.putPeripheralAccess).toHaveBeenCalledTimes(1));
-    await screen.findByText("the device did not take the change");
+    await screen.findByText("The device did not take the change");
     // The change did not land, so the page says so.
     expect(screen.queryByText("The change was saved, but the page could not be refreshed.")).toBeNull();
   });
@@ -246,7 +246,7 @@ describe("a reload that is still out when another device is picked", () => {
     });
     // The error belongs to the first device, which is not on screen.
     expect(screen.queryByText("The peripheral could not be read")).toBeNull();
-    expect(screen.queryByText("the first mouse did not answer")).toBeNull();
+    expect(screen.queryByText(/the first mouse did not answer/i)).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: "Second Mouse" })).toBeTruthy();
     expect(busy()).toHaveLength(0);
   });

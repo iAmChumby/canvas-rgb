@@ -36,6 +36,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { browserTurn } from "../browser-turn.mjs";
 
 // Playwright is loaded inside main() from tools/poison-compare/js (no new npm dependency),
 // so tools/tests can import the selection and coverage helpers without a browser install.
@@ -643,6 +644,7 @@ async function main() {
   const base = `http://127.0.0.1:${CAPTURE_PORT}`;
   console.log(`ui-capture: serving ${WEB_OUT} on ${base}`);
   console.log(`ui-capture: daemon ${DAEMON_BASE} (${VIEWS.length} views x ${VIEWPORTS.length} viewports x ${THEMES.length} themes)`);
+  await browserTurn();
   const browser = await chromium.launch({ headless: true });
   const shots = [];
   try {

@@ -274,7 +274,7 @@ describe("a read that was out when a write failed", () => {
     page();
     fireEvent.click(await screen.findByRole("switch", { name: "LED on" }));
     fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
-    await screen.findByText("the write failed");
+    await screen.findByText("The write failed");
 
     // After the failure the user makes another edit; then the read that was out lands.
     fireEvent.click(screen.getByRole("switch", { name: "Breathe" }));
@@ -380,7 +380,7 @@ describe("an access change the device could not open (#919 A-150)", () => {
     api.putPeripheralAccess.mockRejectedValue(new Error("the access was not saved"));
     page();
     fireEvent.click(await screen.findByRole("switch", { name: "Change settings on this peripheral" }));
-    await screen.findByText("the access was not saved");
+    await screen.findByText("The access was not saved");
     await settle();
     expect(screen.getByRole("switch", { name: "Change settings on this peripheral" }).getAttribute("aria-checked")).toBe("false");
   });
@@ -398,7 +398,7 @@ describe("a failed access change", () => {
     await screen.findByRole("button", { name: "Apply" });
 
     fireEvent.click(screen.getByRole("switch", { name: "Change settings on this peripheral" }));
-    await screen.findByText("the access was not saved");
+    await screen.findByText("The access was not saved");
 
     // The next read of the device lands: the LED edit is still staged.
     fireEvent.click(screen.getByRole("button", { name: /Read again/ }));

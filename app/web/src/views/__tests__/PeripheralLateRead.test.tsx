@@ -183,13 +183,13 @@ describe("a read that lands after a failed write", () => {
     const { led, land } = await openWithCachedDetail(device);
 
     // The user changes a setting while the fresh read is out, and sends it: it fails.
-    await changeAndFailToSend(led, "the device did not take the change");
+    await changeAndFailToSend(led, "The device did not take the change");
 
     // The fresh read lands now, after the failure.
     await landTheRead(land);
 
     // The message of the failed write is still on screen: the change did not happen.
-    expect(screen.queryByText("the device did not take the change")).toBeTruthy();
+    expect(screen.queryByText("The device did not take the change")).toBeTruthy();
   });
 
   it("keeps it when the read that lands is a Read again", async () => {
@@ -197,13 +197,13 @@ describe("a read that lands after a failed write", () => {
     api.patchPeripheral.mockRejectedValue(new Error("the device did not take the change"));
     const { led, land } = await openWithReadAgainOut(device);
 
-    await changeAndFailToSend(led, "the device did not take the change");
+    await changeAndFailToSend(led, "The device did not take the change");
 
     // The Read again that was out lands now, after the failure.
     await landTheRead(land);
 
     // The message of the failed write is still on screen: the change did not happen.
-    expect(screen.queryByText("the device did not take the change")).toBeTruthy();
+    expect(screen.queryByText("The device did not take the change")).toBeTruthy();
   });
 });
 
@@ -213,7 +213,7 @@ describe("what does clear the failed write's message", () => {
     api.patchPeripheral.mockRejectedValue(new Error("the device did not take the change"));
     const { led, land } = await openWithCachedDetail(device);
 
-    await changeAndFailToSend(led, "the device did not take the change");
+    await changeAndFailToSend(led, "The device did not take the change");
 
     // The read that was out lands first.
     await landTheRead(land);
@@ -221,7 +221,7 @@ describe("what does clear the failed write's message", () => {
     // The user reads the device again: that is a new action, and it clears the message.
     fireEvent.click(screen.getByRole("button", { name: "Read again" }));
     await waitFor(() => expect(api.peripheral).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(screen.queryByText("the device did not take the change")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The device did not take the change")).toBeNull());
   });
 
   it("a write that comes after it and lands", async () => {
@@ -231,7 +231,7 @@ describe("what does clear the failed write's message", () => {
       .mockResolvedValue({ ok: true });
     const { led, land } = await openWithCachedDetail(device);
 
-    await changeAndFailToSend(led, "the device did not take the change");
+    await changeAndFailToSend(led, "The device did not take the change");
 
     // The read that was out lands first.
     await landTheRead(land);
@@ -240,6 +240,6 @@ describe("what does clear the failed write's message", () => {
     fireEvent.click(led);
     fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
     await waitFor(() => expect(api.patchPeripheral).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText("the device did not take the change")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("The device did not take the change")).toBeNull());
   });
 });

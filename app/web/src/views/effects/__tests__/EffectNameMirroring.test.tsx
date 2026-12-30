@@ -158,7 +158,7 @@ describe("a new effect's one name (#731)", () => {
     seen.length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
-    expect(screen.queryByText("file exists")).toBeNull();
+    expect(screen.queryByText(/^file exists$/i)).toBeNull();
     expect(seen.at(-1)?.file_name).toBe("ink-drop 2.html");
   });
 

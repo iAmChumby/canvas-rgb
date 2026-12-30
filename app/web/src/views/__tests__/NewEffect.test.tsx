@@ -235,7 +235,7 @@ describe("a new effect", () => {
     // The browser moves the focus on mousedown, before the click lands: the field blurs first.
     fireEvent.blur(file);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByText("file exists")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^file exists$/i)).toBeNull());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
@@ -298,7 +298,7 @@ describe("a new effect", () => {
     imports.length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByTestId("effect-editor")).toBeNull());
-    expect(screen.queryByText("file exists")).toBeNull();
+    expect(screen.queryByText(/^file exists$/i)).toBeNull();
     expect(imports.at(-1)?.file_name).toBe("ink-drop 2.html");
     expect(imports.at(-1)?.replace).toBe(false);
   });

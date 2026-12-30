@@ -28,6 +28,20 @@ describe("the demo backend's words", () => {
     expect(message).toMatch(/canvas-rgb/);
     expect(message).not.toMatch(/daemon/i);
   });
+
+  it("every failed read is one sentence: a capital and a period", async () => {
+    for (const area of ["patterns", "fans", "effects", "devices", "displays", "peripherals", "settings", "lights", "scenes", "stacks"]) {
+      window.history.replaceState({}, "", `/?state=fail:${area}`);
+      let message = "";
+      try {
+        await demoRequest("GET", `/api/v1/${area}`, undefined);
+      } catch (e) {
+        message = messageOf(e);
+      }
+      expect(message, area).toMatch(/^[A-Z]/);
+      expect(message, area).toMatch(/\.$/);
+    }
+  });
 });
 
 describe("the demo's HTML limit (#370)", () => {

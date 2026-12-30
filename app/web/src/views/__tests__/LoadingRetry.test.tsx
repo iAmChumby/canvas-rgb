@@ -77,7 +77,7 @@ describe("a retry that never answers", () => {
       ),
     );
     // The list was never read: the frame shows the error and the way to ask again.
-    patchSnap({ effects: null, effectsError: "could not read the effects: the request came back with an error", pending: [] });
+    patchSnap({ effects: null, effectsError: "Could not read the effects: the request came back with an error.", pending: [] });
     render(
       <>
         <EffectsView />
@@ -125,7 +125,7 @@ describe("a refresh that fails after the content is on screen", () => {
         floor_percent: 20,
         hot: [],
       },
-      fansError: "could not read the fans: the request came back with an error",
+      fansError: "Could not read the fans: the request came back with an error.",
     });
     render(
       <>
@@ -149,7 +149,7 @@ describe("a refresh that fails after the content is on screen", () => {
         power: "running",
         warmth: 6500,
       },
-      settingsError: "could not read the settings: the request came back with an error",
+      settingsError: "Could not read the settings: the request came back with an error.",
     });
     render(
       <>

@@ -32,6 +32,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { browserTurn } from "./browser-turn.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
@@ -267,6 +268,7 @@ async function main() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let browser;
   let channel = "chromium";
+  await browserTurn();
   try {
     browser = await chromium.launch({ headless: true });
   } catch {

@@ -83,6 +83,7 @@ jobs:
               - 'tools/font-check.mjs'
               - 'tools/overflow-check.mjs'
               - 'tools/ui-check.mjs'
+              - 'tools/browser-turn.mjs'
               - 'tools/ui-sizes.mjs'
               - 'tools/tests/bar-check.test.mjs'
               - 'tools/poison-compare/js/**'

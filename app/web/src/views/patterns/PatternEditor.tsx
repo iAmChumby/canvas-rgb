@@ -30,7 +30,7 @@ import { useFocusTrap } from "@/components/useFocusTrap";
 import { BLACK_HEX, parseHex } from "@/lib/color";
 import { canTakeEditorKey } from "@/lib/browserGuard";
 import { api } from "@/lib/endpoints";
-import { caught, type Failure } from "@/lib/errors";
+import { caught, startSentence, type Failure } from "@/lib/errors";
 import { cancelNavigation, continueNavigation, hasPendingNavigation } from "@/lib/navigationGuard";
 import { motionOffNow } from "@/lib/motion";
 import { kindWords } from "@/lib/patternFit";
@@ -801,7 +801,7 @@ export function PatternEditor({
           <ErrorState compact className={s.problem} error={failure} />
         ) : (
           <>
-            {line !== null && <span className={s.note}>{line}</span>}
+            {line !== null && <span className={s.note}>{startSentence(line)}</span>}
             {/* The disabled Play key says why here too: a disabled key takes no hover, and a
                 touch screen has none (#738). */}
             {cannotPlay !== null && <span className={s.note}>{cannotPlay}</span>}

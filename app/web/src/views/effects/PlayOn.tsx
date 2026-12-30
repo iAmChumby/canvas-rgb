@@ -180,7 +180,7 @@ export function PlayOn({
           {playing.length > 0 && (
             <p className="play-on-note" role="note">
               {playing.length === 1
-                ? `${playing[0]} already plays it and keeps its own values.`
+                ? `${groups.find((g) => g.id === playing[0])?.name ?? "One group"} already plays it and keeps its own values.`
                 : `${playing.length} groups already play it and keep their own values.`}
             </p>
           )}

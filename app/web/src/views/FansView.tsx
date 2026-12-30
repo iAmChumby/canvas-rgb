@@ -28,7 +28,7 @@ import { FanCurveEditor } from "@/views/FanCurveEditor";
 import { FanBulkBar } from "@/views/FanBulk";
 import { FAN_TEST_FINAL_WATCH_MESSAGE, FanTestPanel, JUDGING, fanTestDismissKey, isFanTestActive } from "@/views/fans/FanTestPanel";
 import fanTestStyles from "@/views/fans/FanTestPanel.module.css";
-import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
+import { TACH_ONLY_WHY, UNAVAILABLE_WHY, UNREAD_DUTY_WHY, canDrive, headerModeLabel, isHandedBack, isUnavailable, noDutyWhy, plainLabel } from "@/lib/fanBulk";
 import { api } from "@/lib/endpoints";
 import { allowFanTest } from "@/lib/host";
 import { useInlinePlace } from "@/lib/useInlinePlace";
@@ -73,18 +73,12 @@ function sourceFromKey(k: string): TempSource {
   return k === "gpu" ? { type: "gpu" } : { type: "cpu" };
 }
 
-function modeLabel(m: FanMode): string {
-  if (m.mode === "bios") return "BIOS";
-  if (m.mode === "fixed") return `Fixed ${m.percent}%`;
-  return "Curve";
-}
-
 /** The control mode as a state: a dot and a word, no border, so it never reads as a button. */
-function ModeState({ mode }: { mode: FanMode }) {
+function ModeState({ header }: { header: FanHeaderStatus }) {
   return (
-    <span className="mode-state" data-mode={mode.mode}>
+    <span className="mode-state" data-mode={header.mode.mode}>
       <span className="mode-dot" aria-hidden="true" />
-      {modeLabel(mode)}
+      {headerModeLabel(header)}
     </span>
   );
 }
@@ -345,11 +339,12 @@ export function FansView() {
     active: selectedAt < 0 ? 0 : selectedAt,
   });
   const checked = headers.filter((h) => canDrive(h) && ticked.includes(h.id));
-  const drivable = headers.filter(canDrive);
+  // A board canvas-rgb only reads has nothing to set, one at a time or together.
+  const drivable = fans?.read_only ? [] : headers.filter(canDrive);
   /** Ticks or unticks a header; with shift, every header between the last tick and this one. */
   const toggleTick = (id: string, shift = false) => {
     const h = headers.find((x) => x.id === id);
-    if (!h || !canDrive(h)) return;
+    if (!h || fans?.read_only || !canDrive(h)) return;
     const last = lastTick.current;
     const on = !ticked.includes(id);
     let ids = [id];
@@ -421,6 +416,14 @@ export function FansView() {
         everyMs={FAST_POLL_MS}
         onRetry={() => void retryFans()}
       />
+
+      {/* One note for a board canvas-rgb only reads, with the daemon's reason once (#1085). */}
+      {fans?.read_only === true && (
+        <p className="mute" data-slot="fan-readonly-reason" role="status">
+          {fans.headers.find((h) => h.override_reason)?.override_reason ??
+            "canvas-rgb only reads this board's fans."}
+        </p>
+      )}
 
       {testSilent ? (
         <div className="stack fan-test-pane">
@@ -531,7 +534,7 @@ export function FansView() {
                     variant={selectMode ? "primary" : "default"}
                     icon={<ListChecks size={14} />}
                     aria-pressed={selectMode}
-                    disabled={bulkBusy || headers.length === 0}
+                    disabled={bulkBusy || drivable.length === 0}
                     className="fan-select-key"
                     onClick={() => {
                       if (selectMode) clearTicks();
@@ -571,6 +574,7 @@ export function FansView() {
                         label="Select every header that can be set"
                         checked={allTicked}
                         mixed={checked.length > 0 && !allTicked}
+                        blocked={drivable.length === 0}
                         onToggle={() => setTicked(allTicked ? [] : drivable.map((h) => h.id))}
                       />
                     </th>
@@ -598,7 +602,7 @@ export function FansView() {
             </div>
           )}
           {/* Under the list: the bar grows when a header is ticked, and the rows above stay put. */}
-          {headers.length > 0 && (!narrow || selectMode) && (
+          {headers.length > 0 && !fans.read_only && (!narrow || selectMode) && (
             <FanBulkBar
               fans={fans}
               checked={checked}
@@ -710,7 +714,8 @@ function FanRow({
   const tachOnly = plainLabel(header.label) !== header.label;
   const unreadDuty = !unavailable && duty === null && !tachOnly;
   const tach = !unavailable && duty === null && tachOnly;
-  const blocked = !canDrive(header);
+  const readOnly = useSnap((s) => s.fans?.read_only === true);
+  const blocked = readOnly || !canDrive(header);
   return (
     <tr
       aria-selected={selected}
@@ -743,7 +748,7 @@ function FanRow({
           }
           checked={checked}
           blocked={blocked}
-          title={unavailable ? UNAVAILABLE_WHY : tach ? TACH_ONLY_WHY : unreadDuty ? UNREAD_DUTY_WHY : undefined}
+          title={readOnly ? "This board's fans can only be read." : unavailable ? UNAVAILABLE_WHY : tach ? TACH_ONLY_WHY : unreadDuty ? UNREAD_DUTY_WHY : undefined}
           onToggle={onTick}
         />
       </td>
@@ -781,7 +786,7 @@ function FanRow({
         </span>
       </td>
       <td>
-        <ModeState mode={header.mode} />
+        <ModeState header={header} />
       </td>
       <td className="rd-history">
         <div className="row-wrap" style={{ flexWrap: "nowrap" }}>
@@ -798,16 +803,15 @@ function FanRow({
  * the reason.
  */
 function Handoff({ header, ticked }: { header: FanHeaderStatus; ticked?: boolean }) {
-  // A board canvas-rgb only reads: it never took the header, so it handed nothing back (#1085).
-  // That is so for every header there, and the panel of the picked one gives the reason once.
-  const readOnly = useSnap((s) => s.fans?.read_only === true) && !isUnavailable(header);
-  if (!readOnly && !isHandedBack(header)) return null;
-  const said = readOnly ? "Read only" : "Handed back to BIOS";
+  // A board canvas-rgb only reads never took the header, so it handed nothing back (#1085). The
+  // page says that once, above the table; it is not repeated on all eleven rows.
+  const readOnly = useSnap((s) => s.fans?.read_only === true);
+  if (readOnly || !isHandedBack(header)) return null;
   return (
     <>
       {/* A handed-back header can be ticked, and a bulk apply leaves it as it is: the row says so. */}
-      <span className="fan-handoff">{ticked && isHandedBack(header) ? `${said}, skipped when applied` : said}</span>
-      {!readOnly && header.override_reason && <span className="fan-reason">{header.override_reason}</span>}
+      <span className="fan-handoff">{ticked ? "Handed back to BIOS, skipped when applied" : "Handed back to BIOS"}</span>
+      {header.override_reason && <span className="fan-reason">{header.override_reason}</span>}
     </>
   );
 }
@@ -834,7 +838,8 @@ function FanCard({
   const tachOnly = plainLabel(header.label) !== header.label;
   const unreadDuty = !unavailable && duty === null && !tachOnly;
   const tach = !unavailable && duty === null && tachOnly;
-  const blocked = !canDrive(header);
+  const readOnly = useSnap((s) => s.fans?.read_only === true);
+  const blocked = readOnly || !canDrive(header);
   // In select mode a card is a tick box: a tap ticks it, and a header that cannot be set says why it cannot be.
   const pick = selectMode
     ? ({ role: "checkbox", "aria-checked": checked, "aria-disabled": blocked || undefined } as const)
@@ -855,7 +860,7 @@ function FanCard({
       )}
       <span className="fan-card-head">
         <span className="fig fan-card-name">{header.label}</span>
-        <ModeState mode={header.mode} />
+        <ModeState header={header} />
         {selected && !selectMode && <span className="fan-card-editing">Editing</span>}
         {unavailable && (
           <span className="fan-card-editing">{selectMode ? "Not on this board, cannot be set" : "Not on this board"}</span>
@@ -916,7 +921,7 @@ function FanLiveCards({
             <div key={h.id} className={unavailable ? "fan-card fan-unavailable" : "fan-card"}>
               <span className="fan-card-head">
                 <span className="fig fan-card-name">{plainLabel(h.label)}</span>
-                <ModeState mode={h.mode} />
+                <ModeState header={h} />
               </span>
               <span className="fan-card-readouts">
                 <span className="fan-card-rpm">
@@ -1416,7 +1421,7 @@ function HeaderAvailability({ header }: { header: FanHeaderStatus }) {
           variant="ghost"
           icon={<Eye size={14} />}
           busy={sent === "show"}
-          disabled={sent !== null && sent !== "show"}
+          disabled={readOnly || (sent !== null && sent !== "show")}
           onClick={() => void send("show", true)}
         >
           Show anyway
@@ -1428,7 +1433,7 @@ function HeaderAvailability({ header }: { header: FanHeaderStatus }) {
             variant="ghost"
             icon={<EyeSlash size={14} />}
             busy={sent === "hide"}
-            disabled={sent !== null && sent !== "hide"}
+            disabled={readOnly || (sent !== null && sent !== "hide")}
             title={readOnly ? undefined : BACK_TO_BIOS}
             onClick={() => void send("hide", false)}
           >
@@ -1471,6 +1476,9 @@ function modeKey(m: FanMode): string {
 }
 
 function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansStatus }) {
+  // A board canvas-rgb only reads is shown, never driven: every write control is disabled and the
+  // daemon's reason stands once above the table.
+  const readOnly = fans.read_only === true;
   const base = baseFloor(header.id, fans.floor_percent);
   // A short window flattens the curve (the same heights the short-window rules key on),
   // so the panel clears the window (#299).
@@ -1810,17 +1818,15 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
   const manual = chosen !== "bios";
   const current = chosen;
   // The chip is doing something else than what was asked for: the daemon handed it back.
-  const handedBack = header.on_bios && mode.mode !== "bios";
+  const handedBack = !readOnly && header.on_bios && mode.mode !== "bios";
   // What the daemon says about this header, in words that name it. The words are on the page for
   // the eye; the reader of a screen hears one stable sentence per KIND of reason. Every reason
   // the service sends is stable (it names the limit or the fixed ceiling, never a live reading),
   // so no change in temperature can be read out again.
-  const reasonText = header.override_reason
-    ? fans.read_only
-      ? `canvas-rgb only reads ${header.label}: ${header.override_reason}`
-      : handedBack
-        ? `canvas-rgb handed ${header.label} back to BIOS: ${header.override_reason}`
-        : `canvas-rgb overrode ${header.label}: ${header.override_reason}`
+  const reasonText = header.override_reason && !readOnly
+    ? handedBack
+      ? `canvas-rgb handed ${header.label} back to BIOS: ${header.override_reason}`
+      : `canvas-rgb overrode ${header.label}: ${header.override_reason}`
     : null;
   // The status stays in the page whether it has anything to say or not: the reason, an error and
   // "Applying" fill room that is already reserved, so a commit or a hot floor never grows the
@@ -1836,13 +1842,14 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
           ? `The curve has no temperature reading; this header is at ${header.pwm_percent ?? 0}%.`
           : `The curve asks for ${Math.round(currentDuty)}%; this header is at ${header.pwm_percent ?? 0}%.`
       : null;
-  const quiet =
-    stoppedAsk ??
-    {
-      bios: "The BIOS is in charge of this fan.",
-      fixed: "Fixed duty is in charge; nothing is overriding it.",
-      curve: "The curve is in charge; nothing is overriding it.",
-    }[chosen];
+  const quiet = readOnly
+    ? "Read only."
+    : stoppedAsk ??
+      {
+        bios: "The BIOS is in charge of this fan.",
+        fixed: "Fixed duty is in charge; nothing is overriding it.",
+        curve: "The curve is in charge; nothing is overriding it.",
+      }[chosen];
   const status = (
     <div className="fan-status" data-slot="fan-status">
       {/* The refusal covers the whole reserved status row, so the reason and quiet words are
@@ -1879,7 +1886,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
           value={hotRow.limit_c}
           unit="°C"
           busy={hotSent === "set"}
-          disabled={hotSent === "reset"}
+          disabled={readOnly || hotSent === "reset"}
           onCommit={(v) => void commitHot(v)}
         />
       </span>
@@ -1904,7 +1911,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
             variant="ghost"
             icon={<ArrowClockwise size={14} />}
             busy={hotSent === "reset"}
-            disabled={hotSent === "set"}
+            disabled={readOnly || hotSent === "set"}
             onClick={() => void commitHot(null)}
           >
             Reset to default
@@ -1966,6 +1973,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
         <Segmented<"bios" | "fixed" | "curve">
           label={`${header.label} mode`}
           value={current}
+          disabled={readOnly}
           options={[
             // BIOS stays open: it is how a header with no duty reading goes back to the chip.
             { value: "bios", label: "BIOS" },
@@ -2010,6 +2018,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 value={percent}
                 floor={base}
                 busy={busy}
+                disabled={readOnly}
                 onChange={setPercent}
                 onCommit={commitPercent}
               />
@@ -2019,6 +2028,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 max={100}
                 value={percent}
                 unit="%"
+                disabled={readOnly}
                 onCommit={commitPercent}
               />
             </div>
@@ -2034,6 +2044,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   label={`${header.label} temperature source`}
                   value={sourceKey(source)}
                   options={sourceOptions}
+                  disabled={readOnly}
                   onChange={(k) => {
                     const s = sourceFromKey(k);
                     cancelCurve();
@@ -2055,6 +2066,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
               onCommit={commitCurveFromChart}
               onHotCommit={(v) => commitHot(v)}
               aspect={curveAspect}
+              disabled={readOnly}
             />
             {status}
             <div className="curve-rows">
@@ -2067,6 +2079,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     max={100}
                     value={p.temp_c}
                     unit="°C"
+                    disabled={readOnly}
                     onCommit={(v) => {
                       const { lo, hi } = tempBoundsFor(i);
                       const clamped = Math.min(hi, Math.max(lo, v));
@@ -2080,6 +2093,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                     max={100}
                     value={p.percent}
                     unit="%"
+                    disabled={readOnly}
                     onCommit={(v) => {
                       const next = points.map((q, j) => (j === i ? { ...q, percent: v } : q));
                       commitCurve(next, `Undo the move of point ${i + 1}`);
@@ -2088,7 +2102,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   <IconButton
                     label={`Remove point ${i + 1}`}
                     size="sm"
-                    disabled={points.length <= MIN_POINTS}
+                    disabled={readOnly || points.length <= MIN_POINTS}
                     icon={<X size={14} />}
                     onClick={() => commitCurve(points.filter((_, j) => j !== i), `Undo remove point ${i + 1}`)}
                   />
@@ -2098,7 +2112,7 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                 <Button
                   size="sm"
                   icon={<Plus size={14} />}
-                  disabled={points.length >= MAX_POINTS || freeTemp === null}
+                  disabled={readOnly || points.length >= MAX_POINTS || freeTemp === null}
                   title={
                     freeTemp === null && points.length < MAX_POINTS
                       ? "No free temperature between the points. Move a point to make room."
@@ -2112,12 +2126,12 @@ function HeaderEditor({ header, fans }: { header: FanHeaderStatus; fans: FansSta
                   Add point
                 </Button>
                 {canUndo(curveHistory) && (
-                  <Button size="sm" variant="ghost" icon={<ArrowCounterClockwise size={14} />} onClick={undoCurve}>
+                  <Button size="sm" variant="ghost" icon={<ArrowCounterClockwise size={14} />} disabled={readOnly} onClick={undoCurve}>
                     {undoLabel}
                   </Button>
                 )}
                 {canRedo(curveHistory) && (
-                  <Button size="sm" variant="ghost" icon={<ArrowClockwise size={14} />} onClick={redoCurve}>
+                  <Button size="sm" variant="ghost" icon={<ArrowClockwise size={14} />} disabled={readOnly} onClick={redoCurve}>
                     {redoLabel}
                   </Button>
                 )}

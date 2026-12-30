@@ -130,12 +130,12 @@ describe("importing a file under a taken name", () => {
 
     fireEvent.change(field, { target: { value: "!!!" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    expect(await screen.findByText("the name needs at least one English letter or digit")).toBeTruthy();
+    expect(await screen.findByText("The name needs at least one English letter or digit")).toBeTruthy();
     expect(screen.getByLabelText("Name for yours")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Name for yours"), { target: { value: "My Broken Ink" } });
     fireEvent.keyDown(screen.getByLabelText("Name for yours"), { key: "Enter" });
-    expect(await screen.findByText("the effect does not parse: parse: effect check has no script")).toBeTruthy();
+    expect(await screen.findByText("The effect does not parse: parse: effect check has no script")).toBeTruthy();
     expect(screen.queryByLabelText("Name for yours")).toBeNull();
   });
 });

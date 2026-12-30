@@ -253,6 +253,21 @@ export function effectMissing(effects: EffectSummary[] | null, id: string): bool
 }
 
 /**
+ * How the editor shows the daemon's "no effect with the id <id>" sentence (`create_effect`): the effect's
+ * name when the library knows it, else plain words, never a raw id. Every other daemon sentence
+ * passes through unchanged; the raw sentence stays in the tooltip for diagnosis.
+ */
+export function missingEffectWords(failed: string | null, effects: EffectSummary[] | null): string | null {
+  if (failed === null) return null;
+  // An id is a file's name, so it can hold spaces.
+  const match = /^no (effect|pattern) with the id (.+)$/.exec(failed.trim());
+  if (!match) return failed;
+  if (match[1] === "pattern") return "This pattern no longer exists.";
+  const name = effects?.find((e) => e.id === match[2])?.name;
+  return name ? `${name} is no longer installed.` : "This effect is no longer installed.";
+}
+
+/**
  * What is playing, in words. Scenes are the only render path (#310), so it is the active
  * scene's name and how many devices are lit. This is the same words the strip shows.
  */

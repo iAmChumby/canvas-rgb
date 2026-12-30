@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TACH_ONLY_WHY, UNREAD_DUTY_WHY, applyBulk, canDrive, isUnavailable } from "@/lib/fanBulk";
+import { TACH_ONLY_WHY, UNREAD_DUTY_WHY, applyBulk, canDrive, headerModeLabel, isUnavailable } from "@/lib/fanBulk";
 import type { FanHeaderStatus } from "@/proto/FanHeaderStatus";
 import type { FansStatus } from "@/proto/FansStatus";
 
@@ -26,6 +26,18 @@ describe("canDrive", () => {
   it("isUnavailable only for unavailable headers", () => {
     expect(isUnavailable(header("sys_fan5", false))).toBe(true);
     expect(isUnavailable(header("sys_fan1"))).toBe(false);
+  });
+});
+
+describe("headerModeLabel", () => {
+  it("calls a tach-only header 'no control' everywhere, never 'BIOS'", () => {
+    const tach = header("pump_fan2");
+    tach.label = "Pump fan 2 (tach only)";
+    expect(headerModeLabel(tach)).toBe("no control");
+    expect(headerModeLabel(header("sys_fan2"))).toBe("BIOS");
+    const fixed = header("sys_fan3");
+    fixed.mode = { mode: "fixed", percent: 40 };
+    expect(headerModeLabel(fixed)).toBe("Fixed 40%");
   });
 });
 

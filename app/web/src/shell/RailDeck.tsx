@@ -209,7 +209,12 @@ function LightsPanel({
       <RailStrip scene={scene} effectId={activeId} paused={paused} offline={offline} />
 
       <div className="rail-deck-row">
-        <span className="rail-deck-name">
+        <span
+          className="rail-deck-name"
+          data-tip={activeName ?? undefined}
+          data-tip-cut={activeName ? "" : undefined}
+          tabIndex={activeName ? 0 : undefined}
+        >
           {activeName ?? (known ? "Nothing is running" : "—")}
           <RunningPresetName effectId={presetId} />
         </span>

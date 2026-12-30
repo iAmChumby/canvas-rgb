@@ -305,7 +305,7 @@ describe("the pattern editor's guarded LED-order restore (#740)", () => {
 
     await leaveWith("Discard");
     expect(onCancel).not.toHaveBeenCalled();
-    expect(screen.getByText("the light file could not be saved")).toBeTruthy();
+    expect(screen.getByText("The light file could not be saved")).toBeTruthy();
 
     await act(async () => { fireEvent.click(screen.getByTestId("led-order-retry")); });
     await settle();

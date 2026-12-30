@@ -407,7 +407,7 @@ describe("the Scenes page", () => {
         scene: evening,
         states: evening.groups.map((g) => ({
           id: g.id,
-          failed: g.id === lost?.id ? "the effect html:glow-removed is not installed" : null,
+          failed: g.id === lost?.id ? "no effect with the id html:glow-removed" : null,
           fits: [],
         })),
       }),
@@ -417,6 +417,10 @@ describe("the Scenes page", () => {
     expect(within(row).getByText("This effect is no longer installed.")).toBeTruthy();
     // The id never shows as text: only a tooltip holds it.
     expect(row.innerHTML).toContain("html:glow-removed");
+    expect(document.body.textContent).not.toContain("html:glow-removed");
+    // Opening the group's editor shows the same words in the main warning, not the raw id.
+    fireEvent.click(within(row).getByRole("button", { name: /edit group/ }));
+    expect(screen.getAllByText("This effect is no longer installed.").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("html:glow-removed");
   });
 
@@ -561,7 +565,8 @@ describe("the Scenes page", () => {
     expect(screen.getByText("Press New group to light them.")).toBeTruthy();
     expect(screen.getByTestId("unassigned-row")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/ 0 LEDs/);
-    expect(document.body.textContent).toContain("no groups yet");
+    // The empty state says it once; the strip's scene line does not repeat it.
+    expect(document.body.textContent.match(/no groups yet/gi)).toHaveLength(1);
   });
 
   it("the brightness control calls setBrightness", () => {
@@ -1106,7 +1111,7 @@ describe("the Scenes page", () => {
         scene: one,
         states: [
           { id: first.id, failed: null, fits: [] },
-          { id: second.id, failed: "the pattern pattern:Removed is gone", fits: [] },
+          { id: second.id, failed: "no pattern with the id pattern:Removed", fits: [] },
         ],
       }),
     );
@@ -1121,7 +1126,7 @@ describe("the Scenes page", () => {
     expect(within(lostRow).getByRole("button", { name: /plays Missing effect/ })).toBeTruthy();
     expect(within(lostRow).getByText("This effect is no longer installed.")).toBeTruthy();
     // The daemon's reason, with the pattern's id in it, is a tooltip and never the text.
-    expect(lostRow.innerHTML).toContain("the pattern pattern:Removed is gone");
+    expect(lostRow.innerHTML).toContain("no pattern with the id pattern:Removed");
     expect(document.body.textContent).not.toContain("pattern:Removed");
   });
 });

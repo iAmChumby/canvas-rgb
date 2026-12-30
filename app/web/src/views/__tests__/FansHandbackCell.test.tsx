@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { patchSnap, refreshFans } from "@/lib/store";
 import { FansView } from "@/views/FansView";
@@ -105,15 +105,23 @@ describe("a handed-back header's name cell (#114)", () => {
         </StripSlotsProvider>
       </>,
     );
-    await waitFor(() => expect(container.querySelector("td.name-col .fan-handoff")).not.toBeNull());
-    for (const said of container.querySelectorAll("td.name-col .fan-handoff")) {
-      expect(said.textContent).toBe("Read only");
-    }
-    // Every header of such a board says so, also one left on BIOS; the reason stands once, in the panel.
-    expect(container.querySelectorAll("td.name-col .fan-handoff").length).toBe(container.querySelectorAll("td.name-col").length);
-    expect(container.querySelector("td.name-col .fan-reason")).toBeNull();
-    expect(container.querySelector("[data-slot=fan-status]")?.textContent).toContain("canvas-rgb only reads CPU fan: canvas-rgb can't control fans on this motherboard.");
+    await waitFor(() => expect(container.querySelector("[data-slot=fan-readonly-reason]")).not.toBeNull());
+    // No row repeats "Read only"; the reason stands once, above the table, and the controls are disabled.
+    expect(container.querySelectorAll("td.name-col .fan-handoff")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-slot=fan-readonly-reason]")).toHaveLength(1);
+    expect(container.querySelector("[data-slot=fan-readonly-reason]")?.textContent).toContain(
+      "canvas-rgb can't control fans on this motherboard.",
+    );
+    expect(container.querySelector("[data-slot=fan-status]")?.textContent).toContain("Read only.");
+    expect(screen.getByRole("button", { name: "Add point" }).hasAttribute("disabled")).toBe(true);
+    expect((screen.getByRole("radiogroup", { name: "CPU fan mode" }) as HTMLElement).querySelector("button")?.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("combobox", { name: "CPU fan temperature source" }).hasAttribute("disabled")).toBe(true);
+    expect(container.querySelector(".curve")?.getAttribute("data-disabled")).toBe("true");
     expect(container.textContent).not.toMatch(/back to BIOS/);
+    // Nothing offers to set several fans at once either.
+    expect(container.textContent).not.toContain("Select headers to set several at once");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select every header that can be set" }));
+    expect(container.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(0);
   });
 
   it("no rule makes the name cell nowrap, and the cell is flex-wrap with a width cap and a gap", () => {

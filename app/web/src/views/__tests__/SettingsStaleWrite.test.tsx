@@ -171,7 +171,7 @@ describe("the Settings page and settings another window saved (#473)", () => {
 
     fireEvent.click(blackOnLock());
 
-    expect(await screen.findByText("the settings are being written by the daemon")).toBeTruthy();
+    expect(await screen.findByText("The settings are being written by the daemon")).toBeTruthy();
     expect(screen.queryByText(CONFLICT_MESSAGE)).toBeNull();
   });
 

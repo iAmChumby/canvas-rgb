@@ -114,7 +114,7 @@ describe("the pattern editor's page", () => {
     expect(page.querySelector("section[aria-label]")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
     // The sentence is the editor's own, and the document is still unsaved: the strokes stayed.
-    expect(screen.getByText("the pattern could not be saved: the disk is full")).toBeTruthy();
+    expect(screen.getByText("The pattern could not be saved: the disk is full")).toBeTruthy();
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
   });
 

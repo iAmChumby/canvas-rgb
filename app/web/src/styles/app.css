@@ -4781,6 +4781,13 @@ body:has(.tip-layer[data-shown="true"]) .tip:not(:hover) .tip-bubble {
   stroke-width: 2px;
 }
 
+/* A read-only board's curve is a picture of the saved points, not a control. */
+.curve[data-disabled="true"] .curve-point,
+.curve[data-disabled="true"] .curve-hot-handle {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .curve-point-ring {
   transition: r var(--dur-fast) var(--ease);
 }
@@ -7604,11 +7611,17 @@ p.effect-export-note {
   gap: var(--s2);
 }
 
-/* A name a person typed wraps: nothing in the rail is ellipsized (#586). */
+/* A name a person typed wraps to two lines and then ellipsizes, with the whole name in its
+   tooltip: six lines used to stretch the rail deck down. */
 .rail-deck-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   min-width: 0;
   font-size: var(--t15);
   font-weight: 600;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
