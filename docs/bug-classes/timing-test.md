@@ -417,3 +417,10 @@ line. Three mechanisms, and one bug the timing only exposed.
   (`FATAL_WRITE_LIMIT`, `crates/canvas-daemon/src/exit_log.rs`); a short limit belongs only where a deadline
   follows. A fallback path meets every limit the main path was built to pass, so it needs the same exemption
   (`ENDING_TARGET` in the daemon's log, `PANIC_TARGET` in the service's).
+- [#242](https://github.com/iAmChumby/canvas-rgb/issues/242), again in #1148 and on the check of #1219: a tray
+  update test stored "started now" and then wrote the installer's report, and the tray took the report for an
+  older one. Windows stamps a file with a clock that runs behind `SystemTime::now()`: 603 of 2,000 files
+  written right after reading the clock carried an earlier millisecond, by up to 1.3 ms. The app is right, because a real
+  Setup reports seconds after its start. **Rule:** in `app/src-tauri/src/update/tests.rs` a report that answers a
+  stored start is written by `plant_report` or, inside a fake launcher, `write_report_after_start`; both date it
+  after the start.
