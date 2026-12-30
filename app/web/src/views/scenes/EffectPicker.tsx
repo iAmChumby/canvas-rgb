@@ -13,7 +13,8 @@
 // runtimes are already spoken for by other groups, the HTML effects and the stacks that carry
 // HTML are shown and say why they cannot be chosen; they are not offered.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { pointerRested } from "@/lib/pointerRest";
 import { DotsNine, Moon } from "@phosphor-icons/react";
 import { Button, WaitMark } from "@/components/Button";
 import { Chip } from "@/components/Chip";
@@ -504,6 +505,22 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
   }, [entries]);
   const shown = entries.find((e) => e.id === highlight);
 
+  /**
+   * A row that came under a resting pointer (a menu closed over it, the list scrolled) previews
+   * nothing: the first real move on it does.
+   */
+  const rested = useRef<string | null>(null);
+  const pointAt = (target: string, e: ReactPointerEvent) => {
+    const still = pointerRested(e);
+    rested.current = still ? target : null;
+    if (!still) onHighlight(target);
+  };
+  const moveOn = (target: string) => {
+    if (rested.current !== target) return;
+    rested.current = null;
+    onHighlight(target);
+  };
+
   /** Why a row cannot be chosen right now: the stacks answer is out, or the HTML limit. */
   const whyBlocked = (id: string, waiting = waitsForStacks(id), slots = runtimesOf(id)): string =>
     waiting
@@ -547,10 +564,11 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                   type="button"
                   className={s.pickRow}
                   aria-pressed={current === OFF}
-                  onPointerEnter={() => {
+                  onPointerEnter={(e) => {
                     setAskedId(null);
-                    onHighlight(OFF);
+                    pointAt(OFF, e);
                   }}
+                  onPointerMove={() => moveOn(OFF)}
                   onFocus={() => {
                     // Focus alone writes nothing: the lights change on a pointer, a choice, or
                     // the keyboard preview the owner turned on (#723).
@@ -595,10 +613,11 @@ export function EffectPicker({ groupId, use, onClose }: EffectPickerProps) {
                     data-blocked={blocked ? "true" : undefined}
                     aria-pressed={held}
                     aria-disabled={blocked || undefined}
-                    onPointerEnter={() => {
+                    onPointerEnter={(e) => {
                       setAskedId(blocked ? effect.id : null);
-                      if (!blocked) onHighlight(effect.id);
+                      if (!blocked) pointAt(effect.id, e);
                     }}
+                    onPointerMove={() => !blocked && moveOn(effect.id)}
                     onPointerLeave={() => setAskedId((at) => (at === effect.id ? null : at))}
                     onFocus={() => {
                       setAskedId(blocked ? effect.id : null);

@@ -287,6 +287,19 @@ function lastPlays(groupId = "g-one"): { type: string; effect?: string } | null 
 }
 
 describe("the effect picker", () => {
+  it("a tile that arrives under a resting pointer previews nothing until the pointer moves", async () => {
+    render(<Harness />);
+    const tile = await screen.findByRole("button", { name: /Fire/ });
+    const at = (x: number) => ({ clientX: x, clientY: 40, bubbles: true });
+    // The pointer rests where a menu was; the menu goes and the tile is under it.
+    window.dispatchEvent(new MouseEvent("pointermove", at(300)));
+    tile.dispatchEvent(new MouseEvent("pointerover", at(300)));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(lastPlays()).not.toEqual({ type: "effect", effect: "fire" });
+    act(() => void tile.dispatchEvent(new MouseEvent("pointermove", at(301))));
+    await waitFor(() => expect(lastPlays()).toEqual({ type: "effect", effect: "fire" }));
+  });
+
   it("highlighting an effect previews it and closing restores the old one", async () => {
     const view = render(<Harness />);
     const tile = await screen.findByRole("button", { name: /Fire/ });
