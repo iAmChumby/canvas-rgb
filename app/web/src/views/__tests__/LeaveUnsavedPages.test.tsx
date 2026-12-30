@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanupHistory } from "@/test/historyGuard";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "@/lib/errors";
 import { dismissNotifications, NotifyHost } from "@/components/Notify";
@@ -75,7 +76,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  cleanup();
+  cleanupHistory();
   act(() => dismissNotifications());
   // A guard entry taken back on the way out moves the history a tick later.
   await new Promise((r) => setTimeout(r, 20));

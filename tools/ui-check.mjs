@@ -26,7 +26,7 @@
 //   node tools/ui-check.mjs --shots <dir>           save a picture of every page it opens
 //   node tools/ui-check.mjs --mutate                plant one of each fault: every page must report it
 import { spawn } from "node:child_process";
-import { browserTurn, TABS } from "./browser-turn.mjs";
+import { browserTurn, hiddenBrowser, TABS } from "./browser-turn.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -235,13 +235,7 @@ const server = http.createServer((req, res) => {
 server.keepAliveTimeout = 0;
 
 function browserPath() {
-  const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
-  const linux = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/microsoft-edge"].find((p) => fs.existsSync(p));
-  if (linux) return linux;
-  const names = ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"];
-  const found = names.flatMap((n) => roots.map((r) => path.join(r, n))).find((p) => fs.existsSync(p));
-  if (!found) throw new Error("neither Edge nor Chrome is installed");
-  return found;
+  return ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/microsoft-edge"].find((p) => fs.existsSync(p)) ?? hiddenBrowser();
 }
 
 /** Starts the browser with a profile of its own and gives back one `send` over its socket. */
@@ -253,7 +247,7 @@ async function launch() {
     let text = "";
     const late = setTimeout(() => reject(new Error("the browser did not start in 20 s")), 20000);
     child.stderr.on("data", (d) => {
-      const at = /DevTools listening on (ws:\S+)/.exec((text += d))?.[1];
+      const at = /DevTools listening on (ws:\S+)\r?\n/.exec((text += d))?.[1];
       if (at) resolve((clearTimeout(late), at));
     });
     child.on("exit", (code) => reject(new Error(`the browser ended with ${code}`)));
