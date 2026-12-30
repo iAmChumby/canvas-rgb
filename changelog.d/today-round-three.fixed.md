@@ -1,0 +1,3 @@
+- Peripherals: a controller's list of buttons lines up, keeps its button names in a narrow window, and is no longer covered by the drawing. (#PR)
+- Effects and light setup: a white LED keeps its edge on the light theme. (#PR)
+- Search marks only the letters it matched, inside one word. (#PR)

@@ -394,8 +394,11 @@ export interface UseScene {
   unassigned: LightView[];
   /** How each group of the active scene is doing. */
   states: GroupState[];
-  /** Applies `change` to a copy of the scene at once, then saves the whole scene. `label` names the change for the page. */
-  edit(change: (draft: Scene) => void, label: string, options?: EditOptions): void;
+  /**
+   * Applies `change` to a copy of the scene at once, then saves the whole scene. `label` names the
+   * change for the page. Answers whether the save went through: false when the daemon refused it.
+   */
+  edit(change: (draft: Scene) => void, label: string, options?: EditOptions): Promise<boolean> | void;
   setProps(groupId: string, props: Props): void;
   setBrightness(groupId: string, n: number): void;
   setActive(id: string): void;
@@ -1121,9 +1124,10 @@ export function useScene(): UseScene {
         h.future = [];
       }
       publish();
-      void flush();
+      const refusals = flushFailures.current.get(active) ?? 0;
+      return awaitFlush().then(() => (flushFailures.current.get(active) ?? 0) === refusals);
     },
-    [base, cancelWaitingSteps, flush, publish],
+    [awaitFlush, base, cancelWaitingSteps, publish],
   );
 
   /**
