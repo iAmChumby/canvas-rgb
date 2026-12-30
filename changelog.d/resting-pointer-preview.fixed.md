@@ -1,0 +1,1 @@
+- Choosing an effect for a group no longer previews one on the lights when the mouse has not moved.
