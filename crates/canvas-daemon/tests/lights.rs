@@ -491,8 +491,33 @@ async fn a_light_of_an_absent_device_is_listed_disconnected_with_no_leds() {
     let view = &answer.lights[0];
     assert!(!view.connected, "{body}");
     assert_eq!(view.led_count, 0, "{body}");
-    // There is no device name to fall back to, so the light keeps its id.
-    assert_eq!(view.label, "fake:gone#z0");
+    assert_eq!(view.label, "Unknown device");
+}
+
+/// The id of a USB light is a system path. It is never what a light is called.
+#[tokio::test]
+async fn a_light_whose_usb_device_is_gone_is_named_without_its_path() {
+    let path = |port: &str| format!(r"openrgb:HID: \\?\HID#VID_03F0&PID_028C&MI_00#a&{port}&0&0000#{{4d1e55b2}}");
+    let old = path("1111111");
+    let lights = || lights_file(vec![light(&format!("{old}#z0"), &old, 0, None, None)]);
+
+    // The same model is here under another id: it was plugged into another port.
+    let here = device(&path("2222222"), "HyperX Quadcast S", vec![zone(0, "Microphone", 2)]);
+    let (router, _app, _home) = build(lights(), vec![here]).await;
+    let view = &views(&get_lights(router).await.1).lights[0];
+    assert_eq!(view.label, "HyperX Quadcast S");
+    assert!(!view.connected);
+
+    let other = device("openrgb:HID: VID_1234&PID_5678", "Another", vec![zone(0, "Keys", 2)]);
+    let (router, _app, _home) = build(lights(), vec![other]).await;
+    assert_eq!(views(&get_lights(router).await.1).lights[0].label, "USB device 03F0:028C");
+
+    // An imported file can hold any text as an id: letters where the numbers stand are no numbers.
+    for id in ["openrgb:HID#VID_1234&PID_123é", "openrgb:VID_12日&PID_1234", "openrgb:日日:1234", "a日:日b"] {
+        let file = lights_file(vec![light(&format!("{id}#z0"), id, 0, None, None)]);
+        let (router, _app, _home) = build(file, Vec::new()).await;
+        assert_eq!(views(&get_lights(router).await.1).lights[0].label, "Unknown device", "{id}");
+    }
 }
 
 #[tokio::test]

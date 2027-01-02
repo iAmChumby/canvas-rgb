@@ -9,7 +9,8 @@
 use axum::extract::{Path, State};
 use axum::Json;
 use canvas_proto::api::{EmptiedGroup, LightDeleted, LightPatch, LightView, LightsResponse};
-use canvas_proto::device::{DeviceInfo, ZoneInfo};
+use canvas_adapters::untested::parse_vid_pids;
+use canvas_proto::device::{DeviceId, DeviceInfo, ZoneInfo};
 use canvas_proto::scene::{Light, GROUP_NAME_MAX};
 use std::sync::Arc;
 
@@ -54,21 +55,40 @@ pub fn view(light: &Light, devices: &[DeviceInfo]) -> LightView {
         light: shown,
         led_count: leds,
         connected: device.is_some_and(|device| device.connected),
-        label: label(light, device, zone),
+        label: label(light, device, zone, devices),
     }
 }
 
 /// The owner's name, else the device and zone name. A device that is here but has no such zone
-/// still names the light, by the device's own name. With no device to name, the light's id, which
-/// is the only thing that still identifies it.
-fn label(light: &Light, device: Option<&DeviceInfo>, zone: Option<&ZoneInfo>) -> String {
+/// still names the light, by the device's own name. A device that is not in the list is named by
+/// [`gone_device_name`].
+fn label(
+    light: &Light,
+    device: Option<&DeviceInfo>,
+    zone: Option<&ZoneInfo>,
+    devices: &[DeviceInfo],
+) -> String {
     if let Some(name) = light.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
         return name.to_string();
     }
     match (device, zone) {
         (Some(device), Some(zone)) => format!("{} {}", device.name, zone.name),
         (Some(device), None) => device.name.clone(),
-        _ => light.id.clone(),
+        _ => gone_device_name(&light.device_id, devices),
+    }
+}
+
+/// What a device that is not in the list is called: its id is a system path, which tells a person
+/// nothing. A device moved to another USB port comes back under a new id, so one of the same model
+/// that is here lends its name; else the USB numbers, which is what a search or a report needs.
+fn gone_device_name(id: &DeviceId, devices: &[DeviceInfo]) -> String {
+    let usb_ids = |id: &DeviceId| parse_vid_pids(&id.0.to_ascii_uppercase()).first().copied();
+    let Some((vid, pid)) = usb_ids(id) else {
+        return "Unknown device".to_string();
+    };
+    match devices.iter().find(|device| usb_ids(&device.id) == Some((vid, pid))) {
+        Some(same_model) => same_model.name.clone(),
+        None => format!("USB device {vid:04X}:{pid:04X}"),
     }
 }
 
