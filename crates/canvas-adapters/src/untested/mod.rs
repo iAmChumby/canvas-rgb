@@ -162,7 +162,7 @@ pub fn openrgb_copies(driver: &UntestedDriver, devices: &[DeviceInfo]) -> Vec<De
 }
 
 /// Extracts every `(vid, pid)` encoded as `VID_XXXX&PID_YYYY` or `XXXX:YYYY` in an uppercase string.
-fn parse_vid_pids(upper: &str) -> Vec<(u16, u16)> {
+pub fn parse_vid_pids(upper: &str) -> Vec<(u16, u16)> {
     let mut out = Vec::new();
     let bytes = upper.as_bytes();
     // Form 1: VID_XXXX&PID_YYYY

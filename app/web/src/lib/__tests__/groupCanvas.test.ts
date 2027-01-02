@@ -6,7 +6,8 @@
 // two ends, and the frame the owner draws, picks and drags is the strip's.
 
 import { describe, expect, it } from "vitest";
-import { buildGroupCanvas, wholeLightsCanvas } from "@/lib/groupCanvas";
+import { dropTargetWords } from "@/lib/dropTargets";
+import { buildGroupCanvas, deviceName, wholeLightsCanvas } from "@/lib/groupCanvas";
 import type { Arrangement } from "@/proto/Arrangement";
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { GroupMode } from "@/proto/GroupMode";
@@ -106,4 +107,10 @@ describe("the builder's frames (#372)", () => {
     expect(canvas.lights.map((l) => l.box.width)).toEqual([160, 160]);
     expect(canvas.lights.map((l) => l.box.x)).toEqual([0, 160]);
   });
+});
+
+it("names a layer's device that is gone without its system path (#1229)", () => {
+  const gone = String.raw`openrgb:HID: \\?\HID#VID_03F0&PID_028C&MI_00#a&1&0&0000`;
+  expect(deviceName([], gone)).toBe("Unknown device");
+  expect(dropTargetWords({ kind: "zone", device: gone, zone: 0 }, { devices: [], layers: [], canvas: null })).toBe("Unknown device · Zone 1");
 });

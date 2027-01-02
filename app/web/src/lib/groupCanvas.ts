@@ -146,8 +146,10 @@ export function areaOnCanvas(canvas: GroupCanvas | null, area: LayerArea): boole
   return lightsOfArea(canvas, area).length > 0;
 }
 
-function deviceName(devices: readonly DeviceInfo[] | null, id: string): string {
-  return devices?.find((device) => device.id === id)?.name ?? id.replace(/^[a-z0-9]+:/i, "");
+/** What a device is called. Its id is a system path, so one that is gone is never called by it. */
+export function deviceName(devices: readonly DeviceInfo[] | null, id: string): string {
+  if (!devices) return "Device";
+  return devices.find((device) => device.id === id)?.name ?? "Unknown device";
 }
 
 /** What an area is called in a layer row and in the picked layer's area line. */

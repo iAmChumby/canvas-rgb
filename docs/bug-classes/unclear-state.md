@@ -144,3 +144,13 @@ loading, failed-read and empty states and keeps each state distinct.
   (`SelectAbsent920`, `LibraryStates920`, `StagePreviewFail920`, and the AddDevices and
   DisplaysView cases); it cannot see a caller that syncs its held value to the first option on
   its own, so each `Select` caller was audited for what it shows and saves while absent.
+
+## An id shown as a name
+
+A device is gone, its name went with it, and the code falls back to its id: a USB id is a long system path.
+
+- [#1229](https://github.com/iAmChumby/canvas-rgb/issues/1229): the label of a light (`gone_device_name` in
+  `crates/canvas-daemon/src/api/lights.rs`) and the area of a stack layer (`deviceName` in
+  `app/web/src/lib/groupCanvas.ts`, the one copy). **The rule:** a missing device gets a readable stand-in,
+  never its id. Tests: `a_light_whose_usb_device_is_gone_is_named_without_its_path` and the `areaWords` case
+  in `groupCanvas.test.ts`.

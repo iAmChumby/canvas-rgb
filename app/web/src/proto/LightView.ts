@@ -10,6 +10,7 @@ export type LightView = { light: Light,
  */
 led_count: number, connected: boolean, 
 /**
- * The owner's name, else the device and zone name.
+ * The owner's name, else the device and zone name; for a device that is gone, a readable
+ * stand-in. Never an id.
  */
 label: string, };

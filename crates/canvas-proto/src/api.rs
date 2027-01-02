@@ -1835,7 +1835,8 @@ pub struct LightView {
     /// The LEDs it has now: its run clamped to the zone, or the zone's count.
     pub led_count: u32,
     pub connected: bool,
-    /// The owner's name, else the device and zone name.
+    /// The owner's name, else the device and zone name; for a device that is gone, a readable
+    /// stand-in. Never an id.
     pub label: String,
 }
 

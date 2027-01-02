@@ -6,7 +6,7 @@
 
 import type { DeviceInfo } from "@/proto/DeviceInfo";
 import type { LayerArea } from "@/proto/LayerArea";
-import { lightsUnder, type GroupCanvas } from "@/lib/groupCanvas";
+import { deviceName, lightsUnder, type GroupCanvas } from "@/lib/groupCanvas";
 import type { StackLayer } from "@/proto/StackLayer";
 import { CANVAS_H, CANVAS_W, layerOnTopAtPoint, pointerToStage, type StageBox } from "@/views/effects/stackDraft";
 
@@ -188,10 +188,6 @@ export function dropTargetWords(
       return layer ? layer.name : "Layer";
     }
   }
-}
-
-function deviceName(devices: DeviceInfo[] | null, id: string): string {
-  return devices?.find((device) => device.id === id)?.name ?? id.replace(/^[a-z0-9]+:/i, "");
 }
 
 /** The layer area a target places on: a stack position is order, not an area, so it has none. */
