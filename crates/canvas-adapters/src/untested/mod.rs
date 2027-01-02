@@ -165,15 +165,14 @@ pub fn openrgb_copies(driver: &UntestedDriver, devices: &[DeviceInfo]) -> Vec<De
 pub fn parse_vid_pids(upper: &str) -> Vec<(u16, u16)> {
     let mut out = Vec::new();
     let bytes = upper.as_bytes();
+    // Any text can be an id, so four bytes may end inside a letter: then they are no number.
+    let hex = |at: usize| u16::from_str_radix(upper.get(at..at + 4)?, 16).ok();
     // Form 1: VID_XXXX&PID_YYYY
     let mut pos = 0;
     while let Some(rel) = upper[pos..].find("VID_") {
         let start = pos + rel;
         if start + 17 <= bytes.len() && &bytes[start + 8..start + 13] == b"&PID_" {
-            if let (Ok(v), Ok(p)) = (
-                u16::from_str_radix(&upper[start + 4..start + 8], 16),
-                u16::from_str_radix(&upper[start + 13..start + 17], 16),
-            ) {
+            if let (Some(v), Some(p)) = (hex(start + 4), hex(start + 13)) {
                 out.push((v, p));
             }
         }
@@ -187,10 +186,7 @@ pub fn parse_vid_pids(upper: &str) -> Vec<(u16, u16)> {
         let before_ok = idx == 4 || !bytes[idx - 5].is_ascii_alphanumeric();
         let after_ok = idx + 5 == bytes.len() || !bytes[idx + 5].is_ascii_alphanumeric();
         if before_ok && after_ok {
-            if let (Ok(v), Ok(p)) = (
-                u16::from_str_radix(&upper[idx - 4..idx], 16),
-                u16::from_str_radix(&upper[idx + 1..idx + 5], 16),
-            ) {
+            if let (Some(v), Some(p)) = (hex(idx - 4), hex(idx + 1)) {
                 out.push((v, p));
             }
         }

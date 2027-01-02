@@ -511,6 +511,13 @@ async fn a_light_whose_usb_device_is_gone_is_named_without_its_path() {
     let other = device("openrgb:HID: VID_1234&PID_5678", "Another", vec![zone(0, "Keys", 2)]);
     let (router, _app, _home) = build(lights(), vec![other]).await;
     assert_eq!(views(&get_lights(router).await.1).lights[0].label, "USB device 03F0:028C");
+
+    // An imported file can hold any text as an id: letters where the numbers stand are no numbers.
+    for id in ["openrgb:HID#VID_1234&PID_123é", "openrgb:VID_12日&PID_1234", "openrgb:日日:1234", "a日:日b"] {
+        let file = lights_file(vec![light(&format!("{id}#z0"), id, 0, None, None)]);
+        let (router, _app, _home) = build(file, Vec::new()).await;
+        assert_eq!(views(&get_lights(router).await.1).lights[0].label, "Unknown device", "{id}");
+    }
 }
 
 #[tokio::test]
