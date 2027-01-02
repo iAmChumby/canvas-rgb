@@ -1496,14 +1496,14 @@ impl OpenRgbAdapter {
         let epoch = self.resize_epoch(index);
         let now = ModeStamp { at: self.clocks.monotonic(), wall: self.clocks.wall() };
         let reason = {
-            let mut session = guard(&self.link.session);
+            let session = guard(&self.link.session);
             let keepalive = session.keepalive;
             let keepalive_on = session
                 .controllers
                 .iter()
                 .find(|controller| controller.addr == index)
                 .is_none_or(needs_mode_keepalive);
-            let reason = match session.custom_mode.get(&index) {
+            match session.custom_mode.get(&index) {
                 // Sent before on this connection, and forgotten since: a resume or a zone resize.
                 None if session.mode_sent.contains(&index) => Some(ModeReason::AfterReset),
                 None => Some(ModeReason::First),
@@ -1514,9 +1514,7 @@ impl OpenRgbAdapter {
                     keepalive,
                     keepalive_on,
                 ),
-            };
-            session.frame_sent.insert(index, now);
-            reason
+            }
         };
         if let Some(reason) = reason {
             // Stamped before the send. A resume that lands during the await bumps `resets`; the
@@ -1535,6 +1533,8 @@ impl OpenRgbAdapter {
             };
             self.log_mode_sent(index, reason, first_on_connection);
         }
+        // Only now: a mode that failed to go out leaves the gap open, so the next frame tries again.
+        guard(&self.link.session).frame_sent.insert(index, now);
         self.send_frame(index, UPDATE_LEDS, &update_leds_payload(colors)?).await
     }
 
@@ -1623,8 +1623,8 @@ impl OpenRgbAdapter {
 
 /// Whether this controller gets the periodic `SET_CUSTOM_MODE` keepalive (#5).
 ///
-/// ASUS Aura USB motherboard controllers make OpenRGB 1.1 send a fresh effect-mode packet per
-/// channel for every `SET_CUSTOM_MODE`, which shows as a flick in a steady colour (#1225).
+/// For an ASUS Aura USB motherboard, OpenRGB 1.1 turns every `SET_CUSTOM_MODE` into a fresh
+/// effect-mode packet per channel, the suspected cause of a flick in a steady color (#1225).
 /// They still get the mode on the first frame, after a reset, and after a sleep gap. Every other
 /// controller keeps the keepalive the ENE DRAM sticks need.
 fn needs_mode_keepalive(controller: &Controller) -> bool {
@@ -2577,7 +2577,7 @@ mod keepalive_tests {
         board_frame(&mut adapter).await;
         assert_eq!(server.custom_mode_writes(0), 1, "the first frame sets the mode");
 
-        // A steady solid colour streams frames: one every fake second for a minute, well
+        // A steady solid color streams frames: one every fake second for a minute, well
         // inside the keepalive interval, so the controller never goes quiet.
         for _ in 0..60 {
             *state.monotonic.lock().expect("the clock's lock") += Duration::from_secs(1);

@@ -56,7 +56,7 @@ once per connection or once per start and trusts it forever.
     whatever the monotonic clock did, and the first frame after the wake sets the mode again.
     ASUS Aura USB motherboard controllers do not take the 10 s keepalive (#1225,
     `needs_mode_keepalive`): OpenRGB re-sends an effect packet for each one, suspected to cause
-    a flick in a steady colour. They still get the mode on the first frame, after a reset, and
+    a flick in a steady color. They still get the mode on the first frame, after a reset, and
     after a sleep gap measured from the last frame on both clocks (`stale_reason`), so a sleep
     is caught whether or not `Instant` counts it.
   - the service's boot-color watch window (`crates/canvas-svc/src/openrgb.rs`): it ends 15 s after
