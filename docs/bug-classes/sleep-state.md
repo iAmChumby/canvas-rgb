@@ -6,7 +6,8 @@ once per connection or once per start and trusts it forever.
 - [#5](https://github.com/iAmChumby/canvas-rgb/issues/5): the ENE DRAM sticks drop out of direct mode
   over a sleep, and the daemon sent `SET_CUSTOM_MODE` once per OpenRGB connection
   (`crates/canvas-adapters/src/openrgb.rs`). Fix built, pending a real wake: the mode is sent again after every resume and every
-  10 s while frames stream (`CUSTOM_MODE_KEEPALIVE`, a starting value to measure); the ROYUAN keyboard's
+  10 s while frames stream (`CUSTOM_MODE_KEEPALIVE`, a starting value to measure; ASUS Aura USB
+  motherboard controllers skip the 10 s re-send and get it after a sleep gap instead, #1225); the ROYUAN keyboard's
   direct-mode report is sent again after a resume (`crates/canvas-adapters/src/royuan.rs`). One call,
   `canvas_adapters::note_resume()`, reaches both. The keepalive covers the RAM even if the resume never reaches the daemon; the keyboard re-sends its colors, and since [#309](https://github.com/iAmChumby/canvas-rgb/issues/309) reads its light mode every 5 s (`MODE_POLL`) while it holds direct mode with live off, and sets it again when it changed, so a missed resume is covered there when the board answers.
 - [#29](https://github.com/iAmChumby/canvas-rgb/issues/29): the service's 1 Hz fan loop kept writing
@@ -53,6 +54,11 @@ once per connection or once per start and trusts it forever.
     the sleep, the RAM's own rainbow lasted until 10 more seconds of wakefulness had passed. The
     keepalive watches the wall clock as well now: it follows the RTC, so it counts the sleep
     whatever the monotonic clock did, and the first frame after the wake sets the mode again.
+    ASUS Aura USB motherboard controllers do not take the 10 s keepalive (#1225,
+    `needs_mode_keepalive`): OpenRGB re-sends an effect packet for each one, suspected to cause
+    a flick in a steady colour. They still get the mode on the first frame, after a reset, and
+    after a sleep gap measured from the last frame on both clocks (`stale_reason`), so a sleep
+    is caught whether or not `Instant` counts it.
   - the service's boot-color watch window (`crates/canvas-svc/src/openrgb.rs`): it ends 15 s after
     the first write. When the monotonic clock counted the sleep, the window ended at the wake, and a
     controller OpenRGB announced after it never got the color. A resume starts the window again.

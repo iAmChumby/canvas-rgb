@@ -1,6 +1,6 @@
 //! A guard on the OpenRGB adapter's mode line (#86).
 //!
-//! The keepalive sends `SET_CUSTOM_MODE` again every 10 s per controller, and that line is a
+//! The keepalive sends `SET_CUSTOM_MODE` again every 10 s to a controller that takes it, and that line is a
 //! DEBUG one: it goes nowhere in a normal run. The name and the location of the controller were
 //! copied before the level was looked at, so every keepalive paid for a copy that was thrown
 //! away. The level is checked first now.

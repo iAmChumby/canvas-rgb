@@ -164,6 +164,7 @@ pub struct Redetected {
 /// rainbow when a sleep cuts their power, and the resume event may never arrive. The cost of
 /// each re-send is one 16-byte packet per controller (a header with no payload), which OpenRGB
 /// turns into one SMBus mode write. Check the SMBus load on real hardware before lowering it.
+/// ASUS Aura USB motherboards do not get this keepalive (#1225, see [`needs_mode_keepalive`]).
 pub const CUSTOM_MODE_KEEPALIVE: Duration = Duration::from_secs(10);
 
 const ZONE_TYPE_SINGLE: i32 = 0;
@@ -218,7 +219,8 @@ impl Default for Clocks {
     }
 }
 
-/// When a controller was last switched to direct/custom mode.
+/// A moment on both clocks: when a controller was last switched to direct/custom mode, or last
+/// sent a frame.
 #[derive(Clone, Copy)]
 struct ModeStamp {
     /// The monotonic clock.
@@ -281,6 +283,9 @@ struct Session {
     /// When each controller was last switched to direct/custom mode on this connection.
     /// A missing entry means the next frame sends `SET_CUSTOM_MODE` first.
     custom_mode: HashMap<u32, ModeStamp>,
+    /// When each controller was last sent a frame. A steady stream keeps this fresh, so a gap
+    /// larger than the keepalive is a sleep rather than ordinary passing time (#1225).
+    frame_sent: HashMap<u32, ModeStamp>,
     /// The controllers `SET_CUSTOM_MODE` was ever sent to on this connection. Only the log reads
     /// it (the first send per connection is INFO, a re-send after a reset says so); it changes
     /// nothing about when the mode is sent.
@@ -382,6 +387,7 @@ impl Default for Session {
             reader: None,
             controllers: Vec::new(),
             custom_mode: HashMap::new(),
+            frame_sent: HashMap::new(),
             mode_sent: HashSet::new(),
             keepalive: CUSTOM_MODE_KEEPALIVE,
             resets: 0,
@@ -1410,6 +1416,7 @@ impl OpenRgbAdapter {
             // mode (it sits in its built-in mode).
             let live: HashSet<u32> = controllers.iter().map(|controller| controller.addr).collect();
             session.custom_mode.retain(|addr, _| live.contains(addr));
+            session.frame_sent.retain(|addr, _| live.contains(addr));
             session.mode_sent.retain(|addr| live.contains(addr));
             session.resizing.retain(|addr, _| live.contains(addr));
             if session.controllers.len() != controllers.len() {
@@ -1480,35 +1487,49 @@ impl OpenRgbAdapter {
     }
 
     /// Switches a controller to direct/custom mode, then sends a frame. The mode is sent again
-    /// after a reset (resume, resize) and whenever the keepalive interval has passed, so a
-    /// controller that fell back to its built-in mode heals on its own.
+    /// after a reset (resume, resize) and, for controllers that take the keepalive, whenever the
+    /// keepalive interval has passed, so a controller that fell back to its built-in mode heals
+    /// on its own. Controllers without the keepalive (#1225) get it again after a sleep gap.
     async fn send_leds(&self, index: u32, colors: &[Rgb8]) -> Result<(), AdapterError> {
         // The controller's resize epoch: a resize that starts while this frame is on its way
         // makes the frame stale, and the frame may not stamp the mode back on.
         let epoch = self.resize_epoch(index);
+        let now = ModeStamp { at: self.clocks.monotonic(), wall: self.clocks.wall() };
         let reason = {
-            let session = guard(&self.link.session);
-            match session.custom_mode.get(&index) {
+            let mut session = guard(&self.link.session);
+            let keepalive = session.keepalive;
+            let keepalive_on = session
+                .controllers
+                .iter()
+                .find(|controller| controller.addr == index)
+                .is_none_or(needs_mode_keepalive);
+            let reason = match session.custom_mode.get(&index) {
                 // Sent before on this connection, and forgotten since: a resume or a zone resize.
                 None if session.mode_sent.contains(&index) => Some(ModeReason::AfterReset),
                 None => Some(ModeReason::First),
-                Some(stamp) => self.stale_reason(stamp, session.keepalive),
-            }
+                Some(stamp) => self.stale_reason(
+                    stamp,
+                    session.frame_sent.get(&index),
+                    now,
+                    keepalive,
+                    keepalive_on,
+                ),
+            };
+            session.frame_sent.insert(index, now);
+            reason
         };
         if let Some(reason) = reason {
             // Stamped before the send. A resume that lands during the await bumps `resets`; the
             // controller is then not recorded, so the next frame sends the mode again. A resize
             // that lands during the await bumps the epoch; the controller is then not recorded
             // either, so the frame after the resize sends the mode again.
-            let sent_at = self.clocks.monotonic();
-            let sent_wall = self.clocks.wall();
             let resets = guard(&self.link.session).resets;
             self.send_frame(index, SET_CUSTOM_MODE, &[]).await?;
             let first_on_connection = {
                 let mut session = guard(&self.link.session);
                 let same_epoch = session.resizing.get(&index).is_none_or(|resize| resize.epoch == epoch);
                 if session.resets == resets && same_epoch {
-                    session.custom_mode.insert(index, ModeStamp { at: sent_at, wall: sent_wall });
+                    session.custom_mode.insert(index, now);
                 }
                 session.mode_sent.insert(index)
             };
@@ -1564,17 +1585,53 @@ impl OpenRgbAdapter {
     /// back to their built-in rainbow. The monotonic clock may not have counted the sleep (the
     /// standard library does not say), so the wall clock is watched too: it follows the RTC, so
     /// it counts a sleep whatever the monotonic clock did (#5).
-    fn stale_reason(&self, stamp: &ModeStamp, keepalive: Duration) -> Option<ModeReason> {
-        if self.clocks.monotonic().saturating_duration_since(stamp.at) >= keepalive {
-            return Some(ModeReason::Keepalive);
+    ///
+    /// A controller without the keepalive (#1225) is checked against its last frame instead.
+    /// The frame stream keeps that fresh, so a gap past the interval means no frames arrived
+    /// while the machine slept, not ordinary time passing; both clocks are watched, so a sleep
+    /// is caught whether or not `Instant` counts it. A stream that stops (paused output) gets
+    /// the same gap and one re-send when frames return, never a periodic one.
+    fn stale_reason(
+        &self,
+        stamp: &ModeStamp,
+        last_frame: Option<&ModeStamp>,
+        now: ModeStamp,
+        keepalive: Duration,
+        keepalive_on: bool,
+    ) -> Option<ModeReason> {
+        if keepalive_on {
+            if now.at.saturating_duration_since(stamp.at) >= keepalive {
+                return Some(ModeReason::Keepalive);
+            }
+            // A wall clock that went backwards (the clock was set) is not a sleep.
+            return now
+                .wall
+                .duration_since(stamp.wall)
+                .is_ok_and(|gap| gap > keepalive)
+                .then_some(ModeReason::WallClockJump);
         }
-        // A wall clock that went backwards (the clock was set) is not a sleep.
-        self.clocks
-            .wall()
-            .duration_since(stamp.wall)
+        let last_frame = last_frame?;
+        if now.at.saturating_duration_since(last_frame.at) >= keepalive {
+            return Some(ModeReason::SleepGap);
+        }
+        now.wall
+            .duration_since(last_frame.wall)
             .is_ok_and(|gap| gap > keepalive)
             .then_some(ModeReason::WallClockJump)
     }
+}
+
+/// Whether this controller gets the periodic `SET_CUSTOM_MODE` keepalive (#5).
+///
+/// ASUS Aura USB motherboard controllers make OpenRGB 1.1 send a fresh effect-mode packet per
+/// channel for every `SET_CUSTOM_MODE`, which shows as a flick in a steady colour (#1225).
+/// They still get the mode on the first frame, after a reset, and after a sleep gap. Every other
+/// controller keeps the keepalive the ENE DRAM sticks need.
+fn needs_mode_keepalive(controller: &Controller) -> bool {
+    let wire = &controller.wire;
+    !(wire.vendor == "ASUS"
+        && device_kind(wire.device_type) == DeviceKind::Motherboard
+        && wire.location.starts_with("HID:"))
 }
 
 /// Why `SET_CUSTOM_MODE` is sent to a controller (the log line says which).
@@ -1586,6 +1643,8 @@ enum ModeReason {
     AfterReset,
     /// The keepalive interval passed on the monotonic clock.
     Keepalive,
+    /// A controller without the keepalive went past the interval between frames: a sleep.
+    SleepGap,
     /// The wall clock moved on by more than the keepalive while the monotonic clock did not: a sleep.
     WallClockJump,
 }
@@ -1596,6 +1655,7 @@ impl ModeReason {
             Self::First => "the first frame to this controller on this connection",
             Self::AfterReset => "again after a reset (a resume or a zone resize)",
             Self::Keepalive => "again, the keepalive interval passed",
+            Self::SleepGap => "again, frames stopped past the keepalive (a sleep)",
             Self::WallClockJump => "again, the wall clock jumped past the keepalive (a sleep)",
         }
     }
@@ -1672,6 +1732,7 @@ impl DeviceAdapter for OpenRgbAdapter {
             session.pending = None;
             session.controllers.clear();
             session.custom_mode.clear();
+            session.frame_sent.clear();
             session.mode_sent.clear();
             session.resizing.clear();
             session.unsettled = false;
@@ -2377,6 +2438,34 @@ mod keepalive_tests {
         adapter.read_back(&id).await.expect("readback orders the frame");
     }
 
+    /// An ASUS Aura USB motherboard, as OpenRGB reports it.
+    fn asus_board() -> DeviceInfo {
+        let mut info = stick();
+        info.id = DeviceId("openrgb:asus".into());
+        info.name = "ASUS TUF GAMING B550M-PLUS".into();
+        info.vendor = "ASUS".into();
+        info.kind = DeviceKind::Motherboard;
+        info.serial = "asus".into();
+        info.location = "HID: /dev/hidraw3".into();
+        info
+    }
+
+    /// The adapter over a fake server with one ASUS Aura board, with the clocks the test moves.
+    async fn board_adapter(state: &Arc<Moved>) -> (FakeOpenRgbServer, OpenRgbAdapter) {
+        let server = FakeOpenRgbServer::start(vec![asus_board()]).await.expect("the fake server");
+        let mut adapter =
+            OpenRgbAdapter::with_clocks("127.0.0.1", server.port(), CUSTOM_MODE_KEEPALIVE, Moved::clocks(state));
+        adapter.connect().await.expect("connect");
+        (server, adapter)
+    }
+
+    /// Writes a frame to the ASUS board and waits for the server to have handled it.
+    async fn board_frame(adapter: &mut OpenRgbAdapter) {
+        let id = DeviceId("openrgb:asus".into());
+        adapter.write_frame(&id, &[RED; 8]).await.expect("frame");
+        adapter.read_back(&id).await.expect("readback orders the frame");
+    }
+
     /// #81: the first SET_CUSTOM_MODE to each controller on a connection is one INFO line naming the
     /// controller; later frames add none, and the keepalive and a reset re-send at DEBUG.
     #[tokio::test]
@@ -2476,6 +2565,108 @@ mod keepalive_tests {
 
         frame(&mut adapter).await;
         assert_eq!(server.custom_mode_writes(0), 2, "the keepalive set the mode again");
+    }
+
+    /// #1225: an ASUS Aura USB motherboard is not sent the keepalive while frames stream.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // the lock keeps `note_resume` tests one at a time
+    async fn an_asus_aura_usb_board_is_not_resent_the_mode_every_keepalive_during_a_stream() {
+        let _serial = crate::resume_serial();
+        let state = Moved::new();
+        let (server, mut adapter) = board_adapter(&state).await;
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 1, "the first frame sets the mode");
+
+        // A steady solid colour streams frames: one every fake second for a minute, well
+        // inside the keepalive interval, so the controller never goes quiet.
+        for _ in 0..60 {
+            *state.monotonic.lock().expect("the clock's lock") += Duration::from_secs(1);
+            *state.wall.lock().expect("the clock's lock") += Duration::from_secs(1);
+            board_frame(&mut adapter).await;
+        }
+        assert_eq!(
+            server.custom_mode_writes(0),
+            1,
+            "the board got the periodic keepalive during a steady stream"
+        );
+    }
+
+    /// #1225: a sleep that only the wall clock counted still makes the ASUS board set the mode again.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // the lock keeps `note_resume` tests one at a time
+    async fn an_asus_board_sets_the_mode_again_after_a_sleep_the_monotonic_clock_did_not_count() {
+        let _serial = crate::resume_serial();
+        let state = Moved::new();
+        let (server, mut adapter) = board_adapter(&state).await;
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 1);
+
+        *state.wall.lock().expect("the clock's lock") += Duration::from_secs(3600);
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 2, "the frame after the sleep did not set the mode again");
+
+        *state.monotonic.lock().expect("the clock's lock") += Duration::from_secs(1);
+        *state.wall.lock().expect("the clock's lock") += Duration::from_secs(1);
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 2, "the wake frame repeated the mode");
+    }
+
+    /// #1225: a sleep counted by both clocks makes the ASUS board set the mode again.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // the lock keeps `note_resume` tests one at a time
+    async fn an_asus_board_sets_the_mode_again_after_a_sleep_both_clocks_counted() {
+        let _serial = crate::resume_serial();
+        let state = Moved::new();
+        let (server, mut adapter) = board_adapter(&state).await;
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 1);
+
+        *state.monotonic.lock().expect("the clock's lock") += Duration::from_secs(3600);
+        *state.wall.lock().expect("the clock's lock") += Duration::from_secs(3600);
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 2, "the frame after the sleep did not set the mode again");
+    }
+
+    /// #1225: a reset (a resume event or a zone resize) still makes the ASUS board set the mode again.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // the lock keeps `note_resume` tests one at a time
+    async fn an_asus_board_sets_the_mode_again_after_a_reset() {
+        let _serial = crate::resume_serial();
+        let state = Moved::new();
+        let (server, mut adapter) = board_adapter(&state).await;
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 1);
+
+        adapter.reset_custom_mode();
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 2, "the frame after the reset did not set the mode again");
+
+        *state.monotonic.lock().expect("the clock's lock") += Duration::from_secs(1);
+        *state.wall.lock().expect("the clock's lock") += Duration::from_secs(1);
+        board_frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 2, "the frame after the reset repeated the mode");
+    }
+
+    /// #1225: ENE DRAM sticks keep the periodic keepalive, as before.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // the lock keeps `note_resume` tests one at a time
+    async fn an_ene_dram_stick_is_still_resent_the_mode_every_keepalive() {
+        let _serial = crate::resume_serial();
+        let state = Moved::new();
+        let (server, mut adapter) = adapter(&state).await;
+        frame(&mut adapter).await;
+        assert_eq!(server.custom_mode_writes(0), 1);
+
+        for interval in 1..=6 {
+            *state.monotonic.lock().expect("the clock's lock") += CUSTOM_MODE_KEEPALIVE;
+            *state.wall.lock().expect("the clock's lock") += CUSTOM_MODE_KEEPALIVE;
+            frame(&mut adapter).await;
+            assert_eq!(
+                server.custom_mode_writes(0),
+                1 + interval,
+                "the keepalive did not set the mode again at interval {interval}"
+            );
+        }
     }
 
     #[tokio::test]
